@@ -13,7 +13,7 @@ class ImailApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => RepositoryProvider(
     create: (_) => MailApi(),
-    dispose: (_, api) => api.close(),
+    dispose: (api) => api.close(),
     child: BlocProvider(
       create: (context) => MailboxCubit(context.read<MailApi>())..load(),
       child: MaterialApp(
