@@ -43,11 +43,11 @@ class _ComposeScreenState extends State<ComposeScreen> {
     setState(() { busy = true; error = null; });
     final row = widget.original;
     final reply = widget.mode == 'reply' || widget.mode == 'reply-all';
-    final id = reply ? row?['message_id']?.toString() ?? '' : '';
+    final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
     try {
       await widget.api.request('POST', draft ? 'drafts' : 'send-rich', body: {
         'to': addresses(to.text), 'cc': addresses(cc.text), 'subject': subject.text, 'body_text': body.text,
-        if (!draft) ...{'bcc': addresses(bcc.text), 'body_html': '', 'attachments': [], 'in_reply_to': id, 'references': reply ? [row?['references']?.toString() ?? '', id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        if (!draft) ...{'bcc': addresses(bcc.text), 'body_html': '', 'attachments': [], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
