@@ -34,3 +34,4 @@ jobs:
           curl --retry 15 --retry-all-errors --retry-delay 2 --connect-timeout 3 --max-time 5 --fail http://127.0.0.1:18080/healthz
           curl --fail http://127.0.0.1:18080/webmail/mobile/ | grep -F '/webmail/mobile/'
           curl --fail http://127.0.0.1:18080/webmail/mobile/flutter_bootstrap.js
+      - run: sh test-routing.sh
