@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
+import '../compose/compose_screen.dart';
 
 Set<String> tokens(Map<String, dynamic> row) {
   final thread = row['thread'];
@@ -67,6 +68,15 @@ class _MessageReaderState extends State<MessageReader> {
             Text(data['from']?.toString() ?? '', style: Theme.of(context).textTheme.titleMedium),
             Text('To: ${data['to'] ?? ''}'),
             Text(data['date']?.toString() ?? ''),
+            Wrap(spacing: 8, children: [
+              for (final mode in ['reply', 'reply-all', 'forward'])
+                TextButton(onPressed: () async {
+                  String address = '';
+                  try { address = (await widget.api.get('session'))['address']?.toString() ?? ''; } catch (_) { return; }
+                  if (!context.mounted) return;
+                  await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: widget.api, original: data, mode: mode, address: address)));
+                }, child: Text(mode)),
+            ]),
             const Divider(),
             const Text('Safe text view · Remote content blocked'),
             const SizedBox(height: 12),
