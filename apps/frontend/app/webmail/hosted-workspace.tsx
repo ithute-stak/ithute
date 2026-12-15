@@ -1184,6 +1184,10 @@ export function HostedMailWorkspace() {
       ? "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100"
       : "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100";
 
+  const readerThread = selected && !activeBusinessContact && threadedView && folderKind(folder) !== "drafts"
+    ? threadGroups(messages).find((thread) => thread.messages.some((row) => row.uid === selected.uid))
+    : undefined;
+
   const reader = selected ? (
     <section className="flex min-h-0 flex-1 flex-col bg-white dark:bg-slate-900">
       <div className="flex h-13 shrink-0 items-center gap-1 border-b border-slate-200 px-3 dark:border-white/10 sm:px-4">
@@ -1202,6 +1206,18 @@ export function HostedMailWorkspace() {
         {messageLoading ? <div className="py-12"><MailLoading compact label="Opening message" detail="Loading the full message securely" /></div> : (
           <article className="imail-message-reader mx-auto max-w-4xl">
             <h1 className="pr-4 text-[22px] font-black leading-tight tracking-tight text-slate-900 dark:text-white sm:text-[26px]">{selected.subject || "(no subject)"}</h1>
+            {readerThread && readerThread.messages.length > 1 ? (
+              <section aria-label="Conversation messages" className="mt-4 rounded-xl border border-slate-200 dark:border-white/10">
+                <p className="px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300">{readerThread.messages.length} messages in this conversation · {readerThread.unreadCount} unread</p>
+                {[...readerThread.messages].reverse().map((item) => (
+                  <button key={item.uid} type="button" aria-current={selected.uid === item.uid ? "true" : undefined} onClick={() => void openMessage(item)} className={`flex w-full items-center gap-3 border-t border-slate-200 px-3 py-3 text-left dark:border-white/10 ${selected.uid === item.uid ? "bg-blue-50 dark:bg-blue-400/10" : "hover:bg-slate-50 dark:hover:bg-white/5"}`}>
+                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${item.seen ? "font-medium" : "font-bold"}`}>{senderName(item.from)}{!item.seen ? " · Unread" : ""}</span><span className="block truncate text-xs text-slate-500">{item.snippet}</span></span>
+                    <time className="shrink-0 text-xs text-slate-500">{shortDate(item.date)}</time>
+                    <span className="shrink-0 text-xs font-semibold text-blue-700 dark:text-blue-300">{selected.uid === item.uid ? "Open" : "Read"}</span>
+                  </button>
+                ))}
+              </section>
+            ) : null}
             <div className="mt-6 flex items-start gap-3">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#eaf1fb] text-sm font-black text-[#174ea6] dark:bg-blue-400/10 dark:text-blue-200">{initials(selected.from)}</span>
               <div className="min-w-0 flex-1">
@@ -1562,7 +1578,7 @@ export function HostedMailWorkspace() {
         <button type="button" onClick={() => setThreadedView((value) => !value)} className={`flex h-8 items-center gap-1.5 rounded-lg px-2 text-[10px] font-black uppercase tracking-[.05em] ${threadedView ? "bg-[#eaf1fb] text-[#174ea6] dark:bg-blue-400/10 dark:text-blue-200" : "text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"}`} title={threadedView ? "Show individual messages" : "Group related messages into conversations"}><Mail size={14} /><span className="hidden sm:inline">{threadedView ? "Threads" : "Messages"}</span></button>
         <button type="button" onClick={() => void refresh()} className="grid h-8 w-8 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Refresh"><RefreshCw size={16} className={loading ? "animate-spin" : ""} /></button>
         <button type="button" onClick={() => setFilterOpen((value) => !value)} className="grid h-8 w-8 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="More"><MoreVertical size={16} /></button>
-        <div className="hidden items-center gap-0.5 text-[10px] text-slate-500 xl:flex"><span className="mr-1">{pageStart}-{pageEnd} of {total}</span><button disabled={offset === 0 || loading} onClick={() => void loadMessages(folder, query, Math.max(0, offset - PAGE_SIZE))} className="grid h-8 w-8 place-items-center rounded-full hover:bg-slate-100 disabled:opacity-30"><ChevronLeft size={15} /></button><button disabled={offset + PAGE_SIZE >= total || loading} onClick={() => void loadMessages(folder, query, offset + PAGE_SIZE)} className="grid h-8 w-8 place-items-center rounded-full hover:bg-slate-100 disabled:opacity-30"><ChevronRight size={15} /></button></div>
+        <div className="hidden items-center gap-0.5 text-[10px] text-slate-500 xl:flex"><span className="mr-1">{pageStart}-{pageEnd} of {total} messages</span><button disabled={offset === 0 || loading} onClick={() => void loadMessages(folder, query, Math.max(0, offset - PAGE_SIZE))} className="grid h-8 w-8 place-items-center rounded-full hover:bg-slate-100 disabled:opacity-30"><ChevronLeft size={15} /></button><button disabled={offset + PAGE_SIZE >= total || loading} onClick={() => void loadMessages(folder, query, offset + PAGE_SIZE)} className="grid h-8 w-8 place-items-center rounded-full hover:bg-slate-100 disabled:opacity-30"><ChevronRight size={15} /></button></div>
         {filterOpen ? <div className="absolute right-3 top-10 z-30 w-56 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-white/10 dark:bg-slate-900"><label className="flex items-center justify-between gap-3 py-2"><span className="font-semibold text-slate-700 dark:text-slate-200">Unread only</span><input type="checkbox" checked={onlyUnread} onChange={(event) => setOnlyUnread(event.target.checked)} /></label><label className="flex items-center justify-between gap-3 py-2"><span className="font-semibold text-slate-700 dark:text-slate-200">Has attachment</span><input type="checkbox" checked={onlyAttachments} onChange={(event) => setOnlyAttachments(event.target.checked)} /></label><button type="button" onClick={() => { setOnlyUnread(false); setOnlyAttachments(false); setFilterOpen(false); }} className="mt-2 w-full rounded-lg bg-slate-100 px-3 py-2 font-bold text-slate-600 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200">Clear filters</button></div> : null}
       </div>
 
