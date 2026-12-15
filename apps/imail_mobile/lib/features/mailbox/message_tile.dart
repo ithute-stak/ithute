@@ -1,0 +1,51 @@
+import 'package:flutter/material.dart';
+
+class MessageTile extends StatelessWidget {
+  const MessageTile({super.key, required this.row, required this.onOpen, required this.onAction});
+  final Map<String, dynamic> row;
+  final VoidCallback onOpen;
+  final ValueChanged<String> onAction;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final unread = row['seen'] != true;
+    final sender = (row['from']?.toString() ?? '').split('<').first.trim();
+    final name = sender.isEmpty ? 'Unknown sender' : sender;
+    final attachments = row['attachments'];
+    return Card(
+      elevation: 0,
+      color: unread ? theme.colorScheme.primaryContainer.withValues(alpha: .45) : theme.colorScheme.surfaceContainerLow,
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onOpen,
+        child: Padding(padding: const EdgeInsets.fromLTRB(12, 12, 4, 12), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          CircleAvatar(backgroundColor: theme.colorScheme.secondaryContainer, child: Text(name.characters.first.toUpperCase())),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall?.copyWith(fontWeight: unread ? FontWeight.bold : FontWeight.normal))),
+              if (unread) Icon(Icons.circle, size: 8, color: theme.colorScheme.primary),
+            ]),
+            const SizedBox(height: 4),
+            Text(row['subject']?.toString() ?? '(No subject)', maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: unread ? FontWeight.w600 : FontWeight.normal)),
+            const SizedBox(height: 4),
+            Text(row['snippet']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 6),
+            Row(children: [
+              if (attachments is List && attachments.isNotEmpty) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.attach_file, size: 16)),
+              if (row['flagged'] == true) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.star, size: 16)),
+              Expanded(child: Text(row['date']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall)),
+            ]),
+          ])),
+          PopupMenuButton<String>(tooltip: 'Message actions', onSelected: onAction, itemBuilder: (_) => [
+            PopupMenuItem(value: 'seen', child: Text(unread ? 'Mark read' : 'Mark unread')),
+            PopupMenuItem(value: 'flagged', child: Text(row['flagged'] == true ? 'Remove star' : 'Star')),
+            const PopupMenuItem(value: 'move', child: Text('Move to folder')),
+            const PopupMenuItem(value: 'delete', child: Text('Delete')),
+          ]),
+        ])),
+      ),
+    );
+  }
+}
