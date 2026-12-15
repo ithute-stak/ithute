@@ -1,0 +1,2 @@
+# iMail Flutter Web foundation
+Experimental hosted-mailbox inbox, isolated from production routing. Uses existing cookie-based API and BLoC. No credential persistence or HTML execution. Build with flutter pub get and flutter build web --base-href /webmail/mobile/. Same-origin API prefix /api/v1/webmail/ is provisional pending Caddy verification. Login, external mailboxes, reader, compose, routing, tests and deployment are subsequent work. Do not enable automatic routing yet.
