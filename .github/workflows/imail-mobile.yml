@@ -1,0 +1,36 @@
+name: iMail Flutter validation
+on:
+  push:
+    paths:
+      - 'apps/imail_mobile/**'
+      - '.github/workflows/imail-mobile.yml'
+  pull_request:
+    paths:
+      - 'apps/imail_mobile/**'
+      - '.github/workflows/imail-mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/imail_mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build web --release --base-href /webmail/mobile/
+      - run: docker build -t imail-mobile-ci .
+      - run: |
+          docker run -d --name imail-mobile-ci -p 127.0.0.1:18080:8080 imail-mobile-ci
+          trap 'docker rm -f imail-mobile-ci' EXIT
+          curl --retry 10 --retry-connrefused --fail http://127.0.0.1:18080/healthz
+          curl --fail http://127.0.0.1:18080/webmail/mobile/ | grep -F '/webmail/mobile/'
+          curl --fail http://127.0.0.1:18080/webmail/mobile/flutter_bootstrap.js
