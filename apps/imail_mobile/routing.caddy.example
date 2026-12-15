@@ -1,9 +1,13 @@
-# Staged example only. Do not activate until Flutter build and browser tests pass.
-# Insert within ithute.co.ls before the fallback handle.
+# Staging only: insert inside ithute.co.ls before fallback handle.
 @mobile_root path /webmail/mobile
 redir @mobile_root /webmail/mobile/ 302
 handle /webmail/mobile/* {
   reverse_proxy ithute-imail-mobile:8080
 }
-# Automatic routing is intentionally disabled until feature parity is verified.
-# Keep /webmail?ui=desktop as a desktop override in the eventual dispatcher.
+# Enable this dispatcher only after browser and mailbox parity checks.
+# @mobile_device {
+#   path /webmail /webmail/
+#   header_regexp mobile_agent User-Agent (?i)(Android|iPhone|iPad|iPod|Mobile|Tablet)
+#   not query ui=desktop
+# }
+# redir @mobile_device /webmail/mobile/ 302
