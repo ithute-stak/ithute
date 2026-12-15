@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:imail_mobile/features/mailbox/message_reader.dart';
+import 'package:imail_mobile/features/mailbox/conversation.dart';
 
 void main() {
   test('conversation joins reference chains but excludes unrelated messages', () {
