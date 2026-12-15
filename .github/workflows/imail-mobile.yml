@@ -30,7 +30,7 @@ jobs:
       - run: docker build -t imail-mobile-ci .
       - run: |
           docker run -d --name imail-mobile-ci -p 127.0.0.1:18080:8080 imail-mobile-ci
-          trap 'docker rm -f imail-mobile-ci' EXIT
-          curl --retry 10 --retry-connrefused --fail http://127.0.0.1:18080/healthz
+          trap 'docker logs imail-mobile-ci; docker rm -f imail-mobile-ci' EXIT
+          curl --retry 15 --retry-all-errors --retry-delay 2 --connect-timeout 3 --max-time 5 --fail http://127.0.0.1:18080/healthz
           curl --fail http://127.0.0.1:18080/webmail/mobile/ | grep -F '/webmail/mobile/'
           curl --fail http://127.0.0.1:18080/webmail/mobile/flutter_bootstrap.js
