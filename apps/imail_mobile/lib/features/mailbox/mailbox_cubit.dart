@@ -5,24 +5,51 @@ enum MailboxStatus { loading, ready, signedOut, failed }
 class MailboxState {
   final MailboxStatus status;
   final List<Map<String, dynamic>> messages;
-  const MailboxState(this.status, [this.messages = const []]);
+  final List<String> folders;
+  final String folder;
+  final String? error;
+  const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error});
 }
 class MailboxCubit extends Cubit<MailboxState> {
   final MailApi api;
   int _generation = 0;
   MailboxCubit(this.api) : super(const MailboxState(MailboxStatus.loading));
-  Future<void> load() async {
+  Future<void> load({String? folder}) async {
     final generation = ++_generation;
-    emit(const MailboxState(MailboxStatus.loading));
+    final target = folder ?? state.folder;
+    emit(MailboxState(MailboxStatus.loading, folder: target, folders: state.folders));
     try {
       await api.get('session');
-      final result = await api.get('messages', {'folder': 'INBOX', 'limit': '50', 'offset': '0'});
-      final rows = (result['items'] as List? ?? []).map((row) => Map<String, dynamic>.from(row as Map)).toList();
-      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, rows));
+      final results = await Future.wait([api.get('folders'), api.get('messages', {'folder': target, 'limit': '50', 'offset': '0'})]);
+      final folders = (results[0]['items'] as List? ?? []).map((row) => (row as Map)['name'].toString()).toList();
+      final rows = (results[1]['items'] as List? ?? []).map((row) => Map<String, dynamic>.from(row as Map)).toList();
+      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target));
     } on MailSessionExpired {
       if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut));
     } catch (_) {
-      if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.failed));
+      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.failed, folder: target));
+    }
+  }
+  Future<void> login(String address, String password) async {
+    final generation = ++_generation;
+    emit(const MailboxState(MailboxStatus.loading));
+    try {
+      await api.login(address, password);
+      if (!isClosed && generation == _generation) await load(folder: 'INBOX');
+    } catch (_) {
+      if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut, error: 'Unable to sign in. Check your mailbox credentials or connection.'));
+    }
+  }
+  Future<void> logout() async {
+    final generation = ++_generation;
+    emit(const MailboxState(MailboxStatus.loading));
+    try {
+      await api.logout();
+      if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut));
+    } on MailSessionExpired {
+      if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut));
+    } catch (_) {
+      if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.failed, error: 'Sign out could not be confirmed.'));
     }
   }
 }
