@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
+import 'features/auth/login_screen.dart';
 import 'features/mailbox/mailbox_cubit.dart';
 
 void main() => runApp(const ImailApp());
@@ -25,17 +26,26 @@ class InboxScreen extends StatelessWidget {
   const InboxScreen({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('iMail · Inbox'), actions: [
+    appBar: AppBar(title: Text('iMail · ${context.watch<MailboxCubit>().state.folder}'), actions: [
+      if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Sign out', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
       IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
     ]),
+    drawer: context.watch<MailboxCubit>().state.status == MailboxStatus.ready ? Drawer(child: SafeArea(child: ListView(children: [
+      const DrawerHeader(child: Text('iMail folders')),
+      for (final folder in context.watch<MailboxCubit>().state.folders)
+        ListTile(title: Text(folder), selected: folder == context.watch<MailboxCubit>().state.folder, onTap: () {
+          Navigator.of(context).pop();
+          context.read<MailboxCubit>().load(folder: folder);
+        }),
+    ]))) : null,
     body: BlocBuilder<MailboxCubit, MailboxState>(builder: (context, state) {
       switch (state.status) {
         case MailboxStatus.loading: return const Center(child: CircularProgressIndicator());
-        case MailboxStatus.signedOut: return const Center(child: Text('Sign in through existing webmail. Mobile login is not implemented yet.'));
+        case MailboxStatus.signedOut: return LoginScreen(error: state.error);
         case MailboxStatus.failed: return Center(child: TextButton(onPressed: () => context.read<MailboxCubit>().load(), child: const Text('Unable to load inbox. Retry')));
         case MailboxStatus.ready:
           return RefreshIndicator(
-            onRefresh: context.read<MailboxCubit>().load,
+            onRefresh: () => context.read<MailboxCubit>().load(),
             child: ListView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
               itemCount: state.messages.isEmpty ? 1 : state.messages.length,
