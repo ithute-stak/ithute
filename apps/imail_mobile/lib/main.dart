@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
 import 'features/auth/login_screen.dart';
 import 'features/mailbox/mailbox_cubit.dart';
+import 'features/mailbox/message_reader.dart';
 
 void main() => runApp(const ImailApp());
 class ImailApp extends StatelessWidget {
@@ -53,6 +54,11 @@ class InboxScreen extends StatelessWidget {
                 if (state.messages.isEmpty) return const ListTile(title: Text('Inbox is empty'));
                 final row = state.messages[index];
                 return ListTile(
+                  onTap: () async {
+                    final cubit = context.read<MailboxCubit>();
+                    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages)));
+                    if (context.mounted) await cubit.load();
+                  },
                   leading: Icon(row['seen'] == true ? Icons.mail_outline : Icons.mark_email_unread),
                   title: Text(row['subject']?.toString() ?? '(No subject)', maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(row['from']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
