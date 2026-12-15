@@ -1,0 +1,15 @@
+services:
+  ithute-imail-mobile:
+    build:
+      context: .
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [ithute]
+networks:
+  ithute:
+    external: true
+    name: ${ITHUTE_NETWORK_NAME:-ithute_ithute}
