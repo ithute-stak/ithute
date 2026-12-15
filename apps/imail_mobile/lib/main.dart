@@ -5,6 +5,7 @@ import 'features/compose/compose_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/mailbox/mailbox_cubit.dart';
 import 'features/mailbox/message_reader.dart';
+import 'features/mailbox/message_tile.dart';
 
 void main() => runApp(const ImailApp());
 class ImailApp extends StatelessWidget {
@@ -81,29 +82,21 @@ class InboxScreen extends StatelessWidget {
           return RefreshIndicator(
             onRefresh: () => context.read<MailboxCubit>().load(),
             child: ListView.builder(
+              padding: const EdgeInsets.only(top: 8, bottom: 96),
               physics: const AlwaysScrollableScrollPhysics(),
               itemCount: state.messages.isEmpty ? 1 : state.messages.length,
               itemBuilder: (_, index) {
-                if (state.messages.isEmpty) return const ListTile(title: Text('Inbox is empty'));
+                if (state.messages.isEmpty) return const Padding(padding: EdgeInsets.all(40), child: Column(children: [Icon(Icons.inbox_outlined, size: 64), SizedBox(height: 16), Text('No messages to display')]));
                 final row = state.messages[index];
-                return ListTile(
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (action) => act(context, state, row, action),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(value: 'seen', child: Text(row['seen'] == true ? 'Mark unread' : 'Mark read')),
-                      PopupMenuItem(value: 'flagged', child: Text(row['flagged'] == true ? 'Remove star' : 'Star')),
-                      const PopupMenuItem(value: 'move', child: Text('Move to folder')),
-                      const PopupMenuItem(value: 'delete', child: Text('Delete')),
-                    ],
-                  ),
-                  onTap: () async {
+                return MessageTile(
+                  key: ValueKey('${state.folder}:${row['uid']}'),
+                  row: row,
+                  onAction: (action) => act(context, state, row, action),
+                  onOpen: () async {
                     final cubit = context.read<MailboxCubit>();
                     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages)));
                     if (context.mounted) await cubit.load();
                   },
-                  leading: Icon(row['seen'] == true ? Icons.mail_outline : Icons.mark_email_unread),
-                  title: Text(row['subject']?.toString() ?? '(No subject)', maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(row['from']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
                 );
               },
             ),
