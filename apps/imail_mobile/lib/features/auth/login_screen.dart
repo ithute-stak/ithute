@@ -48,33 +48,27 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(children: [
-                        Container(
-                          width: 48, height: 48,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(colors: [colors.primary, const Color(0xff0d9488)]),
-                            borderRadius: BorderRadius.circular(15),
-                          ),
-                          child: const Icon(Icons.mail_outline_rounded, color: Colors.white),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                          child: Image.network('/brand/imail-logo.webp', width: 188, height: 68, fit: BoxFit.contain, semanticLabel: 'iMail — ithute mail', errorBuilder: (_, __, ___) => const Text('iMail')),
                         ),
-                        const SizedBox(width: 12),
-                        Text('iMail', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
-                        const Spacer(),
-                        Text('ITHUTE', style: theme.textTheme.labelSmall?.copyWith(letterSpacing: 2, color: colors.onSurfaceVariant)),
-                      ]),
+                      ),
                       const SizedBox(height: 32),
                       Container(
                         padding: const EdgeInsets.all(24),
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [Color(0xff102a56), Color(0xff164e80)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                          gradient: const LinearGradient(colors: [Color(0xff16362d), Color(0xff08765a)], begin: Alignment.topLeft, end: Alignment.bottomRight),
                           borderRadius: BorderRadius.circular(24),
                         ),
                         child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Icon(Icons.mark_email_unread_outlined, color: Color(0xff9de7e1), size: 30),
+                          Icon(Icons.mark_email_unread_outlined, color: Color(0xffe3c85f), size: 30),
                           SizedBox(height: 20),
                           Text('Your inbox.\nYour workspace.', style: TextStyle(color: Colors.white, fontSize: 28, height: 1.15, fontWeight: FontWeight.w700)),
                           SizedBox(height: 12),
-                          Text('Stay connected, wherever work takes you.', style: TextStyle(color: Color(0xffdbeafe), height: 1.5)),
+                          Text('Stay connected, wherever work takes you.', style: TextStyle(color: Color(0xffeff5f2), height: 1.5)),
                         ]),
                       ),
                       const SizedBox(height: 28),
