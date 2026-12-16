@@ -268,7 +268,7 @@ def _scoped_credentials(
     """
     selector = request.headers.get("x-imail-account-id")
     registry = request.cookies.get(ACCOUNT_COOKIE)
-    if selector is None and registry is None:
+    if selector is None and request.headers.get("x-imail-account-request") is None:
         return _credentials(token)
     _account_request_guard(request)
     if not selector or not registry:
@@ -638,8 +638,7 @@ def login(payload: WebmailLogin, request: Request, response: Response, db: Sessi
     return {"authenticated": True, "address": address}
 
 
-# Internal endpoint handlers, intentionally not registered on the public router
-# until request-scoped mailbox authorization and endpoint tests are complete.
+# Separate browser registry for explicitly scoped multi-account requests.
 ACCOUNT_COOKIE = "imail_account_registry"
 
 
@@ -648,7 +647,8 @@ def _account_request_guard(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Account request header required")
 
 
-def _add_account(payload: WebmailLogin, request: Request, response: Response, db: Session):
+@router.post("/accounts", status_code=201)
+def _add_account(payload: WebmailLogin, request: Request, response: Response, db: Session = Depends(get_db)):
     _account_request_guard(request)
     registry = request.cookies.get(ACCOUNT_COOKIE)
     created = not registry
@@ -671,6 +671,7 @@ def _add_account(payload: WebmailLogin, request: Request, response: Response, db
     return {"id": account_id, "address": payload.address}
 
 
+@router.get("/accounts")
 def _list_accounts(request: Request, response: Response):
     _account_request_guard(request)
     try:
@@ -681,6 +682,7 @@ def _list_accounts(request: Request, response: Response):
     return {"items": items}
 
 
+@router.delete("/accounts/{account_id}")
 def _remove_account(account_id: str, request: Request):
     _account_request_guard(request)
     try:
@@ -692,6 +694,7 @@ def _remove_account(account_id: str, request: Request):
     return {"removed": True}
 
 
+@router.delete("/accounts")
 def _remove_all_accounts(request: Request, response: Response):
     _account_request_guard(request)
     try:
@@ -703,8 +706,8 @@ def _remove_all_accounts(request: Request, response: Response):
 
 
 @router.get("/session")
-def session(token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, _ = _credentials(token)
+def session(request: Request, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
     return {"authenticated": True, "address": address}
 
 
