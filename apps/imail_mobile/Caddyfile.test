@@ -2,9 +2,13 @@
   @mobile_device {
     path /webmail /webmail/
     header_regexp mobile_agent User-Agent (?i)(Android|iPhone|iPad|iPod|Mobile|Tablet)
-    not query ui=desktop
   }
-  redir @mobile_device /webmail/mobile/ 302
+  handle @mobile_device {
+    header Vary "User-Agent"
+    header Cache-Control "no-store"
+    rewrite * /webmail/mobile/
+    reverse_proxy imail-mobile-route-ci:8080
+  }
   handle /webmail/mobile/* {
     reverse_proxy imail-mobile-route-ci:8080
   }
