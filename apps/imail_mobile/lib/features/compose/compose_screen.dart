@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../core/mail_api.dart';
+import '../mailbox/safe_mail_body.dart';
+import 'mail_formatting.dart';
 
 class ComposeScreen extends StatefulWidget {
   const ComposeScreen({super.key, required this.api, this.original, this.mode = 'new', this.address = ''});
@@ -14,6 +16,19 @@ class ComposeScreen extends StatefulWidget {
 }
 class _ComposeScreenState extends State<ComposeScreen> {
   final to = TextEditingController(), cc = TextEditingController(), bcc = TextEditingController(), subject = TextEditingController(), body = TextEditingController();
+  bool formatted = false;
+  bool preview = false;
+  void wrapSelection(String marker) {
+    final selection = body.selection;
+    if (!selection.isValid || selection.end > body.text.length) return;
+    final selected = selection.textInside(body.text);
+    final replacement = '$marker$selected$marker';
+    body.value = TextEditingValue(
+      text: body.text.replaceRange(selection.start, selection.end, replacement),
+      selection: TextSelection(baseOffset: selection.start + marker.length, extentOffset: selection.start + marker.length + selected.length),
+    );
+    setState(() { formatted = true; });
+  }
   bool busy = false;
   bool picking = false;
   final attachments = <PlatformFile>[];
@@ -63,6 +78,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   Future<void> submit({required bool draft}) async {
     if (busy || picking) return;
     if (!draft && addresses(to.text).isEmpty) { setState(() => error = 'Enter a recipient.'); return; }
+    if (draft && formatted) { setState(() => error = 'Formatted drafts are not supported yet. Switch to plain text before saving.'); return; }
     if (draft && attachments.isNotEmpty) { setState(() => error = 'Server drafts cannot preserve attachments yet. Send or remove the files before saving.'); return; }
     if (draft && bcc.text.trim().isNotEmpty) { setState(() => error = 'Server drafts do not preserve Bcc yet. Remove Bcc before saving.'); return; }
     setState(() { busy = true; error = null; });
@@ -71,8 +87,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
     try {
       await widget.api.request('POST', draft ? 'drafts' : 'send-rich', body: {
-        'to': addresses(to.text), 'cc': addresses(cc.text), 'subject': subject.text, 'body_text': body.text,
-        if (!draft) ...{'bcc': addresses(bcc.text), 'body_html': '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        'to': addresses(to.text), 'cc': addresses(cc.text), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
+        if (!draft) ...{'bcc': addresses(bcc.text), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
@@ -90,6 +106,14 @@ class _ComposeScreenState extends State<ComposeScreen> {
       if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       for (final entry in [(to, 'To'), (cc, 'Cc'), (bcc, 'Bcc'), (subject, 'Subject')])
         TextField(controller: entry.$1, enabled: !busy, decoration: InputDecoration(labelText: entry.$2)),
+      Wrap(spacing: 4, children: [
+        IconButton(tooltip: 'Bold selection', onPressed: busy || preview ? null : () => wrapSelection('**'), icon: const Icon(Icons.format_bold)),
+        IconButton(tooltip: 'Italic selection', onPressed: busy || preview ? null : () => wrapSelection('*'), icon: const Icon(Icons.format_italic)),
+        IconButton(tooltip: 'Underline selection', onPressed: busy || preview ? null : () => wrapSelection('__'), icon: const Icon(Icons.format_underlined)),
+        TextButton(onPressed: busy ? null : () => setState(() { preview = !preview; }), child: Text(preview ? 'Edit' : 'Preview')),
+        if (formatted) TextButton(onPressed: busy ? null : () => setState(() { body.text = MailFormatting.plain(body.text); formatted = false; preview = false; }), child: const Text('Plain text')),
+      ]),
+      if (preview) SafeMailBody(html: formatted ? MailFormatting.html(body.text) : const HtmlEscape().convert(body.text).replaceAll('\n', '<br>')) else
       TextField(controller: body, enabled: !busy, minLines: 10, maxLines: null, decoration: const InputDecoration(labelText: 'Message')),
       const SizedBox(height: 16),
       OutlinedButton.icon(onPressed: busy || picking ? null : pickAttachments, icon: const Icon(Icons.attach_file), label: const Text('Attach files')),
@@ -101,7 +125,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
           subtitle: Text('${(attachments[i].size / 1024).toStringAsFixed(1)} KB'),
           trailing: IconButton(tooltip: 'Remove attachment', onPressed: busy || picking ? null : () => setState(() => attachments.removeAt(i)), icon: const Icon(Icons.close)),
         ),
-      const Text('Plain-text email. Rich formatting is not yet available.'),
+      Text(formatted ? 'Formatting markers are converted to HTML when sending. Use Preview to check.' : 'Select text to apply formatting.'),
     ]),
   );
 }
