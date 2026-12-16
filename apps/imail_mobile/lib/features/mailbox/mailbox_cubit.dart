@@ -11,13 +11,14 @@ class MailboxState {
   final String folder;
   final String? error;
   final MailFilter filter;
+  final String address;
   List<Map<String, dynamic>> get visibleMessages => messages.where((row) => switch (filter) {
     MailFilter.all => true,
     MailFilter.unread => row['seen'] != true,
     MailFilter.starred => row['flagged'] == true,
     MailFilter.attachments => row['attachments'] is List && (row['attachments'] as List).isNotEmpty,
   }).toList();
-  const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error, this.filter = MailFilter.all});
+  const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error, this.filter = MailFilter.all, this.address = ''});
 }
 class MailboxCubit extends Cubit<MailboxState> {
   final MailApi api;
@@ -26,7 +27,7 @@ class MailboxCubit extends Cubit<MailboxState> {
   bool _mutating = false;
   void setFilter(MailFilter filter) {
     if (state.status != MailboxStatus.ready) return;
-    emit(MailboxState(state.status, messages: state.messages, folders: state.folders, folder: state.folder, filter: filter));
+    emit(MailboxState(state.status, messages: state.messages, folders: state.folders, folder: state.folder, filter: filter, address: state.address));
   }
   MailboxCubit(this.api) : super(const MailboxState(MailboxStatus.loading));
   Future<void> load({String? folder, String? search}) async {
@@ -37,11 +38,11 @@ class MailboxCubit extends Cubit<MailboxState> {
     final target = folder ?? state.folder;
     emit(MailboxState(MailboxStatus.loading, folder: target, folders: state.folders, filter: filter));
     try {
-      await api.get('session');
+      final session = await api.get('session');
       final results = await Future.wait([api.get('folders'), api.get('messages', {'folder': target, 'limit': '50', 'offset': '0', if (query.isNotEmpty) 'q': query})]);
       final folders = (results[0]['items'] as List? ?? []).map((row) => (row as Map)['name'].toString()).toList();
       final rows = (results[1]['items'] as List? ?? []).map((row) => Map<String, dynamic>.from(row as Map)).toList();
-      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target, filter: filter));
+      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target, filter: filter, address: session['address']?.toString() ?? ''));
     } on MailSessionExpired {
       if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut));
     } catch (_) {
@@ -76,6 +77,8 @@ class MailboxCubit extends Cubit<MailboxState> {
     }
   }
   Future<void> logout() async {
+    if (_mutating || state.status == MailboxStatus.loading) return;
+    query = '';
     final generation = ++_generation;
     emit(const MailboxState(MailboxStatus.loading));
     try {
