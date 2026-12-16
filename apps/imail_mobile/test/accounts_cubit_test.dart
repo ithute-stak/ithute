@@ -3,8 +3,8 @@ library;
 
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/core/mail_api.dart';
-import '../lib/features/mailbox/accounts_cubit.dart';
+import 'package:imail_mobile/core/mail_api.dart';
+import 'package:imail_mobile/features/mailbox/accounts_cubit.dart';
 
 class FakeMailApi extends MailApi {
   final items = <MailAccount>[];
