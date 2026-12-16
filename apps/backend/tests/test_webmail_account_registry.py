@@ -242,3 +242,43 @@ def test_http_outgoing_mail_is_account_scoped(accounts, monkeypatch):
                 }, json=payload)
                 assert response.status_code == 401
         assert len(calls) == len(prepared) == before
+
+
+def test_expired_account_slot_recovery(accounts):
+    store, browser, session = accounts
+    a = browser()
+    tokens = [session(f"user{i}@example.test") for i in range(registry.MAX_ACCOUNTS)]
+    ids = [registry.register_authenticated_session(a, token) for token in tokens]
+    store.delete(_session_key(tokens[0]))
+    replacement = session("user0@example.test")
+    new_id = registry.register_authenticated_session(a, replacement)
+    assert new_id != ids[0]
+    assert len(registry.list_accounts(a)) == registry.MAX_ACCOUNTS
+    assert registry.resolve_account(a, new_id)[0] == "user0@example.test"
+    with pytest.raises(WebmailError):
+        registry.resolve_account(a, ids[0])
+
+
+def test_listing_prunes_expired_accounts(accounts):
+    store, browser, session = accounts
+    a = browser()
+    token = session("a@example.test")
+    registry.register_authenticated_session(a, token)
+    store.delete(_session_key(token))
+    assert registry.list_accounts(a) == []
+    assert not store.exists(registry._owner_key(token))
+    assert store.pttl(registry._key(a)) > 0
+
+
+def test_session_lifetime_capped_by_registry(accounts):
+    store, browser, session = accounts
+    a = browser()
+    store.pexpire(registry._key(a), 60000)
+    token = session("a@example.test")
+    registry.register_authenticated_session(a, token)
+    registry_ttl = store.pttl(registry._key(a))
+    session_ttl = store.pttl(_session_key(token))
+    owner_ttl = store.pttl(registry._owner_key(token))
+    assert 0 < session_ttl <= registry_ttl + 100
+    assert 0 < owner_ttl <= registry_ttl + 100
+    assert registry_ttl <= 60000
