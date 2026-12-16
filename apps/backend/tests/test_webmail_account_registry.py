@@ -91,3 +91,42 @@ def test_registry_expiry_rejects_access(accounts):
     store.delete(registry._key(a))
     with pytest.raises(WebmailError):
         registry.resolve_account(a, account)
+
+
+def test_http_mailbox_scope(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+
+    _, browser, session = accounts
+    a, b = browser(), browser()
+    first = registry.register_authenticated_session(a, session("a@example.test"))
+    second = registry.register_authenticated_session(a, session("b@example.test"))
+    foreign = registry.register_authenticated_session(b, session("c@example.test"))
+    legacy = session("legacy@example.test")
+    calls = []
+
+    def fake_messages(address, password, **kwargs):
+        calls.append(address)
+        return {"items": [{"uid": "42", "subject": address}], "total": 1}
+
+    monkeypatch.setattr(webmail, "messages", fake_messages)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    with TestClient(app) as client:
+        client.cookies.set(webmail.settings.webmail_session_cookie_name, legacy)
+        assert client.get("/webmail/messages").json()["items"][0]["subject"] == "legacy@example.test"
+        client.cookies.set(webmail.ACCOUNT_COOKIE, a)
+        headers = {"x-imail-account-request": "1"}
+        for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            response = client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account})
+            assert response.status_code == 200
+            assert response.json()["items"] == [{"uid": "42", "subject": address}]
+        before = len(calls)
+        for account in [foreign, "invalid", ""]:
+            assert client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account}).status_code == 401
+        assert client.get("/webmail/messages", headers=headers).status_code == 401
+        assert client.get("/webmail/messages", headers={"x-imail-account-id": first}).status_code == 403
+        registry.revoke_account(a, first)
+        assert client.get("/webmail/messages", headers={**headers, "x-imail-account-id": first}).status_code == 401
+        assert len(calls) == before
