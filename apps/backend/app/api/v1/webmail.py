@@ -47,6 +47,7 @@ from app.services.webmail import (
     session_credentials,
     set_flags,
 )
+from app.services import webmail_account_registry as account_registry
 from app.services.webmail_polish import (
     add_relationship_note,
     add_relationship_task,
@@ -572,8 +573,7 @@ def _mailbox_transport(db: Session, address: str) -> dict:
     }
 
 
-@router.post("/session")
-def login(payload: WebmailLogin, request: Request, response: Response, db: Session = Depends(get_db)):
+def _authenticate_mailbox(payload: WebmailLogin, request: Request, db: Session) -> str:
     address = payload.address
     client_ip = _client_ip(request)
     try:
@@ -601,9 +601,84 @@ def login(payload: WebmailLogin, request: Request, response: Response, db: Sessi
     except SecurityControlUnavailable as exc:
         delete_session(token)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    _security_event(db, request, address, "security.webmail.login.succeeded", "succeeded")
+    try:
+        _security_event(db, request, address, "security.webmail.login.succeeded", "succeeded")
+    except HTTPException:
+        delete_session(token)
+        raise
+    return token
+
+
+@router.post("/session")
+def login(payload: WebmailLogin, request: Request, response: Response, db: Session = Depends(get_db)):
+    token = _authenticate_mailbox(payload, request, db)
+    address = payload.address
     response.set_cookie(settings.webmail_session_cookie_name, token, max_age=(30 * 86400 if payload.remember_me else None if payload.remember_me is False else settings.webmail_session_ttl_seconds), httponly=True, secure=settings.cookie_secure, samesite=settings.cookie_samesite, path="/api/v1/webmail")
     return {"authenticated": True, "address": address}
+
+
+# Internal endpoint handlers, intentionally not registered on the public router
+# until request-scoped mailbox authorization and endpoint tests are complete.
+ACCOUNT_COOKIE = "imail_account_registry"
+
+
+def _account_request_guard(request: Request) -> None:
+    if request.headers.get("x-imail-account-request") != "1":
+        raise HTTPException(status_code=403, detail="Account request header required")
+
+
+def _add_account(payload: WebmailLogin, request: Request, response: Response, db: Session):
+    _account_request_guard(request)
+    registry = request.cookies.get(ACCOUNT_COOKIE)
+    created = not registry
+    token = _authenticate_mailbox(
+        WebmailLogin(address=payload.address, password=payload.password, remember_me=False),
+        request, db,
+    )
+    try:
+        if created:
+            registry = account_registry.create_registry()
+        account_id = account_registry.register_authenticated_session(registry, token)
+    except WebmailError as exc:
+        delete_session(token)
+        raise _failure(exc, 401) from exc
+    if created:
+        response.set_cookie(ACCOUNT_COOKIE, registry, httponly=True,
+                            secure=settings.cookie_secure, samesite="strict",
+                            path="/api/v1/webmail")
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": account_id, "address": payload.address}
+
+
+def _list_accounts(request: Request, response: Response):
+    _account_request_guard(request)
+    try:
+        items = account_registry.list_accounts(request.cookies.get(ACCOUNT_COOKIE, ""))
+    except WebmailError as exc:
+        raise _failure(exc, 401) from exc
+    response.headers["Cache-Control"] = "no-store"
+    return {"items": items}
+
+
+def _remove_account(account_id: str, request: Request):
+    _account_request_guard(request)
+    try:
+        removed = account_registry.revoke_account(request.cookies.get(ACCOUNT_COOKIE, ""), account_id)
+    except WebmailError as exc:
+        raise _failure(exc, 401) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return {"removed": True}
+
+
+def _remove_all_accounts(request: Request, response: Response):
+    _account_request_guard(request)
+    try:
+        account_registry.revoke_registry(request.cookies.get(ACCOUNT_COOKIE, ""))
+    except WebmailError as exc:
+        raise _failure(exc, 401) from exc
+    response.delete_cookie(ACCOUNT_COOKIE, path="/api/v1/webmail")
+    return {"removed": True}
 
 
 @router.get("/session")
