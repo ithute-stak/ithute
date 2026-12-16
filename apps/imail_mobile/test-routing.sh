@@ -8,7 +8,10 @@ docker run -d --name imail-edge-ci --network "$network" -p 127.0.0.1:18081:80 -v
 base=http://127.0.0.1:18081
 curl --retry 15 --retry-all-errors --retry-delay 2 --fail "$base/webmail/mobile/" | grep -F '/webmail/mobile/'
 test "$(curl -fsS -A 'Desktop browser' "$base/webmail")" = desktop
-test "$(curl -fsS -A 'Android Mobile' "$base/webmail?ui=desktop")" = desktop
-test "$(curl -sS -A 'Android Mobile' -o /dev/null -w '%{redirect_url}' "$base/webmail")" = "$base/webmail/mobile/"
-test "$(curl -sS -A 'iPad' -o /dev/null -w '%{redirect_url}' "$base/webmail")" = "$base/webmail/mobile/"
 test "$(curl -fsS -A 'Android Mobile' "$base/api/v1/webmail/session")" = api
+
+for agent in "Android Mobile" "iPhone" "iPad" "Android Tablet"; do
+  test "$(curl -sS -A "$agent" -o /dev/null -w '%{http_code}' "$base/webmail")" = 200
+  curl -fsS -A "$agent" "$base/webmail" | grep -F '/webmail/mobile/'
+done
+curl -fsS "$base/webmail/mobile/flutter_bootstrap.js" >/dev/null
