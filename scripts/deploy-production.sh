@@ -167,6 +167,7 @@ candidate_images_present() {
   images_present "$tag" || return 1
   docker image inspect "ithute-go-worker:$tag" >/dev/null 2>&1 || return 1
   docker image inspect "ithute-java-worker:$tag" >/dev/null 2>&1 || return 1
+  docker image inspect "ithute-imail-mobile:$tag" >/dev/null 2>&1 || return 1
 }
 
 if [ -n "${ITHUTE_IMAGE_TAG:-}" ]; then
@@ -210,6 +211,7 @@ compose() {
     --env-file "$ACTIVE_IMAGE_ENV_FILE" \
     -p "$PROJECT_NAME" \
     -f "$COMPOSE_FILE" \
+    --profile imail-mobile \
     "$@"
 }
 
@@ -259,6 +261,13 @@ verify_core_health() {
   fi
   if compose config --services | grep -Fxq ithute-hosting-health-controller; then
   wait_service ithute-hosting-health-controller "python -c 'import app.services.hosting_node_health,app.services.hosting_node_health_daemon'" || return 1
+  fi
+  if compose config --services | grep -Fxq ithute-imail-mobile; then
+    wait_service ithute-imail-mobile "wget -qO- http://127.0.0.1:8080/healthz" || return 1
+    local mobile_id expected_tag
+    mobile_id="$(compose ps -q ithute-imail-mobile)" || return 1
+    expected_tag="$(sed -n 's/^ITHUTE_IMAGE_TAG=//p' "$ACTIVE_IMAGE_ENV_FILE" | tail -n1)"
+    test "$(docker inspect --format '{{.Config.Image}}' "$mobile_id")" = "ithute-imail-mobile:$expected_tag" || return 1
   fi
   wait_service ithute-web "wget -qO- http://127.0.0.1:3000/health | grep -q ithute-web" || return 1
   wait_service ithute-push "curl -fsS http://127.0.0.1:8080/readyz | grep -q '\"status\":\"ready\"'" || return 1
