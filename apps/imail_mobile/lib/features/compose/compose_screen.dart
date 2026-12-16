@@ -99,7 +99,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
       if (mounted) setState(() { busy = false; error = draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
     }
   }
-  bool validAddress(String value) => RegExp(r'^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+TextEditingController controller, String label, {Widget? trailing}) {
+  bool validAddress(String value) => RegExp(r'^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$').hasMatch(addressOnly(value));
+
+  Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) {
     return Row(children: [
       SizedBox(width: 48, child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
