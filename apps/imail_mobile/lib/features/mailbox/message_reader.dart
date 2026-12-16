@@ -22,19 +22,21 @@ class _MessageReaderState extends State<MessageReader> {
   void select(String next) { setState(() { uid = next; message = fetch(); }); }
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final rows = conversationRows(widget.selected, widget.rows);
     return Scaffold(appBar: AppBar(title: const Text('Conversation')), body: ListView(
       padding: const EdgeInsets.all(16), children: [
         Text(widget.selected['subject']?.toString() ?? '(No subject)', style: Theme.of(context).textTheme.headlineSmall),
         if (rows.length > 1) ...[
-          Text('${rows.length} messages on this page'),
-          for (final row in rows) ListTile(
+          Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text('${rows.length} related messages on this page', style: theme.textTheme.labelLarge)),
+          for (final row in rows) Card(elevation: 0, clipBehavior: Clip.antiAlias, child: ListTile(
             selected: row['uid'].toString() == uid,
-            leading: const Icon(Icons.mail_outline),
+            selectedTileColor: theme.colorScheme.primaryContainer,
+            leading: Icon(row['uid'].toString() == uid ? Icons.mark_email_read_outlined : Icons.mail_outline),
             title: Text(row['from']?.toString() ?? ''),
             subtitle: Text(row['date']?.toString() ?? ''),
             onTap: () => select(row['uid'].toString()),
-          ),
+          )),
         ],
         const Divider(),
         FutureBuilder<Map<String, dynamic>>(future: message, builder: (context, snapshot) {
@@ -42,23 +44,45 @@ class _MessageReaderState extends State<MessageReader> {
           if (snapshot.hasError) return Column(children: [const Text('Unable to open message. Your session may have expired.'), TextButton(onPressed: () => select(uid), child: const Text('Retry'))]);
           final data = snapshot.data ?? {};
           final plain = data['body_text']?.toString() ?? '';
+          final contract = data['render_contract'];
+          final segments = contract is Map ? contract['conversation'] : null;
+          final main = segments is Map ? segments['main_text']?.toString() ?? '' : '';
+          final quoted = segments is Map ? segments['quoted_text']?.toString() ?? '' : '';
+          final signature = segments is Map ? segments['signature_text']?.toString() ?? '' : '';
+          final footer = segments is Map ? segments['footer_text']?.toString() ?? '' : '';
+          final canCollapse = main.trim().isNotEmpty && quoted.trim().isNotEmpty;
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(data['from']?.toString() ?? '', style: Theme.of(context).textTheme.titleMedium),
-            Text('To: ${data['to'] ?? ''}'),
-            Text(data['date']?.toString() ?? ''),
+            Card(elevation: 0, child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                CircleAvatar(backgroundColor: theme.colorScheme.primaryContainer, child: const Icon(Icons.person_outline)),
+                const SizedBox(width: 12),
+                Expanded(child: Text(data['from']?.toString() ?? '', style: theme.textTheme.titleMedium)),
+              ]),
+              ExpansionTile(tilePadding: EdgeInsets.zero, title: Text(data['date']?.toString() ?? '', style: theme.textTheme.bodySmall), children: [
+                ListTile(title: const Text('To'), subtitle: SelectableText(data['to']?.toString() ?? '')),
+                if ((data['cc']?.toString() ?? '').isNotEmpty) ListTile(title: const Text('Cc'), subtitle: SelectableText(data['cc'].toString())),
+              ]),
+            ]))),
+
             Wrap(spacing: 8, children: [
               for (final mode in ['reply', 'reply-all', 'forward'])
-                TextButton(onPressed: () async {
+                OutlinedButton.icon(onPressed: () async {
                   String address = '';
-                  try { address = (await widget.api.get('session'))['address']?.toString() ?? ''; } catch (_) { return; }
+                  try { address = (await widget.api.get('session'))['address']?.toString() ?? ''; } catch (_) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to verify mailbox session. Try again.'))); return; }
                   if (!context.mounted) return;
                   await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: widget.api, original: data, mode: mode, address: address)));
-                }, child: Text(mode)),
+                }, icon: Icon(mode == 'reply' ? Icons.reply : mode == 'reply-all' ? Icons.reply_all : Icons.forward), label: Text(mode == 'reply' ? 'Reply' : mode == 'reply-all' ? 'Reply all' : 'Forward')),
             ]),
             const Divider(),
             const Text('Safe text view · Remote content blocked'),
             const SizedBox(height: 12),
-            SelectableText(plain.trim().isNotEmpty ? plain : 'No plain-text body available. HTML rendering is not enabled yet.'),
+            SelectableText(canCollapse ? main : plain.trim().isNotEmpty ? plain : 'No plain-text body available. HTML rendering is not enabled yet.', style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
+            if (canCollapse) ...[
+              if (signature.isNotEmpty) SelectableText(signature),
+              if (footer.isNotEmpty) SelectableText(footer),
+              ExpansionTile(title: const Text('Show quoted conversation'), children: [SelectableText(quoted)]),
+              ExpansionTile(title: const Text('Show complete original text'), children: [SelectableText(plain)]),
+            ],
             for (final attachment in (data['attachments'] as List? ?? []))
               if (attachment is Map) ListTile(leading: const Icon(Icons.attach_file), title: Text(attachment['filename']?.toString() ?? 'Attachment'), subtitle: const Text('Download support pending')),
           ]);
