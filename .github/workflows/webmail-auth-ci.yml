@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "apps/backend/app/services/webmail.py"
+      - "apps/backend/app/services/webmail_account_registry.py"
+      - "apps/backend/tests/test_webmail_account_registry.py"
       - "apps/backend/tests/test_webmail_transport.py"
       - "apps/backend/tests/test_webmail_message_resilience.py"
       - "apps/frontend/app/webmail/**"
@@ -14,6 +16,8 @@ on:
     branches: [main]
     paths:
       - "apps/backend/app/services/webmail.py"
+      - "apps/backend/app/services/webmail_account_registry.py"
+      - "apps/backend/tests/test_webmail_account_registry.py"
       - "apps/backend/tests/test_webmail_transport.py"
       - "apps/backend/tests/test_webmail_message_resilience.py"
       - "apps/frontend/app/webmail/**"
@@ -29,6 +33,12 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -53,6 +63,15 @@ jobs:
           DATABASE_URL: sqlite:///./webmail-auth-ci.db
           BOOTSTRAP_ADMIN_PASSWORD: ci-bootstrap-password-123456
         run: pytest -q tests/test_webmail_transport.py tests/test_webmail_message_resilience.py
+
+      - name: Verify multi-account registry isolation against Redis
+        working-directory: apps/backend
+        env:
+          SECRET_KEY: ci-webmail-secret-key-000000000000000000000000
+          DATABASE_URL: sqlite:///./webmail-auth-ci.db
+          BOOTSTRAP_ADMIN_PASSWORD: ci-bootstrap-password-123456
+          REDIS_URL: redis://127.0.0.1:6379/0
+        run: pytest -v tests/test_webmail_account_registry.py
 
       - name: Verify production mail transport contract
         run: |

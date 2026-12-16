@@ -147,12 +147,14 @@ def create_session(
     address: str,
     password: str,
     *,
+    remember_me: bool = False,
     imap_host: str | None = None,
     imap_port: int | None = None,
     smtp_host: str | None = None,
     smtp_port: int | None = None,
 ) -> str:
     authenticate(address, password, imap_host=imap_host, imap_port=imap_port)
+    ttl = max(settings.webmail_session_ttl_seconds, 30 * 86400) if remember_me else settings.webmail_session_ttl_seconds
     token = secrets.token_urlsafe(48)
     payload = json.dumps(
         {
@@ -164,7 +166,7 @@ def create_session(
     )
     try:
         store = _redis()
-        store.setex(_session_key(token), settings.webmail_session_ttl_seconds, payload)
+        store.setex(_session_key(token), ttl, payload)
         if imap_host or smtp_host:
             transport = {
                 "imap_host": imap_host or settings.webmail_imap_host,
@@ -174,7 +176,7 @@ def create_session(
             }
             store.setex(
                 _transport_key(address),
-                settings.webmail_session_ttl_seconds,
+                max(ttl, store.ttl(_transport_key(address))),
                 json.dumps(transport, separators=(",", ":")),
             )
     except redis.RedisError as exc:

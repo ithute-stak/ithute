@@ -1,0 +1,334 @@
+import json
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from app.core.security import encrypt_secret
+from app.services import webmail_account_registry as registry
+from app.services.webmail import WebmailError, _redis, _session_key
+
+
+@pytest.fixture
+def accounts():
+    store = _redis()
+    keys = []
+    def browser():
+        token = registry.create_registry()
+        keys.append(registry._key(token))
+        return token
+    def session(address):
+        token = secrets.token_urlsafe(48)
+        key = _session_key(token)
+        keys.extend([key, registry._owner_key(token)])
+        store.setex(key, 300, json.dumps({
+            "address": address, "password": encrypt_secret("test-only-password"),
+        }))
+        return token
+    yield store, browser, session
+    if keys:
+        store.delete(*keys)
+
+
+def test_cross_registry_access_and_revocation(accounts):
+    store, browser, session = accounts
+    a, b = browser(), browser()
+    token = session("a@example.test")
+    account = registry.register_authenticated_session(a, token)
+    with pytest.raises(WebmailError):
+        registry.resolve_account(b, account)
+    with pytest.raises(WebmailError):
+        registry.register_authenticated_session(b, token)
+    assert not registry.revoke_account(b, account)
+    assert registry.resolve_account(a, account)[0] == "a@example.test"
+    assert registry.list_accounts(a) == [{"id": account, "address": "a@example.test"}]
+
+
+def test_individual_and_all_revocation(accounts):
+    store, browser, session = accounts
+    a = browser()
+    first, second = session("a@example.test"), session("b@example.test")
+    one = registry.register_authenticated_session(a, first)
+    two = registry.register_authenticated_session(a, second)
+    assert registry.revoke_account(a, one)
+    assert not store.exists(_session_key(first))
+    assert registry.resolve_account(a, two)[0] == "b@example.test"
+    assert registry.revoke_registry(a) == 1
+    assert not store.exists(_session_key(second))
+    with pytest.raises(WebmailError):
+        registry.resolve_account(a, two)
+
+
+def test_expired_session_rejected(accounts):
+    store, browser, session = accounts
+    a = browser()
+    token = session("a@example.test")
+    account = registry.register_authenticated_session(a, token)
+    store.delete(_session_key(token))
+    with pytest.raises(WebmailError):
+        registry.resolve_account(a, account)
+
+
+def test_concurrent_registration_limit(accounts):
+    store, browser, session = accounts
+    a = browser()
+    tokens = [session(f"user{i}@example.test") for i in range(8)]
+    def register(token):
+        try:
+            return registry.register_authenticated_session(a, token)
+        except WebmailError:
+            return None
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(register, tokens))
+    assert sum(result is not None for result in results) == registry.MAX_ACCOUNTS
+    assert len(registry.list_accounts(a)) == registry.MAX_ACCOUNTS
+
+
+def test_registry_expiry_rejects_access(accounts):
+    store, browser, session = accounts
+    a = browser()
+    account = registry.register_authenticated_session(a, session("a@example.test"))
+    store.delete(registry._key(a))
+    with pytest.raises(WebmailError):
+        registry.resolve_account(a, account)
+
+
+def test_http_mailbox_scope(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+
+    _, browser, session = accounts
+    a, b = browser(), browser()
+    first = registry.register_authenticated_session(a, session("a@example.test"))
+    second = registry.register_authenticated_session(a, session("b@example.test"))
+    foreign = registry.register_authenticated_session(b, session("c@example.test"))
+    legacy = session("legacy@example.test")
+    calls = []
+
+    def fake_messages(address, password, **kwargs):
+        calls.append(address)
+        return {"items": [{"uid": "42", "subject": address}], "total": 1}
+
+    monkeypatch.setattr(webmail, "messages", fake_messages)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    with TestClient(app) as client:
+        client.cookies.set(webmail.settings.webmail_session_cookie_name, legacy)
+        assert client.get("/webmail/messages").json()["items"][0]["subject"] == "legacy@example.test"
+        client.cookies.set(webmail.ACCOUNT_COOKIE, a)
+        headers = {"x-imail-account-request": "1"}
+        for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            response = client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account})
+            assert response.status_code == 200
+            assert response.json()["items"] == [{"uid": "42", "subject": address}]
+        before = len(calls)
+        for account in [foreign, "invalid", ""]:
+            assert client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account}).status_code == 401
+        assert client.get("/webmail/messages", headers=headers).status_code == 401
+        assert client.get("/webmail/messages", headers={"x-imail-account-id": first}).status_code == 403
+        registry.revoke_account(a, first)
+        assert client.get("/webmail/messages", headers={**headers, "x-imail-account-id": first}).status_code == 401
+        assert len(calls) == before
+
+
+def test_http_mutations_and_attachments_are_account_scoped(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+
+    _, browser, session = accounts
+    a, b = browser(), browser()
+    first = registry.register_authenticated_session(a, session("a@example.test"))
+    second = registry.register_authenticated_session(a, session("b@example.test"))
+    foreign = registry.register_authenticated_session(b, session("c@example.test"))
+    calls = []
+
+    def mutation(operation):
+        def execute(address, password, uid, folder, *args):
+            calls.append((operation, address, uid, folder))
+            return {"ok": True}
+        return execute
+
+    def attachment(address, password, uid, folder, index):
+        calls.append(("attachment", address, uid, folder))
+        return "example.txt", "text/plain", address.encode()
+
+    monkeypatch.setattr(webmail, "set_flags", mutation("flags"))
+    monkeypatch.setattr(webmail, "move_message", mutation("move"))
+    monkeypatch.setattr(webmail, "delete_message", mutation("delete"))
+    monkeypatch.setattr(webmail, "attachment", attachment)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    operations = [
+        ("PATCH", "/webmail/messages/42/flags", {"json": {"seen": True}}, "flags"),
+        ("POST", "/webmail/messages/42/move", {"json": {"destination": "Archive"}}, "move"),
+        ("DELETE", "/webmail/messages/42", {}, "delete"),
+        ("GET", "/webmail/messages/42/attachments/0", {}, "attachment"),
+    ]
+    with TestClient(app) as client:
+        client.cookies.set(webmail.ACCOUNT_COOKIE, a)
+        for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            headers = {"x-imail-account-request": "1", "x-imail-account-id": account}
+            for method, path, kwargs, operation in operations:
+                response = client.request(method, path, headers=headers, **kwargs)
+                assert response.status_code == 200
+                assert calls[-1] == (operation, address, "42", "INBOX")
+                if operation == "attachment":
+                    assert response.content == address.encode()
+                    assert "no-store" in response.headers["cache-control"]
+        before = len(calls)
+        for selector in [foreign, "invalid", first]:
+            if selector == first:
+                registry.revoke_account(a, first)
+            for method, path, kwargs, _ in operations:
+                response = client.request(method, path, headers={
+                    "x-imail-account-request": "1", "x-imail-account-id": selector,
+                }, **kwargs)
+                assert response.status_code == 401
+        assert len(calls) == before
+
+
+def test_http_outgoing_mail_is_account_scoped(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+    from types import SimpleNamespace
+
+    _, browser, session = accounts
+    a, b = browser(), browser()
+    first = registry.register_authenticated_session(a, session("a@example.test"))
+    second = registry.register_authenticated_session(a, session("b@example.test"))
+    foreign = registry.register_authenticated_session(b, session("c@example.test"))
+    calls = []
+    prepared = []
+
+    def prepare(db, *, sender_address, **kwargs):
+        prepared.append(sender_address)
+        return None, SimpleNamespace(public_dict=lambda: {})
+
+    def send(kind):
+        def execute(address, password, *args):
+            calls.append((kind, address))
+            return {"ok": True}
+        return execute
+
+    monkeypatch.setattr(webmail, "prepare_first_contact", prepare)
+    monkeypatch.setattr(webmail, "decorate_first_contact_text", lambda body, context: body)
+    monkeypatch.setattr(webmail, "decorate_first_contact_html", lambda body, context: body)
+    monkeypatch.setattr(webmail, "record_successful_send", lambda *args, **kwargs: None)
+    monkeypatch.setattr(webmail, "send_message", send("plain"))
+    monkeypatch.setattr(webmail, "send_rich_message", send("rich"))
+    app = FastAPI()
+    app.include_router(webmail.router)
+    app.dependency_overrides[webmail.get_db] = lambda: None
+    payload = {"to": ["recipient@example.com"], "subject": "Test", "body_text": "Test",
+               "in_reply_to": "<original@example.com>", "references": "<original@example.com>"}
+    with TestClient(app) as client:
+        client.cookies.set(webmail.ACCOUNT_COOKIE, a)
+        for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            headers = {"x-imail-account-request": "1", "x-imail-account-id": account}
+            for path, kind in [("/webmail/send", "plain"), ("/webmail/send-rich", "rich")]:
+                response = client.post(path, headers=headers, json=payload)
+                assert response.status_code == 202, response.text
+                assert calls[-1] == (kind, address)
+                assert prepared[-1] == address
+        before = len(calls)
+        registry.revoke_account(a, first)
+        for selector in [foreign, "invalid", first, ""]:
+            for path in ["/webmail/send", "/webmail/send-rich"]:
+                response = client.post(path, headers={
+                    "x-imail-account-request": "1", "x-imail-account-id": selector,
+                }, json=payload)
+                assert response.status_code == 401
+        assert len(calls) == len(prepared) == before
+
+
+def test_expired_account_slot_recovery(accounts):
+    store, browser, session = accounts
+    a = browser()
+    tokens = [session(f"user{i}@example.test") for i in range(registry.MAX_ACCOUNTS)]
+    ids = [registry.register_authenticated_session(a, token) for token in tokens]
+    store.delete(_session_key(tokens[0]))
+    replacement = session("user0@example.test")
+    new_id = registry.register_authenticated_session(a, replacement)
+    assert new_id != ids[0]
+    assert len(registry.list_accounts(a)) == registry.MAX_ACCOUNTS
+    assert registry.resolve_account(a, new_id)[0] == "user0@example.test"
+    with pytest.raises(WebmailError):
+        registry.resolve_account(a, ids[0])
+
+
+def test_listing_prunes_expired_accounts(accounts):
+    store, browser, session = accounts
+    a = browser()
+    token = session("a@example.test")
+    registry.register_authenticated_session(a, token)
+    store.delete(_session_key(token))
+    assert registry.list_accounts(a) == []
+    assert not store.exists(registry._owner_key(token))
+    assert store.pttl(registry._key(a)) > 0
+
+
+def test_session_lifetime_capped_by_registry(accounts):
+    store, browser, session = accounts
+    a = browser()
+    store.pexpire(registry._key(a), 60000)
+    token = session("a@example.test")
+    registry.register_authenticated_session(a, token)
+    registry_ttl = store.pttl(registry._key(a))
+    session_ttl = store.pttl(_session_key(token))
+    owner_ttl = store.pttl(registry._owner_key(token))
+    assert 0 < session_ttl <= registry_ttl + 100
+    assert 0 < owner_ttl <= registry_ttl + 100
+    assert registry_ttl <= 60000
+
+
+def test_public_account_management(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+
+    store, browser, session = accounts
+    created = []
+    original_create = registry.create_registry
+
+    def create():
+        value = original_create()
+        created.append(value)
+        return value
+
+    monkeypatch.setattr(registry, "create_registry", create)
+    monkeypatch.setattr(webmail, "_authenticate_mailbox",
+                        lambda payload, request, db: session(payload.address))
+    app = FastAPI()
+    app.include_router(webmail.router, prefix="/api/v1")
+    app.dependency_overrides[webmail.get_db] = lambda: None
+    headers = {"x-imail-account-request": "1"}
+    try:
+        with TestClient(app, base_url="https://testserver") as client:
+            path = "/api/v1/webmail/accounts"
+            payload = {"address": "a@example.com", "password": "test-password"}
+            assert client.post(path, json=payload).status_code == 403
+            first = client.post(path, headers=headers, json=payload)
+            assert first.status_code == 201, first.text
+            assert "httponly" in first.headers["set-cookie"].lower()
+            assert "samesite=strict" in first.headers["set-cookie"].lower()
+            one = first.json()
+            second = client.post(path, headers=headers, json={**payload, "address": "b@example.com"})
+            assert second.status_code == 201, second.text
+            two = second.json()
+            assert {item["id"] for item in client.get(path, headers=headers).json()["items"]} == {one["id"], two["id"]}
+            for item in [one, two]:
+                response = client.get("/api/v1/webmail/session", headers={
+                    **headers, "x-imail-account-id": item["id"],
+                })
+                assert response.status_code == 200
+                assert response.json()["address"] == item["address"]
+            assert client.delete(path + "/" + one["id"], headers=headers).status_code == 200
+            assert client.get(path, headers=headers).json()["items"] == [two]
+            assert client.delete(path, headers=headers).status_code == 200
+            assert client.get(path, headers=headers).status_code == 401
+    finally:
+        for value in created:
+            registry.revoke_registry(value)
