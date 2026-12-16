@@ -119,7 +119,7 @@ pull_as_local() {
 for repo in "${IMAGES[@]}" "${CANDIDATE_ONLY_IMAGES[@]}"; do
   pull_as_local "$repo" "$RELEASE_SHA"
 done
-for repo in "${IMAGES[@]}"; do
+for repo in "${IMAGES[@]}" ithute-imail-mobile; do
   pull_as_local "$repo" "$rollback"
 done
 
@@ -185,8 +185,9 @@ grep -Fxq "ITHUTE_IMAGE_TAG=$RELEASE_SHA" "$APP_DIR/.image.env"
 grep -Fxq "ITHUTE_IMAGE_TAG=$RELEASE_SHA" "$APP_DIR/.last-known-good.env"
 test -s "$APP_DIR/.last-known-good-runtime.tgz"
 
-compose=(docker compose --env-file "$APP_DIR/.env.production" --env-file "$APP_DIR/.image.env" -p ithute -f "$APP_DIR/compose.production.yml")
+compose=(docker compose --env-file "$APP_DIR/.env.production" --env-file "$APP_DIR/.image.env" -p ithute -f "$APP_DIR/compose.production.yml" --profile imail-mobile)
 for service_repo in \
+  "ithute-imail-mobile:ithute-imail-mobile" \
   "ithute-web:ithute-web" \
   "ithute-app-api:ithute-app-api" \
   "ithute-hosting-health-controller:ithute-app-api" \
