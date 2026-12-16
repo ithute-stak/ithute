@@ -130,3 +130,60 @@ def test_http_mailbox_scope(accounts, monkeypatch):
         registry.revoke_account(a, first)
         assert client.get("/webmail/messages", headers={**headers, "x-imail-account-id": first}).status_code == 401
         assert len(calls) == before
+
+
+def test_http_mutations_and_attachments_are_account_scoped(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+
+    _, browser, session = accounts
+    a, b = browser(), browser()
+    first = registry.register_authenticated_session(a, session("a@example.test"))
+    second = registry.register_authenticated_session(a, session("b@example.test"))
+    foreign = registry.register_authenticated_session(b, session("c@example.test"))
+    calls = []
+
+    def mutation(operation):
+        def execute(address, password, uid, folder, *args):
+            calls.append((operation, address, uid, folder))
+            return {"ok": True}
+        return execute
+
+    def attachment(address, password, uid, folder, index):
+        calls.append(("attachment", address, uid, folder))
+        return "example.txt", "text/plain", address.encode()
+
+    monkeypatch.setattr(webmail, "set_flags", mutation("flags"))
+    monkeypatch.setattr(webmail, "move_message", mutation("move"))
+    monkeypatch.setattr(webmail, "delete_message", mutation("delete"))
+    monkeypatch.setattr(webmail, "attachment", attachment)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    operations = [
+        ("PATCH", "/webmail/messages/42/flags", {"json": {"seen": True}}, "flags"),
+        ("POST", "/webmail/messages/42/move", {"json": {"destination": "Archive"}}, "move"),
+        ("DELETE", "/webmail/messages/42", {}, "delete"),
+        ("GET", "/webmail/messages/42/attachments/0", {}, "attachment"),
+    ]
+    with TestClient(app) as client:
+        client.cookies.set(webmail.ACCOUNT_COOKIE, a)
+        for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            headers = {"x-imail-account-request": "1", "x-imail-account-id": account}
+            for method, path, kwargs, operation in operations:
+                response = client.request(method, path, headers=headers, **kwargs)
+                assert response.status_code == 200
+                assert calls[-1] == (operation, address, "42", "INBOX")
+                if operation == "attachment":
+                    assert response.content == address.encode()
+                    assert "no-store" in response.headers["cache-control"]
+        before = len(calls)
+        for selector in [foreign, "invalid", first]:
+            if selector == first:
+                registry.revoke_account(a, first)
+            for method, path, kwargs, _ in operations:
+                response = client.request(method, path, headers={
+                    "x-imail-account-request": "1", "x-imail-account-id": selector,
+                }, **kwargs)
+                assert response.status_code == 401
+        assert len(calls) == before
