@@ -94,7 +94,7 @@ class _MessageReaderState extends State<MessageReader> {
               Text('Attachments', style: theme.textTheme.titleMedium),
             ],
             for (final attachment in (data['attachments'] as List? ?? []))
-              if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder),
+              if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder, accountId: widget.api.accountId),
           ]);
         }),
       ],
