@@ -258,6 +258,27 @@ def _credentials(token: str | None) -> tuple[str, str]:
         raise _failure(exc, 401) from exc
 
 
+def _scoped_credentials(
+    request: Request,
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+) -> tuple[str, str]:
+    """Explicit selector takes precedence; never fall back on invalid scope.
+
+    Kept separate from legacy routes until the full endpoint contract is tested.
+    """
+    selector = request.headers.get("x-imail-account-id")
+    registry = request.cookies.get(ACCOUNT_COOKIE)
+    if selector is None and registry is None:
+        return _credentials(token)
+    _account_request_guard(request)
+    if not selector or not registry:
+        raise HTTPException(status_code=401, detail="Explicit mailbox account required")
+    try:
+        return account_registry.resolve_account(registry, selector)
+    except WebmailError as exc:
+        raise HTTPException(status_code=401, detail="Mailbox account not authorized") from exc
+
+
 def _uid(value: str) -> str:
     if not UID_RE.fullmatch(value):
         raise HTTPException(status_code=422, detail="Invalid IMAP UID")
