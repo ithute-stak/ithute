@@ -1,4 +1,5 @@
 """Internal registry foundation. Not exposed by HTTP routes yet."""
+import json
 import re
 import secrets
 
@@ -41,17 +42,25 @@ for _, entry in pairs(entries) do
 end
 if count >= tonumber(ARGV[4]) then return -2 end
 if redis.call('EXISTS', KEYS[2]) == 0 then return -3 end
-entries[ARGV[1]] = {address=ARGV[2], token=ARGV[3]}
+if redis.call('EXISTS', KEYS[3]) == 1 then return -4 end
+local ttl = redis.call('TTL', KEYS[2])
+if ttl <= 0 then return -3 end
+redis.call('SET', KEYS[3], KEYS[1], 'EX', ttl)
+entries[ARGV[1]] = {address=ARGV[2], token=ARGV[3], session_key=KEYS[2], owner_key=KEYS[3]}
 redis.call('SET', KEYS[1], cjson.encode(entries), 'KEEPTTL')
 return 1
 """
+
+
+def _owner_key(token: str) -> str:
+    return 'webmail:account-owner:' + hash_token(token)
 
 
 def register_authenticated_session(registry: str, session_token: str) -> str:
     address, _ = session_credentials(session_token)
     account_id = secrets.token_urlsafe(32)
     try:
-        result = _redis().eval(_ADD, 2, _key(registry), _session_key(session_token),
+        result = _redis().eval(_ADD, 3, _key(registry), _session_key(session_token), _owner_key(session_token),
                                account_id, address, session_token, MAX_ACCOUNTS)
     except redis.RedisError as exc:
         raise WebmailError("Account registry unavailable") from exc
@@ -61,7 +70,6 @@ def register_authenticated_session(registry: str, session_token: str) -> str:
 
 
 def _entries(registry: str) -> dict:
-    import json
     try:
         raw = _redis().get(_key(registry))
         if raw is None:
@@ -78,6 +86,11 @@ def resolve_account(registry: str, account_id: str) -> tuple[str, str]:
     entry = _entries(registry).get(account_id)
     if not entry:
         raise WebmailError("Account session not authorized")
+    try:
+        if _redis().get(_owner_key(entry['token'])) != _key(registry):
+            raise WebmailError('Account session not authorized')
+    except redis.RedisError as exc:
+        raise WebmailError('Account registry unavailable') from exc
     address, password = session_credentials(entry["token"])
     if address != entry["address"]:
         raise WebmailError("Account session identity mismatch")
@@ -89,5 +102,42 @@ def list_accounts(registry: str) -> list[dict]:
             for account_id, entry in _entries(registry).items()]
 
 
-# Revocation and expiry cleanup require a separate atomic implementation
-# before this registry may be exposed to HTTP clients.
+# Atomic removal checks ownership before deleting the underlying session.
+_REVOKE = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local entries = cjson.decode(raw)
+local count = 0
+for id, entry in pairs(entries) do
+  if ARGV[1] == '' or id == ARGV[1] then
+    if entry.owner_key and redis.call('GET', entry.owner_key) == KEYS[1] then
+      redis.call('DEL', entry.session_key, entry.owner_key)
+    end
+    entries[id] = nil
+    count = count + 1
+  end
+end
+if ARGV[1] == '' then
+  redis.call('DEL', KEYS[1])
+else
+  redis.call('SET', KEYS[1], cjson.encode(entries), 'KEEPTTL')
+end
+return count
+"""
+
+
+def revoke_account(registry: str, account_id: str) -> bool:
+    if not _ID.fullmatch(account_id):
+        raise WebmailError("Invalid account ID")
+    try:
+        return bool(_redis().eval(_REVOKE, 1, _key(registry), account_id))
+    except redis.RedisError as exc:
+        raise WebmailError("Account registry unavailable") from exc
+
+
+def revoke_registry(registry: str) -> int:
+    try:
+        return int(_redis().eval(_REVOKE, 1, _key(registry), ""))
+    except redis.RedisError as exc:
+        raise WebmailError("Account registry unavailable") from exc
+
