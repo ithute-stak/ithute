@@ -8,7 +8,7 @@ import 'features/mailbox/message_reader.dart';
 import 'features/mailbox/message_tile.dart';
 
 ThemeData imailTheme(Brightness brightness) {
-  final colors = ColorScheme.fromSeed(seedColor: const Color(0xff1266cf), brightness: brightness);
+  final colors = ColorScheme.fromSeed(seedColor: const Color(0xff08765a), brightness: brightness);
   return ThemeData(
     colorScheme: colors,
     useMaterial3: true,
@@ -81,7 +81,13 @@ class InboxScreen extends StatelessWidget {
       return LoginScreen(error: state.error);
     }
     if (state.status == MailboxStatus.loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Image.network('/brand/imail-logo.webp', width: 220, height: 96, errorBuilder: (_, __, ___) => const Text('iMail')),
+        const SizedBox(height: 20),
+        const CircularProgressIndicator(),
+        const SizedBox(height: 16),
+        const Text('Opening iMail'),
+      ])));
     }
     return Scaffold(
     appBar: AppBar(title: Text('iMail · ${context.watch<MailboxCubit>().state.folder}'), actions: [
