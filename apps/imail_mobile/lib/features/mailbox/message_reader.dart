@@ -4,6 +4,7 @@ import '../compose/compose_screen.dart';
 
 import 'conversation.dart';
 import 'safe_mail_body.dart';
+import 'attachment_tile.dart';
 
 class MessageReader extends StatefulWidget {
   const MessageReader({super.key, required this.api, required this.folder, required this.selected, required this.rows});
@@ -88,8 +89,12 @@ class _MessageReaderState extends State<MessageReader> {
               ExpansionTile(title: const Text('Show quoted conversation'), children: [SelectableText(quoted)]),
               ExpansionTile(title: const Text('Show complete original text'), children: [SelectableText(plain)]),
             ],
+            if (data['attachments'] is List && (data['attachments'] as List).isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text('Attachments', style: theme.textTheme.titleMedium),
+            ],
             for (final attachment in (data['attachments'] as List? ?? []))
-              if (attachment is Map) ListTile(leading: const Icon(Icons.attach_file), title: Text(attachment['filename']?.toString() ?? 'Attachment'), subtitle: const Text('Download support pending')),
+              if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder),
           ]);
         }),
       ],
