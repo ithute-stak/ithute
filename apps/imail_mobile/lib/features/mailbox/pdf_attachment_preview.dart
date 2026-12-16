@@ -1,19 +1,19 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:http/browser_client.dart';
+import 'attachment_access.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 class PdfAttachmentPreview extends StatefulWidget {
-  const PdfAttachmentPreview({super.key, required this.uri, required this.name});
+  const PdfAttachmentPreview({super.key, required this.uri, required this.name, this.accountId});
   final Uri uri;
   final String name;
+  final String? accountId;
   @override
   State<PdfAttachmentPreview> createState() => _PdfAttachmentPreviewState();
 }
 
 class _PdfAttachmentPreviewState extends State<PdfAttachmentPreview> {
   static const limit = 8 * 1024 * 1024;
-  final client = BrowserClient()..withCredentials = true;
   late final Future<Uint8List> bytes;
   @override
   void initState() {
@@ -21,19 +21,12 @@ class _PdfAttachmentPreviewState extends State<PdfAttachmentPreview> {
     bytes = load();
   }
   Future<Uint8List> load() async {
-    if (widget.uri.origin != Uri.base.origin) throw StateError('Invalid origin');
-    final response = await client.get(widget.uri).timeout(const Duration(seconds: 30));
-    final data = response.bodyBytes;
-    if (response.statusCode != 200 || data.length > limit || data.length < 5 ||
+    final data = await fetchAttachment(widget.uri, accountId: widget.accountId, limit: limit);
+    if (data.length < 5 ||
         String.fromCharCodes(data.take(5)) != '%PDF-') {
       throw StateError('PDF preview unavailable');
     }
     return data;
-  }
-  @override
-  void dispose() {
-    client.close();
-    super.dispose();
   }
   @override
   Widget build(BuildContext context) => Scaffold(
