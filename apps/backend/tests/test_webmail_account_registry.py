@@ -282,3 +282,53 @@ def test_session_lifetime_capped_by_registry(accounts):
     assert 0 < session_ttl <= registry_ttl + 100
     assert 0 < owner_ttl <= registry_ttl + 100
     assert registry_ttl <= 60000
+
+
+def test_public_account_management(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+
+    store, browser, session = accounts
+    created = []
+    original_create = registry.create_registry
+
+    def create():
+        value = original_create()
+        created.append(value)
+        return value
+
+    monkeypatch.setattr(registry, "create_registry", create)
+    monkeypatch.setattr(webmail, "_authenticate_mailbox",
+                        lambda payload, request, db: session(payload.address))
+    app = FastAPI()
+    app.include_router(webmail.router, prefix="/api/v1")
+    app.dependency_overrides[webmail.get_db] = lambda: None
+    headers = {"x-imail-account-request": "1"}
+    try:
+        with TestClient(app, base_url="https://testserver") as client:
+            path = "/api/v1/webmail/accounts"
+            payload = {"address": "a@example.com", "password": "test-password"}
+            assert client.post(path, json=payload).status_code == 403
+            first = client.post(path, headers=headers, json=payload)
+            assert first.status_code == 201, first.text
+            assert "httponly" in first.headers["set-cookie"].lower()
+            assert "samesite=strict" in first.headers["set-cookie"].lower()
+            one = first.json()
+            second = client.post(path, headers=headers, json={**payload, "address": "b@example.com"})
+            assert second.status_code == 201, second.text
+            two = second.json()
+            assert {item["id"] for item in client.get(path, headers=headers).json()["items"]} == {one["id"], two["id"]}
+            for item in [one, two]:
+                response = client.get("/api/v1/webmail/session", headers={
+                    **headers, "x-imail-account-id": item["id"],
+                })
+                assert response.status_code == 200
+                assert response.json()["address"] == item["address"]
+            assert client.delete(path + "/" + one["id"], headers=headers).status_code == 200
+            assert client.get(path, headers=headers).json()["items"] == [two]
+            assert client.delete(path, headers=headers).status_code == 200
+            assert client.get(path, headers=headers).status_code == 401
+    finally:
+        for value in created:
+            registry.revoke_registry(value)
