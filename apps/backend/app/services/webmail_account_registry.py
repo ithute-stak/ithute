@@ -31,11 +31,37 @@ def create_registry() -> str:
 
 # A registry owns newly created session tokens exclusively. Callers must not
 # transfer a token from another registry or the legacy cookie.
+_PRUNE = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return false end
+local entries = cjson.decode(raw)
+for id, entry in pairs(entries) do
+  if redis.call('GET', entry.owner_key) ~= KEYS[1] or redis.call('EXISTS', entry.session_key) == 0 then
+    if redis.call('GET', entry.owner_key) == KEYS[1] then
+      redis.call('DEL', entry.owner_key)
+    end
+    entries[id] = nil
+  end
+end
+local cleaned = cjson.encode(entries)
+redis.call('SET', KEYS[1], cleaned, 'KEEPTTL')
+return cleaned
+"""
+
 _ADD = """
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local entries = cjson.decode(raw)
 local count = 0
+for id, entry in pairs(entries) do
+  if redis.call('GET', entry.owner_key) ~= KEYS[1] or redis.call('EXISTS', entry.session_key) == 0 then
+    if redis.call('GET', entry.owner_key) == KEYS[1] then
+      redis.call('DEL', entry.owner_key)
+    end
+    entries[id] = nil
+  end
+end
+redis.call('SET', KEYS[1], cjson.encode(entries), 'KEEPTTL')
 for _, entry in pairs(entries) do
   count = count + 1
   if entry.address == ARGV[2] then return -1 end
@@ -43,9 +69,10 @@ end
 if count >= tonumber(ARGV[4]) then return -2 end
 if redis.call('EXISTS', KEYS[2]) == 0 then return -3 end
 if redis.call('EXISTS', KEYS[3]) == 1 then return -4 end
-local ttl = redis.call('TTL', KEYS[2])
+local ttl = math.min(redis.call('PTTL', KEYS[2]), redis.call('PTTL', KEYS[1]))
 if ttl <= 0 then return -3 end
-redis.call('SET', KEYS[3], KEYS[1], 'EX', ttl)
+redis.call('PEXPIRE', KEYS[2], ttl)
+redis.call('SET', KEYS[3], KEYS[1], 'PX', ttl)
 entries[ARGV[1]] = {address=ARGV[2], token=ARGV[3], session_key=KEYS[2], owner_key=KEYS[3]}
 redis.call('SET', KEYS[1], cjson.encode(entries), 'KEEPTTL')
 return 1
@@ -71,7 +98,7 @@ def register_authenticated_session(registry: str, session_token: str) -> str:
 
 def _entries(registry: str) -> dict:
     try:
-        raw = _redis().get(_key(registry))
+        raw = _redis().eval(_PRUNE, 1, _key(registry))
         if raw is None:
             raise WebmailError("Account registry expired")
         entries = json.loads(raw)
