@@ -187,3 +187,58 @@ def test_http_mutations_and_attachments_are_account_scoped(accounts, monkeypatch
                 }, **kwargs)
                 assert response.status_code == 401
         assert len(calls) == before
+
+
+def test_http_outgoing_mail_is_account_scoped(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+    from types import SimpleNamespace
+
+    _, browser, session = accounts
+    a, b = browser(), browser()
+    first = registry.register_authenticated_session(a, session("a@example.test"))
+    second = registry.register_authenticated_session(a, session("b@example.test"))
+    foreign = registry.register_authenticated_session(b, session("c@example.test"))
+    calls = []
+    prepared = []
+
+    def prepare(db, *, sender_address, **kwargs):
+        prepared.append(sender_address)
+        return None, SimpleNamespace(public_dict=lambda: {})
+
+    def send(kind):
+        def execute(address, password, *args):
+            calls.append((kind, address))
+            return {"ok": True}
+        return execute
+
+    monkeypatch.setattr(webmail, "prepare_first_contact", prepare)
+    monkeypatch.setattr(webmail, "decorate_first_contact_text", lambda body, context: body)
+    monkeypatch.setattr(webmail, "decorate_first_contact_html", lambda body, context: body)
+    monkeypatch.setattr(webmail, "record_successful_send", lambda *args, **kwargs: None)
+    monkeypatch.setattr(webmail, "send_message", send("plain"))
+    monkeypatch.setattr(webmail, "send_rich_message", send("rich"))
+    app = FastAPI()
+    app.include_router(webmail.router)
+    app.dependency_overrides[webmail.get_db] = lambda: None
+    payload = {"to": ["recipient@example.com"], "subject": "Test", "body_text": "Test",
+               "in_reply_to": "<original@example.com>", "references": "<original@example.com>"}
+    with TestClient(app) as client:
+        client.cookies.set(webmail.ACCOUNT_COOKIE, a)
+        for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            headers = {"x-imail-account-request": "1", "x-imail-account-id": account}
+            for path, kind in [("/webmail/send", "plain"), ("/webmail/send-rich", "rich")]:
+                response = client.post(path, headers=headers, json=payload)
+                assert response.status_code == 202, response.text
+                assert calls[-1] == (kind, address)
+                assert prepared[-1] == address
+        before = len(calls)
+        registry.revoke_account(a, first)
+        for selector in [foreign, "invalid", first, ""]:
+            for path in ["/webmail/send", "/webmail/send-rich"]:
+                response = client.post(path, headers={
+                    "x-imail-account-request": "1", "x-imail-account-id": selector,
+                }, json=payload)
+                assert response.status_code == 401
+        assert len(calls) == len(prepared) == before
