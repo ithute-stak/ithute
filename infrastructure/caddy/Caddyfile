@@ -35,6 +35,14 @@ ithute.co.ls {
     reverse_proxy ithute-app-api:8000
   }
 
+  @mobile_root path /webmail/mobile
+  redir @mobile_root /webmail/mobile/ 302
+
+  handle /webmail/mobile/* {
+    header X-Ithute-Service "imail-mobile"
+    reverse_proxy ithute-imail-mobile:8080
+  }
+
   handle {
     reverse_proxy ithute-web:3000
   }
