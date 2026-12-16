@@ -185,6 +185,26 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      - name: Publish Flutter mobile image
+        if: steps.gates.outputs.publish == 'true'
+        id: imail_mobile
+        uses: docker/build-push-action@v7
+        with:
+          context: apps/imail_mobile
+          file: apps/imail_mobile/Dockerfile
+          push: true
+          tags: ${{ env.REGISTRY }}/ithute-imail-mobile:${{ env.RELEASE_SHA }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Attest Flutter mobile image provenance
+        if: steps.gates.outputs.publish == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.REGISTRY }}/ithute-imail-mobile
+          subject-digest: ${{ steps.imail_mobile.outputs.digest }}
+          push-to-registry: true
+
       - name: Attest web image provenance
         if: steps.gates.outputs.publish == 'true'
         uses: actions/attest-build-provenance@v2
@@ -247,7 +267,7 @@ jobs:
         run: |
           echo "Ithute images are published only; no VPS deployment is performed."
           echo "Release SHA: $RELEASE_SHA"
-          for image in ithute-web ithute-app-api ithute-go-worker ithute-java-worker ithute-auth ithute-push ithute-realtime; do
+          for image in ithute-web ithute-app-api ithute-go-worker ithute-java-worker ithute-auth ithute-push ithute-realtime ithute-imail-mobile; do
             echo "$REGISTRY/$image:$RELEASE_SHA"
           done
           echo "Production changes only when an operator deploys this exact SHA from the VPS."
