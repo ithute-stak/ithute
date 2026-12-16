@@ -51,11 +51,11 @@ class MailboxCubit extends Cubit<MailboxState> {
     } catch (_) { return false; }
     finally { _mutating = false; }
   }
-  Future<void> login(String address, String password) async {
+  Future<void> login(String address, String password, {bool rememberMe = false}) async {
     final generation = ++_generation;
     emit(const MailboxState(MailboxStatus.loading));
     try {
-      await api.login(address, password);
+      await api.login(address, password, rememberMe: rememberMe);
       if (!isClosed && generation == _generation) await load(folder: 'INBOX', search: '');
     } catch (_) {
       if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut, error: 'Unable to sign in. Check your mailbox credentials or connection.'));
