@@ -113,15 +113,22 @@ class InboxScreen extends StatelessWidget {
         case MailboxStatus.signedOut: return const SizedBox.shrink();
         case MailboxStatus.failed: return Center(child: TextButton(onPressed: () => context.read<MailboxCubit>().load(), child: const Text('Unable to load inbox. Retry')));
         case MailboxStatus.ready:
-          return RefreshIndicator(
+          final visible = state.visibleMessages;
+          return Column(children: [
+            SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+              for (final filter in MailFilter.values) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(switch (filter) { MailFilter.all => 'All', MailFilter.unread => 'Unread', MailFilter.starred => 'Starred', MailFilter.attachments => 'Attachments' }), selected: state.filter == filter, onSelected: (_) => context.read<MailboxCubit>().setFilter(filter))),
+            ])),
+            Padding(padding: const EdgeInsets.all(8), child: Text('${visible.length} of ${state.messages.length} loaded messages', style: Theme.of(context).textTheme.labelSmall)),
+            if (context.read<MailboxCubit>().query.isNotEmpty) ListTile(title: Text('Search: ${context.read<MailboxCubit>().query}'), trailing: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => context.read<MailboxCubit>().load(search: ''))),
+            Expanded(child: RefreshIndicator(
             onRefresh: () => context.read<MailboxCubit>().load(),
             child: ListView.builder(
               padding: const EdgeInsets.only(top: 8, bottom: 96),
               physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: state.messages.isEmpty ? 1 : state.messages.length,
+              itemCount: visible.isEmpty ? 1 : visible.length,
               itemBuilder: (_, index) {
-                if (state.messages.isEmpty) return const Padding(padding: EdgeInsets.all(40), child: Column(children: [Icon(Icons.inbox_outlined, size: 64), SizedBox(height: 16), Text('No messages to display')]));
-                final row = state.messages[index];
+                if (visible.isEmpty) return const Padding(padding: EdgeInsets.all(40), child: Column(children: [Icon(Icons.inbox_outlined, size: 64), SizedBox(height: 16), Text('No messages to display')]));
+                final row = visible[index];
                 return MessageTile(
                   key: ValueKey('${state.folder}:${row['uid']}'),
                   row: row,
@@ -134,7 +141,8 @@ class InboxScreen extends StatelessWidget {
                 );
               },
             ),
-          );
+          )),
+          ]);
       }
     })),
     ]),
