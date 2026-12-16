@@ -21,8 +21,8 @@ class MailApi {
     if (body != null) { req.headers['Content-Type'] = 'application/json'; req.body = jsonEncode(body); }
     return req;
   }
-  Future<void> login(String address, String password) async {
-    await request('POST', 'session', body: {'address': address.trim().toLowerCase(), 'password': password});
+  Future<void> login(String address, String password, {bool rememberMe = false}) async {
+    await request('POST', 'session', body: {'address': address.trim().toLowerCase(), 'password': password, 'remember_me': rememberMe});
   }
   Future<void> logout() async { await request('DELETE', 'session'); }
   void close() => _client.close();
