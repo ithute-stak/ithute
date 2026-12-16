@@ -3,6 +3,7 @@ import '../../core/mail_api.dart';
 import '../compose/compose_screen.dart';
 
 import 'conversation.dart';
+import 'safe_mail_body.dart';
 
 class MessageReader extends StatefulWidget {
   const MessageReader({super.key, required this.api, required this.folder, required this.selected, required this.rows});
@@ -43,6 +44,7 @@ class _MessageReaderState extends State<MessageReader> {
           if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
           if (snapshot.hasError) return Column(children: [const Text('Unable to open message. Your session may have expired.'), TextButton(onPressed: () => select(uid), child: const Text('Retry'))]);
           final data = snapshot.data ?? {};
+          final html = data['body_html']?.toString() ?? '';
           final plain = data['body_text']?.toString() ?? '';
           final contract = data['render_contract'];
           final segments = contract is Map ? contract['conversation'] : null;
@@ -74,10 +76,13 @@ class _MessageReaderState extends State<MessageReader> {
                 }, icon: Icon(mode == 'reply' ? Icons.reply : mode == 'reply-all' ? Icons.reply_all : Icons.forward), label: Text(mode == 'reply' ? 'Reply' : mode == 'reply-all' ? 'Reply all' : 'Forward')),
             ]),
             const Divider(),
-            const Text('Safe text view · Remote content blocked'),
+            Text(html.trim().isNotEmpty ? 'Safe formatted view · Remote content blocked' : 'Safe text view · Remote content blocked'),
             const SizedBox(height: 12),
-            SelectableText(canCollapse ? main : plain.trim().isNotEmpty ? plain : 'No plain-text body available. HTML rendering is not enabled yet.', style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
-            if (canCollapse) ...[
+            if (html.trim().isNotEmpty) ...[
+              SafeMailBody(html: html),
+              if (plain.trim().isNotEmpty) ExpansionTile(title: const Text('Plain-text version'), children: [SelectableText(plain)]),
+            ] else SelectableText(canCollapse ? main : plain.trim().isNotEmpty ? plain : 'No plain-text body available. HTML rendering is not enabled yet.', style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
+            if (canCollapse && html.trim().isEmpty) ...[
               if (signature.isNotEmpty) SelectableText(signature),
               if (footer.isNotEmpty) SelectableText(footer),
               ExpansionTile(title: const Text('Show quoted conversation'), children: [SelectableText(quoted)]),
