@@ -35,3 +35,13 @@ jobs:
           curl --fail http://127.0.0.1:18080/webmail/mobile/ | grep -F '/webmail/mobile/'
           curl --fail http://127.0.0.1:18080/webmail/mobile/flutter_bootstrap.js
       - run: sh test-routing.sh
+      - name: Export validated staging image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/imail-flutter-mobile'
+        run: docker save imail-mobile-ci | gzip > imail-mobile-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/imail-flutter-mobile'
+        with:
+          name: imail-mobile-${{ github.sha }}
+          path: apps/imail_mobile/imail-mobile-image.tar.gz
+          retention-days: 7
+          compression-level: 0
