@@ -735,8 +735,8 @@ def list_folders(token: Annotated[str | None, Cookie(alias=settings.webmail_sess
 
 
 @router.get("/folder-counts")
-def counts(token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def counts(request: Request, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return {"items": folder_counts(address, password)}
     except WebmailError as exc:
@@ -744,8 +744,8 @@ def counts(token: Annotated[str | None, Cookie(alias=settings.webmail_session_co
 
 
 @router.get("/messages")
-def list_messages(folder: str = Query(default="INBOX", min_length=1, max_length=255), limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000), q: str = Query(default="", max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def list_messages(request: Request, folder: str = Query(default="INBOX", min_length=1, max_length=255), limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000), q: str = Query(default="", max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return messages(address, password, folder=folder, limit=limit, offset=offset, query=q)
     except WebmailError as exc:
@@ -753,13 +753,13 @@ def list_messages(folder: str = Query(default="INBOX", min_length=1, max_length=
 
 
 @router.get("/messages/{uid}")
-def get_message(
+def get_message(request: Request, 
     uid: str,
     folder: str = Query(default="INBOX", min_length=1, max_length=255),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     try:
         payload = message(address, password, uid=_uid(uid), folder=folder)
         mailbox, trusted_registry = _trusted_sender_registry(db, address)
@@ -812,13 +812,13 @@ def get_message(
 
 
 @router.get("/messages/{uid}/intelligence")
-def get_message_intelligence(
+def get_message_intelligence(request: Request, 
     uid: str,
     folder: str = Query(default="INBOX", min_length=1, max_length=255),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     try:
         payload = message(address, password, uid=_uid(uid), folder=folder)
         mailbox, trusted_registry = _trusted_sender_registry(db, address)
@@ -837,14 +837,14 @@ def get_message_intelligence(
 
 
 @router.get("/intelligence")
-def analyze_message_batch(
+def analyze_message_batch(request: Request, 
     folder: str = Query(default="INBOX", min_length=1, max_length=255),
     limit: int = Query(default=20, ge=1, le=25),
     offset: int = Query(default=0, ge=0, le=100000),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     try:
         listing = messages_with_bodies(
             address,
@@ -891,14 +891,14 @@ def analyze_message_batch(
 
 
 @router.post("/messages/{uid}/intelligence/verdict")
-def save_message_intelligence_verdict(
+def save_message_intelligence_verdict(request: Request, 
     uid: str,
     payload: MailIntelligenceVerdict,
     folder: str = Query(default="INBOX", min_length=1, max_length=255),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     mailbox = db.scalar(
         select(Mailbox).where(
             Mailbox.address == address.lower(),
@@ -998,11 +998,11 @@ def save_message_intelligence_verdict(
 
 
 @router.get("/intelligence/training-status")
-def mail_intelligence_training_status(
+def mail_intelligence_training_status(request: Request, 
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, _password = _credentials(token)
+    address, _password = _scoped_credentials(request, token)
     mailbox = db.scalar(
         select(Mailbox).where(
             Mailbox.address == address.lower(),
@@ -1032,8 +1032,8 @@ def mail_intelligence_training_status(
 
 
 @router.patch("/messages/{uid}/flags")
-def update_flags(uid: str, payload: WebmailFlags, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def update_flags(request: Request, uid: str, payload: WebmailFlags, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return set_flags(address, password, _uid(uid), folder, payload.seen, payload.flagged, payload.answered)
     except WebmailError as exc:
@@ -1041,8 +1041,8 @@ def update_flags(uid: str, payload: WebmailFlags, folder: str = Query(default="I
 
 
 @router.post("/messages/{uid}/move")
-def move(uid: str, payload: WebmailMove, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def move(request: Request, uid: str, payload: WebmailMove, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return move_message(address, password, _uid(uid), folder, payload.destination)
     except WebmailError as exc:
@@ -1050,8 +1050,8 @@ def move(uid: str, payload: WebmailMove, folder: str = Query(default="INBOX", mi
 
 
 @router.delete("/messages/{uid}")
-def remove(uid: str, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def remove(request: Request, uid: str, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return delete_message(address, password, _uid(uid), folder)
     except WebmailError as exc:
@@ -1059,8 +1059,8 @@ def remove(uid: str, folder: str = Query(default="INBOX", min_length=1, max_leng
 
 
 @router.get("/messages/{uid}/attachments/{index}")
-def download_attachment(uid: str, index: int, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def download_attachment(request: Request, uid: str, index: int, folder: str = Query(default="INBOX", min_length=1, max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         filename, _content_type, payload = attachment(address, password, _uid(uid), folder, index)
     except WebmailError as exc:
@@ -1079,8 +1079,8 @@ def download_attachment(uid: str, index: int, folder: str = Query(default="INBOX
 
 
 @router.post("/drafts", status_code=201)
-def draft(payload: WebmailDraft, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text)
     except WebmailError as exc:
@@ -1088,8 +1088,8 @@ def draft(payload: WebmailDraft, token: Annotated[str | None, Cookie(alias=setti
 
 
 @router.get("/identity")
-def get_identity(token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, _ = _credentials(token)
+def get_identity(request: Request, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
     try:
         return {"address": address, "display_name": display_name(address)}
     except WebmailError as exc:
@@ -1097,8 +1097,8 @@ def get_identity(token: Annotated[str | None, Cookie(alias=settings.webmail_sess
 
 
 @router.put("/identity")
-def put_identity(payload: WebmailIdentity, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, _ = _credentials(token)
+def put_identity(request: Request, payload: WebmailIdentity, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
     try:
         result = save_display_name(address, payload.display_name)
         return {"address": address, **result}
@@ -1107,8 +1107,8 @@ def put_identity(payload: WebmailIdentity, token: Annotated[str | None, Cookie(a
 
 
 @router.get("/signature")
-def get_signature(token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, _ = _credentials(token)
+def get_signature(request: Request, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
     try:
         return {"html": signature(address)}
     except WebmailError as exc:
@@ -1116,8 +1116,8 @@ def get_signature(token: Annotated[str | None, Cookie(alias=settings.webmail_ses
 
 
 @router.put("/signature")
-def put_signature(payload: WebmailSignature, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, _ = _credentials(token)
+def put_signature(request: Request, payload: WebmailSignature, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
     try:
         return save_signature(address, payload.html)
     except WebmailError as exc:
@@ -1125,8 +1125,8 @@ def put_signature(payload: WebmailSignature, token: Annotated[str | None, Cookie
 
 
 @router.get("/contacts")
-def get_contacts(q: str = Query(default="", max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, _ = _credentials(token)
+def get_contacts(request: Request, q: str = Query(default="", max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
     try:
         return {"items": contacts(address, q)}
     except WebmailError as exc:
@@ -1134,11 +1134,11 @@ def get_contacts(q: str = Query(default="", max_length=255), token: Annotated[st
 
 
 @router.get("/business-contacts")
-def get_business_contacts(
+def get_business_contacts(request: Request, 
     limit: int = Query(default=12, ge=1, le=50),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, _ = _credentials(token)
+    address, _ = _scoped_credentials(request, token)
     try:
         rows = contacts(address)
         presence = contact_presence([str(row.get("email") or "") for row in rows])
@@ -1173,12 +1173,12 @@ def get_business_contacts(
 
 
 @router.get("/business-conversation")
-def get_business_conversation(
+def get_business_conversation(request: Request, 
     email: WebmailAddress,
     limit: int = Query(default=25, ge=1, le=50),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     try:
         available = folders(address, password)
         names = [str(item.get("name") or "") for item in available]
@@ -1197,11 +1197,11 @@ def get_business_conversation(
 
 
 @router.put("/business-contacts/pin")
-def pin_business_contact(
+def pin_business_contact(request: Request, 
     payload: WebmailBusinessPin,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, _ = _credentials(token)
+    address, _ = _scoped_credentials(request, token)
     try:
         return set_contact_pinned(address, str(payload.email), payload.pinned)
     except WebmailError as exc:
@@ -1224,11 +1224,11 @@ def _business_conversation_rows(address: str, password: str, email_address: str,
 
 
 @router.get("/business-workspace")
-def get_business_workspace(
+def get_business_workspace(request: Request, 
     email: WebmailAddress,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     try:
         rows = _business_conversation_rows(address, password, email, 50)
         contact = next((item for item in contacts(address) if str(item.get("email") or "").lower() == email.lower()), None) or {
@@ -1315,11 +1315,11 @@ def get_business_workspace(
 
 
 @router.post("/business-notes", status_code=201)
-def create_business_note(
+def create_business_note(request: Request, 
     payload: WebmailBusinessNote,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, _ = _credentials(token)
+    address, _ = _scoped_credentials(request, token)
     try:
         return add_relationship_note(address, str(payload.email), payload.text)
     except WebmailError as exc:
@@ -1327,11 +1327,11 @@ def create_business_note(
 
 
 @router.post("/business-tasks", status_code=201)
-def create_business_task(
+def create_business_task(request: Request, 
     payload: WebmailBusinessTask,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, _ = _credentials(token)
+    address, _ = _scoped_credentials(request, token)
     try:
         return add_relationship_task(address, str(payload.email), payload.text, payload.due_at)
     except WebmailError as exc:
@@ -1339,11 +1339,11 @@ def create_business_task(
 
 
 @router.get("/business-chat")
-def get_business_chat(
+def get_business_chat(request: Request, 
     email: WebmailAddress,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, _ = _credentials(token)
+    address, _ = _scoped_credentials(request, token)
     try:
         return {"items": internal_chat_messages(address, email)}
     except WebmailError as exc:
@@ -1351,11 +1351,11 @@ def get_business_chat(
 
 
 @router.post("/business-chat", status_code=201)
-def create_business_chat(
+def create_business_chat(request: Request, 
     payload: WebmailBusinessChat,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
-    address, _ = _credentials(token)
+    address, _ = _scoped_credentials(request, token)
     try:
         return send_internal_chat(address, str(payload.email), payload.text)
     except WebmailError as exc:
@@ -1363,12 +1363,12 @@ def create_business_chat(
 
 
 @router.get("/relationships")
-def mail_relationships(
+def mail_relationships(request: Request, 
     limit: int = Query(default=100, ge=1, le=500),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, _ = _credentials(token)
+    address, _ = _scoped_credentials(request, token)
     mailbox = db.scalar(select(Mailbox).where(Mailbox.address == address.lower()))
     if mailbox is None:
         raise HTTPException(status_code=404, detail="Mailbox not found")
@@ -1395,8 +1395,8 @@ def mail_relationships(
 
 
 @router.post("/contacts", status_code=201)
-def put_contact(payload: WebmailContact, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, _ = _credentials(token)
+def put_contact(request: Request, payload: WebmailContact, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
     try:
         return save_contact(address, str(payload.email), payload.name)
     except WebmailError as exc:
@@ -1404,12 +1404,12 @@ def put_contact(payload: WebmailContact, token: Annotated[str | None, Cookie(ali
 
 
 @router.post("/send", status_code=202)
-def compose(
+def compose(request: Request, 
     payload: WebmailSend,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     recipients = [str(value).lower() for value in payload.to]
     cc = [str(value).lower() for value in payload.cc]
     bcc = [str(value).lower() for value in payload.bcc]
@@ -1431,12 +1431,12 @@ def compose(
 
 
 @router.post("/send-rich", status_code=202)
-def compose_rich(
+def compose_rich(request: Request, 
     payload: WebmailRichSend,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
 ):
-    address, password = _credentials(token)
+    address, password = _scoped_credentials(request, token)
     to = [str(v).lower() for v in payload.to]
     cc = [str(v).lower() for v in payload.cc]
     bcc = [str(v).lower() for v in payload.bcc]
