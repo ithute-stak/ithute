@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'image_attachment_preview.dart';
+import 'pdf_attachment_preview.dart';
 
 class AttachmentTile extends StatelessWidget {
   const AttachmentTile({super.key, required this.attachment, required this.uid, required this.folder});
@@ -29,7 +30,7 @@ class AttachmentTile extends StatelessWidget {
         leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
         title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
         subtitle: Text(size == null || size < 0 ? 'Attachment' : size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(1)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB'),
-        onTap: uri != null && size != null && size > 0 && size <= 8 * 1024 * 1024 && const {'image/png', 'image/jpeg'}.contains(type.toLowerCase()) ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ImageAttachmentPreview(uri: uri, name: name))) : null,
+        onTap: uri != null && size != null && size > 0 && size <= 8 * 1024 * 1024 && const {'image/png', 'image/jpeg', 'application/pdf'}.contains(type.toLowerCase()) ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => type.toLowerCase() == 'application/pdf' ? PdfAttachmentPreview(uri: uri, name: name) : ImageAttachmentPreview(uri: uri, name: name))) : null,
         trailing: IconButton(
           tooltip: 'Download attachment',
           icon: const Icon(Icons.download_outlined),
