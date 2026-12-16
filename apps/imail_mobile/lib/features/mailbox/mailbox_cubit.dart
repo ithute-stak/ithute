@@ -1,6 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/mail_api.dart';
 
+enum MailFilter { all, unread, starred, attachments }
+
 enum MailboxStatus { loading, ready, signedOut, failed }
 class MailboxState {
   final MailboxStatus status;
@@ -8,26 +10,38 @@ class MailboxState {
   final List<String> folders;
   final String folder;
   final String? error;
-  const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error});
+  final MailFilter filter;
+  List<Map<String, dynamic>> get visibleMessages => messages.where((row) => switch (filter) {
+    MailFilter.all => true,
+    MailFilter.unread => row['seen'] != true,
+    MailFilter.starred => row['flagged'] == true,
+    MailFilter.attachments => row['attachments'] is List && (row['attachments'] as List).isNotEmpty,
+  }).toList();
+  const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error, this.filter = MailFilter.all});
 }
 class MailboxCubit extends Cubit<MailboxState> {
   final MailApi api;
   int _generation = 0;
   String query = '';
   bool _mutating = false;
+  void setFilter(MailFilter filter) {
+    if (state.status != MailboxStatus.ready) return;
+    emit(MailboxState(state.status, messages: state.messages, folders: state.folders, folder: state.folder, filter: filter));
+  }
   MailboxCubit(this.api) : super(const MailboxState(MailboxStatus.loading));
   Future<void> load({String? folder, String? search}) async {
     if (search != null) query = search.trim();
     else if (folder != null && folder != state.folder) query = '';
+    final filter = folder != null && folder != state.folder ? MailFilter.all : state.filter;
     final generation = ++_generation;
     final target = folder ?? state.folder;
-    emit(MailboxState(MailboxStatus.loading, folder: target, folders: state.folders));
+    emit(MailboxState(MailboxStatus.loading, folder: target, folders: state.folders, filter: filter));
     try {
       await api.get('session');
       final results = await Future.wait([api.get('folders'), api.get('messages', {'folder': target, 'limit': '50', 'offset': '0', if (query.isNotEmpty) 'q': query})]);
       final folders = (results[0]['items'] as List? ?? []).map((row) => (row as Map)['name'].toString()).toList();
       final rows = (results[1]['items'] as List? ?? []).map((row) => Map<String, dynamic>.from(row as Map)).toList();
-      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target));
+      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target, filter: filter));
     } on MailSessionExpired {
       if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut));
     } catch (_) {
