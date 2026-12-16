@@ -90,21 +90,24 @@ class InboxScreen extends StatelessWidget {
       ])));
     }
     return Scaffold(
-    appBar: AppBar(title: Text('iMail · ${context.watch<MailboxCubit>().state.folder}'), actions: [
+    appBar: AppBar(title: Row(children: [
+      Image.network('/brand/imail-mark.webp', width: 36, height: 36, errorBuilder: (_, __, ___) => const Icon(Icons.mail_outline)),
+      const SizedBox(width: 10),
+      Flexible(child: Text(state.folder, overflow: TextOverflow.ellipsis)),
+    ]), actions: [
       if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Sign out', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
       if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
       IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
     ]),
     floatingActionButton: context.watch<MailboxCubit>().state.status == MailboxStatus.ready ? FloatingActionButton.extended(onPressed: () async { final cubit = context.read<MailboxCubit>(); final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: cubit.api))); if (context.mounted && sent == true) await cubit.load(); }, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
-    drawer: context.watch<MailboxCubit>().state.status == MailboxStatus.ready ? Drawer(child: SafeArea(child: ListView(children: [
-      const DrawerHeader(child: Text('iMail folders')),
-      for (final folder in context.watch<MailboxCubit>().state.folders)
-        ListTile(title: Text(folder), selected: folder == context.watch<MailboxCubit>().state.folder, onTap: () {
-          Navigator.of(context).pop();
-          context.read<MailboxCubit>().load(folder: folder);
-        }),
-    ]))) : null,
-    body: BlocBuilder<MailboxCubit, MailboxState>(builder: (context, state) {
+    drawer: state.status == MailboxStatus.ready && MediaQuery.sizeOf(context).width < 840
+        ? Drawer(child: MailFolderNavigation(state: state, closeDrawer: true)) : null,
+    body: Row(children: [
+      if (state.status == MailboxStatus.ready && MediaQuery.sizeOf(context).width >= 840) ...[
+        SizedBox(width: 248, child: MailFolderNavigation(state: state)),
+        const VerticalDivider(width: 1),
+      ],
+      Expanded(child: BlocBuilder<MailboxCubit, MailboxState>(builder: (context, state) {
       switch (state.status) {
         case MailboxStatus.loading: return const Center(child: CircularProgressIndicator());
         case MailboxStatus.signedOut: return const SizedBox.shrink();
@@ -133,7 +136,53 @@ class InboxScreen extends StatelessWidget {
             ),
           );
       }
-    }),
+    })),
+    ]),
   );
   }
+}
+
+class MailFolderNavigation extends StatelessWidget {
+  const MailFolderNavigation({super.key, required this.state, this.closeDrawer = false});
+  final MailboxState state;
+  final bool closeDrawer;
+  IconData folderIcon(String folder) {
+    final name = folder.toLowerCase();
+    if (name == 'inbox') return Icons.inbox_outlined;
+    if (name.contains('sent')) return Icons.send_outlined;
+    if (name.contains('draft')) return Icons.edit_note;
+    if (name.contains('trash')) return Icons.delete_outline;
+    if (name.contains('spam') || name.contains('junk')) return Icons.report_outlined;
+    if (name.contains('archive')) return Icons.archive_outlined;
+    return Icons.folder_outlined;
+  }
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+          child: Image.network('/brand/imail-logo.webp', height: 64, fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => const Text('iMail')),
+        ),
+        const SizedBox(height: 24),
+        Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
+        for (final folder in state.folders)
+          ListTile(
+            leading: Icon(folderIcon(folder)),
+            title: Text(folder, overflow: TextOverflow.ellipsis),
+            selected: folder == state.folder,
+            selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            onTap: () {
+              final cubit = context.read<MailboxCubit>();
+              if (closeDrawer) Navigator.of(context).pop();
+              cubit.load(folder: folder);
+            },
+          ),
+      ],
+    ),
+  );
 }
