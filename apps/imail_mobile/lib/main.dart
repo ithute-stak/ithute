@@ -7,6 +7,23 @@ import 'features/mailbox/mailbox_cubit.dart';
 import 'features/mailbox/message_reader.dart';
 import 'features/mailbox/message_tile.dart';
 
+ThemeData imailTheme(Brightness brightness) {
+  final colors = ColorScheme.fromSeed(seedColor: const Color(0xff1266cf), brightness: brightness);
+  return ThemeData(
+    colorScheme: colors,
+    useMaterial3: true,
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: colors.surfaceContainerLow,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: colors.outlineVariant)),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: colors.outlineVariant)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: colors.primary, width: 2)),
+    ),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)))),
+  );
+}
+
 void main() => runApp(const ImailApp());
 class ImailApp extends StatelessWidget {
   const ImailApp({super.key});
@@ -18,8 +35,8 @@ class ImailApp extends StatelessWidget {
       create: (context) => MailboxCubit(context.read<MailApi>())..load(),
       child: MaterialApp(
         title: 'iMail',
-        theme: ThemeData(colorSchemeSeed: const Color(0xff1266cf), useMaterial3: true),
-        darkTheme: ThemeData(colorSchemeSeed: const Color(0xff1266cf), brightness: Brightness.dark, useMaterial3: true),
+        theme: imailTheme(Brightness.light),
+        darkTheme: imailTheme(Brightness.dark),
         home: const InboxScreen(),
       ),
     ),
@@ -58,7 +75,15 @@ class InboxScreen extends StatelessWidget {
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok ? 'Mailbox updated' : 'Action could not be confirmed. Refresh before retrying.')));
   }
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final state = context.watch<MailboxCubit>().state;
+    if (state.status == MailboxStatus.signedOut) {
+      return LoginScreen(error: state.error);
+    }
+    if (state.status == MailboxStatus.loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    return Scaffold(
     appBar: AppBar(title: Text('iMail · ${context.watch<MailboxCubit>().state.folder}'), actions: [
       if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Sign out', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
       if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
@@ -76,7 +101,7 @@ class InboxScreen extends StatelessWidget {
     body: BlocBuilder<MailboxCubit, MailboxState>(builder: (context, state) {
       switch (state.status) {
         case MailboxStatus.loading: return const Center(child: CircularProgressIndicator());
-        case MailboxStatus.signedOut: return LoginScreen(error: state.error);
+        case MailboxStatus.signedOut: return const SizedBox.shrink();
         case MailboxStatus.failed: return Center(child: TextButton(onPressed: () => context.read<MailboxCubit>().load(), child: const Text('Unable to load inbox. Retry')));
         case MailboxStatus.ready:
           return RefreshIndicator(
@@ -104,4 +129,5 @@ class InboxScreen extends StatelessWidget {
       }
     }),
   );
+  }
 }
