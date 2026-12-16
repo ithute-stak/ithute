@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'apps/imail_mobile/**'
+      - 'compose.production.yml'
       - '.github/workflows/imail-mobile.yml'
   pull_request:
     paths:
       - 'apps/imail_mobile/**'
+      - 'compose.production.yml'
       - '.github/workflows/imail-mobile.yml'
   workflow_dispatch:
 permissions:
@@ -23,6 +25,10 @@ jobs:
         with:
           flutter-version: '3.32.8'
           channel: stable
+      - name: Validate staging launcher and Compose profile
+        run: |
+          sh -n stage-release.sh
+          ITHUTE_IMAGE_TAG=ci docker compose -f ../../compose.production.yml --profile imail-mobile config --quiet
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
