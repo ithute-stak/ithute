@@ -14,6 +14,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   final _form = GlobalKey<FormState>();
   bool _visible = false;
+  bool _rememberMe = false;
 
   @override
   void dispose() {
@@ -27,7 +28,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final password = _password.text;
     _password.clear();
     setState(() => _visible = false);
-    context.read<MailboxCubit>().login(_address.text, password);
+    context.read<MailboxCubit>().login(_address.text, password, rememberMe: _rememberMe);
   }
 
   @override
@@ -117,7 +118,15 @@ class _LoginScreenState extends State<LoginScreen> {
                               validator: (v) => v == null || v.isEmpty ? 'Enter your password' : null,
                               onFieldSubmitted: (_) => submit(),
                             ),
-                            const SizedBox(height: 24),
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              title: const Text('Remember me'),
+                              subtitle: const Text('Only on a trusted device'),
+                              value: _rememberMe,
+                              onChanged: (value) => setState(() => _rememberMe = value ?? false),
+                            ),
+                            const SizedBox(height: 16),
                             FilledButton(
                               onPressed: submit,
                               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
