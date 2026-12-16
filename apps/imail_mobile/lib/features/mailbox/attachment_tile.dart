@@ -4,10 +4,11 @@ import 'image_attachment_preview.dart';
 import 'pdf_attachment_preview.dart';
 
 class AttachmentTile extends StatelessWidget {
-  const AttachmentTile({super.key, required this.attachment, required this.uid, required this.folder});
+  const AttachmentTile({super.key, required this.attachment, required this.uid, required this.folder, this.accountId});
   final Map attachment;
   final String uid;
   final String folder;
+  final String? accountId;
 
   static Uri? downloadUri(String uid, String folder, Object? index) {
     final number = int.tryParse(index.toString());
@@ -30,11 +31,11 @@ class AttachmentTile extends StatelessWidget {
         leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
         title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
         subtitle: Text(size == null || size < 0 ? 'Attachment' : size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(1)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB'),
-        onTap: uri != null && size != null && size > 0 && size <= 8 * 1024 * 1024 && const {'image/png', 'image/jpeg', 'application/pdf'}.contains(type.toLowerCase()) ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => type.toLowerCase() == 'application/pdf' ? PdfAttachmentPreview(uri: uri, name: name) : ImageAttachmentPreview(uri: uri, name: name))) : null,
+        onTap: uri != null && size != null && size > 0 && size <= 8 * 1024 * 1024 && const {'image/png', 'image/jpeg', 'application/pdf'}.contains(type.toLowerCase()) ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => type.toLowerCase() == 'application/pdf' ? PdfAttachmentPreview(uri: uri, name: name, accountId: accountId) : ImageAttachmentPreview(uri: uri, name: name, accountId: accountId))) : null,
         trailing: IconButton(
-          tooltip: 'Download attachment',
+          tooltip: accountId == null ? 'Download attachment' : 'Account-specific download not yet available',
           icon: const Icon(Icons.download_outlined),
-          onPressed: uri == null ? null : () async {
+          onPressed: uri == null || accountId != null ? null : () async {
             var opened = false;
             try {
               opened = await launchUrl(uri, webOnlyWindowName: '_blank');
