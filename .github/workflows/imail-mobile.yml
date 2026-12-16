@@ -32,6 +32,8 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Verify browser account state management
+        run: flutter test --platform chrome test/accounts_cubit_test.dart
       - run: flutter build web --release --base-href /webmail/mobile/
       - run: docker build -t imail-mobile-ci .
       - run: |
