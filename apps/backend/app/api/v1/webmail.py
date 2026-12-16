@@ -85,6 +85,7 @@ WebmailAddress = Annotated[str, BeforeValidator(_normalize_webmail_address)]
 class WebmailLogin(BaseModel):
     address: WebmailAddress = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=512)
+    remember_me: bool | None = None
 
 
 class WebmailAttachment(BaseModel):
@@ -584,7 +585,7 @@ def login(payload: WebmailLogin, request: Request, response: Response, db: Sessi
         raise HTTPException(status_code=429, detail="Too many mailbox login attempts. Try again later.", headers={"Retry-After": str(retry_after)})
     transport = _mailbox_transport(db, address)
     try:
-        token = create_session(address, payload.password, **transport)
+        token = create_session(address, payload.password, **transport, **({'remember_me': True} if payload.remember_me else {}))
     except WebmailError as exc:
         try:
             _, locked = record_webmail_login_failure(address, client_ip)
@@ -601,7 +602,7 @@ def login(payload: WebmailLogin, request: Request, response: Response, db: Sessi
         delete_session(token)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     _security_event(db, request, address, "security.webmail.login.succeeded", "succeeded")
-    response.set_cookie(settings.webmail_session_cookie_name, token, max_age=settings.webmail_session_ttl_seconds, httponly=True, secure=settings.cookie_secure, samesite=settings.cookie_samesite, path="/api/v1/webmail")
+    response.set_cookie(settings.webmail_session_cookie_name, token, max_age=(30 * 86400 if payload.remember_me else None if payload.remember_me is False else settings.webmail_session_ttl_seconds), httponly=True, secure=settings.cookie_secure, samesite=settings.cookie_samesite, path="/api/v1/webmail")
     return {"authenticated": True, "address": address}
 
 
