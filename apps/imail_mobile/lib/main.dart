@@ -175,6 +175,31 @@ class MailFolderNavigation extends StatelessWidget {
           child: Image.network('/brand/imail-logo.webp', height: 64, fit: BoxFit.contain,
             errorBuilder: (_, __, ___) => const Text('iMail')),
         ),
+        const SizedBox(height: 16),
+        ListTile(
+          leading: const Icon(Icons.account_circle_outlined),
+          title: Text(state.address.isEmpty ? 'Current mailbox' : state.address, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: const Text('Signed-in account'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.switch_account_outlined),
+          title: const Text('Switch account'),
+          subtitle: const Text('Sign out and sign in to another mailbox'),
+          onTap: () async {
+            final cubit = context.read<MailboxCubit>();
+            final confirmed = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+              title: const Text('Switch mailbox?'),
+              content: const Text('Your current session will end. Sign in with the other mailbox credentials.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+                FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Continue')),
+              ],
+            ));
+            if (confirmed != true || !context.mounted) return;
+            if (closeDrawer) Navigator.of(context).pop();
+            await cubit.logout();
+          },
+        ),
         const SizedBox(height: 24),
         Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
         for (final folder in state.folders)
