@@ -345,8 +345,6 @@ services:
   ithute-imail-mobile:
     profiles: ["imail-mobile"]
     image: ithute-imail-mobile:${ITHUTE_IMAGE_TAG:?ITHUTE_IMAGE_TAG is required}
-    build:
-      context: ./apps/imail_mobile
     restart: unless-stopped
     init: true
     healthcheck:
