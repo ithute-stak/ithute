@@ -8,7 +8,11 @@ class MailApi {
   final String? accountId;
   MailApi({Uri? base, this.accountId}) : base = base ?? Uri.base.resolve('/api/v1/webmail/');
   MailApi forAccount(String id) {
-    if (!RegExp(r'^[A-Za-z0-9_-]{32,128}
+    if (!RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(id)) {
+      throw ArgumentError('Invalid mailbox account identifier');
+    }
+    return MailApi(base: base, accountId: id);
+  }
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) => request('GET', path, query: query);
   Future<Map<String, dynamic>> request(String method, String path, {Map<String, String>? query, Map<String, dynamic>? body}) async {
     final uri = base.resolve(path).replace(queryParameters: query);
@@ -44,53 +48,7 @@ class MailApi {
         MailAccount.fromJson(Map<String, dynamic>.from(item as Map))).toList(growable: false);
   }
   Future<void> removeAccount(String id) async {
-    if (!RegExp(r'^[A-Za-z0-9_-]{32,128}
-  void close() => _client.close();
-}
-class MailAccount {
-  final String id;
-  final String address;
-  const MailAccount({required this.id, required this.address});
-  factory MailAccount.fromJson(Map<String, dynamic> json) =>
-      MailAccount(id: json['id'] as String, address: json['address'] as String);
-}
-class MailSessionExpired implements Exception { const MailSessionExpired(); }
-class MailRequestFailed implements Exception {
-  final int status;
-  const MailRequestFailed(this.status);
-}
-).hasMatch(id)) {
-      throw ArgumentError('Invalid mailbox account identifier');
-    }
-    return MailApi(base: base, accountId: id);
-  }
-  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) => request('GET', path, query: query);
-  Future<Map<String, dynamic>> request(String method, String path, {Map<String, String>? query, Map<String, dynamic>? body}) async {
-    final uri = base.resolve(path).replace(queryParameters: query);
-    final req = await _client.send((await _request(method, uri, body)));
-    final raw = await req.stream.bytesToString();
-    if (req.statusCode == 401) throw const MailSessionExpired();
-    if (req.statusCode < 200 || req.statusCode >= 300) throw MailRequestFailed(req.statusCode);
-    if (raw.isEmpty) return {};
-    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
-  }
-  Future<http.Request> _request(String method, Uri uri, Map<String, dynamic>? body) async {
-    final req = http.Request(method, uri)..headers['Accept'] = 'application/json';
-    if (body != null) { req.headers['Content-Type'] = 'application/json'; req.body = jsonEncode(body); }
-    return req;
-  }
-  Future<void> login(String address, String password, {bool rememberMe = false}) async {
-    await request('POST', 'session', body: {'address': address.trim().toLowerCase(), 'password': password, 'remember_me': rememberMe});
-  }
-  Future<void> logout() async { await request('DELETE', 'session'); }
-  void close() => _client.close();
-}
-class MailSessionExpired implements Exception { const MailSessionExpired(); }
-class MailRequestFailed implements Exception {
-  final int status;
-  const MailRequestFailed(this.status);
-}
-).hasMatch(id)) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(id)) {
       throw ArgumentError('Invalid mailbox account identifier');
     }
     await request('DELETE', 'accounts/$id');
@@ -105,36 +63,12 @@ class MailRequestFailed implements Exception {
   }
   void close() => _client.close();
 }
-class MailSessionExpired implements Exception { const MailSessionExpired(); }
-class MailRequestFailed implements Exception {
-  final int status;
-  const MailRequestFailed(this.status);
-}
-).hasMatch(id)) {
-      throw ArgumentError('Invalid mailbox account identifier');
-    }
-    return MailApi(base: base, accountId: id);
-  }
-  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) => request('GET', path, query: query);
-  Future<Map<String, dynamic>> request(String method, String path, {Map<String, String>? query, Map<String, dynamic>? body}) async {
-    final uri = base.resolve(path).replace(queryParameters: query);
-    final req = await _client.send((await _request(method, uri, body)));
-    final raw = await req.stream.bytesToString();
-    if (req.statusCode == 401) throw const MailSessionExpired();
-    if (req.statusCode < 200 || req.statusCode >= 300) throw MailRequestFailed(req.statusCode);
-    if (raw.isEmpty) return {};
-    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
-  }
-  Future<http.Request> _request(String method, Uri uri, Map<String, dynamic>? body) async {
-    final req = http.Request(method, uri)..headers['Accept'] = 'application/json';
-    if (body != null) { req.headers['Content-Type'] = 'application/json'; req.body = jsonEncode(body); }
-    return req;
-  }
-  Future<void> login(String address, String password, {bool rememberMe = false}) async {
-    await request('POST', 'session', body: {'address': address.trim().toLowerCase(), 'password': password, 'remember_me': rememberMe});
-  }
-  Future<void> logout() async { await request('DELETE', 'session'); }
-  void close() => _client.close();
+class MailAccount {
+  final String id;
+  final String address;
+  const MailAccount({required this.id, required this.address});
+  factory MailAccount.fromJson(Map<String, dynamic> json) =>
+      MailAccount(id: json['id'] as String, address: json['address'] as String);
 }
 class MailSessionExpired implements Exception { const MailSessionExpired(); }
 class MailRequestFailed implements Exception {
