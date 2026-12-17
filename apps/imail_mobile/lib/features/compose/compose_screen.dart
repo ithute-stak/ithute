@@ -18,6 +18,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
   final to = TextEditingController(), cc = TextEditingController(), bcc = TextEditingController(), subject = TextEditingController(), body = TextEditingController();
   bool formatted = false;
   bool preview = false;
+  bool showRecipients = false;
+  bool showFormatting = false;
   void wrapSelection(String marker) {
     final selection = body.selection;
     if (!selection.isValid || selection.end > body.text.length) return;
@@ -71,6 +73,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         cc.text = {...addresses(row['to']?.toString() ?? ''), ...addresses(row['cc']?.toString() ?? '')}.map(addressOnly).where((a) => !excluded.contains(a.toLowerCase())).join(', ');
       }
     }
+    showRecipients = cc.text.isNotEmpty;
     body.text = '\n\n--- Original message ---\nFrom: ${row['from'] ?? ''}\nSubject: $originalSubject\n\n${row['body_text'] ?? ''}';
   }
   @override
@@ -78,6 +81,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   Future<void> submit({required bool draft}) async {
     if (busy || picking) return;
     if (!draft && addresses(to.text).isEmpty) { setState(() => error = 'Enter a recipient.'); return; }
+    if (!draft && [...addresses(to.text), ...addresses(cc.text), ...addresses(bcc.text)].any((value) => !validAddress(value))) { setState(() => error = 'Check the recipient email addresses before sending.'); return; }
     if (draft && formatted) { setState(() => error = 'Formatted drafts are not supported yet. Switch to plain text before saving.'); return; }
     if (draft && attachments.isNotEmpty) { setState(() => error = 'Server drafts cannot preserve attachments yet. Send or remove the files before saving.'); return; }
     if (draft && bcc.text.trim().isNotEmpty) { setState(() => error = 'Server drafts do not preserve Bcc yet. Remove Bcc before saving.'); return; }
@@ -95,37 +99,138 @@ class _ComposeScreenState extends State<ComposeScreen> {
       if (mounted) setState(() { busy = false; error = draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
     }
   }
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Compose'), actions: [
-      TextButton(onPressed: busy || picking ? null : () => submit(draft: true), child: const Text('Save draft')),
-      IconButton(tooltip: 'Send', onPressed: busy || picking ? null : () => submit(draft: false), icon: const Icon(Icons.send)),
-    ]),
-    body: ListView(padding: const EdgeInsets.all(16), children: [
-      if (busy) const LinearProgressIndicator(),
-      if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      for (final entry in [(to, 'To'), (cc, 'Cc'), (bcc, 'Bcc'), (subject, 'Subject')])
-        TextField(controller: entry.$1, enabled: !busy, decoration: InputDecoration(labelText: entry.$2)),
-      Wrap(spacing: 4, children: [
-        IconButton(tooltip: 'Bold selection', onPressed: busy || preview ? null : () => wrapSelection('**'), icon: const Icon(Icons.format_bold)),
-        IconButton(tooltip: 'Italic selection', onPressed: busy || preview ? null : () => wrapSelection('*'), icon: const Icon(Icons.format_italic)),
-        IconButton(tooltip: 'Underline selection', onPressed: busy || preview ? null : () => wrapSelection('__'), icon: const Icon(Icons.format_underlined)),
-        TextButton(onPressed: busy ? null : () => setState(() { preview = !preview; }), child: Text(preview ? 'Edit' : 'Preview')),
-        if (formatted) TextButton(onPressed: busy ? null : () => setState(() { body.text = MailFormatting.plain(body.text); formatted = false; preview = false; }), child: const Text('Plain text')),
-      ]),
-      if (preview) SafeMailBody(html: formatted ? MailFormatting.html(body.text) : const HtmlEscape().convert(body.text).replaceAll('\n', '<br>')) else
-      TextField(controller: body, enabled: !busy, minLines: 10, maxLines: null, decoration: const InputDecoration(labelText: 'Message')),
-      const SizedBox(height: 16),
-      OutlinedButton.icon(onPressed: busy || picking ? null : pickAttachments, icon: const Icon(Icons.attach_file), label: const Text('Attach files')),
-      const Text('Up to 20 files, 15 MB combined. Attachments are not saved in drafts yet.'),
-      for (var i = 0; i < attachments.length; i++)
-        ListTile(
-          leading: const Icon(Icons.insert_drive_file_outlined),
-          title: Text(attachments[i].name),
-          subtitle: Text('${(attachments[i].size / 1024).toStringAsFixed(1)} KB'),
-          trailing: IconButton(tooltip: 'Remove attachment', onPressed: busy || picking ? null : () => setState(() => attachments.removeAt(i)), icon: const Icon(Icons.close)),
+  bool validAddress(String value) => RegExp(r'^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$').hasMatch(addressOnly(value));
+
+  Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) {
+    return Row(children: [
+      SizedBox(width: 48, child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (context, value, _) {
+            final recipients = addresses(value.text);
+            if (recipients.length < 2) return const SizedBox.shrink();
+            return Wrap(spacing: 6, runSpacing: 4, children: [
+              for (var i = 0; i < recipients.length; i++)
+                InputChip(
+                  label: Text(recipients[i], overflow: TextOverflow.ellipsis),
+                  avatar: Icon(validAddress(recipients[i]) ? Icons.person_outline : Icons.error_outline, size: 16),
+                  onDeleted: busy ? null : () {
+                    final remaining = [...recipients]..removeAt(i);
+                    controller.text = remaining.join(', ');
+                  },
+                ),
+            ]);
+          },
         ),
-      Text(formatted ? 'Formatting markers are converted to HTML when sending. Use Preview to check.' : 'Select text to apply formatting.'),
-    ]),
-  );
+        TextField(
+        controller: controller, enabled: !busy,
+        keyboardType: TextInputType.emailAddress,
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(isDense: true, filled: false,
+          border: InputBorder.none, enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none, contentPadding: EdgeInsets.symmetric(vertical: 16)),
+      )])),
+      if (trailing != null) trailing,
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final disabled = busy || picking;
+    return Scaffold(
+      backgroundColor: colors.surface,
+      appBar: AppBar(
+        backgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('Compose'),
+        leading: IconButton(tooltip: 'Close compose', icon: const Icon(Icons.arrow_back), onPressed: disabled ? null : () async {
+          if (to.text.isEmpty && cc.text.isEmpty && bcc.text.isEmpty && subject.text.isEmpty && body.text.isEmpty && attachments.isEmpty) {
+            Navigator.of(context).pop();
+            return;
+          }
+          final discard = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+            title: const Text('Discard unsent email?'),
+            content: const Text('Your changes will be lost. To keep the message, cancel and use Save draft.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Keep writing')),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Discard')),
+            ],
+          ));
+          if (discard == true && context.mounted) Navigator.of(context).pop();
+        }),
+        actions: [
+          IconButton(tooltip: 'Attach files', onPressed: disabled ? null : pickAttachments, icon: const Icon(Icons.attach_file)),
+          IconButton(tooltip: 'Send', onPressed: disabled ? null : () => submit(draft: false),
+            color: colors.primary, icon: const Icon(Icons.send_rounded)),
+          PopupMenuButton<String>(
+            enabled: !disabled,
+            onSelected: (value) {
+              if (value == 'draft') { submit(draft: true); }
+              if (value == 'format') { setState(() => showFormatting = !showFormatting); }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'draft', child: Text('Save draft')),
+              PopupMenuItem(value: 'format', child: Text(showFormatting ? 'Hide formatting' : 'Formatting options')),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 860),
+          child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            children: [
+              if (disabled) const LinearProgressIndicator(),
+              if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(error!, style: TextStyle(color: colors.error))),
+              recipientRow(to, 'To', trailing: IconButton(
+                tooltip: showRecipients ? 'Hide Cc and Bcc' : 'Show Cc and Bcc',
+                onPressed: disabled ? null : () => setState(() => showRecipients = !showRecipients),
+                icon: Icon(showRecipients ? Icons.expand_less : Icons.expand_more),
+              )),
+              if (showRecipients || cc.text.isNotEmpty || bcc.text.isNotEmpty) ...[
+                const Divider(height: 1),
+                recipientRow(cc, 'Cc'),
+                const Divider(height: 1),
+                recipientRow(bcc, 'Bcc'),
+              ],
+              const Divider(height: 1),
+              TextField(controller: subject, enabled: !busy, textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(hintText: 'Subject', filled: false,
+                  border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(vertical: 18))),
+              const Divider(height: 1),
+              if (showFormatting || formatted) Wrap(spacing: 4, children: [
+                IconButton(tooltip: 'Bold selection', onPressed: busy || preview ? null : () => wrapSelection('**'), icon: const Icon(Icons.format_bold)),
+                IconButton(tooltip: 'Italic selection', onPressed: busy || preview ? null : () => wrapSelection('*'), icon: const Icon(Icons.format_italic)),
+                IconButton(tooltip: 'Underline selection', onPressed: busy || preview ? null : () => wrapSelection('__'), icon: const Icon(Icons.format_underlined)),
+                TextButton(onPressed: busy ? null : () => setState(() => preview = !preview), child: Text(preview ? 'Edit' : 'Preview')),
+                if (formatted) TextButton(onPressed: busy ? null : () => setState(() { body.text = MailFormatting.plain(body.text); formatted = false; preview = false; }), child: const Text('Plain text')),
+              ]),
+              if (preview) SafeMailBody(html: formatted ? MailFormatting.html(body.text) : const HtmlEscape().convert(body.text).replaceAll('\n', '<br>'))
+              else TextField(controller: body, enabled: !busy, minLines: 12, maxLines: null,
+                keyboardType: TextInputType.multiline,
+                decoration: const InputDecoration(hintText: 'Compose email', filled: false,
+                  border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(vertical: 20))),
+              for (var i = 0; i < attachments.length; i++)
+                Card(child: ListTile(
+                  leading: Icon(Icons.insert_drive_file_outlined, color: colors.primary),
+                  title: Text(attachments[i].name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  subtitle: Text('${(attachments[i].size / 1024).toStringAsFixed(1)} KB'),
+                  trailing: IconButton(tooltip: 'Remove attachment', onPressed: disabled ? null : () => setState(() => attachments.removeAt(i)), icon: const Icon(Icons.close)),
+                )),
+              if (attachments.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text('${attachments.length} files · ${(attachments.fold<int>(0, (sum, file) => sum + file.size) / 1048576).toStringAsFixed(1)} MB of 15 MB. Attachments are not saved in drafts yet.')),
+              if (formatted) const Text('Use Preview to check formatting before sending.'),
+              const SizedBox(height: 24),
+            ],
+          ),
+        )),
+      ),
+    );
+  }
 }
