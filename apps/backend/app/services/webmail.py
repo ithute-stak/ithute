@@ -822,7 +822,20 @@ def save_draft(address: str, password: str, to: list[str], cc: list[str], subjec
         if status != "OK":
             raise WebmailError("Unable to save draft")
         publish_mailbox_change(address, "changed")
-        return {"saved": True, "message_id": msg["Message-ID"], "folder": "Drafts"}
+        result = {"saved": True, "message_id": msg["Message-ID"], "folder": "Drafts"}
+        # UIDPLUS is optional; legacy clients can still save without it.
+        from app.services.webmail_draft_identity import DraftVersion
+        if hasattr(client, "response"):
+            _, values = client.response("APPENDUID")
+            if values and isinstance(values[0], bytes):
+                try:
+                    version = DraftVersion.from_appenduid(values[0])
+                except ValueError:
+                    pass
+                else:
+                    result["uid"] = version.uid
+                    result["uidvalidity"] = version.uidvalidity
+        return result
     finally:
         _close_imap(client)
 
