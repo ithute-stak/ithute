@@ -1094,12 +1094,16 @@ def download_attachment(request: Request, uid: str, index: int, folder: str = Qu
 @router.post("/drafts", status_code=201)
 def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
     address, password = _scoped_credentials(request, token)
-    if payload.previous_version is not None:
-        # Keep replacement disabled until the safety suite is verified.
-        raise HTTPException(status_code=409, detail="Draft replacement is not enabled yet")
+    revision = payload.previous_version
+    options = {} if revision is None else {"previous_version": (revision.uidvalidity, revision.uid)}
     try:
-        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=payload.body_html, attachments=[item.model_dump() for item in payload.attachments])
+        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=payload.body_html, attachments=[item.model_dump() for item in payload.attachments], **options)
     except WebmailError as exc:
+        if revision is not None and str(exc) in {
+            "Draft mailbox version changed", "Draft replacement target unavailable",
+            "Draft is being edited by another session",
+        }:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _failure(exc) from exc
 
 
