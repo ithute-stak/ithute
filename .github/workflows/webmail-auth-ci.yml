@@ -74,6 +74,7 @@ jobs:
           SECRET_KEY: ci-webmail-secret-key-000000000000000000000000
           DATABASE_URL: sqlite:///./webmail-auth-ci.db
           BOOTSTRAP_ADMIN_PASSWORD: ci-bootstrap-password-123456
+          DRAFT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
         run: pytest -q tests/test_webmail_transport.py tests/test_webmail_message_resilience.py tests/test_webmail_rich_drafts.py tests/test_webmail_draft_identity.py tests/test_webmail_draft_lock.py
 
       - name: Verify multi-account registry isolation against Redis
