@@ -23,3 +23,35 @@ class DraftVersion:
     def require_uidvalidity(self, current: int) -> None:
         if current != self.uidvalidity:
             raise ValueError("Draft mailbox version changed")
+
+
+def verify_replacement_target(client, version: DraftVersion) -> None:
+    """Require UIDPLUS, matching folder generation and an existing draft."""
+    if b"UIDPLUS" not in {str(c).upper().encode() if isinstance(c, str) else c.upper()
+                          for c in client.capabilities}:
+        raise ValueError("Draft replacement requires UIDPLUS")
+    _, values = client.response("UIDVALIDITY")
+    if not values or not isinstance(values[0], bytes) or not values[0].isdigit():
+        raise ValueError("Draft mailbox version unavailable")
+    version.require_uidvalidity(int(values[0]))
+    status, rows = client.uid("fetch", str(version.uid), "(UID FLAGS)")
+    if status != "OK" or not any(
+        isinstance(row, bytes)
+        and re.search(rb"\bUID " + str(version.uid).encode() + rb"\b", row)
+        and re.search(rb"FLAGS \([^)]*\\Draft(?:\s|\))", row, re.I)
+        and not re.search(rb"FLAGS \([^)]*\\Deleted(?:\s|\))", row, re.I)
+        for row in rows or []
+    ):
+        raise ValueError("Draft replacement target unavailable")
+
+
+def retire_replaced_draft(client, previous: DraftVersion, replacement: DraftVersion) -> bool:
+    """Never expunge unrelated messages; preserve the new draft on cleanup failure."""
+    if previous.uidvalidity != replacement.uidvalidity or previous.uid == replacement.uid:
+        return False
+    verify_replacement_target(client, previous)
+    status, _ = client.uid("store", str(previous.uid), "+FLAGS.SILENT", r"(\Deleted)")
+    if status != "OK":
+        return False
+    status, _ = client.uid("expunge", str(previous.uid))
+    return status == "OK"
