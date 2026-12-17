@@ -1,3 +1,7 @@
+@TestOn('browser')
+@Tags(['browser'])
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/features/compose/recipient_editor.dart';
