@@ -93,15 +93,15 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
     try {
       await widget.api.request('POST', draft ? 'drafts' : 'send-rich', body: {
-        'to': addresses(to.text), 'cc': addresses(cc.text), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        if (!draft) ...{'bcc': addresses(bcc.text), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
+        if (!draft) ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) setState(() { busy = false; error = draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
     }
   }
-  bool validAddress(String value) => RegExp(r'^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$').hasMatch(addressOnly(value));
+  bool validAddress(String value) => RecipientEditor.valid(value);
 
   Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) =>
       RecipientEditor(key: ValueKey(label), controller: controller, label: label,
