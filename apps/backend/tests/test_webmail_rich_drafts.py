@@ -81,3 +81,39 @@ def test_saved_draft_version(mailbox, response, expected):
     result = webmail.save_draft("owner@example.com", "test-password", [], [], "", "Draft")
     assert result["saved"] is True
     assert {key: result[key] for key in ("uid", "uidvalidity") if key in result} == expected
+
+
+@pytest.mark.parametrize("append_status, identity, retired", [
+    ("OK", b"42 18", True),
+    ("OK", None, False),
+    ("NO", None, False),
+])
+def test_replacement_preserves_previous_until_append(mailbox, monkeypatch, append_status, identity, retired):
+    events = []
+    mailbox.capabilities = ("UIDPLUS",)
+    mailbox.select = lambda *args, **kwargs: ("OK", [b"1"])
+    mailbox.response = lambda name: (name, [b"42" if name == "UIDVALIDITY" else identity])
+
+    def uid(command, identifier, *args):
+        events.append(command)
+        if command == "fetch":
+            return "OK", [b"1 (UID 17 FLAGS (\\Draft))"]
+        assert identifier == "17"
+        return "OK", [None]
+
+    def append(*args):
+        events.append("append")
+        return append_status, [None]
+
+    mailbox.uid = uid
+    mailbox.append = append
+    if append_status != "OK":
+        with pytest.raises(webmail.WebmailError):
+            webmail.save_draft("owner@example.com", "password", [], [], "", "Updated",
+                               previous_version=(42, 17))
+    else:
+        result = webmail.save_draft("owner@example.com", "password", [], [], "", "Updated",
+                                    previous_version=(42, 17))
+        assert result["previous_retired"] is retired
+    assert events == (["fetch", "append", "fetch", "store", "expunge"] if retired
+                      else ["fetch", "append"])
