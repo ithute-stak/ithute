@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import '../../core/mail_api.dart';
 import '../mailbox/safe_mail_body.dart';
 import 'mail_formatting.dart';
+import 'recipient_editor.dart';
 
 class ComposeScreen extends StatefulWidget {
   const ComposeScreen({super.key, required this.api, this.original, this.mode = 'new', this.address = ''});
@@ -101,39 +102,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
   }
   bool validAddress(String value) => RegExp(r'^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$').hasMatch(addressOnly(value));
 
-  Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) {
-    return Row(children: [
-      SizedBox(width: 48, child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: controller,
-          builder: (context, value, _) {
-            final recipients = addresses(value.text);
-            if (recipients.length < 2) return const SizedBox.shrink();
-            return Wrap(spacing: 6, runSpacing: 4, children: [
-              for (var i = 0; i < recipients.length; i++)
-                InputChip(
-                  label: Text(recipients[i], overflow: TextOverflow.ellipsis),
-                  avatar: Icon(validAddress(recipients[i]) ? Icons.person_outline : Icons.error_outline, size: 16),
-                  onDeleted: busy ? null : () {
-                    final remaining = [...recipients]..removeAt(i);
-                    controller.text = remaining.join(', ');
-                  },
-                ),
-            ]);
-          },
-        ),
-        TextField(
-        controller: controller, enabled: !busy,
-        keyboardType: TextInputType.emailAddress,
-        textInputAction: TextInputAction.next,
-        decoration: const InputDecoration(isDense: true, filled: false,
-          border: InputBorder.none, enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none, contentPadding: EdgeInsets.symmetric(vertical: 16)),
-      )])),
-      if (trailing != null) trailing,
-    ]);
-  }
+  Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) =>
+      RecipientEditor(key: ValueKey(label), controller: controller, label: label,
+        enabled: !busy && !picking, trailing: trailing);
 
   @override
   Widget build(BuildContext context) {
