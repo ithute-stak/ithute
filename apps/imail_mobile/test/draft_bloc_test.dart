@@ -1,3 +1,7 @@
+@TestOn('browser')
+@Tags(['browser'])
+library;
+
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/features/compose/draft_bloc.dart';
