@@ -69,3 +69,84 @@ def test_attachment_total_limit(mailbox):
         webmail.save_draft("owner@example.com", "test-password", [], [], "", "",
                            attachments=[{"filename": "large.bin", "content_b64": payload}] * 2)
     assert mailbox.messages == []
+
+
+@pytest.mark.parametrize("response, expected", [
+    ([b"42 17"], {"uid": 17, "uidvalidity": 42}),
+    ([b"42 17:19"], {}),
+    ([None], {}),
+])
+def test_saved_draft_version(mailbox, response, expected):
+    mailbox.response = lambda name: (name, response)
+    result = webmail.save_draft("owner@example.com", "test-password", [], [], "", "Draft")
+    assert result["saved"] is True
+    assert {key: result[key] for key in ("uid", "uidvalidity") if key in result} == expected
+
+
+@pytest.mark.parametrize("append_status, identity, retired", [
+    ("OK", b"42 18", True),
+    ("OK", None, False),
+    ("NO", None, False),
+])
+def test_replacement_preserves_previous_until_append(mailbox, monkeypatch, append_status, identity, retired):
+    from contextlib import nullcontext
+    from app.services import webmail_draft_lock
+    monkeypatch.setattr(webmail, "_redis", lambda: None)
+    monkeypatch.setattr(webmail_draft_lock, "draft_replacement_lock", lambda *args: nullcontext())
+    events = []
+    mailbox.capabilities = ("UIDPLUS",)
+    mailbox.select = lambda *args, **kwargs: ("OK", [b"1"])
+    mailbox.response = lambda name: (name, [b"42" if name == "UIDVALIDITY" else identity])
+
+    def uid(command, identifier, *args):
+        events.append(command)
+        if command == "fetch":
+            return "OK", [b"1 (UID 17 FLAGS (\\Draft))"]
+        assert identifier == "17"
+        return "OK", [None]
+
+    def append(*args):
+        events.append("append")
+        return append_status, [None]
+
+    mailbox.uid = uid
+    mailbox.append = append
+    if append_status != "OK":
+        with pytest.raises(webmail.WebmailError):
+            webmail.save_draft("owner@example.com", "password", [], [], "", "Updated",
+                               previous_version=(42, 17))
+    else:
+        result = webmail.save_draft("owner@example.com", "password", [], [], "", "Updated",
+                                    previous_version=(42, 17))
+        assert result["previous_retired"] is retired
+    assert events == (["fetch", "append", "fetch", "store", "expunge"] if retired
+                      else ["fetch", "append"])
+
+
+@pytest.mark.parametrize("lose_before_append", [True, False])
+def test_lost_replacement_lease_preserves_old_draft(mailbox, monkeypatch, lose_before_append):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from redis.exceptions import LockNotOwnedError
+    from app.services import webmail_draft_lock
+
+    lock = Mock()
+    lost = LockNotOwnedError("lease expired")
+    lock.extend.side_effect = [lost] if lose_before_append else [True, lost]
+    monkeypatch.setattr(webmail, "_redis", lambda: None)
+    monkeypatch.setattr(webmail_draft_lock, "draft_replacement_lock", lambda *args: nullcontext(lock))
+    mailbox.capabilities = ("UIDPLUS",)
+    mailbox.select = lambda *args, **kwargs: ("OK", [b"1"])
+    mailbox.response = lambda name: (name, [b"42" if name == "UIDVALIDITY" else b"42 18"])
+    mailbox.uid = Mock(return_value=("OK", [b"1 (UID 17 FLAGS (\\Draft))"]))
+    if lose_before_append:
+        with pytest.raises(webmail.WebmailError, match="lock expired"):
+            webmail.save_draft("owner@example.com", "password", [], [], "", "Updated",
+                               previous_version=(42, 17))
+        assert not mailbox.messages
+    else:
+        result = webmail.save_draft("owner@example.com", "password", [], [], "", "Updated",
+                                    previous_version=(42, 17))
+        assert result["saved"] and not result["previous_retired"]
+        assert len(mailbox.messages) == 1
+    assert all(call.args[0] == "fetch" for call in mailbox.uid.call_args_list)

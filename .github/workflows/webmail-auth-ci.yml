@@ -9,6 +9,8 @@ on:
       - "apps/backend/tests/test_webmail_transport.py"
       - "apps/backend/tests/test_webmail_rich_drafts.py"
       - "apps/backend/tests/test_webmail_draft_identity.py"
+      - "apps/backend/tests/test_webmail_draft_lock.py"
+      - "apps/backend/app/services/webmail_draft_lock.py"
       - "apps/backend/app/services/webmail_draft_identity.py"
       - "apps/backend/app/api/v1/webmail.py"
       - "apps/backend/tests/test_webmail_message_resilience.py"
@@ -25,6 +27,8 @@ on:
       - "apps/backend/tests/test_webmail_transport.py"
       - "apps/backend/tests/test_webmail_rich_drafts.py"
       - "apps/backend/tests/test_webmail_draft_identity.py"
+      - "apps/backend/tests/test_webmail_draft_lock.py"
+      - "apps/backend/app/services/webmail_draft_lock.py"
       - "apps/backend/app/services/webmail_draft_identity.py"
       - "apps/backend/app/api/v1/webmail.py"
       - "apps/backend/tests/test_webmail_message_resilience.py"
@@ -70,7 +74,8 @@ jobs:
           SECRET_KEY: ci-webmail-secret-key-000000000000000000000000
           DATABASE_URL: sqlite:///./webmail-auth-ci.db
           BOOTSTRAP_ADMIN_PASSWORD: ci-bootstrap-password-123456
-        run: pytest -q tests/test_webmail_transport.py tests/test_webmail_message_resilience.py tests/test_webmail_rich_drafts.py tests/test_webmail_draft_identity.py
+          DRAFT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+        run: pytest -q tests/test_webmail_transport.py tests/test_webmail_message_resilience.py tests/test_webmail_rich_drafts.py tests/test_webmail_draft_identity.py tests/test_webmail_draft_lock.py
 
       - name: Verify multi-account registry isolation against Redis
         working-directory: apps/backend

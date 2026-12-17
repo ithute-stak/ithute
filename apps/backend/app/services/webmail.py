@@ -789,7 +789,23 @@ def delete_message(address: str, password: str, uid: str, folder: str) -> dict:
         _close_imap(client)
 
 
-def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None) -> dict:
+def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None, previous_version: tuple[int, int] | None = None) -> dict:
+    if previous_version is None:
+        return _save_draft(address, password, to, cc, subject, body_text,
+                           bcc=bcc, body_html=body_html, attachments=attachments)
+    from app.services.webmail_draft_identity import DraftVersion
+    from app.services.webmail_draft_lock import draft_replacement_lock, DraftLockUnavailable
+    try:
+        version = DraftVersion(*previous_version)
+        with draft_replacement_lock(_redis(), address, version.uidvalidity, version.uid) as lock:
+            return _save_draft(address, password, to, cc, subject, body_text,
+                               bcc=bcc, body_html=body_html, attachments=attachments,
+                               previous_version=previous_version, replacement_lock=lock)
+    except (DraftLockUnavailable, ValueError) as exc:
+        raise WebmailError(str(exc)) from exc
+
+
+def _save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None, previous_version: tuple[int, int] | None = None, replacement_lock=None) -> dict:
     msg = EmailMessage()
     msg["From"] = sender_header(address)
     if to:
@@ -817,14 +833,28 @@ def save_draft(address: str, password: str, to: list[str], cc: list[str], subjec
                            filename=str(item.get("filename") or "attachment")[:255])
     client = _imap(address, password)
     try:
+        from app.services.webmail_draft_identity import (
+            DraftVersion, verify_replacement_target, retire_replaced_draft,
+        )
+        previous = DraftVersion(*previous_version) if previous_version is not None else None
         _ensure_folder(client, "Drafts")
+        if previous is not None:
+            _select(client, "Drafts")
+            try:
+                verify_replacement_target(client, previous)
+            except ValueError as exc:
+                raise WebmailError(str(exc)) from exc
+        if replacement_lock is not None:
+            try:
+                replacement_lock.extend(300, replace_ttl=True)
+            except redis.RedisError as exc:
+                raise WebmailError("Draft replacement lock expired or unavailable") from exc
         status, _ = client.append("Drafts", "\\Draft", imaplib.Time2Internaldate(datetime.now().timestamp()), msg.as_bytes())
         if status != "OK":
             raise WebmailError("Unable to save draft")
-        publish_mailbox_change(address, "changed")
         result = {"saved": True, "message_id": msg["Message-ID"], "folder": "Drafts"}
         # UIDPLUS is optional; legacy clients can still save without it.
-        from app.services.webmail_draft_identity import DraftVersion
+        version = None
         if hasattr(client, "response"):
             _, values = client.response("APPENDUID")
             if values and isinstance(values[0], bytes):
@@ -835,6 +865,22 @@ def save_draft(address: str, password: str, to: list[str], cc: list[str], subjec
                 else:
                     result["uid"] = version.uid
                     result["uidvalidity"] = version.uidvalidity
+        if previous is not None:
+            result["previous_retired"] = False
+            if version is not None:
+                try:
+                    _select(client, "Drafts")
+                    if replacement_lock is not None:
+                        replacement_lock.extend(300, replace_ttl=True)
+                    result["previous_retired"] = retire_replaced_draft(client, previous, version)
+                except (ValueError, WebmailError, imaplib.IMAP4.error, OSError, redis.RedisError):
+                    # The new draft is saved; report incomplete cleanup explicitly.
+                    pass
+        try:
+            publish_mailbox_change(address, "changed")
+        except redis.RedisError:
+            # Notification failure must not obscure a successful IMAP append.
+            pass
         return result
     finally:
         _close_imap(client)
