@@ -89,6 +89,10 @@ def test_saved_draft_version(mailbox, response, expected):
     ("NO", None, False),
 ])
 def test_replacement_preserves_previous_until_append(mailbox, monkeypatch, append_status, identity, retired):
+    from contextlib import nullcontext
+    from app.services import webmail_draft_lock
+    monkeypatch.setattr(webmail, "_redis", lambda: None)
+    monkeypatch.setattr(webmail_draft_lock, "draft_replacement_lock", lambda *args: nullcontext())
     events = []
     mailbox.capabilities = ("UIDPLUS",)
     mailbox.select = lambda *args, **kwargs: ("OK", [b"1"])
