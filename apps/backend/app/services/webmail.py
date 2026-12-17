@@ -790,6 +790,22 @@ def delete_message(address: str, password: str, uid: str, folder: str) -> dict:
 
 
 def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None, previous_version: tuple[int, int] | None = None) -> dict:
+    if previous_version is None:
+        return _save_draft(address, password, to, cc, subject, body_text,
+                           bcc=bcc, body_html=body_html, attachments=attachments)
+    from app.services.webmail_draft_identity import DraftVersion
+    from app.services.webmail_draft_lock import draft_replacement_lock, DraftLockUnavailable
+    try:
+        version = DraftVersion(*previous_version)
+        with draft_replacement_lock(_redis(), address, version.uidvalidity, version.uid):
+            return _save_draft(address, password, to, cc, subject, body_text,
+                               bcc=bcc, body_html=body_html, attachments=attachments,
+                               previous_version=previous_version)
+    except (DraftLockUnavailable, ValueError) as exc:
+        raise WebmailError(str(exc)) from exc
+
+
+def _save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None, previous_version: tuple[int, int] | None = None) -> dict:
     msg = EmailMessage()
     msg["From"] = sender_header(address)
     if to:
