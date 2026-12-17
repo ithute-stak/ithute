@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'recipient_cubit.dart';
+import 'contacts_repository.dart';
+import 'contact_search_cubit.dart';
 
 class RecipientEditor extends StatefulWidget {
   const RecipientEditor({super.key, required this.controller,
-    required this.label, required this.enabled, this.trailing});
+    required this.label, required this.enabled, this.trailing, this.contacts});
   final TextEditingController controller;
   final String label;
   final bool enabled;
   final Widget? trailing;
+  final ContactsRepository? contacts;
   static List<String> parse(String text) => RecipientCubit.parse(text);
   static String address(String value) => RecipientCubit.address(value);
   static bool valid(String value) => RecipientCubit.valid(value);
@@ -20,13 +23,16 @@ class _RecipientEditorState extends State<RecipientEditor> {
   final input = TextEditingController();
   final focus = FocusNode();
   late final RecipientCubit cubit;
+  ContactSearchCubit? search;
   @override
   void initState() {
     super.initState();
     cubit = RecipientCubit(widget.controller.text);
+    if (widget.contacts != null) search = ContactSearchCubit(widget.contacts!);
     focus.addListener(_onFocus);
   }
   void _onFocus() {
+    if (!focus.hasFocus) search?.clear();
     if (!focus.hasFocus && widget.enabled && input.text.trim().isNotEmpty) {
       _apply(() => cubit.commit(input.text));
     }
@@ -45,6 +51,7 @@ class _RecipientEditorState extends State<RecipientEditor> {
     focus.removeListener(_onFocus);
     focus.dispose();
     input.dispose();
+    search?.close();
     cubit.close();
     super.dispose();
   }
@@ -66,12 +73,33 @@ class _RecipientEditorState extends State<RecipientEditor> {
           ]),
           TextField(controller: input, focusNode: focus, enabled: widget.enabled,
             keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.done,
-            onChanged: (value) => _apply(() => cubit.change(value)),
-            onSubmitted: (value) => _apply(() => cubit.commit(value)),
+            onChanged: (value) {
+              _apply(() => cubit.change(value));
+              search?.search(cubit.state.pending);
+            },
+            onSubmitted: (value) {
+              _apply(() => cubit.commit(value));
+              search?.clear();
+            },
             decoration: InputDecoration(hintText: 'Email address', errorText: state.error,
               isDense: true, filled: false, border: InputBorder.none,
               enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
               contentPadding: const EdgeInsets.symmetric(vertical: 16))),
+          if (search != null) BlocBuilder<ContactSearchCubit, ContactSearchState>(
+            bloc: search!, builder: (context, results) {
+              if (!widget.enabled || !focus.hasFocus) return const SizedBox.shrink();
+              if (results.loading) return const LinearProgressIndicator();
+              return Column(children: [
+                for (final contact in results.items.where((item) => !state.recipients.any((r) => RecipientCubit.address(r).toLowerCase() == item.email.toLowerCase())))
+                  ListTile(dense: true, leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+                    title: Text(contact.name.isEmpty ? contact.email : contact.name),
+                    subtitle: contact.name.isEmpty ? null : Text(contact.email),
+                    onTap: () {
+                      _apply(() => cubit.commit(contact.email));
+                      search?.clear();
+                    }),
+              ]);
+            }),
         ])),
         if (widget.trailing != null) widget.trailing!,
       ],
