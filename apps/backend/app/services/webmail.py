@@ -789,7 +789,7 @@ def delete_message(address: str, password: str, uid: str, folder: str) -> dict:
         _close_imap(client)
 
 
-def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None) -> dict:
+def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None, previous_version: tuple[int, int] | None = None) -> dict:
     msg = EmailMessage()
     msg["From"] = sender_header(address)
     if to:
@@ -817,14 +817,24 @@ def save_draft(address: str, password: str, to: list[str], cc: list[str], subjec
                            filename=str(item.get("filename") or "attachment")[:255])
     client = _imap(address, password)
     try:
+        from app.services.webmail_draft_identity import (
+            DraftVersion, verify_replacement_target, retire_replaced_draft,
+        )
+        previous = DraftVersion(*previous_version) if previous_version is not None else None
         _ensure_folder(client, "Drafts")
+        if previous is not None:
+            _select(client, "Drafts")
+            try:
+                verify_replacement_target(client, previous)
+            except ValueError as exc:
+                raise WebmailError(str(exc)) from exc
         status, _ = client.append("Drafts", "\\Draft", imaplib.Time2Internaldate(datetime.now().timestamp()), msg.as_bytes())
         if status != "OK":
             raise WebmailError("Unable to save draft")
         publish_mailbox_change(address, "changed")
         result = {"saved": True, "message_id": msg["Message-ID"], "folder": "Drafts"}
         # UIDPLUS is optional; legacy clients can still save without it.
-        from app.services.webmail_draft_identity import DraftVersion
+        version = None
         if hasattr(client, "response"):
             _, values = client.response("APPENDUID")
             if values and isinstance(values[0], bytes):
@@ -835,6 +845,15 @@ def save_draft(address: str, password: str, to: list[str], cc: list[str], subjec
                 else:
                     result["uid"] = version.uid
                     result["uidvalidity"] = version.uidvalidity
+        if previous is not None:
+            result["previous_retired"] = False
+            if version is not None:
+                try:
+                    result["previous_retired"] = retire_replaced_draft(client, previous, version)
+                except (ValueError, imaplib.IMAP4.error, OSError):
+                    # The new draft is saved; report incomplete cleanup explicitly.
+                    pass
+            publish_mailbox_change(address, "changed")
         return result
     finally:
         _close_imap(client)
