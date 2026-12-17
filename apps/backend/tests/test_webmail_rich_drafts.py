@@ -69,3 +69,15 @@ def test_attachment_total_limit(mailbox):
         webmail.save_draft("owner@example.com", "test-password", [], [], "", "",
                            attachments=[{"filename": "large.bin", "content_b64": payload}] * 2)
     assert mailbox.messages == []
+
+
+@pytest.mark.parametrize("response, expected", [
+    ([b"42 17"], {"uid": 17, "uidvalidity": 42}),
+    ([b"42 17:19"], {}),
+    ([None], {}),
+])
+def test_saved_draft_version(mailbox, response, expected):
+    mailbox.response = lambda name: (name, response)
+    result = webmail.save_draft("owner@example.com", "test-password", [], [], "", "Draft")
+    assert result["saved"] is True
+    assert {key: result[key] for key in ("uid", "uidvalidity") if key in result} == expected
