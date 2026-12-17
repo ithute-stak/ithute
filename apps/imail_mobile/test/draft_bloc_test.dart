@@ -1,7 +1,11 @@
+@TestOn('browser')
+@Tags(['browser'])
+library;
+
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/features/compose/draft_bloc.dart';
-import '../lib/features/compose/draft_repository.dart';
+import 'package:imail_mobile/features/compose/draft_bloc.dart';
+import 'package:imail_mobile/features/compose/draft_repository.dart';
 
 void main() {
   testWidgets('debounces changes and saves latest snapshot', (tester) async {
@@ -11,6 +15,7 @@ void main() {
       writes.add('old');
       return DraftSaveResult(DraftRevision(uidvalidity: 1, uid: 1), null);
     }));
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     bloc.add(DraftChanged((_) async {
       writes.add('new');

@@ -6,6 +6,9 @@ import '../mailbox/safe_mail_body.dart';
 import 'mail_formatting.dart';
 import 'recipient_editor.dart';
 import 'contacts_repository.dart';
+import 'draft_repository.dart';
+import 'draft_bloc.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
 class ComposeScreen extends StatefulWidget {
   const ComposeScreen({super.key, required this.api, this.original, this.mode = 'new', this.address = ''});
@@ -18,6 +21,7 @@ class ComposeScreen extends StatefulWidget {
 }
 class _ComposeScreenState extends State<ComposeScreen> {
   final to = TextEditingController(), cc = TextEditingController(), bcc = TextEditingController(), subject = TextEditingController(), body = TextEditingController();
+  final draftBloc = DraftBloc();
   bool formatted = false;
   bool preview = false;
   bool showRecipients = false;
@@ -79,23 +83,49 @@ class _ComposeScreenState extends State<ComposeScreen> {
     body.text = '\n\n--- Original message ---\nFrom: ${row['from'] ?? ''}\nSubject: $originalSubject\n\n${row['body_text'] ?? ''}';
   }
   @override
-  void dispose() { for (final c in [to, cc, bcc, subject, body]) { c.dispose(); } super.dispose(); }
+  void dispose() { draftBloc.close(); for (final c in [to, cc, bcc, subject, body]) { c.dispose(); } super.dispose(); }
   Future<void> submit({required bool draft}) async {
     if (busy || picking) return;
+    if (draftBloc.state.status == DraftStatus.recoveryRequired) {
+      setState(() => error = 'Check Drafts before retrying or sending.');
+      return;
+    }
     if (!draft && addresses(to.text).isEmpty) { setState(() => error = 'Enter a recipient.'); return; }
     if (!draft && [...addresses(to.text), ...addresses(cc.text), ...addresses(bcc.text)].any((value) => !validAddress(value))) { setState(() => error = 'Check the recipient email addresses before sending.'); return; }
-    if (draft && formatted) { setState(() => error = 'Formatted drafts are not supported yet. Switch to plain text before saving.'); return; }
-    if (draft && attachments.isNotEmpty) { setState(() => error = 'Server drafts cannot preserve attachments yet. Send or remove the files before saving.'); return; }
-    if (draft && bcc.text.trim().isNotEmpty) { setState(() => error = 'Server drafts do not preserve Bcc yet. Remove Bcc before saving.'); return; }
     setState(() { busy = true; error = null; });
     final row = widget.original;
     final reply = widget.mode == 'reply' || widget.mode == 'reply-all';
     final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
     try {
-      await widget.api.request('POST', draft ? 'drafts' : 'send-rich', body: {
+      if (draft) {
+        final repository = DraftRepository(widget.api);
+        final recipients = addresses(to.text).map(RecipientEditor.address).toList();
+        final copies = addresses(cc.text).map(RecipientEditor.address).toList();
+        final hidden = addresses(bcc.text).map(RecipientEditor.address).toList();
+        final title = subject.text;
+        final plain = formatted ? MailFormatting.plain(body.text) : body.text;
+        final html = formatted ? MailFormatting.html(body.text) : '';
+        final files = [for (final file in attachments) <String, dynamic>{
+          'filename': file.name, 'content_type': 'application/octet-stream',
+          'content_b64': base64Encode(file.bytes!),
+        }];
+        final completion = draftBloc.stream.firstWhere((state) =>
+            state.status == DraftStatus.saved || state.status == DraftStatus.recoveryRequired);
+        draftBloc.add(DraftChanged((previous) => repository.save(
+          to: recipients, cc: copies, bcc: hidden, subject: title,
+          bodyText: plain, bodyHtml: html, attachments: files, previous: previous,
+        )));
+        draftBloc.add(const DraftSaveRequested());
+        final outcome = await completion;
+        if (outcome.status != DraftStatus.saved) {
+          throw StateError('Draft recovery required');
+        }
+      } else {
+      await widget.api.request('POST', 'send-rich', body: {
         'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        if (!draft) ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) setState(() { busy = false; error = draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
@@ -156,6 +186,18 @@ class _ComposeScreenState extends State<ComposeScreen> {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             children: [
+              BlocBuilder<DraftBloc, DraftState>(
+                bloc: draftBloc,
+                builder: (context, state) {
+                  if (state.status == DraftStatus.saving) {
+                    return const Text('Saving draft…');
+                  }
+                  if (state.status == DraftStatus.recoveryRequired) {
+                    return Text('Check Drafts before retrying.', style: TextStyle(color: colors.error));
+                  }
+                  return const SizedBox.shrink();
+                },
+              ),
               if (disabled) const LinearProgressIndicator(),
               if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(error!, style: TextStyle(color: colors.error))),
@@ -197,7 +239,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   trailing: IconButton(tooltip: 'Remove attachment', onPressed: disabled ? null : () => setState(() => attachments.removeAt(i)), icon: const Icon(Icons.close)),
                 )),
               if (attachments.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text('${attachments.length} files · ${(attachments.fold<int>(0, (sum, file) => sum + file.size) / 1048576).toStringAsFixed(1)} MB of 15 MB. Attachments are not saved in drafts yet.')),
+                child: Text('${attachments.length} files · ${(attachments.fold<int>(0, (sum, file) => sum + file.size) / 1048576).toStringAsFixed(1)} MB of 15 MB.')),
               if (formatted) const Text('Use Preview to check formatting before sending.'),
               const SizedBox(height: 24),
             ],
