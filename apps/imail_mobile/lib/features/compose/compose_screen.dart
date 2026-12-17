@@ -5,6 +5,7 @@ import '../../core/mail_api.dart';
 import '../mailbox/safe_mail_body.dart';
 import 'mail_formatting.dart';
 import 'recipient_editor.dart';
+import 'contacts_repository.dart';
 
 class ComposeScreen extends StatefulWidget {
   const ComposeScreen({super.key, required this.api, this.original, this.mode = 'new', this.address = ''});
@@ -104,7 +105,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) =>
       RecipientEditor(key: ValueKey(label), controller: controller, label: label,
-        enabled: !busy && !picking, trailing: trailing);
+        enabled: !busy && !picking, trailing: trailing,
+        contacts: ContactsRepository(widget.api));
 
   @override
   Widget build(BuildContext context) {
