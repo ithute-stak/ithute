@@ -789,17 +789,32 @@ def delete_message(address: str, password: str, uid: str, folder: str) -> dict:
         _close_imap(client)
 
 
-def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str) -> dict:
+def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None) -> dict:
     msg = EmailMessage()
     msg["From"] = sender_header(address)
     if to:
         msg["To"] = ", ".join(to)
     if cc:
         msg["Cc"] = ", ".join(cc)
+    if bcc:
+        msg["Bcc"] = ", ".join(bcc)
     msg["Subject"] = subject
     msg["Date"] = format_datetime(datetime.now(timezone.utc))
     msg["Message-ID"] = make_msgid(domain=address.split("@", 1)[-1])
     msg.set_content(body_text)
+    if body_html:
+        msg.add_alternative(body_html, subtype="html")
+    total = 0
+    for item in attachments or []:
+        try:
+            payload = base64.b64decode(str(item.get("content_b64", "")), validate=True)
+        except (ValueError, TypeError) as exc:
+            raise WebmailError("Attachment data is invalid") from exc
+        total += len(payload)
+        if total > 15 * 1024 * 1024:
+            raise WebmailError("Total attachment size exceeds 15 MB")
+        msg.add_attachment(payload, maintype="application", subtype="octet-stream",
+                           filename=str(item.get("filename") or "attachment")[:255])
     client = _imap(address, password)
     try:
         _ensure_folder(client, "Drafts")
