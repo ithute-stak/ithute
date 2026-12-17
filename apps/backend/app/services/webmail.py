@@ -852,7 +852,6 @@ def _save_draft(address: str, password: str, to: list[str], cc: list[str], subje
         status, _ = client.append("Drafts", "\\Draft", imaplib.Time2Internaldate(datetime.now().timestamp()), msg.as_bytes())
         if status != "OK":
             raise WebmailError("Unable to save draft")
-        publish_mailbox_change(address, "changed")
         result = {"saved": True, "message_id": msg["Message-ID"], "folder": "Drafts"}
         # UIDPLUS is optional; legacy clients can still save without it.
         version = None
@@ -870,13 +869,18 @@ def _save_draft(address: str, password: str, to: list[str], cc: list[str], subje
             result["previous_retired"] = False
             if version is not None:
                 try:
+                    _select(client, "Drafts")
                     if replacement_lock is not None:
                         replacement_lock.extend(300, replace_ttl=True)
                     result["previous_retired"] = retire_replaced_draft(client, previous, version)
-                except (ValueError, imaplib.IMAP4.error, OSError, redis.RedisError):
+                except (ValueError, WebmailError, imaplib.IMAP4.error, OSError, redis.RedisError):
                     # The new draft is saved; report incomplete cleanup explicitly.
                     pass
+        try:
             publish_mailbox_change(address, "changed")
+        except redis.RedisError:
+            # Notification failure must not obscure a successful IMAP append.
+            pass
         return result
     finally:
         _close_imap(client)
