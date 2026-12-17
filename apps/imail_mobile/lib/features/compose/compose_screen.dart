@@ -6,6 +6,7 @@ import '../mailbox/safe_mail_body.dart';
 import 'mail_formatting.dart';
 import 'recipient_editor.dart';
 import 'contacts_repository.dart';
+import 'draft_repository.dart';
 
 class ComposeScreen extends StatefulWidget {
   const ComposeScreen({super.key, required this.api, this.original, this.mode = 'new', this.address = ''});
@@ -84,18 +85,30 @@ class _ComposeScreenState extends State<ComposeScreen> {
     if (busy || picking) return;
     if (!draft && addresses(to.text).isEmpty) { setState(() => error = 'Enter a recipient.'); return; }
     if (!draft && [...addresses(to.text), ...addresses(cc.text), ...addresses(bcc.text)].any((value) => !validAddress(value))) { setState(() => error = 'Check the recipient email addresses before sending.'); return; }
-    if (draft && formatted) { setState(() => error = 'Formatted drafts are not supported yet. Switch to plain text before saving.'); return; }
-    if (draft && attachments.isNotEmpty) { setState(() => error = 'Server drafts cannot preserve attachments yet. Send or remove the files before saving.'); return; }
-    if (draft && bcc.text.trim().isNotEmpty) { setState(() => error = 'Server drafts do not preserve Bcc yet. Remove Bcc before saving.'); return; }
     setState(() { busy = true; error = null; });
     final row = widget.original;
     final reply = widget.mode == 'reply' || widget.mode == 'reply-all';
     final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
     try {
-      await widget.api.request('POST', draft ? 'drafts' : 'send-rich', body: {
+      if (draft) {
+        await DraftRepository(widget.api).save(
+          to: addresses(to.text).map(RecipientEditor.address).toList(),
+          cc: addresses(cc.text).map(RecipientEditor.address).toList(),
+          bcc: addresses(bcc.text).map(RecipientEditor.address).toList(),
+          subject: subject.text,
+          bodyText: formatted ? MailFormatting.plain(body.text) : body.text,
+          bodyHtml: formatted ? MailFormatting.html(body.text) : '',
+          attachments: [for (final file in attachments) {
+            'filename': file.name, 'content_type': 'application/octet-stream',
+            'content_b64': base64Encode(file.bytes!),
+          }],
+        );
+      } else {
+      await widget.api.request('POST', 'send-rich', body: {
         'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        if (!draft) ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) setState(() { busy = false; error = draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
@@ -197,7 +210,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   trailing: IconButton(tooltip: 'Remove attachment', onPressed: disabled ? null : () => setState(() => attachments.removeAt(i)), icon: const Icon(Icons.close)),
                 )),
               if (attachments.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text('${attachments.length} files · ${(attachments.fold<int>(0, (sum, file) => sum + file.size) / 1048576).toStringAsFixed(1)} MB of 15 MB. Attachments are not saved in drafts yet.')),
+                child: Text('${attachments.length} files · ${(attachments.fold<int>(0, (sum, file) => sum + file.size) / 1048576).toStringAsFixed(1)} MB of 15 MB.')),
               if (formatted) const Text('Use Preview to check formatting before sending.'),
               const SizedBox(height: 24),
             ],
