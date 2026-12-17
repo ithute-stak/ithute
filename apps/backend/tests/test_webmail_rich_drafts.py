@@ -1,0 +1,71 @@
+import base64
+from email import policy
+from email.parser import BytesParser
+
+import pytest
+
+from app.services import webmail
+
+
+class FakeImap:
+    def __init__(self):
+        self.messages = []
+
+    def append(self, folder, flags, date, raw):
+        self.messages.append((folder, flags, raw))
+        return "OK", [b"APPEND completed"]
+
+
+@pytest.fixture
+def mailbox(monkeypatch):
+    client = FakeImap()
+    monkeypatch.setattr(webmail, "_imap", lambda *args: client)
+    monkeypatch.setattr(webmail, "_ensure_folder", lambda *args: None)
+    monkeypatch.setattr(webmail, "_close_imap", lambda *args: None)
+    monkeypatch.setattr(webmail, "sender_header", lambda address: address)
+    monkeypatch.setattr(webmail, "publish_mailbox_change", lambda *args: None)
+    return client
+
+
+def test_rich_draft_preserves_mime(mailbox):
+    result = webmail.save_draft(
+        "owner@example.com", "test-password", ["to@example.com"],
+        ["cc@example.com"], "Draft subject", "Plain text",
+        bcc=["hidden@example.com"], body_html="<p>Rich text</p>",
+        attachments=[{"filename": "note.txt", "content_b64": base64.b64encode(b"note").decode()}],
+    )
+    assert result["saved"] is True
+    folder, flags, raw = mailbox.messages[0]
+    assert folder == "Drafts"
+    assert flags == r"\Draft"
+    msg = BytesParser(policy=policy.default).parsebytes(raw)
+    assert str(msg["Bcc"]) == "hidden@example.com"
+    assert str(msg["To"]) == "to@example.com"
+    assert str(msg["Cc"]) == "cc@example.com"
+    assert msg.get_body(preferencelist=("plain",)).get_content().strip() == "Plain text"
+    assert msg.get_body(preferencelist=("html",)).get_content().strip() == "<p>Rich text</p>"
+    part = next(msg.iter_attachments())
+    assert part.get_filename() == "note.txt"
+    assert part.get_payload(decode=True) == b"note"
+
+
+def test_legacy_plain_draft(mailbox):
+    webmail.save_draft("owner@example.com", "test-password", [], [], "", "Unfinished")
+    msg = BytesParser(policy=policy.default).parsebytes(mailbox.messages[0][2])
+    assert msg.get_content().strip() == "Unfinished"
+    assert msg["Bcc"] is None
+
+
+def test_invalid_attachment_never_appended(mailbox):
+    with pytest.raises(webmail.WebmailError, match="Attachment data is invalid"):
+        webmail.save_draft("owner@example.com", "test-password", [], [], "", "",
+                           attachments=[{"filename": "bad.txt", "content_b64": "!!!"}])
+    assert mailbox.messages == []
+
+
+def test_attachment_total_limit(mailbox):
+    payload = base64.b64encode(b"x" * (8 * 1024 * 1024)).decode()
+    with pytest.raises(webmail.WebmailError, match="15 MB"):
+        webmail.save_draft("owner@example.com", "test-password", [], [], "", "",
+                           attachments=[{"filename": "large.bin", "content_b64": payload}] * 2)
+    assert mailbox.messages == []

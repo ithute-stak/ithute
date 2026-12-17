@@ -7,6 +7,10 @@ on:
       - "apps/backend/app/services/webmail_account_registry.py"
       - "apps/backend/tests/test_webmail_account_registry.py"
       - "apps/backend/tests/test_webmail_transport.py"
+      - "apps/backend/tests/test_webmail_rich_drafts.py"
+      - "apps/backend/tests/test_webmail_draft_identity.py"
+      - "apps/backend/app/services/webmail_draft_identity.py"
+      - "apps/backend/app/api/v1/webmail.py"
       - "apps/backend/tests/test_webmail_message_resilience.py"
       - "apps/frontend/app/webmail/**"
       - "compose.production.yml"
@@ -19,6 +23,10 @@ on:
       - "apps/backend/app/services/webmail_account_registry.py"
       - "apps/backend/tests/test_webmail_account_registry.py"
       - "apps/backend/tests/test_webmail_transport.py"
+      - "apps/backend/tests/test_webmail_rich_drafts.py"
+      - "apps/backend/tests/test_webmail_draft_identity.py"
+      - "apps/backend/app/services/webmail_draft_identity.py"
+      - "apps/backend/app/api/v1/webmail.py"
       - "apps/backend/tests/test_webmail_message_resilience.py"
       - "apps/frontend/app/webmail/**"
       - "compose.production.yml"
@@ -62,7 +70,7 @@ jobs:
           SECRET_KEY: ci-webmail-secret-key-000000000000000000000000
           DATABASE_URL: sqlite:///./webmail-auth-ci.db
           BOOTSTRAP_ADMIN_PASSWORD: ci-bootstrap-password-123456
-        run: pytest -q tests/test_webmail_transport.py tests/test_webmail_message_resilience.py
+        run: pytest -q tests/test_webmail_transport.py tests/test_webmail_message_resilience.py tests/test_webmail_rich_drafts.py tests/test_webmail_draft_identity.py
 
       - name: Verify multi-account registry isolation against Redis
         working-directory: apps/backend

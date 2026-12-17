@@ -127,6 +127,10 @@ class WebmailDraft(BaseModel):
     subject: str = Field(default="", max_length=998)
     body_text: str = Field(default="", max_length=2_000_000)
 
+    bcc: list[WebmailAddress] = Field(default_factory=list, max_length=100)
+    body_html: str = Field(default="", max_length=2_000_000)
+    attachments: list[WebmailAttachment] = Field(default_factory=list, max_length=20)
+
 
 class WebmailFlags(BaseModel):
     seen: bool | None = None
@@ -1085,7 +1089,7 @@ def download_attachment(request: Request, uid: str, index: int, folder: str = Qu
 def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
     address, password = _scoped_credentials(request, token)
     try:
-        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text)
+        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=payload.body_html, attachments=[item.model_dump() for item in payload.attachments])
     except WebmailError as exc:
         raise _failure(exc) from exc
 
