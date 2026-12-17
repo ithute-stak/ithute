@@ -121,7 +121,13 @@ class WebmailRichSend(BaseModel):
     request_read_receipt: bool = False
 
 
+class WebmailDraftVersion(BaseModel):
+    uidvalidity: int = Field(strict=True, ge=1, le=4294967295)
+    uid: int = Field(strict=True, ge=1, le=4294967295)
+
+
 class WebmailDraft(BaseModel):
+    previous_version: WebmailDraftVersion | None = None
     to: list[WebmailAddress] = Field(default_factory=list, max_length=100)
     cc: list[WebmailAddress] = Field(default_factory=list, max_length=100)
     subject: str = Field(default="", max_length=998)
@@ -1088,6 +1094,9 @@ def download_attachment(request: Request, uid: str, index: int, folder: str = Qu
 @router.post("/drafts", status_code=201)
 def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
     address, password = _scoped_credentials(request, token)
+    if payload.previous_version is not None:
+        # Keep replacement disabled until the safety suite is verified.
+        raise HTTPException(status_code=409, detail="Draft replacement is not enabled yet")
     try:
         return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=payload.body_html, attachments=[item.model_dump() for item in payload.attachments])
     except WebmailError as exc:
