@@ -31,9 +31,10 @@ jobs:
           ITHUTE_IMAGE_TAG=ci docker compose -f ../../compose.production.yml --profile imail-mobile config --quiet
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test
-      - name: Verify browser account state management
-        run: flutter test --platform chrome test/accounts_cubit_test.dart
+      - name: Verify native-compatible tests
+        run: flutter test --exclude-tags browser
+      - name: Verify browser account and recipient state management
+        run: flutter test --platform chrome test/accounts_cubit_test.dart test/recipient_editor_test.dart test/contact_search_cubit_test.dart
       - run: flutter build web --release --base-href /webmail/mobile/
       - run: docker build -t imail-mobile-ci .
       - run: |

@@ -4,6 +4,8 @@ import 'package:file_picker/file_picker.dart';
 import '../../core/mail_api.dart';
 import '../mailbox/safe_mail_body.dart';
 import 'mail_formatting.dart';
+import 'recipient_editor.dart';
+import 'contacts_repository.dart';
 
 class ComposeScreen extends StatefulWidget {
   const ComposeScreen({super.key, required this.api, this.original, this.mode = 'new', this.address = ''});
@@ -91,49 +93,20 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
     try {
       await widget.api.request('POST', draft ? 'drafts' : 'send-rich', body: {
-        'to': addresses(to.text), 'cc': addresses(cc.text), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        if (!draft) ...{'bcc': addresses(bcc.text), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
+        if (!draft) ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) setState(() { busy = false; error = draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
     }
   }
-  bool validAddress(String value) => RegExp(r'^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$').hasMatch(addressOnly(value));
+  bool validAddress(String value) => RecipientEditor.valid(value);
 
-  Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) {
-    return Row(children: [
-      SizedBox(width: 48, child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: controller,
-          builder: (context, value, _) {
-            final recipients = addresses(value.text);
-            if (recipients.length < 2) return const SizedBox.shrink();
-            return Wrap(spacing: 6, runSpacing: 4, children: [
-              for (var i = 0; i < recipients.length; i++)
-                InputChip(
-                  label: Text(recipients[i], overflow: TextOverflow.ellipsis),
-                  avatar: Icon(validAddress(recipients[i]) ? Icons.person_outline : Icons.error_outline, size: 16),
-                  onDeleted: busy ? null : () {
-                    final remaining = [...recipients]..removeAt(i);
-                    controller.text = remaining.join(', ');
-                  },
-                ),
-            ]);
-          },
-        ),
-        TextField(
-        controller: controller, enabled: !busy,
-        keyboardType: TextInputType.emailAddress,
-        textInputAction: TextInputAction.next,
-        decoration: const InputDecoration(isDense: true, filled: false,
-          border: InputBorder.none, enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none, contentPadding: EdgeInsets.symmetric(vertical: 16)),
-      )])),
-      if (trailing != null) trailing,
-    ]);
-  }
+  Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) =>
+      RecipientEditor(key: ValueKey(label), controller: controller, label: label,
+        enabled: !busy && !picking, trailing: trailing,
+        contacts: ContactsRepository(widget.api));
 
   @override
   Widget build(BuildContext context) {

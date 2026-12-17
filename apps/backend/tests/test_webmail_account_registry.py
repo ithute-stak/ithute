@@ -332,3 +332,44 @@ def test_public_account_management(accounts, monkeypatch):
     finally:
         for value in created:
             registry.revoke_registry(value)
+
+
+def test_contact_search_is_account_scoped(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+
+    _, browser, session = accounts
+    a, b = browser(), browser()
+    first = registry.register_authenticated_session(a, session("a@example.test"))
+    second = registry.register_authenticated_session(a, session("b@example.test"))
+    foreign = registry.register_authenticated_session(b, session("c@example.test"))
+    calls = []
+
+    def contacts(address, query):
+        calls.append((address, query))
+        return [{"email": address, "name": query}]
+
+    monkeypatch.setattr(webmail, "contacts", contacts)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    with TestClient(app) as client:
+        client.cookies.set(webmail.ACCOUNT_COOKIE, a)
+        for selector, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            response = client.get("/webmail/contacts", params={"q": "ithute"}, headers={
+                "x-imail-account-request": "1", "x-imail-account-id": selector,
+            })
+            assert response.status_code == 200
+            assert response.json()["items"] == [{"email": address, "name": "ithute"}]
+            assert calls[-1] == (address, "ithute")
+        before = len(calls)
+        registry.revoke_account(a, first)
+        for selector in [foreign, first, "invalid", ""]:
+            response = client.get("/webmail/contacts", headers={
+                "x-imail-account-request": "1", "x-imail-account-id": selector,
+            })
+            assert response.status_code == 401
+        assert client.get("/webmail/contacts", headers={
+            "x-imail-account-id": second,
+        }).status_code == 403
+        assert len(calls) == before
