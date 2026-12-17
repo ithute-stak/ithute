@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'recipient_cubit.dart';
 
-/// Keeps the parent controller as the complete submission value, including
-/// unfinished input. Chips and the editable suffix are displayed separately.
 class RecipientEditor extends StatefulWidget {
   const RecipientEditor({super.key, required this.controller,
     required this.label, required this.enabled, this.trailing});
@@ -9,12 +9,9 @@ class RecipientEditor extends StatefulWidget {
   final String label;
   final bool enabled;
   final Widget? trailing;
-  static List<String> parse(String text) => text.split(RegExp(r'[;,]'))
-      .map((value) => value.trim()).where((value) => value.isNotEmpty).toList();
-  static String address(String value) =>
-      RegExp(r'<([^>]+)>').firstMatch(value)?.group(1)?.trim() ?? value.trim();
-  static bool valid(String value) =>
-      RegExp(r'^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$').hasMatch(address(value));
+  static List<String> parse(String text) => RecipientCubit.parse(text);
+  static String address(String value) => RecipientCubit.address(value);
+  static bool valid(String value) => RecipientCubit.valid(value);
   @override
   State<RecipientEditor> createState() => _RecipientEditorState();
 }
@@ -22,77 +19,62 @@ class RecipientEditor extends StatefulWidget {
 class _RecipientEditorState extends State<RecipientEditor> {
   final input = TextEditingController();
   final focus = FocusNode();
-  final recipients = <String>[];
-  String? error;
+  late final RecipientCubit cubit;
   @override
   void initState() {
     super.initState();
-    recipients.addAll(RecipientEditor.parse(widget.controller.text));
+    cubit = RecipientCubit(widget.controller.text);
     focus.addListener(_onFocus);
   }
   void _onFocus() {
-    if (!focus.hasFocus && input.text.trim().isNotEmpty) _commit();
+    if (!focus.hasFocus && widget.enabled && input.text.trim().isNotEmpty) {
+      _apply(() => cubit.commit(input.text));
+    }
   }
-  void _sync() {
-    widget.controller.text = [...recipients, if (input.text.trim().isNotEmpty)
-      input.text.trim()].join(', ');
-  }
-  void _commit() {
-    final values = RecipientEditor.parse(input.text);
-    final pending = <String>[];
-    setState(() {
-      for (final value in values) {
-        if (!RecipientEditor.valid(value)) {
-          pending.add(value);
-        } else if (!recipients.any((item) => RecipientEditor.address(item).toLowerCase()
-            == RecipientEditor.address(value).toLowerCase())) {
-          recipients.add(value);
-        }
-      }
-      input.text = pending.join(', ');
-      error = pending.isEmpty ? null : 'Check email address';
-      _sync();
-    });
+  void _apply(VoidCallback action) {
+    action();
+    final state = cubit.state;
+    if (input.text != state.pending) {
+      input.value = TextEditingValue(text: state.pending,
+        selection: TextSelection.collapsed(offset: state.pending.length));
+    }
+    widget.controller.text = state.submission;
   }
   @override
   void dispose() {
     focus.removeListener(_onFocus);
     focus.dispose();
     input.dispose();
+    cubit.close();
     super.dispose();
   }
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      SizedBox(width: 48, child: Padding(padding: const EdgeInsets.only(top: 16),
-        child: Text(widget.label))),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (recipients.isNotEmpty) Wrap(spacing: 6, runSpacing: 4, children: [
-          for (final recipient in recipients) InputChip(
-            label: Text(recipient, overflow: TextOverflow.ellipsis),
-            avatar: Icon(RecipientEditor.valid(recipient) ? Icons.person_outline : Icons.error_outline, size: 16),
-            onDeleted: !widget.enabled ? null : () => setState(() {
-              recipients.remove(recipient); _sync();
-            }),
-          ),
-        ]),
-        TextField(controller: input, focusNode: focus, enabled: widget.enabled,
-          keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.done,
-          onChanged: (value) {
-            if (value.endsWith(',') || value.endsWith(';')) {
-              _commit();
-            } else {
-              setState(() { error = null; _sync(); });
-            }
-          },
-          onSubmitted: (_) => _commit(),
-          decoration: InputDecoration(hintText: 'Email address', errorText: error,
-            isDense: true, filled: false, border: InputBorder.none,
-            enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(vertical: 16))),
-      ])),
-      if (widget.trailing != null) widget.trailing!,
-    ],
+  Widget build(BuildContext context) => BlocBuilder<RecipientCubit, RecipientState>(
+    bloc: cubit,
+    builder: (context, state) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(width: 48, child: Padding(padding: const EdgeInsets.only(top: 16),
+          child: Text(widget.label))),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (state.recipients.isNotEmpty) Wrap(spacing: 6, runSpacing: 4, children: [
+            for (var i = 0; i < state.recipients.length; i++) InputChip(
+              label: Text(state.recipients[i], overflow: TextOverflow.ellipsis),
+              avatar: Icon(RecipientCubit.valid(state.recipients[i]) ? Icons.person_outline : Icons.error_outline, size: 16),
+              onDeleted: !widget.enabled ? null : () => _apply(() => cubit.removeAt(i)),
+            ),
+          ]),
+          TextField(controller: input, focusNode: focus, enabled: widget.enabled,
+            keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.done,
+            onChanged: (value) => _apply(() => cubit.change(value)),
+            onSubmitted: (value) => _apply(() => cubit.commit(value)),
+            decoration: InputDecoration(hintText: 'Email address', errorText: state.error,
+              isDense: true, filled: false, border: InputBorder.none,
+              enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 16))),
+        ])),
+        if (widget.trailing != null) widget.trailing!,
+      ],
+    ),
   );
 }
