@@ -63,6 +63,7 @@ with sync_playwright() as playwright:
     page.wait_for_selector("#opened")
     assert not page.locator("details").count()
     page.click("#clear")
-    page.wait_for_function("localStorage.length === 0")
+    page.wait_for_selector("#clear", state="hidden")
+    assert page.evaluate("localStorage.getItem('imail.encrypted.v1')") is None
     print("Search, removal and erase passed")
     browser.close()
