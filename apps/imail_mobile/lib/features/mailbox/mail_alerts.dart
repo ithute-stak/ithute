@@ -179,6 +179,12 @@ class MailAlerts extends ChangeNotifier {
           onChanged: (v) { badge = v; notifyListeners(); }),
         SwitchListTile(title: const Text('In-app alerts'), value: inApp,
           onChanged: (v) { inApp = v; notifyListeners(); }),
+        if (mailbox.api.accountId == null)
+          ListTile(leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Background notifications'),
+            subtitle: const Text('Manage alerts when iMail is closed on this device.'),
+            trailing: const Icon(Icons.open_in_new),
+            onTap: () { web.window.open('/webmail/mobile/alerts/index.html', '_blank', 'noopener'); }),
         SwitchListTile(title: const Text('Browser alerts'), value: browser,
           subtitle: Text(notice ?? 'When the tab is hidden. Message details stay private.'),
           onChanged: toggleBrowser),

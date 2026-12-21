@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
+import '../../core/offline_library.dart';
+import 'package:html/parser.dart' as parser;
 import '../compose/compose_screen.dart';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -200,6 +202,10 @@ class _ThreadMessageState extends State<_ThreadMessage> {
               if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder, accountId: widget.api.accountId),
             const SizedBox(height: 14),
             Wrap(spacing: 8, children: [
+              if (widget.folder != 'Drafts' && (plain.isNotEmpty || html.isNotEmpty))
+                OutlinedButton.icon(onPressed: () => saveOffline(data,
+                  plain.trim().isNotEmpty ? plain : parser.parseFragment(html).text ?? ''),
+                  icon: const Icon(Icons.offline_pin_outlined), label: const Text('Save offline')),
               for (final mode in ['reply', 'reply-all', 'forward'])
                 OutlinedButton.icon(onPressed: () async {
                   String address = '';

@@ -110,6 +110,7 @@ def test_http_mailbox_scope(accounts, monkeypatch):
         calls.append(address)
         return {"items": [{"uid": "42", "subject": address}], "total": 1}
 
+    monkeypatch.setattr(webmail, "folders", lambda address, password: [{"name": address}])
     monkeypatch.setattr(webmail, "messages", fake_messages)
     app = FastAPI()
     app.include_router(webmail.router)
@@ -119,11 +120,14 @@ def test_http_mailbox_scope(accounts, monkeypatch):
         client.cookies.set(webmail.ACCOUNT_COOKIE, a)
         headers = {"x-imail-account-request": "1"}
         for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            assert client.get("/webmail/folders", headers={**headers, "x-imail-account-id": account}).json() == {"items": [{"name": address}]}
             response = client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account})
             assert response.status_code == 200
             assert response.json()["items"] == [{"uid": "42", "subject": address}]
         before = len(calls)
+        assert client.get("/webmail/folders").json()["items"] == [{"name": "legacy@example.test"}]
         for account in [foreign, "invalid", ""]:
+            assert client.get("/webmail/folders", headers={**headers, "x-imail-account-id": account}).status_code == 401
             assert client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account}).status_code == 401
         assert client.get("/webmail/messages", headers=headers).status_code == 401
         assert client.get("/webmail/messages", headers={"x-imail-account-id": first}).status_code == 403
@@ -329,6 +333,17 @@ def test_public_account_management(accounts, monkeypatch):
             assert client.get(path, headers=headers).json()["items"] == [two]
             assert client.delete(path, headers=headers).status_code == 200
             assert client.get(path, headers=headers).status_code == 401
+            # A primary sign-out also ends additional mailbox sessions.
+            extra = client.post(path, headers=headers, json=payload).json()
+            previous = created[-1]
+            assert client.delete("/api/v1/webmail/session").status_code == 204
+            assert webmail.ACCOUNT_COOKIE not in client.cookies
+            with pytest.raises(WebmailError):
+                registry.resolve_account(previous, extra["id"])
+            # New primary logins never inherit a prior browser registry.
+            assert client.post(path, headers=headers, json=payload).status_code == 201
+            assert client.post("/api/v1/webmail/session", json=payload).is_success
+            assert webmail.ACCOUNT_COOKIE not in client.cookies
     finally:
         for value in created:
             registry.revoke_registry(value)
@@ -373,3 +388,116 @@ def test_contact_search_is_account_scoped(accounts, monkeypatch):
             "x-imail-account-id": second,
         }).status_code == 403
         assert len(calls) == before
+
+
+def test_background_alert_lifecycle(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+    from app.services import imail_push as push
+
+    store, _, session = accounts
+    token = session("alerts@example.test")
+    name = push.record_key(token)
+    monkeypatch.setattr(push, "DUE", name + ":queue")
+    monkeypatch.setattr(push, "SIGNER", name + ":signing")
+    endpoint = "https://fcm.googleapis.com/fcm/send/" + secrets.token_urlsafe(32)
+    owner = "imail:push:owner:" + push.hash_token(endpoint)
+    state = [8, 101, 5]
+    deliveries = []
+    result = 201
+
+    def simulate(url, **kwargs):
+        assert url == endpoint and kwargs["content"] == b""
+        assert not kwargs["follow_redirects"]
+        assert kwargs["headers"]["Authorization"].startswith("vapid t=")
+        deliveries.append(url)
+        return type("Reply", (), {"status_code": result})()
+
+    monkeypatch.setattr(push.httpx, "post", simulate)
+    monkeypatch.setattr(push, "inbox", lambda address, password, previous=None: state)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    headers = {"x-imail-push": "1"}
+    path = "/webmail/browser-push"
+    payload = {"action": "enable", "endpoint": endpoint, "address": "alerts@example.test"}
+
+    def run():
+        store.zadd(push.DUE, {name: 0})
+        push.check_one(store, name)
+
+    try:
+        with TestClient(app, base_url="https://testserver") as client:
+            assert client.post(path, headers=headers, json=payload).status_code == 401
+            client.cookies.set(webmail.settings.webmail_session_cookie_name, token)
+            assert client.post(path, json=payload).status_code == 403
+            assert client.post(path, headers={**headers, "x-imail-account-id": "other"}, json=payload).status_code == 403
+            assert client.post(path, headers=headers, json={**payload, "address": "other@example.test"}).status_code == 409
+            assert client.post(path, headers=headers, json=payload).json()["enabled"]
+            assert endpoint not in store.get(name) and token not in store.get(name)
+            run()
+            state[2] += 1
+            run()
+            assert not deliveries
+            state[1] += 1
+            run()
+            run()
+            assert deliveries == [endpoint]
+            state[0] += 1
+            state[1] += 1
+            run()
+            assert deliveries == [endpoint]
+            result = 410
+            state[1] += 1
+            run()
+            assert not store.exists(name)
+            assert client.post(path, headers=headers, json=payload).json()["enabled"]
+            assert not client.post(path, headers=headers, json={**payload, "action": "disable"}).json()["enabled"]
+            assert not store.exists(name)
+            assert client.post(path, headers=headers, json=payload).json()["enabled"]
+            store.delete(_session_key(token))
+            state[1] += 1
+            run()
+            assert not store.exists(name)
+            assert len(deliveries) == 2
+    finally:
+        store.delete(name, push.DUE, push.SIGNER, owner)
+
+
+def test_background_push_provider_restrictions():
+    from app.services.imail_push import origin
+
+    for endpoint in ["http://fcm.googleapis.com/fcm/send/" + "x" * 32,
+                     "https://example.com/wp/" + "x" * 32,
+                     "https://web.push.apple.com/invalid/path"]:
+        with pytest.raises(ValueError):
+            origin(endpoint)
+
+
+@pytest.mark.parametrize("found, expected", [(b"", False), (b"105", True)])
+def test_push_checks_only_unseen_new_uids_without_reading_bodies(monkeypatch, found, expected):
+    from app.services import imail_push as push
+
+    calls = []
+
+    class Inbox:
+        def status(self, folder, fields):
+            assert folder == "INBOX"
+            return "OK", [b"INBOX (UNSEEN 4 UIDNEXT 107 UIDVALIDITY 8)"]
+
+        def select(self, folder, readonly=False):
+            assert folder == "INBOX" and readonly
+            return "OK", [b"18"]
+
+        def uid(self, *args):
+            calls.append(args)
+            return "OK", [found]
+
+        def logout(self):
+            calls.append("closed")
+
+    monkeypatch.setattr(push, "_imap", lambda address, password: Inbox())
+    previous = [8, 104, 3]
+    current = push.inbox("primary@example.test", "test-only", previous)
+    assert push.arrived(previous, current) is expected
+    assert calls == [("search", None, "UNSEEN", "UID", "104:106"), "closed"]

@@ -15,3 +15,7 @@ for agent in "Android Mobile" "iPhone" "iPad" "Android Tablet"; do
   curl -fsS -A "$agent" "$base/webmail" | grep -F '/webmail/mobile/'
 done
 curl -fsS "$base/webmail/mobile/flutter_bootstrap.js" >/dev/null
+curl -fsS "$base/webmail/mobile/alerts/index.html" | grep -F 'Background notifications'
+curl -fsS "$base/webmail/mobile/alerts/sw.js" | grep -F 'showNotification'
+node --check web/alerts/settings.js
+node test/push_worker.cjs

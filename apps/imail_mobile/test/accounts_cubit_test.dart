@@ -2,6 +2,10 @@
 library;
 
 import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:imail_mobile/features/mailbox/account_workspace.dart';
+import 'package:imail_mobile/features/mailbox/unified_inbox.dart';
 import 'package:imail_mobile/features/mailbox/mail_alerts.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
@@ -71,7 +75,83 @@ class SyncApi extends MailApi {
   }
 }
 
+class WorkspaceApi extends FakeMailApi {
+  final closedAccounts = <String>[];
+  @override
+  MailApi forAccount(String id) => ScopedTestApi(id, closedAccounts);
+}
+
+class ScopedTestApi extends MailApi {
+  ScopedTestApi(String id, this.closedAccounts) : super(accountId: id);
+  final List<String> closedAccounts;
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
+    if (path == 'session') return {'address': '$accountId@example.org'};
+    if (path == 'folders') return {'items': [{'name': 'INBOX'}]};
+    return {'items': [{'uid': '42', 'subject': 'Mail for $accountId'}]};
+  }
+  @override
+  void close() {
+    closedAccounts.add(accountId!);
+    super.close();
+  }
+}
+
+class UnifiedApi extends MailApi {
+  UnifiedApi(this.address, this.timestamp);
+  final String address;
+  final int timestamp;
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
+    if (path == 'session') return {'address': address};
+    if (path != 'messages' || query?['folder'] != 'INBOX') throw StateError('unexpected');
+    return {'items': [
+      <String, dynamic>{'uid': 42, 'date_unix': timestamp, 'subject': address},
+    ]};
+  }
+}
+
 void main() {
+  testWidgets('switching a workspace disposes the old client and replaces the message list', (tester) async {
+    final root = WorkspaceApi();
+    final accounts = AccountsCubit(root);
+    await accounts.add('a@example.org', 'test');
+    await accounts.add('b@example.org', 'test');
+    await tester.pumpWidget(MaterialApp(home: BlocProvider.value(
+      value: accounts,
+      child: AccountWorkspace(mailboxBuilder: (context) {
+        final rows = context.watch<MailboxCubit>().state.messages;
+        return Text(rows.isEmpty ? 'Loading' : rows.single['subject'] as String);
+      }),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Mail for account-2'), findsOneWidget);
+    accounts.select('account-1');
+    await tester.pumpAndSettle();
+    expect(find.text('Mail for account-1'), findsOneWidget);
+    expect(find.text('Mail for account-2'), findsNothing);
+    expect(root.closedAccounts, ['account-2']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await accounts.close();
+    root.close();
+  });
+
+  test('unified inbox separates matching UIDs, sorts by time and isolates failed sessions', () async {
+    const first = MailAccount(id: '', address: 'first@example.org');
+    const second = MailAccount(id: 'second', address: 'second@example.org');
+    const third = MailAccount(id: 'third', address: 'third@example.org');
+    final apis = {
+      first: UnifiedApi(first.address, 10),
+      second: UnifiedApi(second.address, 20),
+      third: UnifiedApi(first.address, 30),
+    };
+    addTearDown(() { for (final api in apis.values) { api.close(); } });
+    final page = await UnifiedPage.load(apis);
+    expect(page.failed, [third.address]);
+    expect(page.entries.map((e) => e.account), [second, first]);
+    expect(page.threadRows(page.entries.first).single['subject'], second.address);
+  });
+
   group('Inbox alerts', () {
     testWidgets('scoped fallback updates and discards late results on sign out', (tester) async {
       final api = SyncApi(accountId: 'scoped');
