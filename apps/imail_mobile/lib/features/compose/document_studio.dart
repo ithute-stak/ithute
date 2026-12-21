@@ -17,6 +17,7 @@ class DocumentState {
 class DocumentCubit extends Cubit<DocumentState> {
   DocumentCubit(this.api) : super(const DocumentState());
   final MailApi api;
+  String number = '';
 
   void edit() => emit(const DocumentState());
 
@@ -31,6 +32,7 @@ class DocumentCubit extends Cubit<DocumentState> {
       if (bytes.length < 5 || ascii.decode(bytes.take(5).toList()) != '%PDF-') {
         throw const FormatException();
       }
+      number = data['number']?.toString() ?? '';
       emit(DocumentState(summary: data['summary'] as String,
         file: PlatformFile(name: data['filename'] as String, size: bytes.length, bytes: bytes)));
     } catch (error) {
@@ -60,7 +62,116 @@ class _DocumentStudioState extends State<DocumentStudio> {
     'invoice': 'Due date', 'quotation': 'Valid until', 'receipt': 'Payment method',
     'payslip': 'Pay period', 'delivery': 'Delivery address',
   };
-  final form = GlobalKey<FormState>();
+  var form = GlobalKey<FormState>();
+  final archive = <String, Map<String, dynamic>>{};
+  bool working = false;
+  static const endpoint = 'business-documents/archive';
+
+  void notice(String message) {
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> runArchive(Future<void> Function() action) async {
+    if (working) return;
+    setState(() => working = true);
+    try {
+      await action();
+    } catch (error) {
+      if (!mounted) return;
+      notice(error is MailRequestFailed && error.status == 409
+          ? 'This item changed elsewhere. Reopen it or save a new copy.'
+          : error is MailSessionExpired ? 'Sign in again to access saved documents.'
+          : 'Could not access the archive. Check your connection and try again.');
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Map<String, dynamic> branding() => {
+    'company': fields['company'] ?? '', 'contact': fields['contact'] ?? '',
+    'logo': logo, 'accent': accent, 'currency': currency,
+  };
+
+  Future<void> save(String category, {bool copy = false}) => runArchive(() async {
+    final profile = category == 'profile';
+    if (profile && (fields['company'] ?? '').isEmpty) {
+      notice('Enter a business name before saving a profile.');
+      return;
+    }
+    final result = await widget.api.request('POST', endpoint, body: {
+      if (!copy) ...?archive[category], 'data': profile ? branding() : payload(),
+    }).timeout(const Duration(seconds: 30));
+    if (!mounted) return;
+    archive[category] = result;
+    notice(profile ? 'Business profile saved.' : 'Editable document saved.');
+  });
+
+  Future<void> browse(String category) => runArchive(() async {
+    final profile = category == 'profile';
+    var offset = 0;
+    while (mounted) {
+      final page = await widget.api.request('GET', endpoint, query: {
+        'category': category, 'offset': offset.toString(),
+      }).timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      final items = (page['items'] as List).cast<Map<String, dynamic>>();
+      final selection = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
+        title: Text(profile ? 'Business profiles' : 'Saved documents'),
+        children: [
+          if (items.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No saved items yet.')),
+          for (final item in items) ListTile(
+            title: Text(item['caption'] as String),
+            subtitle: Text('Updated ${item['updated'].toString().split('T').first}'),
+            onTap: () => Navigator.pop(ctx, item['id'] as String)),
+          if (offset > 0) TextButton(onPressed: () => Navigator.pop(ctx, 'prev'), child: const Text('Previous')),
+          if (page['more'] == true) TextButton(onPressed: () => Navigator.pop(ctx, 'next'), child: const Text('Next')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ]));
+      if (!mounted || selection == null) return;
+      if (selection == 'prev' || selection == 'next') {
+        offset += selection == 'prev' ? -25 : 25;
+        continue;
+      }
+      final entry = await widget.api.request('GET', '$endpoint/$selection').timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: Text(profile ? 'Apply business profile?' : 'Open saved document?'),
+        content: Text(profile ? 'Replace business details, logo, colour and currency. Prices will stay unchanged.'
+            : 'This replaces the current form, including unsaved changes.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(profile ? 'Apply' : 'Open')),
+        ]));
+      if (!mounted || confirm != true) return;
+      final data = entry['data'] as Map<String, dynamic>;
+      cubit.edit();
+      setState(() {
+        form = GlobalKey<FormState>();
+        archive[category] = {'id': entry['id'], 'revision': entry['revision']};
+        if (!profile) {
+          archive.remove('profile');
+          kind = data['kind'] as String;
+          fields.clear();
+          for (final key in ['party','issued','detail','reference','tax','notes']) {
+            fields[key] = data[key] as String;
+          }
+          rows.clear();
+          for (final line in data['items'] as List) {
+            rows.add({'description': line['description'] as String,
+              'quantity': line['quantity'].toString(), 'price': line['price'] as String,
+              'deduction': line['deduction'] == true ? 'yes' : 'no'});
+          }
+        }
+        fields['company'] = data['company'] as String;
+        fields['contact'] = data['contact'] as String;
+        accent = data['accent'] as String;
+        currency = data['currency'] as String;
+        logo = data['logo'] as String;
+      });
+      return;
+    }
+  });
+
   final fields = <String, String>{
     'issued': DateTime.now().toIso8601String().substring(0, 10), 'tax': '0',
   };
@@ -131,9 +242,13 @@ class _DocumentStudioState extends State<DocumentStudio> {
       }));
   }
 
-  void generate() {
+  Future<void> generate() async {
     if (!form.currentState!.validate()) return;
-    cubit.preview({
+    await cubit.preview(payload());
+    if (mounted && cubit.state.file != null) fields['reference'] = cubit.number;
+  }
+
+  Map<String, dynamic> payload() => {
       ...fields, 'kind': kind, 'accent': accent, 'currency': currency, 'logo': logo,
       if (delivery || payroll) 'tax': '0',
       'items': [for (final row in rows) {
@@ -141,12 +256,15 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (!delivery) 'price': row['price'],
         'deduction': payroll && row['deduction'] == 'yes',
       }],
-    });
-  }
+    };
 
   Widget editor(DocumentState state) => AbsorbPointer(absorbing: state.busy,
     child: Form(key: form, child: SingleChildScrollView(padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(children: [
+          TextButton.icon(onPressed: () => browse('document'), icon: const Icon(Icons.folder_open), label: const Text('Saved documents')),
+          TextButton(onPressed: () => browse('profile'), child: const Text('Business profiles')),
+        ]),
         choice('Document', kind, kinds, (v) {
           if (v != kind) { fields.remove('detail'); kind = v; }
         }),
@@ -160,6 +278,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
           else ...[Image.memory(base64Decode(logo), width: 48, height: 48,
               errorBuilder: (_, error, trace) => const Icon(Icons.broken_image)),
             IconButton(tooltip: 'Remove logo', onPressed: () => setState(() => logo = ''), icon: const Icon(Icons.close))],
+        ]),
+        Wrap(children: [
+          TextButton(onPressed: () => save('profile'), child: Text(archive.containsKey('profile') ? 'Update profile' : 'Save profile')),
+          if (archive.containsKey('profile')) TextButton(onPressed: () => save('profile', copy: true), child: const Text('Save new profile')),
         ]),
         field('party', payroll ? 'Employee' : 'Customer or recipient'),
         field('reference', 'Reference (auto if blank)', optional: true, limit: 24),
@@ -185,7 +307,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (!delivery && !payroll) field('tax', 'Tax added (%)'),
         field('notes', 'Notes or terms (optional)', optional: true, limit: 400),
         const SizedBox(height: 16),
-        const Text('Only the attached PDF is kept with your draft. Closing this editor discards the form.'),
+        const Text('Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (state.busy) const LinearProgressIndicator()
         else FilledButton.icon(onPressed: generate, icon: const Icon(Icons.picture_as_pdf), label: const Text('Preview PDF')),
@@ -196,16 +318,18 @@ class _DocumentStudioState extends State<DocumentStudio> {
     bloc: cubit, builder: (context, state) {
       final file = state.file;
       return Scaffold(appBar: AppBar(title: Text(file == null ? 'Business documents' : 'Review PDF')),
-        body: SafeArea(child: file == null
+        body: SafeArea(child: Stack(children: [Positioned.fill(child: AbsorbPointer(absorbing: working, child: file == null
           ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: editor(state)))
           : Column(children: [
               Expanded(child: PdfViewer.data(file.bytes!, sourceName: '${file.name}-${identityHashCode(file)}')),
               Text(state.summary, style: Theme.of(context).textTheme.titleMedium),
               Wrap(alignment: WrapAlignment.center, children: [
+                TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
+                if (archive.containsKey('document')) TextButton(onPressed: () => save('document', copy: true), child: const Text('Save a copy')),
                 TextButton(onPressed: cubit.edit, child: const Text('Edit')),
                 TextButton(onPressed: () => saveBytes(file.bytes!, file.name, type: 'application/pdf'), child: const Text('Download')),
                 FilledButton(onPressed: () => Navigator.pop(context, file), child: const Text('Attach PDF')),
               ]),
-            ])));
+            ]))), if (working && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator()])));
     });
 }

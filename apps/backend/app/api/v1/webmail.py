@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import httpx
-from app.services import ithute_docs
+from uuid import UUID as ArchiveId
+from app.services import ithute_docs, imail_archive
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1592,3 +1593,34 @@ def render_business_document(
         raise HTTPException(422, detail="Check logo, payment and deductions") from exc
     except (httpx.HTTPError, RuntimeError) as exc:
         raise HTTPException(503, detail="Cannot verify document totals") from exc
+
+
+
+def _archive_owner(
+    request: Request, response: Response, db: Session = Depends(get_db),
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+):
+    address, _ = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
+    return imail_archive.owner(db, address)
+
+
+@router.get("/business-documents/archive")
+def list_saved_documents(category: imail_archive.Category, offset: int = Query(0, ge=0, le=1000000),
+                         mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.listing(db, mailbox, category, offset)
+
+
+@router.get("/business-documents/archive/{entry_id}")
+def open_saved_document(entry_id: ArchiveId, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.read(db, mailbox, entry_id)
+
+
+@router.post("/business-documents/archive")
+def save_document(payload: imail_archive.Save, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    try:
+        return imail_archive.save(db, mailbox, payload)
+    except ValueError as exc:
+        raise HTTPException(422, "Check logo, payment and deductions") from exc
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(503, "Cannot verify document totals") from exc
