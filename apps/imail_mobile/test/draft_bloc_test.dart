@@ -72,4 +72,24 @@ void main() {
     expect(attempts, 1);
     expect(bloc.state.status, DraftStatus.recoveryRequired);
   });
+
+  test('send waits for the active revision and cancels queued writes', () async {
+    final first = Completer<DraftSaveResult>();
+    final saving = until(DraftStatus.saving);
+    bloc.add(DraftChanged((_) => first.future));
+    bloc.add(const DraftSaveRequested());
+    await saving;
+    var writes = 0;
+    bloc.add(DraftChanged((_) async {
+      writes++;
+      return DraftSaveResult(DraftRevision(uidvalidity: 1, uid: 12), true);
+    }));
+    await Future<void>.delayed(Duration.zero);
+    final paused = bloc.pauseWrites();
+    first.complete(DraftSaveResult(DraftRevision(uidvalidity: 1, uid: 11), null));
+    expect((await paused).revision?.uid, 11);
+    bloc.add(const DraftSaveRequested());
+    await Future<void>.delayed(const Duration(milliseconds: 2200));
+    expect(writes, 0);
+  });
 }

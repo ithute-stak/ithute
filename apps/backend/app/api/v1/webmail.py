@@ -43,6 +43,7 @@ from app.services.webmail import (
     move_message,
     save_display_name,
     save_draft,
+    retire_sent_draft,
     send_message,
     session_credentials,
     set_flags,
@@ -107,7 +108,13 @@ class WebmailSend(BaseModel):
     request_read_receipt: bool = False
 
 
+class WebmailDraftVersion(BaseModel):
+    uidvalidity: int = Field(strict=True, ge=1, le=4294967295)
+    uid: int = Field(strict=True, ge=1, le=4294967295)
+
+
 class WebmailRichSend(BaseModel):
+    draft_version: WebmailDraftVersion | None = None
     to: list[WebmailAddress] = Field(min_length=1, max_length=100)
     cc: list[WebmailAddress] = Field(default_factory=list, max_length=100)
     bcc: list[WebmailAddress] = Field(default_factory=list, max_length=100)
@@ -119,11 +126,6 @@ class WebmailRichSend(BaseModel):
     in_reply_to: str = Field(default="", max_length=998)
     references: str = Field(default="", max_length=4000)
     request_read_receipt: bool = False
-
-
-class WebmailDraftVersion(BaseModel):
-    uidvalidity: int = Field(strict=True, ge=1, le=4294967295)
-    uid: int = Field(strict=True, ge=1, le=4294967295)
 
 
 class WebmailDraft(BaseModel):
@@ -1483,6 +1485,11 @@ def compose_rich(request: Request,
             payload.request_read_receipt,
         )
         record_successful_send(db, mailbox=mailbox, recipients=[*to, *cc, *bcc])
+        version = payload.draft_version
+        if version is not None and result.get("sent") is True:
+            result["draft_retired"] = retire_sent_draft(
+                address, password, version.uidvalidity, version.uid
+            )
         return {**result, "first_contact": first_contact.public_dict()}
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

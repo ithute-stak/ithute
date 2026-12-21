@@ -789,6 +789,25 @@ def delete_message(address: str, password: str, uid: str, folder: str) -> dict:
         _close_imap(client)
 
 
+def retire_sent_draft(address: str, password: str, uidvalidity: int, uid: int) -> bool:
+    """Cleanup after SMTP success must never turn into a send retry."""
+    from app.services.webmail_draft_identity import DraftVersion, retire_verified_draft
+    from app.services.webmail_draft_lock import draft_replacement_lock
+
+    try:
+        version = DraftVersion(uidvalidity, uid)
+        with draft_replacement_lock(_redis(), address, uidvalidity, uid) as lock:
+            client = _imap(address, password)
+            try:
+                _select(client, "Drafts")
+                lock.extend(300, replace_ttl=True)
+                return retire_verified_draft(client, version)
+            finally:
+                _close_imap(client)
+    except Exception:
+        return False
+
+
 def save_draft(address: str, password: str, to: list[str], cc: list[str], subject: str, body_text: str, *, bcc: list[str] | None = None, body_html: str = "", attachments: list[dict] | None = None, previous_version: tuple[int, int] | None = None) -> dict:
     if previous_version is None:
         return _save_draft(address, password, to, cc, subject, body_text,

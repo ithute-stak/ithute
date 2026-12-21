@@ -49,6 +49,10 @@ def retire_replaced_draft(client, previous: DraftVersion, replacement: DraftVers
     """Never expunge unrelated messages; preserve the new draft on cleanup failure."""
     if previous.uidvalidity != replacement.uidvalidity or previous.uid == replacement.uid:
         return False
+    return retire_verified_draft(client, previous)
+
+
+def retire_verified_draft(client, previous: DraftVersion) -> bool:
     verify_replacement_target(client, previous)
     status, _ = client.uid("store", str(previous.uid), "+FLAGS.SILENT", r"(\Deleted)")
     if status != "OK":

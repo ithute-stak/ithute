@@ -36,6 +36,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
       selection: TextSelection(baseOffset: selection.start + marker.length, extentOffset: selection.start + marker.length + selected.length),
     );
     setState(() { formatted = true; });
+    _changed();
   }
   bool busy = false;
   bool picking = false;
@@ -54,6 +55,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         return;
       }
       setState(() { attachments.addAll(result.files); });
+      _changed();
     } catch (_) {
       if (mounted) setState(() => error = 'Unable to select files.');
     } finally {
@@ -66,6 +68,14 @@ class _ComposeScreenState extends State<ComposeScreen> {
   @override
   void initState() {
     super.initState();
+    _initializeReply();
+    lastText = [for (final field in fields) field.text];
+    for (final field in fields) {
+      field.addListener(_textChanged);
+    }
+  }
+
+  void _initializeReply() {
     final row = widget.original;
     if (row == null) return;
     final originalSubject = row['subject']?.toString() ?? '';
@@ -84,6 +94,90 @@ class _ComposeScreenState extends State<ComposeScreen> {
   }
   @override
   void dispose() { draftBloc.close(); for (final c in [to, cc, bcc, subject, body]) { c.dispose(); } super.dispose(); }
+  List<TextEditingController> get fields => [to, cc, bcc, subject, body];
+  late List<String> lastText;
+  int edits = 0;
+  int savedEdit = -1;
+  bool closing = false;
+
+  void _textChanged() {
+    final values = [for (final field in fields) field.text];
+    if (Iterable<int>.generate(values.length).every((i) => values[i] == lastText[i])) return;
+    lastText = values;
+    _changed();
+  }
+
+  bool get invalid => [...addresses(to.text), ...addresses(cc.text), ...addresses(bcc.text)]
+      .any((value) => !validAddress(value));
+
+  void _changed() {
+    if (busy || !mounted) return;
+    edits++;
+    if (invalid || (fields.every((c) => c.text.isEmpty) && attachments.isEmpty)) {
+      draftBloc.pauseWrites();
+      setState(() {});
+      return;
+    }
+    draftBloc.resumeWrites();
+    draftBloc.add(DraftChanged(_snapshot()));
+  }
+
+  DraftWriter _snapshot() {
+    final repository = DraftRepository(widget.api);
+    final recipients = addresses(to.text).map(RecipientEditor.address).toList();
+    final copies = addresses(cc.text).map(RecipientEditor.address).toList();
+    final hidden = addresses(bcc.text).map(RecipientEditor.address).toList();
+    final title = subject.text;
+    final source = body.text;
+    final rich = formatted;
+    final files = List<PlatformFile>.of(attachments);
+    final version = edits;
+    return (previous) async {
+      final result = await repository.save(
+        to: recipients, cc: copies, bcc: hidden, subject: title,
+        bodyText: rich ? MailFormatting.plain(source) : source,
+        bodyHtml: rich ? MailFormatting.html(source) : '',
+        attachments: [for (final file in files) <String, dynamic>{
+          'filename': file.name, 'content_type': 'application/octet-stream',
+          'content_b64': base64Encode(file.bytes!),
+        }],
+        previous: previous,
+      );
+      savedEdit = version;
+      return result;
+    };
+  }
+
+  Future<void> _leave() async {
+    if (busy || picking || closing) return;
+    if (edits == 0) {
+      Navigator.of(context).pop();
+      return;
+    }
+    closing = true;
+    try {
+      final choice = await showDialog<String>(context: context, builder: (dialog) => AlertDialog(
+        title: const Text('Close email?'),
+        content: const Text('Closing without saving keeps any copy already saved in Drafts.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Keep writing')),
+          TextButton(onPressed: () => Navigator.pop(dialog, 'leave'), child: const Text('Close without saving')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, 'save'), child: const Text('Save draft')),
+        ],
+      ));
+      if (!mounted || choice == null) return;
+      if (choice == 'save') {
+        await submit(draft: true);
+      } else {
+        setState(() => busy = true);
+        final state = await draftBloc.pauseWrites();
+        if (mounted) Navigator.of(context).pop(state.revision != null);
+      }
+    } finally {
+      closing = false;
+    }
+  }
+
   Future<void> submit({required bool draft}) async {
     if (busy || picking) return;
     if (draftBloc.state.status == DraftStatus.recoveryRequired) {
@@ -91,40 +185,41 @@ class _ComposeScreenState extends State<ComposeScreen> {
       return;
     }
     if (!draft && addresses(to.text).isEmpty) { setState(() => error = 'Enter a recipient.'); return; }
-    if (!draft && [...addresses(to.text), ...addresses(cc.text), ...addresses(bcc.text)].any((value) => !validAddress(value))) { setState(() => error = 'Check the recipient email addresses before sending.'); return; }
+    if (invalid) { setState(() => error = 'Check the recipient email addresses before saving or sending.'); return; }
     setState(() { busy = true; error = null; });
     final row = widget.original;
     final reply = widget.mode == 'reply' || widget.mode == 'reply-all';
     final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
     try {
+      final settled = await draftBloc.pauseWrites();
+      if (!mounted) return;
+      if (settled.status == DraftStatus.recoveryRequired) {
+        setState(() { busy = false; error = 'Check Drafts before retrying or sending.'; });
+        return;
+      }
       if (draft) {
-        final repository = DraftRepository(widget.api);
-        final recipients = addresses(to.text).map(RecipientEditor.address).toList();
-        final copies = addresses(cc.text).map(RecipientEditor.address).toList();
-        final hidden = addresses(bcc.text).map(RecipientEditor.address).toList();
-        final title = subject.text;
-        final plain = formatted ? MailFormatting.plain(body.text) : body.text;
-        final html = formatted ? MailFormatting.html(body.text) : '';
-        final files = [for (final file in attachments) <String, dynamic>{
-          'filename': file.name, 'content_type': 'application/octet-stream',
-          'content_b64': base64Encode(file.bytes!),
-        }];
-        final completion = draftBloc.stream.firstWhere((state) =>
-            state.status == DraftStatus.saved || state.status == DraftStatus.recoveryRequired);
-        draftBloc.add(DraftChanged((previous) => repository.save(
-          to: recipients, cc: copies, bcc: hidden, subject: title,
-          bodyText: plain, bodyHtml: html, attachments: files, previous: previous,
-        )));
-        draftBloc.add(const DraftSaveRequested());
-        final outcome = await completion;
-        if (outcome.status != DraftStatus.saved) {
-          throw StateError('Draft recovery required');
+        if (savedEdit != edits) {
+          draftBloc.resumeWrites();
+          final completion = draftBloc.stream.firstWhere((state) =>
+              state.status == DraftStatus.saved || state.status == DraftStatus.recoveryRequired);
+          draftBloc.add(DraftChanged(_snapshot()));
+          draftBloc.add(const DraftSaveRequested());
+          if ((await completion).status != DraftStatus.saved) {
+            throw StateError('Draft recovery required');
+          }
         }
       } else {
-      await widget.api.request('POST', 'send-rich', body: {
+      final result = await widget.api.request('POST', 'send-rich', body: {
+        if (settled.revision != null) 'draft_version': settled.revision!.toJson(),
         'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
         ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
+      if (result['sent'] != true) throw StateError('Send unconfirmed');
+      if (mounted && settled.revision != null && result['draft_retired'] != true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Email sent. A copy may remain in Drafts.')),
+        );
+      }
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
@@ -142,27 +237,18 @@ class _ComposeScreenState extends State<ComposeScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final disabled = busy || picking;
-    return Scaffold(
+    return PopScope<bool>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _leave();
+      },
+      child: Scaffold(
       backgroundColor: colors.surface,
       appBar: AppBar(
         backgroundColor: colors.surface,
         surfaceTintColor: Colors.transparent,
         title: const Text('Compose'),
-        leading: IconButton(tooltip: 'Close compose', icon: const Icon(Icons.arrow_back), onPressed: disabled ? null : () async {
-          if (to.text.isEmpty && cc.text.isEmpty && bcc.text.isEmpty && subject.text.isEmpty && body.text.isEmpty && attachments.isEmpty) {
-            Navigator.of(context).pop();
-            return;
-          }
-          final discard = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
-            title: const Text('Discard unsent email?'),
-            content: const Text('Your changes will be lost. To keep the message, cancel and use Save draft.'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Keep writing')),
-              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Discard')),
-            ],
-          ));
-          if (discard == true && context.mounted) Navigator.of(context).pop();
-        }),
+        leading: IconButton(tooltip: 'Close compose', icon: const Icon(Icons.arrow_back), onPressed: disabled ? null : _leave),
         actions: [
           IconButton(tooltip: 'Attach files', onPressed: disabled ? null : pickAttachments, icon: const Icon(Icons.attach_file)),
           IconButton(tooltip: 'Send', onPressed: disabled ? null : () => submit(draft: false),
@@ -195,6 +281,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   if (state.status == DraftStatus.recoveryRequired) {
                     return Text('Check Drafts before retrying.', style: TextStyle(color: colors.error));
                   }
+                  if (edits > 0 && invalid) return const Text('Autosave paused. Complete the recipient address.');
+                  if (edits > 0 && savedEdit != edits) return const Text('Unsaved changes');
+                  if (state.status == DraftStatus.saved) return const Text('Draft saved');
                   return const SizedBox.shrink();
                 },
               ),
@@ -223,7 +312,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
                 IconButton(tooltip: 'Italic selection', onPressed: busy || preview ? null : () => wrapSelection('*'), icon: const Icon(Icons.format_italic)),
                 IconButton(tooltip: 'Underline selection', onPressed: busy || preview ? null : () => wrapSelection('__'), icon: const Icon(Icons.format_underlined)),
                 TextButton(onPressed: busy ? null : () => setState(() => preview = !preview), child: Text(preview ? 'Edit' : 'Preview')),
-                if (formatted) TextButton(onPressed: busy ? null : () => setState(() { body.text = MailFormatting.plain(body.text); formatted = false; preview = false; }), child: const Text('Plain text')),
+                if (formatted) TextButton(onPressed: busy ? null : () => setState(() { body.text = MailFormatting.plain(body.text); formatted = false; preview = false; _changed(); }), child: const Text('Plain text')),
               ]),
               if (preview) SafeMailBody(html: formatted ? MailFormatting.html(body.text) : const HtmlEscape().convert(body.text).replaceAll('\n', '<br>'))
               else TextField(controller: body, enabled: !busy, minLines: 12, maxLines: null,
@@ -236,7 +325,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   leading: Icon(Icons.insert_drive_file_outlined, color: colors.primary),
                   title: Text(attachments[i].name, maxLines: 2, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${(attachments[i].size / 1024).toStringAsFixed(1)} KB'),
-                  trailing: IconButton(tooltip: 'Remove attachment', onPressed: disabled ? null : () => setState(() => attachments.removeAt(i)), icon: const Icon(Icons.close)),
+                  trailing: IconButton(tooltip: 'Remove attachment', onPressed: disabled ? null : () { setState(() => attachments.removeAt(i)); _changed(); }, icon: const Icon(Icons.close)),
                 )),
               if (attachments.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text('${attachments.length} files · ${(attachments.fold<int>(0, (sum, file) => sum + file.size) / 1048576).toStringAsFixed(1)} MB of 15 MB.')),
@@ -245,6 +334,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
             ],
           ),
         )),
+      ),
       ),
     );
   }
