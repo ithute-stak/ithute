@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/features/mailbox/mail_alerts.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +42,9 @@ class FakeMailApi extends MailApi {
 }
 
 class SyncApi extends MailApi {
+  SyncApi({super.accountId});
+  Completer<void>? countsGate;
+  int unread = 4;
   bool disconnected = false;
   bool expired = false;
   String address = 'one@example.com';
@@ -57,6 +61,10 @@ class SyncApi extends MailApi {
     if (expired) throw const MailSessionExpired();
     if (disconnected) throw ClientException('no connection');
     if (path == 'session') return {'address': address};
+    if (path == 'folder-counts') {
+      await countsGate?.future;
+      return {'items': [{'name': 'INBOX', 'messages': unread + 5, 'unseen': unread}]};
+    }
     if (path == 'folders') return {'items': [{'name': 'INBOX'}]};
     if (path == 'messages') return {'items': [{'uid': '1'}]};
     return {'body_text': path, 'attachments': ['not cached']};
@@ -64,6 +72,59 @@ class SyncApi extends MailApi {
 }
 
 void main() {
+  group('Inbox alerts', () {
+    testWidgets('scoped fallback updates and discards late results on sign out', (tester) async {
+      final api = SyncApi(accountId: 'scoped');
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      var arrivals = 0;
+      final alerts = MailAlerts(mailbox, () => arrivals++, () {});
+      try {
+        await tester.pump();
+        expect(alerts.counts?.unread, 4);
+        expect(arrivals, 0);
+        expect(alerts.browser, isFalse);
+        alerts.inApp = false;
+        api.unread++;
+        await tester.pump(const Duration(minutes: 2));
+        expect(alerts.counts?.unread, 5);
+        expect(arrivals, 0);
+        api.countsGate = Completer<void>();
+        await tester.pump(const Duration(minutes: 2));
+        await mailbox.logout();
+        await tester.pump();
+        api.countsGate!.complete();
+        await tester.pump();
+        expect(alerts.counts, isNull);
+        expect(alerts.inApp, isTrue);
+        expect(arrivals, 0);
+      } finally {
+        alerts.dispose();
+        await mailbox.close();
+        api.close();
+      }
+    });
+
+    test('silent baseline and duplicate or flag-only changes', () {
+      const current = InboxCounts(51, 12);
+      expect(current.arrivedSince(null), isFalse);
+      expect(current.arrivedSince(current), isFalse);
+      expect(current.arrivedSince(const InboxCounts(51, 11)), isFalse);
+      expect(current.arrivedSince(const InboxCounts(50, 12)), isFalse);
+      expect(current.arrivedSince(const InboxCounts(50, 11)), isTrue);
+    });
+
+    test('counts come from the whole Inbox, ignoring other folders and malformed data', () {
+      expect(InboxCounts.parse([
+        {'name': 'Sent', 'messages': 100, 'unseen': 5},
+        {'name': 'INBOX', 'messages': 205, 'unseen': 99},
+      ])?.unread, 99);
+      expect(InboxCounts.parse([{'name': 'INBOX', 'messages': 0, 'unseen': 1}]), isNull);
+      expect(InboxCounts.parse([{'name': 'Sent', 'messages': 4, 'unseen': 3}]), isNull);
+      expect(InboxCounts.parse(null), isNull);
+    });
+  });
+
   group('mailbox synchronization', () {
     late SyncApi api;
     late MailboxCubit mailbox;
