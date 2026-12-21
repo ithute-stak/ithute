@@ -121,6 +121,11 @@ class _ThreadMessageState extends State<_ThreadMessage> {
   String get uid => widget.row['uid'].toString();
   late bool open = widget.initiallyOpen;
   Future<Map<String, dynamic>>? message;
+  void retryMessage() {
+    final next = fetch();
+    setState(() { message = next; });
+  }
+
   Future<Map<String, dynamic>> fetch() => widget.api.get('messages/${Uri.encodeComponent(uid)}', {'folder': widget.folder, 'rich_mobile': 'true'});
 
   @override
@@ -149,7 +154,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
         if (open) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           child: FutureBuilder<Map<String, dynamic>>(future: message, builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-          if (snapshot.hasError) return Column(children: [const Text('Unable to open message. Your session may have expired.'), TextButton(onPressed: () => setState(() => message = fetch()), child: const Text('Retry'))]);
+          if (snapshot.hasError) return Column(children: [const Text('Unable to open message. Your session may have expired.'), TextButton(onPressed: retryMessage, child: const Text('Retry'))]);
           final data = snapshot.data ?? {};
           final html = data['body_html']?.toString() ?? '';
           final plain = data['body_text']?.toString() ?? '';
@@ -157,7 +162,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
             return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Offline copy · Read only'),
               SafeMailBody(html: html, plain: plain),
-              TextButton(onPressed: () => setState(() => message = fetch()), child: const Text('Retry live message')),
+              TextButton(onPressed: retryMessage, child: const Text('Retry live message')),
             ]);
           }
           final contract = data['render_contract'];

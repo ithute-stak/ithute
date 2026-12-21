@@ -86,7 +86,10 @@ class ScheduledMailScreen extends StatefulWidget {
 class _ScheduledMailScreenState extends State<ScheduledMailScreen> {
   late Future<Map<String, dynamic>> jobs = widget.api.get('scheduled');
   bool cancelling = false;
-  void reload() => setState(() => jobs = widget.api.get('scheduled'));
+  void reload() {
+    final next = widget.api.get('scheduled');
+    setState(() { jobs = next; });
+  }
 
   Future<void> cancel(Map row) async {
     if (cancelling) return;
