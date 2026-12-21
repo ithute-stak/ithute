@@ -74,3 +74,50 @@ def test_invalid_logo_and_mismatch(monkeypatch):
     monkeypatch.setattr(docs.httpx, "post", Mock(return_value=response))
     with pytest.raises(RuntimeError):
         docs.totals(docs.Document(**sample()))
+
+
+
+def test_encrypted_archive_and_concurrent_updates(monkeypatch):
+    from uuid import uuid4
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    store.archive.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    url = "/webmail/business-documents/archive"
+    first, second = uuid4(), uuid4()
+    current = [first]
+    with Session(engine) as db:
+        app.dependency_overrides[webmail.get_db] = lambda: db
+        assert client.get(url, params={"category": "document"}).status_code == 401
+        monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("a@example.org", ""))
+        monkeypatch.setattr(store, "owner", lambda db, address: current[0])
+        profile = dict(company="Private Organisation", accent="navy", currency="LSL")
+        form = sample(kind="delivery", detail="Maseru", party="Private Recipient",
+                      items=[dict(description="Equipment", quantity=7)])
+        for category, data in [("profile", profile), ("document", form)]:
+            saved = client.post(url, json={"data": data}).json()
+            assert saved["revision"] == 1
+            path = url + "/" + saved["id"]
+            listing = client.get(url, params={"category": category})
+            assert listing.json()["items"][0]["id"] == saved["id"]
+            assert "no-store" in listing.headers["cache-control"]
+            assert "payload" not in listing.text
+            response = client.get(path)
+            assert response.json()["data"]["company"] == data["company"]
+            patch = {**saved, "data": {**data, "company": "Private Revision"}}
+            current[0] = second
+            assert client.get(path).status_code == 404
+            assert client.get(url, params={"category": category}).json()["items"] == []
+            assert client.post(url, json=patch).status_code == 409
+            current[0] = first
+            assert client.post(url, json=patch).json()["revision"] == 2
+            assert client.post(url, json=patch).status_code == 409
+            assert client.get(path).json()["data"]["company"] == "Private Revision"
+        for row in db.execute(select(store.archive)):
+            assert "Private" not in row.caption and "Private" not in row.payload

@@ -34,7 +34,44 @@ class _DocumentApi extends MailApi {
   }
 }
 
+class _ArchiveApi extends MailApi {
+  Map<String, dynamic>? saved;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (method == 'POST') {
+      saved = body;
+      return {'id': 'profile-id', 'revision': 1};
+    }
+    if (path.endsWith('/profile-id')) {
+      return {'id': 'profile-id', 'revision': 1, 'data': {
+        'company': 'Example Co', 'contact': 'Maseru', 'currency': 'ZAR', 'accent': 'navy', 'logo': '',
+      }};
+    }
+    return {'items': [{'id': 'profile-id', 'caption': 'Example Co', 'updated': '2026-12-21'}], 'more': false};
+  }
+}
+
 void main() {
+  testWidgets('applying and updating a profile excludes recipient and item data', (tester) async {
+    final api = _ArchiveApi();
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.tap(find.text('Business profiles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Example Co'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('Maseru'), findsOneWidget);
+    await tester.ensureVisible(find.text('Update profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Update profile'));
+    await tester.pumpAndSettle();
+    expect(api.saved!['revision'], 1);
+    expect(api.saved!['data'], {'company':'Example Co', 'contact':'Maseru', 'currency':'ZAR', 'accent':'navy', 'logo':''});
+    api.close();
+  });
+
   test('editing and rejected documents clear the previous PDF', () async {
     final api = _DocumentApi();
     final cubit = DocumentCubit(api);
