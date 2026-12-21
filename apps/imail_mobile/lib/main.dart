@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
+import 'core/appearance.dart';
 import 'core/offline_library.dart';
 import 'features/mailbox/accounts_cubit.dart';
 import 'features/mailbox/accounts_screen.dart';
@@ -14,11 +15,15 @@ import 'features/mailbox/mail_alerts.dart';
 import 'features/mailbox/message_reader.dart';
 import 'features/mailbox/message_tile.dart';
 
-ThemeData imailTheme(Brightness brightness) {
-  final colors = ColorScheme.fromSeed(seedColor: const Color(0xff08765a), brightness: brightness);
+ThemeData imailTheme(Brightness brightness, [Color seed = const Color(0xff08765a)]) {
+  final colors = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
   return ThemeData(
     colorScheme: colors,
     useMaterial3: true,
+    appBarTheme: AppBarTheme(backgroundColor: colors.surface, foregroundColor: colors.onSurface,
+      scrolledUnderElevation: 0, centerTitle: false, titleSpacing: 4),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(backgroundColor: colors.primary,
+      foregroundColor: colors.onPrimary, elevation: 3),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colors.surfaceContainerLow,
@@ -40,11 +45,16 @@ class ImailApp extends StatelessWidget {
     dispose: (api) => api.close(),
     child: BlocProvider(
       create: (context) => MailboxCubit(context.read<MailApi>())..load(),
-      child: MaterialApp(
-        title: 'iMail',
-        theme: imailTheme(Brightness.light),
-        darkTheme: imailTheme(Brightness.dark),
-        home: const InboxScreen(),
+      child: BlocProvider(
+        create: (_) => AppearanceCubit(),
+        child: BlocBuilder<AppearanceCubit, Appearance>(builder: (context, prefs) => MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: 'iMail',
+          themeMode: prefs.mode,
+          theme: imailTheme(Brightness.light, prefs.accent.color),
+          darkTheme: imailTheme(Brightness.dark, prefs.accent.color),
+          home: const InboxScreen(),
+        )),
       ),
     ),
   );
@@ -140,7 +150,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       ])));
     }
     return Scaffold(
-    appBar: AppBar(title: Row(children: [
+    appBar: AppBar(toolbarHeight: 72, title: Row(children: [
       if (state.status == MailboxStatus.ready)
         ListenableBuilder(listenable: alerts, builder: (context, _) {
           final count = alerts.counts?.unread ?? 0;
@@ -153,16 +163,15 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         }),
       const SizedBox(width: 10),
       Flexible(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(state.folder, overflow: TextOverflow.ellipsis),
+        Text(state.folder == 'INBOX' ? 'Inbox' : state.folder, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
         if (state.address.isNotEmpty) Text(state.address, maxLines: 1, overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelSmall),
       ])),
     ]), actions: [
-      if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: context.read<MailboxCubit>().api.accountId == null ? 'Sign out of all mailboxes' : 'Disconnect this mailbox', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
       if (state.status == MailboxStatus.ready && !state.offline) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
       IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
     ]),
-    floatingActionButton: state.status == MailboxStatus.ready && !state.offline ? FloatingActionButton.extended(onPressed: () async { final cubit = context.read<MailboxCubit>(); final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: cubit.api))); if (context.mounted && sent == true) await cubit.load(); }, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
+    floatingActionButton: state.status == MailboxStatus.ready && !state.offline ? FloatingActionButton.extended(onPressed: () async { final cubit = context.read<MailboxCubit>(); final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: cubit.api, address: state.address))); if (context.mounted && sent == true) await cubit.load(); }, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
     drawer: state.status == MailboxStatus.ready && MediaQuery.sizeOf(context).width < 840
         ? Drawer(child: MailFolderNavigation(state: state, closeDrawer: true)) : null,
     body: Row(children: [
@@ -180,16 +189,30 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         ]));
         case MailboxStatus.ready:
           final visible = state.visibleMessages;
+          final compact = context.watch<AppearanceCubit>().state.compact;
           return Column(children: [
             SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
-              for (final filter in MailFilter.values) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(switch (filter) { MailFilter.all => 'All', MailFilter.unread => 'Unread', MailFilter.starred => 'Starred', MailFilter.attachments => 'Attachments' }), selected: state.filter == filter, onSelected: (_) => context.read<MailboxCubit>().setFilter(filter))),
+              for (final filter in MailFilter.values) Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  showCheckmark: false,
+                  selectedColor: Theme.of(context).colorScheme.primary,
+                  labelStyle: TextStyle(color: state.filter == filter ? Theme.of(context).colorScheme.onPrimary : null),
+                  label: Text(filter.label), selected: state.filter == filter,
+                  onSelected: (_) => context.read<MailboxCubit>().setFilter(filter),
+                ),
+              ),
             ])),
             if (state.offline)
               ListTile(dense: true, leading: const Icon(Icons.cloud_off_outlined),
                 title: const Text('Offline · Recently opened mail only'),
                 subtitle: Text('Last synced ${TimeOfDay.fromDateTime(state.synced!).format(context)}'),
                 trailing: TextButton(onPressed: context.read<MailboxCubit>().sync, child: const Text('Retry'))),
-            Padding(padding: const EdgeInsets.all(8), child: Text('${visible.length} of ${state.messages.length} loaded messages', style: Theme.of(context).textTheme.labelSmall)),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 8), child: Row(children: [
+              Expanded(child: Text('${visible.length} of ${state.messages.length} messages · ${visible.where((row) => row["seen"] != true).length} unread',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelMedium)),
+              if (state.filter.pattern != null) const Tooltip(message: 'Matches subjects and attachment names in loaded mail', child: Icon(Icons.info_outline, size: 18)),
+            ])),
             if (!state.offline && context.read<MailboxCubit>().query.isNotEmpty) ListTile(title: Text('Search: ${context.read<MailboxCubit>().query}'), trailing: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => context.read<MailboxCubit>().load(search: ''))),
             Expanded(child: RefreshIndicator(
             onRefresh: () => context.read<MailboxCubit>().load(),
@@ -202,7 +225,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                 final row = visible[index];
                 return MessageTile(
                   key: ValueKey('${state.folder}:${row['uid']}'),
-                  row: row,
+                  row: row, compact: compact, offline: state.offline,
                   onAction: (action) {
                     if (!state.offline) {
                       act(context, state, row, action);
@@ -298,7 +321,13 @@ class MailFolderNavigation extends StatelessWidget {
             if (!mailbox.isClosed) await mailbox.sync();
           },
         ),
-        const SizedBox(height: 24),
+        const Divider(),
+        ListTile(leading: const Icon(Icons.palette_outlined), title: const Text('Appearance'),
+          onTap: () {
+            if (closeDrawer) Navigator.of(context).pop();
+            showModalBottomSheet<void>(context: context, isScrollControlled: true,
+                showDragHandle: true, builder: (_) => const AppearanceSheet());
+          }),
         const ListTile(leading: Icon(Icons.offline_pin_outlined),
           title: Text('Offline library'), onTap: openLibrary),
         Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
@@ -309,6 +338,7 @@ class MailFolderNavigation extends StatelessWidget {
             enabled: !state.offline,
             selected: folder == state.folder,
             selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+            selectedColor: Theme.of(context).colorScheme.onPrimaryContainer,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             onTap: () {
               final cubit = context.read<MailboxCubit>();
@@ -316,6 +346,14 @@ class MailFolderNavigation extends StatelessWidget {
               cubit.load(folder: folder);
             },
           ),
+        const Divider(),
+        ListTile(leading: const Icon(Icons.logout),
+          title: Text(context.read<MailboxCubit>().api.accountId == null ? 'Sign out of all mailboxes' : 'Disconnect this mailbox'),
+          onTap: () {
+            final cubit = context.read<MailboxCubit>();
+            if (closeDrawer) Navigator.of(context).pop();
+            cubit.logout();
+          }),
       ],
     ),
   );

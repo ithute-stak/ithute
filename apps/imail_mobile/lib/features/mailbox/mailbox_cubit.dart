@@ -3,7 +3,31 @@ import 'package:http/http.dart' show ClientException;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/mail_api.dart';
 
-enum MailFilter { all, unread, starred, attachments }
+enum MailFilter {
+  all('All', null), unread('Unread', null), starred('Starred', null),
+  attachments('Attachments', null),
+  billing('Billing', r'\b(invoices?|receipts?|payments?|statements?|payslips?|remittance|inv)\b'),
+  quotes('Quotes', r'\b(quotes?|quotations?|estimates?|rfq|proposals?)\b'),
+  meetings('Meetings', r'\b(meeting|invitation|calendar|appointment|webinar|ics)\b');
+
+  const MailFilter(this.label, this.pattern);
+  final String label;
+  final String? pattern;
+
+  bool matches(Map<String, dynamic> row) {
+    if (this == all) return true;
+    if (this == unread) return row['seen'] != true;
+    if (this == starred) return row['flagged'] == true;
+    final files = row['attachments'];
+    if (this == attachments) return files is List && files.isNotEmpty;
+    final words = [
+      row['subject'] ?? '',
+      if (files is List)
+        for (final file in files.whereType<Map>()) file['filename'] ?? file['name'] ?? '',
+    ].join(' ').replaceAll('_', ' ');
+    return RegExp(pattern!, caseSensitive: false).hasMatch(words);
+  }
+}
 
 enum MailboxStatus { loading, ready, signedOut, failed }
 class MailboxState {
@@ -16,12 +40,7 @@ class MailboxState {
   final DateTime? synced;
   final MailFilter filter;
   final String address;
-  List<Map<String, dynamic>> get visibleMessages => messages.where((row) => switch (filter) {
-    MailFilter.all => true,
-    MailFilter.unread => row['seen'] != true,
-    MailFilter.starred => row['flagged'] == true,
-    MailFilter.attachments => row['attachments'] is List && (row['attachments'] as List).isNotEmpty,
-  }).toList();
+  List<Map<String, dynamic>> get visibleMessages => messages.where(filter.matches).toList();
   const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error, this.offline = false, this.synced, this.filter = MailFilter.all, this.address = ''});
 }
 class MailboxCubit extends Cubit<MailboxState> {

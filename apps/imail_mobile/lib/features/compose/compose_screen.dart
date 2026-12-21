@@ -28,7 +28,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   bool formatted = false;
   bool preview = false;
   bool showRecipients = false;
-  bool showFormatting = false;
+  bool showFormatting = true;
   void wrapSelection(String marker) {
     final selection = body.selection;
     if (!selection.isValid || selection.end > body.text.length) return;
@@ -331,6 +331,13 @@ class _ComposeScreenState extends State<ComposeScreen> {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             children: [
+              if (widget.address.isNotEmpty)
+                Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Row(children: [
+                  Icon(Icons.account_circle_outlined, color: colors.primary),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('From  ${widget.address}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelLarge)),
+                ])),
               BlocBuilder<DraftBloc, DraftState>(
                 bloc: draftBloc,
                 builder: (context, state) {
@@ -361,22 +368,26 @@ class _ComposeScreenState extends State<ComposeScreen> {
                 recipientRow(bcc, 'Bcc'),
               ],
               const Divider(height: 1),
-              TextField(controller: subject, enabled: !busy, textInputAction: TextInputAction.next,
+              TextField(controller: subject, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600), enabled: !disabled, textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(hintText: 'Subject', filled: false,
                   border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(vertical: 18))),
               const Divider(height: 1),
-              if (showFormatting || formatted) Wrap(spacing: 4, children: [
+              if (showFormatting || preview) Container(
+                margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(color: colors.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+                child: Wrap(spacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 IconButton(tooltip: 'Bold selection', onPressed: busy || preview ? null : () => wrapSelection('**'), icon: const Icon(Icons.format_bold)),
                 IconButton(tooltip: 'Italic selection', onPressed: busy || preview ? null : () => wrapSelection('*'), icon: const Icon(Icons.format_italic)),
                 IconButton(tooltip: 'Underline selection', onPressed: busy || preview ? null : () => wrapSelection('__'), icon: const Icon(Icons.format_underlined)),
                 TextButton(onPressed: busy ? null : () => setState(() => preview = !preview), child: Text(preview ? 'Edit' : 'Preview')),
                 if (formatted) TextButton(onPressed: busy ? null : () => setState(() { body.text = MailFormatting.plain(body.text); formatted = false; preview = false; _changed(); }), child: const Text('Plain text')),
-              ]),
+              ])),
               if (preview) SafeMailBody(html: formatted ? MailFormatting.html(body.text) : const HtmlEscape().convert(body.text).replaceAll('\n', '<br>'))
-              else TextField(controller: body, enabled: !busy, minLines: 12, maxLines: null,
+              else TextField(controller: body, enabled: !disabled, minLines: 8,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.55), maxLines: null,
                 keyboardType: TextInputType.multiline,
-                decoration: const InputDecoration(hintText: 'Compose email', filled: false,
+                decoration: const InputDecoration(hintText: 'Write your message…', filled: false,
                   border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(vertical: 20))),
               for (var i = 0; i < attachments.length; i++)
