@@ -43,6 +43,8 @@ from app.services.webmail import (
     move_message,
     save_display_name,
     save_draft,
+    retire_sent_draft,
+    restore_draft,
     send_message,
     session_credentials,
     set_flags,
@@ -107,7 +109,13 @@ class WebmailSend(BaseModel):
     request_read_receipt: bool = False
 
 
+class WebmailDraftVersion(BaseModel):
+    uidvalidity: int = Field(strict=True, ge=1, le=4294967295)
+    uid: int = Field(strict=True, ge=1, le=4294967295)
+
+
 class WebmailRichSend(BaseModel):
+    draft_version: WebmailDraftVersion | None = None
     to: list[WebmailAddress] = Field(min_length=1, max_length=100)
     cc: list[WebmailAddress] = Field(default_factory=list, max_length=100)
     bcc: list[WebmailAddress] = Field(default_factory=list, max_length=100)
@@ -119,11 +127,6 @@ class WebmailRichSend(BaseModel):
     in_reply_to: str = Field(default="", max_length=998)
     references: str = Field(default="", max_length=4000)
     request_read_receipt: bool = False
-
-
-class WebmailDraftVersion(BaseModel):
-    uidvalidity: int = Field(strict=True, ge=1, le=4294967295)
-    uid: int = Field(strict=True, ge=1, le=4294967295)
 
 
 class WebmailDraft(BaseModel):
@@ -1091,6 +1094,22 @@ def download_attachment(request: Request, uid: str, index: int, folder: str = Qu
     )
 
 
+class DraftSelection(BaseModel):
+    uid: int = Field(strict=True, ge=1, le=4294967295)
+    message_id: str = Field(min_length=1, max_length=998)
+
+
+@router.post("/drafts/restore")
+def reopen_draft(request: Request, response: Response, payload: DraftSelection,
+                 token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return restore_draft(address, password, payload.uid, payload.message_id)
+    except (ValueError, WebmailError) as exc:
+        raise HTTPException(status_code=409, detail="Unable to safely edit this draft") from exc
+
+
 @router.post("/drafts", status_code=201)
 def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
     address, password = _scoped_credentials(request, token)
@@ -1483,6 +1502,11 @@ def compose_rich(request: Request,
             payload.request_read_receipt,
         )
         record_successful_send(db, mailbox=mailbox, recipients=[*to, *cc, *bcc])
+        version = payload.draft_version
+        if version is not None and result.get("sent") is True:
+            result["draft_retired"] = retire_sent_draft(
+                address, password, version.uidvalidity, version.uid
+            )
         return {**result, "first_contact": first_contact.public_dict()}
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

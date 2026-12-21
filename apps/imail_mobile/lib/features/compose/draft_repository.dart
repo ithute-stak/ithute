@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
+import 'mail_formatting.dart';
 import '../../core/mail_api.dart';
 
 class DraftRevision {
@@ -19,9 +22,54 @@ class DraftSaveResult {
   const DraftSaveResult(this.revision, this.previousRetired);
 }
 
+class EditableDraft {
+  final DraftRevision revision;
+  final String to, cc, bcc, subject, source;
+  final bool formatted;
+  final List<PlatformFile> files;
+
+  EditableDraft.fromJson(Map<String, dynamic> data)
+      : revision = DraftRevision(uidvalidity: data['uidvalidity'] as int, uid: data['uid'] as int),
+        to = (data['to'] as List).cast<String>().join(', '),
+        cc = (data['cc'] as List).cast<String>().join(', '),
+        bcc = (data['bcc'] as List).cast<String>().join(', '),
+        subject = data['subject'] as String,
+        formatted = (data['body_html'] as String).isNotEmpty,
+        source = _source(data['body_text'] as String, data['body_html'] as String),
+        files = (data['attachments'] as List).map((file) {
+          final bytes = base64Decode(file['content_b64'] as String);
+          return PlatformFile(name: file['filename'] as String, bytes: bytes, size: bytes.length);
+        }).toList();
+
+  static String _source(String plain, String html) {
+    if (html.isEmpty) return plain;
+    final source = html.replaceAll('<br>', '\n')
+        .replaceAll('<strong>', '**').replaceAll('</strong>', '**')
+        .replaceAll('<em>', '*').replaceAll('</em>', '*')
+        .replaceAll('<u>', '__').replaceAll('</u>', '__')
+        .replaceAll('&lt;', '<').replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"').replaceAll('&#39;', "'")
+        .replaceAll('&#x2F;', '/').replaceAll('&amp;', '&');
+    if (MailFormatting.html(source) != html || MailFormatting.plain(source) != plain) {
+      throw const FormatException('Unsupported formatting');
+    }
+    return source;
+  }
+}
+
 class DraftRepository {
   final MailApi api;
   const DraftRepository(this.api);
+
+  Future<EditableDraft> restore(Map<String, dynamic> row) async {
+    final uid = int.parse(row['uid'].toString());
+    final data = await api.request('POST', 'drafts/restore', body: {
+      'uid': uid, 'message_id': row['message_id'],
+    });
+    final draft = EditableDraft.fromJson(data);
+    if (draft.revision.uid != uid) throw StateError('Draft changed');
+    return draft;
+  }
 
   Future<DraftSaveResult> save({
     required List<String> to,

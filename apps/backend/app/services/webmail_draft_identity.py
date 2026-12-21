@@ -34,6 +34,10 @@ def verify_replacement_target(client, version: DraftVersion) -> None:
     if not values or not isinstance(values[0], bytes) or not values[0].isdigit():
         raise ValueError("Draft mailbox version unavailable")
     version.require_uidvalidity(int(values[0]))
+    verify_active_draft(client, version)
+
+
+def verify_active_draft(client, version: DraftVersion) -> None:
     status, rows = client.uid("fetch", str(version.uid), "(UID FLAGS)")
     if status != "OK" or not any(
         isinstance(row, bytes)
@@ -49,6 +53,10 @@ def retire_replaced_draft(client, previous: DraftVersion, replacement: DraftVers
     """Never expunge unrelated messages; preserve the new draft on cleanup failure."""
     if previous.uidvalidity != replacement.uidvalidity or previous.uid == replacement.uid:
         return False
+    return retire_verified_draft(client, previous)
+
+
+def retire_verified_draft(client, previous: DraftVersion) -> bool:
     verify_replacement_target(client, previous)
     status, _ = client.uid("store", str(previous.uid), "+FLAGS.SILENT", r"(\Deleted)")
     if status != "OK":

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
 import 'features/compose/compose_screen.dart';
+import 'features/compose/draft_repository.dart';
 import 'features/auth/login_screen.dart';
 import 'features/mailbox/mailbox_cubit.dart';
 import 'features/mailbox/message_reader.dart';
@@ -135,7 +136,13 @@ class InboxScreen extends StatelessWidget {
                   onAction: (action) => act(context, state, row, action),
                   onOpen: () async {
                     final cubit = context.read<MailboxCubit>();
-                    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages)));
+                    if (state.folder == 'Drafts') {
+                      await Navigator.of(context).push(MaterialPageRoute<bool>(
+                        builder: (_) => DraftOpener(api: cubit.api, row: row),
+                      ));
+                    } else {
+                      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages)));
+                    }
                     if (context.mounted) await cubit.load();
                   },
                 );
@@ -217,5 +224,46 @@ class MailFolderNavigation extends StatelessWidget {
           ),
       ],
     ),
+  );
+}
+
+
+class DraftOpener extends StatefulWidget {
+  const DraftOpener({super.key, required this.api, required this.row});
+  final MailApi api;
+  final Map<String, dynamic> row;
+
+  @override
+  State<DraftOpener> createState() => _DraftOpenerState();
+}
+
+class _DraftOpenerState extends State<DraftOpener> {
+  late Future<EditableDraft> draft = DraftRepository(widget.api).restore(widget.row);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<EditableDraft>(
+    future: draft,
+    builder: (context, snapshot) {
+      if (snapshot.hasData) return ComposeScreen(api: widget.api, restored: snapshot.requireData);
+      return Scaffold(
+        appBar: AppBar(title: const Text('Open draft')),
+        body: Center(child: snapshot.hasError
+            ? Padding(padding: const EdgeInsets.all(24), child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('This draft could not be opened for editing. Your saved copy is unchanged.'),
+                  FilledButton(onPressed: () => setState(() {
+                    draft = DraftRepository(widget.api).restore(widget.row);
+                  }), child: const Text('Retry')),
+                  TextButton(onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => MessageReader(
+                      api: widget.api, folder: 'Drafts', selected: widget.row, rows: [widget.row],
+                    )),
+                  ), child: const Text('View message')),
+                ],
+              ))
+            : const CircularProgressIndicator()),
+      );
+    },
   );
 }

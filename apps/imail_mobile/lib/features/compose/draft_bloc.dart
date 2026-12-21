@@ -29,8 +29,8 @@ class DraftBloc extends Bloc<DraftEvent, DraftState> {
   DraftBloc({DraftRevision? initial})
       : super(DraftState(DraftStatus.idle, initial)) {
     on<DraftChanged>((event, emit) {
+      if (_paused || _blocked) return;
       _pending = event.write;
-      if (_blocked) return;
       if (!_saving) emit(DraftState(DraftStatus.dirty, state.revision));
       _timer?.cancel();
       _timer = Timer(const Duration(seconds: 2), () {
@@ -40,13 +40,28 @@ class DraftBloc extends Bloc<DraftEvent, DraftState> {
     on<DraftSaveRequested>(_save);
   }
 
+  bool _paused = false;
+
+  // Stop queued writes synchronously and wait for any IMAP append already in flight.
+  Future<DraftState> pauseWrites() async {
+    _paused = true;
+    _timer?.cancel();
+    _pending = null;
+    if (_saving) {
+      return stream.firstWhere((next) => next.status != DraftStatus.saving);
+    }
+    return state;
+  }
+
+  void resumeWrites() => _paused = false;
+
   Timer? _timer;
   DraftWriter? _pending;
   bool _saving = false;
   bool _blocked = false;
 
   Future<void> _save(DraftSaveRequested event, Emitter<DraftState> emit) async {
-    if (_saving || _blocked || _pending == null) return;
+    if (_paused || _saving || _blocked || _pending == null) return;
     _timer?.cancel();
     _saving = true;
     final write = _pending!;
@@ -77,6 +92,8 @@ class DraftBloc extends Bloc<DraftEvent, DraftState> {
 
   @override
   Future<void> close() {
+    _paused = true;
+    _pending = null;
     _timer?.cancel();
     return super.close();
   }
