@@ -374,7 +374,7 @@ def schedule_message(payload: ScheduleIn, token: Annotated[str | None, Cookie(al
 @router.post("/scheduled/{job_id}/cancel")
 def cancel_scheduled(job_id: UUID, token: Annotated[str | None, Cookie(alias=HOSTED_COOKIE)] = None, db: Session = Depends(get_db)):
     mailbox, _ = _owner(token, db)
-    row = db.get(ScheduledMail, job_id)
+    row = db.get(ScheduledMail, job_id, with_for_update=True)
     if row is None or row.mailbox_id != mailbox.id:
         raise HTTPException(status_code=404, detail="Scheduled message not found")
     if row.status not in {"queued", "failed"}:
@@ -388,7 +388,7 @@ def cancel_scheduled(job_id: UUID, token: Annotated[str | None, Cookie(alias=HOS
 @router.post("/scheduled/{job_id}/retry")
 def retry_scheduled(job_id: UUID, token: Annotated[str | None, Cookie(alias=HOSTED_COOKIE)] = None, db: Session = Depends(get_db)):
     mailbox, password = _owner(token, db)
-    row = db.get(ScheduledMail, job_id)
+    row = db.get(ScheduledMail, job_id, with_for_update=True)
     if row is None or row.mailbox_id != mailbox.id:
         raise HTTPException(status_code=404, detail="Scheduled message not found")
     if row.status != "failed":

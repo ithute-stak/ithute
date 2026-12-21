@@ -6,6 +6,29 @@ from app.services import webmail
 from app.services.engine_runtime import MimeScan
 
 
+def test_cancel_locks_job_and_rejects_claimed_delivery(monkeypatch):
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from app.api.v1 import webmail_productivity as jobs
+
+    mailbox = SimpleNamespace(id=uuid4())
+    row = SimpleNamespace(id=uuid4(), mailbox_id=mailbox.id, status="sending", auth_secret_encrypted="set")
+    monkeypatch.setattr(jobs, "_owner", lambda token, db: (mailbox, ""))
+    monkeypatch.setattr(jobs, "_scheduled_payload", lambda value: {"status": value.status})
+
+    def locked_get(model, key, *, with_for_update):
+        assert model is jobs.ScheduledMail and key == row.id and with_for_update is True
+        return row
+
+    db = SimpleNamespace(get=locked_get, commit=lambda: None)
+    with pytest.raises(HTTPException) as error:
+        jobs.cancel_scheduled(row.id, db=db)
+    assert error.value.status_code == 409 and row.status == "sending"
+    row.status = "queued"
+    assert jobs.cancel_scheduled(row.id, db=db) == {"status": "cancelled"}
+    assert row.auth_secret_encrypted is None
+
+
 class FakeMailbox:
     def __init__(self):
         self.selected = None

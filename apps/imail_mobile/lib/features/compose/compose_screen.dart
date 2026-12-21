@@ -4,6 +4,8 @@ import 'package:file_picker/file_picker.dart';
 import '../../core/mail_api.dart';
 import '../mailbox/safe_mail_body.dart';
 import 'mail_formatting.dart';
+import 'delivery_options.dart';
+import 'signature_editor.dart';
 import 'recipient_editor.dart';
 import 'contacts_repository.dart';
 import 'draft_repository.dart';
@@ -193,7 +195,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     }
   }
 
-  Future<void> submit({required bool draft}) async {
+  Future<void> submit({required bool draft, bool schedule = false}) async {
     if (busy || picking) return;
     if (draftBloc.state.status == DraftStatus.recoveryRequired) {
       setState(() => error = 'Check Drafts before retrying or sending.');
@@ -202,6 +204,25 @@ class _ComposeScreenState extends State<ComposeScreen> {
     if (!draft && addresses(to.text).isEmpty) { setState(() => error = 'Enter a recipient.'); return; }
     if (invalid) { setState(() => error = 'Check the recipient email addresses before saving or sending.'); return; }
     setState(() { busy = true; error = null; });
+    DateTime? delivery;
+    if (!draft) {
+      if (schedule) {
+        delivery = await chooseDelivery(context);
+      } else {
+        final proceed = await showDialog<bool>(context: context, barrierDismissible: false,
+            builder: (_) => const SendCountdown());
+        if (!mounted) return;
+        if (proceed != true) {
+          setState(() => busy = false);
+          return;
+        }
+      }
+      if (!mounted) return;
+      if (schedule && delivery == null) {
+        setState(() => busy = false);
+        return;
+      }
+    }
     final row = widget.original;
     final reply = widget.mode == 'reply' || widget.mode == 'reply-all';
     final id = reply ? (row == null ? '' : (row['message_id']?.toString() ?? '')) : '';
@@ -224,11 +245,21 @@ class _ComposeScreenState extends State<ComposeScreen> {
           }
         }
       } else {
-      final result = await widget.api.request('POST', 'send-rich', body: {
-        if (settled.revision != null) 'draft_version': settled.revision!.toJson(),
+      final result = await widget.api.request('POST', schedule ? 'scheduled' : 'send-rich', body: {
+        if (delivery != null) 'scheduled_at': delivery.toIso8601String(),
+        if (!schedule && settled.revision != null) 'draft_version': settled.revision!.toJson(),
         'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], 'in_reply_to': id, 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
+      if (schedule) {
+        if (result['status'] != 'queued' || result['id'] == null) throw StateError('Unconfirmed');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Queued. Manage delivery in Compose → Scheduled mail.')));
+          Navigator.of(context).pop(true);
+        }
+        return;
+      }
       if (result['sent'] != true) throw StateError('Send unconfirmed');
       if (mounted && settled.revision != null && result['draft_retired'] != true) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -238,7 +269,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
-      if (mounted) setState(() { busy = false; error = draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
+      draftBloc.resumeWrites();
+      if (mounted) setState(() { busy = false; error = schedule ? 'Check Scheduled mail before trying again.' : draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
     }
   }
   bool validAddress(String value) => RecipientEditor.valid(value);
@@ -271,10 +303,22 @@ class _ComposeScreenState extends State<ComposeScreen> {
           PopupMenuButton<String>(
             enabled: !disabled,
             onSelected: (value) {
+              if (value == 'signature') {
+                Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SignatureEditor(api: widget.api)));
+              }
+              if (value == 'schedule') submit(draft: false, schedule: true);
+              if (value == 'jobs') {
+                Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ScheduledMailScreen(api: widget.api)));
+              }
               if (value == 'draft') { submit(draft: true); }
               if (value == 'format') { setState(() => showFormatting = !showFormatting); }
             },
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'signature', child: Text('Mailbox signature')),
+              if (widget.api.accountId == null && widget.mode == 'new' && widget.restored == null)
+                const PopupMenuItem(value: 'schedule', child: Text('Schedule send')),
+              if (widget.api.accountId == null)
+                const PopupMenuItem(value: 'jobs', child: Text('Scheduled mail')),
               const PopupMenuItem(value: 'draft', child: Text('Save draft')),
               PopupMenuItem(value: 'format', child: Text(showFormatting ? 'Hide formatting' : 'Formatting options')),
             ],
