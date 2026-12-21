@@ -648,6 +648,9 @@ def _authenticate_mailbox(payload: WebmailLogin, request: Request, db: Session) 
 def login(payload: WebmailLogin, request: Request, response: Response, db: Session = Depends(get_db)):
     token = _authenticate_mailbox(payload, request, db)
     address = payload.address
+    # A fresh primary login must not inherit another user's connected accounts.
+    if request.cookies.get(ACCOUNT_COOKIE):
+        response.delete_cookie(ACCOUNT_COOKIE, path="/api/v1/webmail")
     response.set_cookie(settings.webmail_session_cookie_name, token, max_age=(30 * 86400 if payload.remember_me else None if payload.remember_me is False else settings.webmail_session_ttl_seconds), httponly=True, secure=settings.cookie_secure, samesite=settings.cookie_samesite, path="/api/v1/webmail")
     return {"authenticated": True, "address": address}
 
@@ -740,11 +743,19 @@ def logout(request: Request, response: Response, token: Annotated[str | None, Co
     if address:
         _security_event(db, request, address, "security.webmail.logout", "succeeded")
     response.delete_cookie(settings.webmail_session_cookie_name, path="/api/v1/webmail")
+    registry = request.cookies.get(ACCOUNT_COOKIE)
+    if registry:
+        response.delete_cookie(ACCOUNT_COOKIE, path="/api/v1/webmail")
+        try:
+            account_registry.revoke_registry(registry)
+        except WebmailError:
+            # Expired registries still require clearing both browser cookies.
+            pass
 
 
 @router.get("/folders")
-def list_folders(token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def list_folders(request: Request, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return {"items": folders(address, password)}
     except WebmailError as exc:

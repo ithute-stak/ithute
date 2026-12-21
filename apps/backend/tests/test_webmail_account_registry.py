@@ -110,6 +110,7 @@ def test_http_mailbox_scope(accounts, monkeypatch):
         calls.append(address)
         return {"items": [{"uid": "42", "subject": address}], "total": 1}
 
+    monkeypatch.setattr(webmail, "folders", lambda address, password: [{"name": address}])
     monkeypatch.setattr(webmail, "messages", fake_messages)
     app = FastAPI()
     app.include_router(webmail.router)
@@ -119,11 +120,14 @@ def test_http_mailbox_scope(accounts, monkeypatch):
         client.cookies.set(webmail.ACCOUNT_COOKIE, a)
         headers = {"x-imail-account-request": "1"}
         for account, address in [(first, "a@example.test"), (second, "b@example.test")]:
+            assert client.get("/webmail/folders", headers={**headers, "x-imail-account-id": account}).json() == {"items": [{"name": address}]}
             response = client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account})
             assert response.status_code == 200
             assert response.json()["items"] == [{"uid": "42", "subject": address}]
         before = len(calls)
+        assert client.get("/webmail/folders").json()["items"] == [{"name": "legacy@example.test"}]
         for account in [foreign, "invalid", ""]:
+            assert client.get("/webmail/folders", headers={**headers, "x-imail-account-id": account}).status_code == 401
             assert client.get("/webmail/messages", headers={**headers, "x-imail-account-id": account}).status_code == 401
         assert client.get("/webmail/messages", headers=headers).status_code == 401
         assert client.get("/webmail/messages", headers={"x-imail-account-id": first}).status_code == 403

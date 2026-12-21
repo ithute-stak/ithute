@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/features/mailbox/unified_inbox.dart';
 import 'package:imail_mobile/features/mailbox/mail_alerts.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
@@ -71,7 +72,37 @@ class SyncApi extends MailApi {
   }
 }
 
+class UnifiedApi extends MailApi {
+  UnifiedApi(this.address, this.timestamp);
+  final String address;
+  final int timestamp;
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
+    if (path == 'session') return {'address': address};
+    if (path != 'messages' || query?['folder'] != 'INBOX') throw StateError('unexpected');
+    return {'items': [
+      <String, dynamic>{'uid': 42, 'date_unix': timestamp, 'subject': address},
+    ]};
+  }
+}
+
 void main() {
+  test('unified inbox separates matching UIDs, sorts by time and isolates failed sessions', () async {
+    const first = MailAccount(id: '', address: 'first@example.org');
+    const second = MailAccount(id: 'second', address: 'second@example.org');
+    const third = MailAccount(id: 'third', address: 'third@example.org');
+    final apis = {
+      first: UnifiedApi(first.address, 10),
+      second: UnifiedApi(second.address, 20),
+      third: UnifiedApi(first.address, 30),
+    };
+    addTearDown(() { for (final api in apis.values) { api.close(); } });
+    final page = await UnifiedPage.load(apis);
+    expect(page.failed, [third.address]);
+    expect(page.entries.map((e) => e.account), [second, first]);
+    expect(page.threadRows(page.entries.first).single['subject'], second.address);
+  });
+
   group('Inbox alerts', () {
     testWidgets('scoped fallback updates and discards late results on sign out', (tester) async {
       final api = SyncApi(accountId: 'scoped');
