@@ -416,3 +416,20 @@ def test_thread_metadata_handles_missing_message_ids_safely():
     assert row["thread"]["in_reply_to_tokens"] == []
     assert row["thread"]["reference_tokens"] == []
     assert row["thread"]["subject_key"] == "status"
+
+
+def test_formatted_mail_excludes_css_and_script_source():
+    from email.message import EmailMessage
+
+    message = EmailMessage()
+    message.set_content(
+        '<style>p {color:red}</style><script>hidden()</script><p>Hello</p>'
+        '<blockquote>Original</blockquote><p>Inline answer</p>', subtype="html"
+    )
+    for body in (webmail._html_body(message), webmail._plain_body(message)):
+        assert "color:red" not in body and "hidden()" not in body
+        assert "Hello" in body and "Original" in body and "Inline answer" in body
+    assert webmail._message_timestamp("Thu, 17 Dec 2026 12:00:00 +0200") == webmail._message_timestamp(
+        "Thu, 17 Dec 2026 10:00:00 +0000"
+    )
+    assert webmail._message_timestamp("unknown") is None

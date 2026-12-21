@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
-from email.utils import format_datetime, formataddr, make_msgid
+from email.utils import format_datetime, formataddr, make_msgid, parsedate_to_datetime
 from html import unescape
 from re import sub
 
@@ -283,6 +283,25 @@ INCOMING_HTML_ATTRS = {
 }
 
 
+def _visible_markup(value: str) -> str:
+    # Stripping just the tags leaves CSS and script source in the message.
+    # Bleach still enforces the allowlist on the resulting HTML.
+    return sub(r"(?is)<(style|script|title)\b[^>]*>.*?(?:</\1\s*>|\Z)", "", value)
+
+
+def _html_text(value: str) -> str:
+    value = sub(r"(?i)<(?:br\b[^>]*|/(?:p|div|li|tr|h[1-6]|blockquote))>", "\n", _visible_markup(value))
+    return unescape(sub(r"<[^>]+>", " ", value))
+
+
+def _message_timestamp(value) -> int | None:
+    try:
+        date = parsedate_to_datetime(str(value))
+        return int((date if date.tzinfo else date.replace(tzinfo=timezone.utc)).timestamp())
+    except (ValueError, TypeError, OverflowError, OSError, IndexError):
+        return None
+
+
 def _html_body(message) -> str:
     parts = message.walk() if message.is_multipart() else [message]
     for part in parts:
@@ -296,7 +315,7 @@ def _html_body(message) -> str:
         # typography, width and spacing so wildly different newsletters,
         # receipts and security messages render consistently.
         return bleach.clean(
-            raw_html,
+            _visible_markup(raw_html),
             tags=INCOMING_HTML_TAGS,
             attributes=INCOMING_HTML_ATTRS,
             protocols=["http", "https", "mailto"],
@@ -453,12 +472,12 @@ def _plain_body(message) -> str:
         for part in message.walk():
             if part.get_content_type() == "text/html" and part.get_content_disposition() != "attachment":
                 html = _part_text(part)
-                return unescape(sub(r"<[^>]+>", " ", html))
+                return _html_text(html)
         return ""
 
     value = _part_text(message)
     if message.get_content_type() == "text/html":
-        value = unescape(sub(r"<[^>]+>", " ", value))
+        value = _html_text(value)
     return value
 
 
@@ -567,6 +586,7 @@ def _message_json(uid: str, raw: bytes, meta: bytes | str = b"", include_body: b
         "dkim_signature_present": bool(parsed.get("DKIM-Signature")),
         "subject": _decode(parsed.get("Subject")) or "(no subject)",
         "date": _decode(parsed.get("Date")),
+        "date_unix": _message_timestamp(parsed.get("Date")),
         "seen": "\\Seen" in meta_text,
         "flagged": "\\Flagged" in meta_text,
         "answered": "\\Answered" in meta_text,
