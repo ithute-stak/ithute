@@ -92,4 +92,32 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 2200));
     expect(writes, 0);
   });
+
+  test('restore preserves formatting, hidden recipients, files and revision', () async {
+    final data = <String, dynamic>{
+      'uid': 42, 'uidvalidity': 71, 'subject': 'Notes',
+      'to': ['a@example.org'], 'cc': ['b@example.org'], 'bcc': ['c@example.org'],
+      'body_text': 'A & B', 'body_html': '<strong>A &amp; B</strong>',
+      'attachments': [{'filename': 'file.bin', 'content_b64': 'AAEC'}],
+    };
+    final draft = EditableDraft.fromJson(data);
+    expect(draft.source, '**A & B**');
+    expect(draft.bcc, 'c@example.org');
+    expect(draft.files.single.bytes, [0, 1, 2]);
+    final restored = DraftBloc(initial: draft.revision);
+    addTearDown(restored.close);
+    expect(restored.state.status, DraftStatus.idle);
+    final saved = restored.stream.firstWhere((s) => s.status == DraftStatus.saved)
+        .timeout(const Duration(seconds: 5));
+    DraftRevision? target;
+    restored.add(DraftChanged((previous) async {
+      target = previous;
+      return DraftSaveResult(DraftRevision(uidvalidity: 71, uid: 43), true);
+    }));
+    restored.add(const DraftSaveRequested());
+    await saved;
+    expect(target?.toJson(), {'uid': 42, 'uidvalidity': 71});
+    data['body_html'] = '<table>unsupported</table>';
+    expect(() => EditableDraft.fromJson(data), throwsFormatException);
+  });
 }

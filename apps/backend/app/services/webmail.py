@@ -789,6 +789,76 @@ def delete_message(address: str, password: str, uid: str, folder: str) -> dict:
         _close_imap(client)
 
 
+def restore_draft(address: str, password: str, uid: int, message_id: str) -> dict:
+    from app.services.webmail_draft_identity import DraftVersion, verify_active_draft
+
+    client = _imap(address, password)
+    try:
+        _select(client, "Drafts", readonly=True)
+        if "UIDPLUS" not in {c.decode().upper() if isinstance(c, bytes) else c.upper()
+                             for c in client.capabilities}:
+            raise ValueError("Draft replacement unavailable")
+        _, values = client.response("UIDVALIDITY")
+        if not values or not isinstance(values[0], bytes) or not values[0].isdigit():
+            raise ValueError("Missing folder generation")
+        revision = DraftVersion(int(values[0]), uid)
+        verify_active_draft(client, revision)
+        raw, _ = _fetch_raw(client, str(uid), mark_seen=False)
+        return {**_editable_draft(raw, message_id), "uid": uid, "uidvalidity": revision.uidvalidity}
+    finally:
+        _close_imap(client)
+
+
+def _editable_draft(raw: bytes, message_id: str) -> dict:
+    """Accept only MIME parts the composer can reproduce without dropping content."""
+    msg = BytesParser(policy=policy.default).parsebytes(raw)
+    if not message_id or _decode(msg.get("Message-ID")) != message_id:
+        raise ValueError("The selected draft changed")
+    result = {"subject": str(msg.get("Subject", "")), "attachments": []}
+    for field in ("to", "cc", "bcc"):
+        recipients = []
+        for header in msg.get_all(field, []):
+            if header.defects:
+                raise ValueError("Invalid draft recipients")
+            recipients.extend(item.addr_spec for item in header.addresses)
+        result[field] = recipients
+    total = 0
+    for part in msg.walk():
+        kind = part.get_content_type()
+        if part.defects:
+            raise ValueError("Malformed draft")
+        if kind in ("multipart/mixed", "multipart/alternative") and part.is_multipart():
+            continue
+        if part.is_multipart() or part.get_content_disposition() == "inline":
+            raise ValueError("Unsupported embedded content")
+        if part.get_content_disposition() == "attachment":
+            name = part.get_filename()
+            data = part.get_payload(decode=True)
+            total += len(data or b"")
+            if (not name or len(name) > 255 or not data or part.defects or
+                    len(result["attachments"]) >= 20 or total > 15 * 1024 * 1024):
+                raise ValueError("Unsupported attachment")
+            result["attachments"].append({
+                "filename": name, "content_b64": base64.b64encode(data).decode("ascii"),
+            })
+            continue
+        key = {"text/plain": "body_text", "text/html": "body_html"}.get(kind)
+        if not key or key in result or part.get_filename():
+            raise ValueError("Unsupported draft part")
+        try:
+            content = part.get_content(errors="strict")
+        except LookupError as exc:
+            raise ValueError("Invalid character encoding") from exc
+        if part.defects:
+            raise ValueError("Invalid body")
+        normalized = content.replace("\r\n", "\n")
+        result[key] = normalized if key == "body_text" and msg.get("X-iMail-Trailing-Newline") == "yes" else normalized.removesuffix("\n")
+    if "body_text" not in result:
+        raise ValueError("Missing text alternative")
+    result.setdefault("body_html", "")
+    return result
+
+
 def retire_sent_draft(address: str, password: str, uidvalidity: int, uid: int) -> bool:
     """Cleanup after SMTP success must never turn into a send retry."""
     from app.services.webmail_draft_identity import DraftVersion, retire_verified_draft
@@ -836,6 +906,8 @@ def _save_draft(address: str, password: str, to: list[str], cc: list[str], subje
     msg["Subject"] = subject
     msg["Date"] = format_datetime(datetime.now(timezone.utc))
     msg["Message-ID"] = make_msgid(domain=address.split("@", 1)[-1])
+    if body_text.endswith("\n"):
+        msg["X-iMail-Trailing-Newline"] = "yes"
     msg.set_content(body_text)
     if body_html:
         msg.add_alternative(body_html, subtype="html")

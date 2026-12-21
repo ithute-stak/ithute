@@ -44,6 +44,7 @@ from app.services.webmail import (
     save_display_name,
     save_draft,
     retire_sent_draft,
+    restore_draft,
     send_message,
     session_credentials,
     set_flags,
@@ -1091,6 +1092,22 @@ def download_attachment(request: Request, uid: str, index: int, folder: str = Qu
             "Cache-Control": "private, no-store",
         },
     )
+
+
+class DraftSelection(BaseModel):
+    uid: int = Field(strict=True, ge=1, le=4294967295)
+    message_id: str = Field(min_length=1, max_length=998)
+
+
+@router.post("/drafts/restore")
+def reopen_draft(request: Request, response: Response, payload: DraftSelection,
+                 token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return restore_draft(address, password, payload.uid, payload.message_id)
+    except (ValueError, WebmailError) as exc:
+        raise HTTPException(status_code=409, detail="Unable to safely edit this draft") from exc
 
 
 @router.post("/drafts", status_code=201)

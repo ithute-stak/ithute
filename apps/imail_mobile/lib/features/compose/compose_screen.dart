@@ -11,8 +11,9 @@ import 'draft_bloc.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 class ComposeScreen extends StatefulWidget {
-  const ComposeScreen({super.key, required this.api, this.original, this.mode = 'new', this.address = ''});
+  const ComposeScreen({super.key, required this.api, this.restored, this.original, this.mode = 'new', this.address = ''});
   final MailApi api;
+  final EditableDraft? restored;
   final Map<String, dynamic>? original;
   final String mode;
   final String address;
@@ -21,7 +22,7 @@ class ComposeScreen extends StatefulWidget {
 }
 class _ComposeScreenState extends State<ComposeScreen> {
   final to = TextEditingController(), cc = TextEditingController(), bcc = TextEditingController(), subject = TextEditingController(), body = TextEditingController();
-  final draftBloc = DraftBloc();
+  late final DraftBloc draftBloc;
   bool formatted = false;
   bool preview = false;
   bool showRecipients = false;
@@ -68,7 +69,21 @@ class _ComposeScreenState extends State<ComposeScreen> {
   @override
   void initState() {
     super.initState();
-    _initializeReply();
+    final draft = widget.restored;
+    draftBloc = DraftBloc(initial: draft?.revision);
+    if (draft == null) {
+      _initializeReply();
+    } else {
+      to.text = draft.to;
+      cc.text = draft.cc;
+      bcc.text = draft.bcc;
+      subject.text = draft.subject;
+      formatted = draft.formatted;
+      body.text = draft.source;
+      attachments.addAll(draft.files);
+      showRecipients = cc.text.isNotEmpty || bcc.text.isNotEmpty;
+      savedEdit = edits;
+    }
     lastText = [for (final field in fields) field.text];
     for (final field in fields) {
       field.addListener(_textChanged);
@@ -247,7 +262,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
       appBar: AppBar(
         backgroundColor: colors.surface,
         surfaceTintColor: Colors.transparent,
-        title: const Text('Compose'),
+        title: Text(widget.restored == null ? 'Compose' : 'Edit draft'),
         leading: IconButton(tooltip: 'Close compose', icon: const Icon(Icons.arrow_back), onPressed: disabled ? null : _leave),
         actions: [
           IconButton(tooltip: 'Attach files', onPressed: disabled ? null : pickAttachments, icon: const Icon(Icons.attach_file)),

@@ -150,3 +150,35 @@ def test_lost_replacement_lease_preserves_old_draft(mailbox, monkeypatch, lose_b
         assert result["saved"] and not result["previous_retired"]
         assert len(mailbox.messages) == 1
     assert all(call.args[0] == "fetch" for call in mailbox.uid.call_args_list)
+
+
+def test_restore_rich_draft_uses_unseen_read_and_checks_identity(mailbox, monkeypatch):
+    result = webmail.save_draft(
+        "owner@example.com", "test-password", ["to@example.com"], ["cc@example.com"],
+        "Draft subject", "A & B\n", bcc=["private@example.com"],
+        body_html="<strong>A &amp; B</strong><br>",
+        attachments=[{"filename": "note.txt", "content_b64": "AAEC"}],
+    )
+    raw = mailbox.messages[0][2]
+    mailbox.capabilities = (b"UIDPLUS",)
+    mailbox.response = lambda name: (name, [b"71"])
+    mailbox.uid = lambda *args: ("OK", [b"1 (UID 42 FLAGS (\\Draft))"])
+    reads = []
+    monkeypatch.setattr(webmail, "_select", lambda client, folder, readonly: reads.append((folder, readonly)))
+    monkeypatch.setattr(webmail, "_fetch_raw", lambda client, uid, mark_seen: (
+        raw, reads.append((uid, mark_seen))
+    ))
+    restored = webmail.restore_draft("owner@example.com", "test-password", 42, result["message_id"])
+    assert reads == [("Drafts", True), ("42", False)]
+    assert restored == {
+        "uid": 42, "uidvalidity": 71, "subject": "Draft subject",
+        "to": ["to@example.com"], "cc": ["cc@example.com"], "bcc": ["private@example.com"],
+        "body_text": "A & B\n", "body_html": "<strong>A &amp; B</strong><br>",
+        "attachments": [{"filename": "note.txt", "content_b64": "AAEC"}],
+    }
+    with pytest.raises(ValueError):
+        webmail.restore_draft("owner@example.com", "test-password", 42, "<stale@example.com>")
+    mailbox.uid = lambda *args: ("OK", [b"1 (UID 42 FLAGS (\\Draft \\Deleted))"])
+    with pytest.raises(ValueError):
+        webmail.restore_draft("owner@example.com", "test-password", 42, result["message_id"])
+    assert len(mailbox.messages) == 1

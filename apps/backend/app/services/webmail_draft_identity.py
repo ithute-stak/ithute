@@ -34,6 +34,10 @@ def verify_replacement_target(client, version: DraftVersion) -> None:
     if not values or not isinstance(values[0], bytes) or not values[0].isdigit():
         raise ValueError("Draft mailbox version unavailable")
     version.require_uidvalidity(int(values[0]))
+    verify_active_draft(client, version)
+
+
+def verify_active_draft(client, version: DraftVersion) -> None:
     status, rows = client.uid("fetch", str(version.uid), "(UID FLAGS)")
     if status != "OK" or not any(
         isinstance(row, bytes)
