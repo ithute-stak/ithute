@@ -333,6 +333,17 @@ def test_public_account_management(accounts, monkeypatch):
             assert client.get(path, headers=headers).json()["items"] == [two]
             assert client.delete(path, headers=headers).status_code == 200
             assert client.get(path, headers=headers).status_code == 401
+            # A primary sign-out also ends additional mailbox sessions.
+            extra = client.post(path, headers=headers, json=payload).json()
+            previous = created[-1]
+            assert client.delete("/api/v1/webmail/session").status_code == 204
+            assert webmail.ACCOUNT_COOKIE not in client.cookies
+            with pytest.raises(WebmailError):
+                registry.resolve_account(previous, extra["id"])
+            # New primary logins never inherit a prior browser registry.
+            assert client.post(path, headers=headers, json=payload).status_code == 201
+            assert client.post("/api/v1/webmail/session", json=payload).is_success
+            assert webmail.ACCOUNT_COOKIE not in client.cookies
     finally:
         for value in created:
             registry.revoke_registry(value)
