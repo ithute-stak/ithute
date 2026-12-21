@@ -330,6 +330,6 @@ class _DocumentStudioState extends State<DocumentStudio> {
                 TextButton(onPressed: () => saveBytes(file.bytes!, file.name, type: 'application/pdf'), child: const Text('Download')),
                 FilledButton(onPressed: () => Navigator.pop(context, file), child: const Text('Attach PDF')),
               ]),
-            ]))), if (working) const LinearProgressIndicator()])));
+            ]))), if (working && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator()])));
     });
 }
