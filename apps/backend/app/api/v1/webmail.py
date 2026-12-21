@@ -9,6 +9,8 @@ from pydantic import BaseModel, BeforeValidator, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+import httpx
+from app.services import ithute_docs
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1575,3 +1577,18 @@ def compose_rich(request: Request,
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WebmailError as exc:
         raise _failure(exc) from exc
+
+
+@router.post("/business-documents/render")
+def render_business_document(
+    request: Request, payload: ithute_docs.Document, response: Response,
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+):
+    address, _ = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return ithute_docs.render(payload, address)
+    except ValueError as exc:
+        raise HTTPException(422, detail="Check logo, payment and deductions") from exc
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(503, detail="Cannot verify document totals") from exc

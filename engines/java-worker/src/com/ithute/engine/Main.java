@@ -6,6 +6,8 @@ import com.sun.net.httpserver.HttpServer;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -39,7 +41,7 @@ public final class Main {
                 "service", "ithute-java-worker",
                 "engine", "java",
                 "version", "0.2.0",
-                "capabilities", List.of("health", "dmarc-aggregate-xml", "enterprise-xml-inspect", "hardware-incident-workflow", "mail-structured-content-profile")
+                "capabilities", List.of("health", "dmarc-aggregate-xml", "enterprise-xml-inspect", "hardware-incident-workflow", "mail-structured-content-profile", "document-totals")
             )));
         });
         server.createContext("/v1/capabilities", exchange -> {
@@ -51,7 +53,7 @@ public final class Main {
                 "service", "ithute-java-worker",
                 "engine", "java",
                 "version", "0.2.0",
-                "capabilities", List.of("dmarc-aggregate-xml", "enterprise-xml-inspect", "hardware-incident-workflow", "mail-structured-content-profile")
+                "capabilities", List.of("dmarc-aggregate-xml", "enterprise-xml-inspect", "hardware-incident-workflow", "mail-structured-content-profile", "document-totals")
             )));
         });
         server.createContext("/v1/dmarc/parse", exchange -> {
@@ -131,6 +133,20 @@ public final class Main {
                 )));
             }
         });
+        server.createContext("/v1/documents/totals", exchange -> {
+            if (!"POST".equals(exchange.getRequestMethod())) {
+                write(exchange, 405, json(Map.of("error", "method_not_allowed")));
+                return;
+            }
+            try {
+                var fields = parseForm(readBounded(exchange.getRequestBody(), 8192));
+                write(exchange, 200, json(documentTotals(fields)));
+            } catch (PayloadTooLargeException ex) {
+                write(exchange, 413, json(Map.of("error", "too_large")));
+            } catch (IllegalArgumentException ex) {
+                write(exchange, 422, json(Map.of("error", "invalid_amounts")));
+            }
+        });
         server.start();
         System.out.println("ithute-java-worker listening on :8080");
     }
@@ -176,6 +192,27 @@ public final class Main {
             values.put(key, value);
         }
         return values;
+    }
+
+    // Financial cross-check only. The worker never needs names, addresses or logos.
+    private static Map<String, String> documentTotals(Map<String, String> fields) {
+        String[] rows = fields.getOrDefault("items", "").split(";", -1);
+        String tax = fields.getOrDefault("tax", "0");
+        if (rows.length > 50 || !tax.matches("[0-9]{1,3}(\\.[0-9]{1,2})?")) throw new IllegalArgumentException();
+        BigDecimal rate = new BigDecimal(tax);
+        if (rate.compareTo(BigDecimal.valueOf(100)) > 0) throw new IllegalArgumentException();
+        BigDecimal gross = BigDecimal.ZERO, deductions = BigDecimal.ZERO;
+        for (String row : rows) {
+            if (!row.matches("[1-9][0-9]{0,4}:[0-9]{1,9}(\\.[0-9]{1,2})?:[01]")) throw new IllegalArgumentException();
+            String[] parts = row.split(":");
+            var value = new BigDecimal(parts[0]).multiply(new BigDecimal(parts[1]));
+            if (parts[2].equals("1")) deductions = deductions.add(value);
+            else gross = gross.add(value);
+        }
+        var charge = gross.multiply(rate).movePointLeft(2).setScale(2, RoundingMode.HALF_UP);
+        return Map.of("gross", gross.setScale(2).toPlainString(),
+                "tax", charge.toPlainString(), "deductions", deductions.setScale(2).toPlainString(),
+                "total", gross.add(charge).subtract(deductions).setScale(2).toPlainString());
     }
 
     private static Map<String, Object> classifyMailRenderProfile(Map<String, String> form) {
