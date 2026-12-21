@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
+import 'core/offline_library.dart';
 import 'features/compose/compose_screen.dart';
 import 'features/compose/draft_repository.dart';
 import 'features/auth/login_screen.dart';
@@ -161,7 +162,10 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       switch (state.status) {
         case MailboxStatus.loading: return const Center(child: CircularProgressIndicator());
         case MailboxStatus.signedOut: return const SizedBox.shrink();
-        case MailboxStatus.failed: return Center(child: TextButton(onPressed: () => context.read<MailboxCubit>().load(), child: const Text('Unable to load inbox. Retry')));
+        case MailboxStatus.failed: return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextButton(onPressed: () => context.read<MailboxCubit>().load(), child: const Text('Unable to load inbox. Retry')),
+          TextButton(onPressed: openLibrary, child: const Text('Open offline library')),
+        ]));
         case MailboxStatus.ready:
           final visible = state.visibleMessages;
           return Column(children: [
@@ -272,6 +276,8 @@ class MailFolderNavigation extends StatelessWidget {
           },
         ),
         const SizedBox(height: 24),
+        const ListTile(leading: Icon(Icons.offline_pin_outlined),
+          title: Text('Offline library'), onTap: openLibrary),
         Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
         for (final folder in state.folders)
           ListTile(
