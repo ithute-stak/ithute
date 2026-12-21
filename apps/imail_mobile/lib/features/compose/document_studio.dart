@@ -6,6 +6,8 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../core/mail_api.dart';
 import '../mailbox/attachment_download.dart';
 
+part 'business_tools.dart';
+
 class DocumentState {
   final bool busy;
   final PlatformFile? file;
@@ -47,7 +49,8 @@ class DocumentCubit extends Cubit<DocumentState> {
 }
 
 class DocumentStudio extends StatefulWidget {
-  const DocumentStudio({super.key, required this.api});
+  const DocumentStudio({super.key, required this.api, this.allowReminder = false});
+  final bool allowReminder;
   final MailApi api;
   @override
   State<DocumentStudio> createState() => _DocumentStudioState();
@@ -65,6 +68,26 @@ class _DocumentStudioState extends State<DocumentStudio> {
   var form = GlobalKey<FormState>();
   final archive = <String, Map<String, dynamic>>{};
   bool working = false;
+  bool tracked = false;
+  void refreshForm(VoidCallback change) {
+    setState(() {
+      form = GlobalKey<FormState>();
+      change();
+    });
+  }
+
+  void convertQuotation() {
+    if (kind != 'quotation') return;
+    refreshForm(() {
+      archive.remove('document');
+      kind = 'invoice';
+      fields.remove('reference');
+      fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
+      fields.remove('detail');
+      tracked = false;
+    });
+    notice('Invoice copy created. Enter a due date and review the terms.');
+  }
   static const endpoint = 'business-documents/archive';
 
   void notice(String message) {
@@ -79,7 +102,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
     } catch (error) {
       if (!mounted) return;
       notice(error is MailRequestFailed && error.status == 409
-          ? 'This item changed elsewhere. Reopen it or save a new copy.'
+          ? 'Item changed or invoice reference already tracked. Reopen or use a new reference.'
           : error is MailSessionExpired ? 'Sign in again to access saved documents.'
           : 'Could not access the archive. Check your connection and try again.');
     } finally {
@@ -92,18 +115,97 @@ class _DocumentStudioState extends State<DocumentStudio> {
     'logo': logo, 'accent': accent, 'currency': currency,
   };
 
-  Future<void> save(String category, {bool copy = false}) => runArchive(() async {
+  Future<void> save(String category, {bool copy = false, bool track = false}) => runArchive(() async {
+    if (track) {
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Track this invoice?'),
+        content: const Text('This saves and locks the invoice and adds its full total to outstanding balances. Only track invoices you have issued.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Track invoice')),
+        ]));
+      if (ok != true || !mounted) return;
+    }
     final profile = category == 'profile';
     if (profile && (fields['company'] ?? '').isEmpty) {
       notice('Enter a business name before saving a profile.');
       return;
     }
     final result = await widget.api.request('POST', endpoint, body: {
-      if (!copy) ...?archive[category], 'data': profile ? branding() : payload(),
+      if (!copy) ...?archive[category], if (track) 'track': true, 'data': profile ? branding() : payload(),
     }).timeout(const Duration(seconds: 30));
     if (!mounted) return;
     archive[category] = result;
-    notice(profile ? 'Business profile saved.' : 'Editable document saved.');
+    if (!profile) tracked = track;
+    notice(track ? 'Invoice added to balances.' : profile ? 'Business profile saved.' : 'Editable document saved.');
+  });
+
+  Future<void> directory(String category) => runArchive(() async {
+    final catalogue = category == 'product' || category == 'service';
+    var offset = 0;
+    while (mounted) {
+      final page = await widget.api.request('GET', endpoint, query: {
+        'category': category, 'offset': offset.toString(),
+      }).timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      final selection = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
+        title: Text('Choose $category'),
+        children: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'new'), child: Text('Add $category')),
+          for (final item in page['items'] as List) ListTile(
+            title: Text(item['caption'] as String),
+            trailing: IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Edit $category',
+              onPressed: () => Navigator.pop(ctx, 'edit/${item['id']}')),
+            onTap: () => Navigator.pop(ctx, item['id'] as String)),
+          if (offset > 0) TextButton(onPressed: () => Navigator.pop(ctx, 'prev'), child: const Text('Previous')),
+          if (page['more'] == true) TextButton(onPressed: () => Navigator.pop(ctx, 'next'), child: const Text('Next')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ]));
+      if (!mounted || selection == null) return;
+      if (selection == 'prev' || selection == 'next') {
+        offset += selection == 'prev' ? -25 : 25;
+        continue;
+      }
+      final entry = selection == 'new' ? <String, dynamic>{} :
+          await widget.api.request('GET', '$endpoint/${selection.split('/').last}').timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      var data = (entry['data'] as Map<String, dynamic>?) ?? {};
+      if (selection == 'new' || selection.startsWith('edit/')) {
+        final unit = data['currency'] ?? currency;
+        final input = await businessInput(context, 'Save $category', 'Name',
+          catalogue ? 'Unit price ($unit)' : 'Email or phone (optional)',
+          name: data['name'] ?? '', value: data[catalogue ? 'price' : 'contact'] ?? '',
+          numeric: catalogue, optional: !catalogue);
+        if (input == null || !mounted) return;
+        data = {'category': category, 'name': input.first,
+          if (catalogue) ...{'price': input.last, 'currency': unit} else 'contact': input.last};
+        await widget.api.request('POST', endpoint, body: {
+          if (entry.isNotEmpty) ...{'id': entry['id'], 'revision': entry['revision']}, 'data': data,
+        }).timeout(const Duration(seconds: 20));
+        if (!mounted) return;
+        notice('Saved $category. Select it to use it.');
+        offset = 0;
+        continue;
+      }
+      if (catalogue && !delivery && data['currency'] != currency) {
+        notice('Choose ${data['currency']} as the document currency first.');
+        return;
+      }
+      final empty = rows.length == 1 && rows.first['description'] == '' && rows.first['price'] == '';
+      if (catalogue && !empty && rows.length >= 50) {
+        notice('Each document can contain up to 50 items.');
+        return;
+      }
+      refreshForm(() {
+        if (catalogue) {
+          if (empty) rows.clear();
+          rows.add({'description': data['name'] as String, 'quantity': '1', 'price': delivery ? '' : data['price'] as String});
+        } else {
+          fields['party'] = data['name'] as String;
+        }
+      });
+      return;
+    }
   });
 
   Future<void> browse(String category) => runArchive(() async {
@@ -150,6 +252,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
         archive[category] = {'id': entry['id'], 'revision': entry['revision']};
         if (!profile) {
           archive.remove('profile');
+          tracked = entry['tracked'] == true;
           kind = data['kind'] as String;
           fields.clear();
           for (final key in ['party','issued','detail','reference','tax','notes']) {
@@ -265,8 +368,19 @@ class _DocumentStudioState extends State<DocumentStudio> {
           TextButton.icon(onPressed: () => browse('document'), icon: const Icon(Icons.folder_open), label: const Text('Saved documents')),
           TextButton(onPressed: () => browse('profile'), child: const Text('Business profiles')),
         ]),
+        OutlinedButton.icon(onPressed: () async {
+          final draft = await Navigator.push<InvoiceReminder>(context, MaterialPageRoute(
+            builder: (_) => InvoiceDashboard(api: widget.api, allowReminder: widget.allowReminder)));
+          if (mounted && draft != null) Navigator.pop(context, draft);
+        }, icon: const Icon(Icons.account_balance_wallet_outlined), label: const Text('Invoice balances')),
         choice('Document', kind, kinds, (v) {
-          if (v != kind) { fields.remove('detail'); kind = v; }
+          if (v == kind) return;
+          fields.remove('detail');
+          fields.remove('reference');
+          archive.remove('document');
+          tracked = false;
+          form = GlobalKey<FormState>();
+          kind = v;
         }),
         field('company', 'Business name'),
         field('contact', 'Contact details (optional)', optional: true, limit: 110),
@@ -283,6 +397,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
           TextButton(onPressed: () => save('profile'), child: Text(archive.containsKey('profile') ? 'Update profile' : 'Save profile')),
           if (archive.containsKey('profile')) TextButton(onPressed: () => save('profile', copy: true), child: const Text('Save new profile')),
         ]),
+        if (!payroll) Wrap(children: [
+          TextButton(onPressed: () => directory('customer'), child: const Text('Customers')),
+          TextButton(onPressed: () => directory('supplier'), child: const Text('Suppliers')),
+        ]),
         field('party', payroll ? 'Employee' : 'Customer or recipient'),
         field('reference', 'Reference (auto if blank)', optional: true, limit: 24),
         field('issued', 'Issue date (YYYY-MM-DD)', date: true, limit: 10),
@@ -290,6 +408,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (!delivery) choice('Currency', currency, const {'LSL':'LSL', 'ZAR':'ZAR', 'USD':'USD', 'GBP':'GBP', 'EUR':'EUR'}, (v) => currency = v),
         const SizedBox(height: 20),
         Text(payroll ? 'Earnings and deductions' : 'Line items', style: Theme.of(context).textTheme.titleMedium),
+        if (!payroll) Wrap(children: [
+          TextButton(onPressed: () => directory('product'), child: const Text('Products')),
+          TextButton(onPressed: () => directory('service'), child: const Text('Services')),
+        ]),
         for (final row in rows) Card(key: ObjectKey(row), child: Padding(padding: const EdgeInsets.all(10),
           child: Column(children: [
             field('description', 'Description', row: row),
@@ -307,6 +429,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (!delivery && !payroll) field('tax', 'Tax added (%)'),
         field('notes', 'Notes or terms (optional)', optional: true, limit: 400),
         const SizedBox(height: 16),
+        if (kind == 'quotation') OutlinedButton(onPressed: convertQuotation, child: const Text('Convert to invoice')),
+        const Text('A blank reference reserves the next number on preview. Unused previews can leave gaps.'),
         const Text('Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (state.busy) const LinearProgressIndicator()
@@ -324,7 +448,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
               Expanded(child: PdfViewer.data(file.bytes!, sourceName: '${file.name}-${identityHashCode(file)}')),
               Text(state.summary, style: Theme.of(context).textTheme.titleMedium),
               Wrap(alignment: WrapAlignment.center, children: [
-                TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
+                if (kind == 'invoice' && !tracked) TextButton(onPressed: () => save('document', track: true), child: const Text('Save & track')),
+                if (tracked) const Text('Tracked invoice locked. Save changes as a copy.'),
+                if (!tracked) TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
                 if (archive.containsKey('document')) TextButton(onPressed: () => save('document', copy: true), child: const Text('Save a copy')),
                 TextButton(onPressed: cubit.edit, child: const Text('Edit')),
                 TextButton(onPressed: () => saveBytes(file.bytes!, file.name, type: 'application/pdf'), child: const Text('Download')),

@@ -1582,13 +1582,19 @@ def compose_rich(request: Request,
 
 @router.post("/business-documents/render")
 def render_business_document(
-    request: Request, payload: ithute_docs.Document, response: Response,
+    request: Request, payload: ithute_docs.Document, response: Response, db: Session = Depends(get_db),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
     address, _ = _scoped_credentials(request, token)
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return ithute_docs.render(payload, address)
+        if payload.reference:
+            return ithute_docs.render(payload, address)
+        mailbox = imail_archive.owner(db, address)
+        payload.reference = imail_archive.next_reference(db, mailbox, payload)
+        result = ithute_docs.render(payload, address)
+        db.commit()
+        return result
     except ValueError as exc:
         raise HTTPException(422, detail="Check logo, payment and deductions") from exc
     except (httpx.HTTPError, RuntimeError) as exc:
@@ -1624,3 +1630,14 @@ def save_document(payload: imail_archive.Save, mailbox=Depends(_archive_owner), 
         raise HTTPException(422, "Check logo, payment and deductions") from exc
     except (httpx.HTTPError, RuntimeError) as exc:
         raise HTTPException(503, "Cannot verify document totals") from exc
+
+
+@router.get("/business-documents/invoices")
+def invoice_dashboard(mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.dashboard(db, mailbox)
+
+
+@router.post("/business-documents/invoices/{entry_id}/payments")
+def record_invoice_payment(entry_id: ArchiveId, payload: imail_archive.Payment,
+                           mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.record(db, mailbox, entry_id, payload)

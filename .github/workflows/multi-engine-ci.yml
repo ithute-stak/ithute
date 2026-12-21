@@ -8,6 +8,7 @@ on:
       - "apps/backend/app/services/ithute_docs.py"
       - "apps/backend/app/services/imail_archive.py"
       - "apps/backend/alembic/versions/0102_imail_archive.py"
+      - "apps/backend/alembic/versions/0103_imail_business.py"
       - "apps/backend/tests/test_ithute_docs.py"
       - "apps/backend/Dockerfile"
       - "apps/backend/app/services/engine_runtime.py"

@@ -52,7 +52,35 @@ class _ArchiveApi extends MailApi {
   }
 }
 
+class _InvoiceApi extends MailApi {
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    expect(method, 'GET');
+    expect(path, 'business-documents/invoices');
+    return {'outstanding': {'LSL': '125.50'}, 'items': [
+      {'id': '1', 'reference': 'INV-1', 'party': 'Example', 'due': '2020-01-01',
+       'currency': 'LSL', 'balance': '125.50', 'total': '200.00', 'status': 'Overdue', 'payments': []},
+    ]};
+  }
+}
+
 void main() {
+  testWidgets('overdue reminder uses outstanding amount and leaves sending to Compose', (tester) async {
+    final api = _InvoiceApi();
+    await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(api: api, allowReminder: true)));
+    await tester.pumpAndSettle();
+    expect(find.text('LSL 125.50'), findsOneWidget);
+    await tester.tap(find.text('INV-1 · Example'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Draft reminder'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('outstanding balance of LSL 125.50'), findsOneWidget);
+    expect(find.text('Use in Compose'), findsOneWidget);
+    expect(find.text('Send'), findsNothing);
+    api.close();
+  });
+
   testWidgets('applying and updating a profile excludes recipient and item data', (tester) async {
     final api = _ArchiveApi();
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));

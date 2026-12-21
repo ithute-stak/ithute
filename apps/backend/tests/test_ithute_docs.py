@@ -86,6 +86,7 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
 
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     store.archive.create(engine)
+    store.ledger.create(engine)
     app = FastAPI()
     app.include_router(webmail.router)
     client = TestClient(app)
@@ -121,3 +122,61 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
             assert client.get(path).json()["data"]["company"] == "Private Revision"
         for row in db.execute(select(store.archive)):
             assert "Private" not in row.caption and "Private" not in row.payload
+
+
+
+def test_business_ledger_directory_and_series(monkeypatch):
+    from decimal import Decimal
+    from uuid import uuid4
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.series, store.ledger):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    first, second = uuid4(), uuid4()
+    current = [first]
+    root = "/webmail/business-documents"
+    url, invoices = root + "/archive", root + "/invoices"
+    with Session(engine) as db:
+        app.dependency_overrides[webmail.get_db] = lambda: db
+        assert client.get(invoices).status_code == 401
+        monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("a@example.org", ""))
+        monkeypatch.setattr(store, "owner", lambda db, address: current[0])
+        delivery = sample(kind="delivery", reference="", detail="Maseru", items=[dict(description="Box")])
+        for expected in ["000001", "000002"]:
+            assert client.post(root + "/render", json=delivery).json()["number"] == "DLV-2026-" + expected
+        for category in ["customer", "supplier", "product", "service"]:
+            extra = dict(price="10.25", currency="LSL") if category in ("product", "service") else dict(contact="Maseru")
+            item = dict(category=category, name="Example", **extra)
+            key = client.post(url, json={"data": item}).json()["id"]
+            assert client.get(url + "/" + key).json()["data"]["category"] == category
+            assert len(client.get(url, params={"category": category}).json()["items"]) == 1
+        monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000.00")})
+        invoice = sample(issued="2000-01-01", detail="2000-01-31")
+        entry = client.post(url, json={"track": True, "data": invoice}).json()
+        assert client.post(url, json={"track": True, "data": invoice}).status_code == 409
+        assert client.post(url, json={**entry, "data": invoice}).status_code == 409
+        assert client.post(url, json={"track": True, "data": dict(invoice, currency="USD", reference="A-2")}).status_code == 200
+        overview = client.get(invoices).json()
+        assert overview["outstanding"] == {"LSL": "12000.00", "USD": "12000.00"}
+        assert overview["items"][0]["status"] == "Overdue"
+        pay = invoices + "/" + entry["id"] + "/payments"
+        payment = dict(revision=1, amount="10.01", receipt="Private-Receipt")
+        assert client.post(pay, json=payment).json()["balance"] == "11989.99"
+        assert client.post(pay, json=dict(payment, receipt="R2")).status_code == 409
+        assert client.post(pay, json=dict(payment, revision=2)).status_code == 409
+        assert client.post(pay, json=dict(payment, revision=2, receipt="R2", amount="11990")).status_code == 422
+        current[0] = second
+        assert client.get(invoices).json()["items"] == []
+        assert client.post(pay, json=payment).status_code == 404
+        assert client.post(root + "/render", json=delivery).json()["number"] == "DLV-2026-000001"
+        current[0] = first
+        assert client.post(pay, json=dict(payment, revision=2, receipt="R2", amount="11989.99")).json()["balance"] == "0.00"
+        assert client.get(invoices).json()["items"][-1]["status"] == "Paid"
+        assert "Private-Receipt" not in db.scalar(select(store.ledger.c.payload))

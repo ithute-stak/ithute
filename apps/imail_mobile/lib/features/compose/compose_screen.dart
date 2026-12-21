@@ -48,9 +48,19 @@ class _ComposeScreenState extends State<ComposeScreen> {
   static const maxBytes = 15 * 1024 * 1024;
   Future<void> openStudio() async {
     if (busy || picking || closing) return;
-    final file = await Navigator.push<PlatformFile>(context,
-      MaterialPageRoute(builder: (_) => DocumentStudio(api: widget.api)));
-    if (!mounted || file == null) return;
+    final result = await Navigator.push<Object>(context,
+      MaterialPageRoute(builder: (_) => DocumentStudio(api: widget.api,
+        allowReminder: widget.mode == 'new' && fields.every((f) => f.text.isEmpty) && attachments.isEmpty)));
+    if (!mounted || result == null) return;
+    if (result is InvoiceReminder) {
+      if (fields.any((f) => f.text.isNotEmpty) || attachments.isNotEmpty) return;
+      subject.text = result.subject;
+      body.text = result.message;
+      setState(() => formatted = false);
+      return;
+    }
+    if (result is! PlatformFile) return;
+    final file = result;
     final total = attachments.fold<int>(file.size, (sum, item) => sum + item.size);
     if (attachments.length >= 20 || total > maxBytes) {
       setState(() => error = 'PDF not attached. The limit is 20 files and 15 MB combined.');

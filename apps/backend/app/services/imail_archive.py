@@ -1,16 +1,22 @@
 """Mailbox-owned editable sources. The list never loads logos or item details."""
-from datetime import datetime, timezone
+import json
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import BigInteger, UniqueConstraint
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Table, Text, Uuid, select, update
 
-from app.core.security import decrypt_secret, encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret, hash_token
 from app.db.session import Base
 from app.models.mail import Mailbox, MailboxStatus
-from app.services.ithute_docs import Document, KINDS, Label, logo_image, totals
+from app.services.ithute_docs import Document, KINDS, Label, Money, logo_image, totals
 
 archive = Table(
     "imail_archive", Base.metadata,
@@ -23,7 +29,34 @@ archive = Table(
     Column("payload", Text, nullable=False),
     Index("ix_imail_archive_owner", "mailbox_id", "category", "updated"),
 )
-Category = Literal["document", "profile"]
+series = Table("imail_series", Base.metadata,
+    Column("mailbox_id", Uuid, ForeignKey("mailboxes.id", ondelete="CASCADE"), primary_key=True),
+    Column("series", String(16), primary_key=True), Column("number", BigInteger, nullable=False))
+ledger = Table("imail_receivables", Base.metadata,
+    Column("id", Uuid, ForeignKey("imail_archive.id", ondelete="CASCADE"), primary_key=True),
+    Column("mailbox_id", Uuid, ForeignKey("mailboxes.id", ondelete="CASCADE"), nullable=False),
+    Column("reference_key", String(64), nullable=False), Column("revision", Integer, nullable=False),
+    Column("payload", Text, nullable=False),
+    UniqueConstraint("mailbox_id", "reference_key", name="uq_imail_receivable_reference"))
+Category = Literal["document", "profile", "customer", "supplier", "product", "service"]
+
+
+class DirectoryEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    category: Literal["customer", "supplier", "product", "service"]
+    name: Label
+    contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
+    price: Money | None = None
+    currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"] | None = None
+
+    @model_validator(mode="after")
+    def valid_fields(self):
+        if self.category in ("product", "service"):
+            if self.price is None or not self.currency or self.contact:
+                raise ValueError("Provide catalogue price and currency")
+        elif self.price is not None or self.currency is not None:
+            raise ValueError("Contacts do not have prices")
+        return self
 
 
 class Profile(BaseModel):
@@ -37,7 +70,8 @@ class Profile(BaseModel):
 
 class Save(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    data: Document | Profile
+    data: Document | Profile | DirectoryEntry
+    track: bool = False
     id: UUID | None = None
     revision: int = Field(default=0, ge=0, lt=2147483647)
 
@@ -47,6 +81,8 @@ class Save(BaseModel):
             raise ValueError("Provide both ID and revision for updates")
         if isinstance(self.data, Document) and not self.data.reference:
             raise ValueError("Preview first to assign a reference")
+        if self.track and (not isinstance(self.data, Document) or self.data.kind != "invoice"):
+            raise ValueError("Only invoices can be tracked")
         return self
 
 
@@ -76,18 +112,24 @@ def read(db, mailbox, entry_id):
         c.id == entry_id, c.mailbox_id == mailbox)).one_or_none()
     if row is None:
         raise HTTPException(404, "Saved item unavailable")
-    model = Document if row.category == "document" else Profile
-    return {"id": entry_id, "revision": row.revision,
+    model = Document if row.category == "document" else Profile if row.category == "profile" else DirectoryEntry
+    tracked = db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id, ledger.c.mailbox_id == mailbox)) if row.category == "document" else None
+    return {"id": entry_id, "revision": row.revision, "tracked": tracked is not None,
             "data": model.model_validate_json(decrypt_secret(row.payload))}
 
 
 def save(db, mailbox, request):
     data = request.data
-    logo_image(data.logo)
+    if not isinstance(data, DirectoryEntry):
+        logo_image(data.logo)
     if isinstance(data, Document):
-        totals(data)
+        amount = totals(data)["total"]
         category = "document"
         caption = f"{KINDS[data.kind][0]} {data.reference} · {data.party}"
+    elif isinstance(data, DirectoryEntry):
+        category = data.category
+        caption = data.name + (f" · {data.currency} {data.price}" if data.price else
+                               f" · {data.contact}" if data.contact else "")
     else:
         category = "profile"
         caption = data.company
@@ -98,10 +140,87 @@ def save(db, mailbox, request):
         db.execute(archive.insert().values(id=entry_id, mailbox_id=mailbox, category=category, **values))
     else:
         c = archive.c
+        # Lock in the same order for edits and track requests.
+        db.execute(select(c.id).where(c.id == entry_id, c.mailbox_id == mailbox).with_for_update())
+        if db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id, ledger.c.mailbox_id == mailbox)):
+            raise HTTPException(409, "Tracked invoices are locked")
         result = db.execute(update(archive).where(
             c.id == entry_id, c.mailbox_id == mailbox, c.category == category,
             c.revision == request.revision).values(**values))
         if result.rowcount != 1:
             raise HTTPException(409, "Saved item changed or unavailable")
+    if request.track:
+        if amount <= 0:
+            raise HTTPException(422, "A tracked invoice requires a positive total")
+        snapshot = dict(reference=data.reference, party=data.party, due=data.detail,
+                        currency=data.currency, total=f"{amount:.2f}", payments=[])
+        try:
+            db.execute(ledger.insert().values(id=entry_id, mailbox_id=mailbox, revision=1,
+                reference_key=hash_token(f"{mailbox}:{data.reference.upper()}"),
+                payload=encrypt_secret(json.dumps(snapshot))))
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Invoice reference already tracked") from exc
     db.commit()
     return {"id": entry_id, "revision": values["revision"]}
+
+
+def next_reference(db, mailbox, doc):
+    key = f"{KINDS[doc.kind][1]}-{doc.issued.year}"
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    stmt = insert(series).values(mailbox_id=mailbox, series=key, number=1)
+    number = db.scalar(stmt.on_conflict_do_update(
+        index_elements=[series.c.mailbox_id, series.c.series],
+        set_={"number": series.c.number + 1}).returning(series.c.number))
+    return f"{key}-{number:06d}"
+
+
+class Payment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    amount: str = Field(pattern=r"^[0-9]{1,17}(\.[0-9]{1,2})?$")
+    receipt: Label
+
+
+def balance(data):
+    return Decimal(data["total"]) - sum(Decimal(p["amount"]) for p in data["payments"])
+
+
+def record(db, mailbox, entry_id, payment):
+    c = ledger.c
+    row = db.execute(select(c.payload, c.revision).where(
+        c.id == entry_id, c.mailbox_id == mailbox).with_for_update()).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Invoice unavailable")
+    data = json.loads(decrypt_secret(row.payload))
+    if row.revision != payment.revision or any(
+            p["receipt"].casefold() == payment.receipt.casefold() for p in data["payments"]):
+        raise HTTPException(409, "Stale balance or duplicate receipt")
+    amount = Decimal(payment.amount)
+    if not 0 < amount <= balance(data):
+        raise HTTPException(422, "Payment outside outstanding balance")
+    data["payments"].append(dict(receipt=payment.receipt, amount=f"{amount:.2f}",
+                                 recorded=datetime.now(timezone.utc).isoformat()))
+    result = db.execute(update(ledger).where(c.id == entry_id, c.mailbox_id == mailbox,
+        c.revision == payment.revision).values(revision=row.revision + 1,
+                                               payload=encrypt_secret(json.dumps(data))))
+    if result.rowcount != 1:
+        raise HTTPException(409, "Refresh the invoice")
+    db.commit()
+    return {"balance": f"{balance(data):.2f}"}
+
+
+def dashboard(db, mailbox):
+    today = datetime.now(timezone(timedelta(hours=2))).date()
+    invoices, outstanding = [], {}
+    c = ledger.c
+    for row in db.execute(select(c.id, c.revision, c.payload).where(c.mailbox_id == mailbox)):
+        data = json.loads(decrypt_secret(row.payload))
+        remaining = balance(data)
+        currency = data["currency"]
+        outstanding[currency] = outstanding.get(currency, Decimal(0)) + remaining
+        overdue = remaining > 0 and date.fromisoformat(data["due"]) < today
+        status = "Paid" if not remaining else "Overdue" if overdue else "Partial" if data["payments"] else "Open"
+        invoices.append(dict(data, id=row.id, revision=row.revision, balance=f"{remaining:.2f}", status=status))
+    invoices.sort(key=lambda item: (item["status"] == "Paid", item["due"], item["reference"]))
+    return {"items": invoices, "outstanding": {k: f"{v:.2f}" for k, v in outstanding.items()}}
