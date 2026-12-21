@@ -15,7 +15,7 @@ void saveOffline(Map<String, dynamic> data, String text) {
   final random = Random.secure();
   final nonce = base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
   final channel = web.BroadcastChannel('imail-save-$nonce');
-  final timeout = Timer(const Duration(seconds: 30), channel.close);
+  final timeout = Timer(const Duration(seconds: 30), () => channel.close());
   channel.onmessage = ((web.MessageEvent event) {
     if (event.data.dartify() != 'ready') return;
     channel.postMessage(jsonEncode({
