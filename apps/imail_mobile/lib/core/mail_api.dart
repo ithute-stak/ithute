@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/browser_client.dart';
 import 'package:http/http.dart' as http;
@@ -13,7 +14,53 @@ class MailApi {
     }
     return MailApi(base: base, accountId: id);
   }
-  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) => request('GET', path, query: query);
+  // Only retain message text in this API instance, never on disk.
+  final _recent = <(String, String), (DateTime, String, String)>{};
+  int _epoch = 0;
+  String? _address;
+  void clearRecent() {
+    _recent.clear();
+    _address = null;
+    _epoch++;
+  }
+
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
+    final epoch = _epoch;
+    final folder = query?['folder'];
+    final cacheable = folder != null && folder != 'Drafts' &&
+        RegExp(r'^messages/[0-9]+$').hasMatch(path) && _address != null;
+    final key = (folder ?? '', path);
+    final now = DateTime.now();
+    _recent.removeWhere((_, value) => !value.$1.isAfter(now));
+    try {
+      final data = await request('GET', path, query: query).timeout(const Duration(seconds: 30));
+      if (epoch != _epoch) throw const MailSessionExpired();
+      if (path == 'session') {
+        final address = data['address']?.toString().trim().toLowerCase() ?? '';
+        if (_address != null && _address != address) clearRecent();
+        _address = address.isEmpty ? null : address;
+      }
+      if (cacheable) {
+        final html = data['body_html']?.toString() ?? '';
+        final plain = data['body_text']?.toString() ?? '';
+        _recent.remove(key);
+        if (html.length + plain.length <= 256000 && (html.isNotEmpty || plain.isNotEmpty)) {
+          if (_recent.length >= 12) _recent.remove(_recent.keys.first);
+          _recent[key] = (now.add(const Duration(minutes: 15)), html, plain);
+        }
+      }
+      return data;
+    } catch (error) {
+      if (error is MailSessionExpired && epoch == _epoch) clearRecent();
+      if (error is MailRequestFailed) _recent.remove(key);
+      final saved = _recent[key];
+      if (epoch == _epoch && cacheable && saved != null && saved.$1.isAfter(DateTime.now()) &&
+          (error is http.ClientException || error is TimeoutException)) {
+        return {'offline_copy': true, 'body_html': saved.$2, 'body_text': saved.$3};
+      }
+      rethrow;
+    }
+  }
   Future<Map<String, dynamic>> request(String method, String path, {Map<String, String>? query, Map<String, dynamic>? body}) async {
     final uri = base.resolve(path).replace(queryParameters: query);
     final req = await _client.send((await _request(method, uri, body)));
@@ -61,7 +108,7 @@ class MailApi {
       await request('DELETE', 'session');
     }
   }
-  void close() => _client.close();
+  void close() { clearRecent(); _client.close(); }
 }
 class MailAccount {
   final String id;

@@ -3,11 +3,70 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/core/mail_api.dart';
+import 'package:flutter/material.dart';
+import 'package:imail_mobile/features/compose/delivery_options.dart';
+import 'package:imail_mobile/features/compose/signature_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/features/compose/draft_bloc.dart';
 import 'package:imail_mobile/features/compose/draft_repository.dart';
 
+class _ScheduledApi extends MailApi {
+  int calls = 0;
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
+    if (calls++ == 0) throw StateError('offline');
+    return {'items': []};
+  }
+}
+
 void main() {
+  testWidgets('scheduled queue recovers after a failed request and supports refresh', (tester) async {
+    final api = _ScheduledApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: ScheduledMailScreen(api: api)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unable to load. Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('No recent scheduled messages'), findsOneWidget);
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(api.calls, 3);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('signature fields escape markup and omit empty lines', () {
+    expect(brandedSignature(['A & B', '', '<script>'], null),
+      '<p><strong>A &amp; B</strong><br>&lt;script&gt;</p>');
+    expect(brandedSignature(['', ' '], null), isEmpty);
+  });
+
+  test('delivery times respect server bounds', () {
+    final now = DateTime.utc(2026, 12, 21);
+    expect(validDelivery(now.add(const Duration(seconds: 15)), now), isFalse);
+    expect(validDelivery(now.add(const Duration(minutes: 1)), now), isTrue);
+    expect(validDelivery(now.add(const Duration(days: 366)), now), isFalse);
+  });
+
+  testWidgets('undo cancels before dispatch and the timer cannot send later', (tester) async {
+    bool? result;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
+      TextButton(onPressed: () async {
+        result = await showDialog<bool>(context: context, builder: (_) => const SendCountdown());
+      }, child: const Text('Start')))));
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 11));
+    expect(result, isFalse);
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+  });
+
   late DraftBloc bloc;
   setUp(() => bloc = DraftBloc());
   tearDown(() => bloc.close());

@@ -55,4 +55,30 @@ void main() {
       SafeMailBody(html: '<div><img src="x"></div>', plain: 'Original text'))));
     expect(find.text('Original text'), findsOneWidget);
   });
+
+  test('preserves literal formatting with readable contrast', () {
+    final doc = MailDocument.parse('<p style="color:#fff;background-color:#fff;'
+      'font-weight:bold;text-align:center;display:none;background:url(https://tracker)">Hi</p>');
+    expect(doc.body, contains('color:#000000'));
+    expect(doc.body, contains('font-weight:bold'));
+    expect(doc.body, contains('text-align:center'));
+    expect(doc.body, isNot(contains('display')));
+    expect(doc.body, isNot(contains('tracker')));
+  });
+
+  test('only MIME images can create image placeholders', () {
+    final doc = MailDocument.parse('<img src="cid:logo@x"><img src="https://tracker" alt="Banner">'
+      '<span data-mail-image="fake">Hello</span>', images: {'logo@x': 'YWJj'});
+    expect(doc.body, contains('data-mail-image="logo@x"'));
+    expect(doc.body, contains('Banner'));
+    expect(doc.body, isNot(contains('tracker')));
+    expect(doc.body, isNot(contains('fake')));
+  });
+
+  testWidgets('invalid inline image falls back to its label', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body:
+      SafeMailBody(html: '<img src="cid:logo" alt="Company">', images: {'logo': '!!!'}))));
+    await tester.pumpAndSettle();
+    expect(find.text('Company'), findsOneWidget);
+  });
 }

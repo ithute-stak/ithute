@@ -5,7 +5,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as parser;
 import 'package:url_launcher/url_launcher.dart';
 
-/// Rebuild from semantic elements only. No sender styles, media or active content.
+/// Rebuild from semantic elements only. Allow literal formatting and MIME images only.
 class MailDocument {
   const MailDocument(this.body, this.quote);
   final String body;
@@ -29,19 +29,68 @@ class MailDocument {
     return {'http','https'}.contains(uri.scheme) && uri.host.isNotEmpty ? uri : null;
   }
 
-  factory MailDocument.parse(String html) {
+  static String _format(String? style) {
+    if (style == null || style.length > 2048) return '';
+    const allowed = {
+      'text-align': {'left', 'right', 'center', 'justify'},
+      'font-weight': {'bold', '600', '700', '800', '900'},
+      'font-style': {'italic'},
+      'text-decoration': {'underline', 'line-through'},
+    };
+    final result = <String, String>{};
+    for (final item in style.toLowerCase().split(';')) {
+      final parts = item.split(':');
+      if (parts.length != 2) continue;
+      final key = parts.first.trim();
+      final value = parts.last.trim();
+      if (allowed[key]?.contains(value) == true) result[key] = value;
+      if ((key == 'color' || key == 'background-color') &&
+          RegExp(r'^#[0-9a-f]{3}([0-9a-f]{3})?$').hasMatch(value)) {
+        result[key] = value.length == 4
+            ? '#' + value.substring(1).split('').map((c) => c + c).join()
+            : value;
+      }
+    }
+    double light(String hex) =>
+        Color(0xff000000 | int.parse(hex.substring(1), radix: 16)).computeLuminance();
+    String contrasting(String hex) => light(hex) > 0.179 ? '#000000' : '#ffffff';
+    final bg = result['background-color'];
+    final fg = result['color'];
+    if (bg != null) {
+      final ratio = (light(bg) + 0.05) / (light(fg ?? bg) + 0.05);
+      if (ratio < 4.5 && ratio > 1 / 4.5) result['color'] = contrasting(bg);
+    } else if (fg != null) {
+      result['background-color'] = contrasting(fg);
+    }
+    if (result.isEmpty) return '';
+    final css = result.entries.map((e) => '${e.key}:${e.value}').join(';');
+    return ' style="$css"';
+  }
+
+  factory MailDocument.parse(String html, {Map images = const {}}) {
+    var imageCount = 0;
     final root = parser.parseFragment(html);
     const escape = HtmlEscape();
     var count = 0;
     String encode(dom.Node node, int depth) {
       if (++count > 12000 || depth > 48) throw const FormatException('Complex message');
       if (node is dom.Text) return escape.convert(node.text);
-      if (node is! dom.Element || blocked.contains(node.localName)) return '';
+      if (node is! dom.Element) return '';
+      if (node.localName == 'img') {
+        final src = node.attributes['src'] ?? '';
+        final alt = escape.convert((node.attributes['alt'] ?? '').trim());
+        final id = RegExp(r'^cid:([a-zA-Z0-9._@+-]{1,180})$').firstMatch(src)?.group(1);
+        final data = id == null ? null : images[id];
+        if (data is! String || data.isEmpty || data.length > 683000 || imageCount >= 8) return alt;
+        imageCount++;
+        return '<span data-mail-image="$id">${alt.isEmpty ? "[Image]" : alt}</span>';
+      }
+      if (blocked.contains(node.localName)) return '';
       final tag = node.localName;
       if (tag == 'br' || tag == 'hr') return '<$tag>';
       final contents = node.nodes.map((child) => encode(child, depth + 1)).join();
       if (!tags.contains(tag)) return contents;
-      var attrs = '';
+      var attrs = tag == 'a' ? '' : _format(node.attributes['style']);
       if (tag == 'a') {
         final uri = link(node.attributes['href']);
         if (uri == null) return contents;
@@ -54,7 +103,7 @@ class MailDocument {
         }
       }
       if (tag == 'table' && node.attributes['role'] == 'presentation') {
-        attrs = ' role="presentation"';
+        attrs += ' role="presentation"';
       }
       return '<$tag$attrs>$contents</$tag>';
     }
@@ -86,7 +135,8 @@ class MailDocument {
 }
 
 class SafeMailBody extends StatelessWidget {
-  const SafeMailBody({super.key, required this.html, this.plain = ''});
+  const SafeMailBody({super.key, required this.html, this.plain = '', this.images = const {}});
+  final Map images;
   final String html;
   final String plain;
 
@@ -117,12 +167,28 @@ class SafeMailBody extends StatelessWidget {
     final style = theme.textTheme.bodyLarge?.copyWith(height: 1.5);
     final fallback = SelectableText(plain.trim().isEmpty ? 'No readable text in this message.' : plain, style: style);
     final MailDocument document;
-    try { document = MailDocument.parse(html); } catch (_) { return fallback; }
+    try { document = MailDocument.parse(html, images: images); } catch (_) { return fallback; }
     if (document.body.isEmpty) return fallback;
     Widget render(String source) => SelectionArea(child: HtmlWidget(
       source,
       textStyle: style,
       onTapUrl: (url) => _open(context, url),
+      customWidgetBuilder: (element) {
+        final id = element.attributes['data-mail-image'];
+        if (id == null) return null;
+        final data = images[id];
+        if (data is! String) return Text(element.text);
+        try {
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 360),
+            child: Image.memory(base64Decode(data), fit: BoxFit.contain,
+              semanticLabel: element.text,
+              errorBuilder: (_, error, stack) => Text(element.text)),
+          );
+        } on FormatException {
+          return Text(element.text);
+        }
+      },
       customStylesBuilder: (element) {
         switch (element.localName) {
           case 'blockquote':

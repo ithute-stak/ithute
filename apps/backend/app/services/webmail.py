@@ -302,7 +302,90 @@ def _message_timestamp(value) -> int | None:
         return None
 
 
-def _html_body(message) -> str:
+class _MailStyles:
+    # Only allow literal values. Never pass through URLs, selectors or variables.
+    @staticmethod
+    def sanitize_css(style: str) -> str:
+        import re
+
+        allowed = {
+            "text-align": {"left", "right", "center", "justify"},
+            "font-weight": {"bold", "600", "700", "800", "900"},
+            "font-style": {"italic"},
+            "text-decoration": {"underline", "line-through"},
+        }
+        output = {}
+        for item in style[:2048].lower().split(";"):
+            key, _, value = item.partition(":")
+            key, value = key.strip(), value.strip()
+            if value in allowed.get(key, ()):
+                output[key] = value
+            elif key in ("color", "background-color") and re.fullmatch(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?", value):
+                output[key] = value
+        return ";".join(f"{key}:{value}" for key, value in output.items())
+
+
+def _small_mail_image(data: bytes, kind: str) -> bool:
+    # Check dimensions before sending compressed image bytes to the browser.
+    if kind == "image/png" and data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        width = int.from_bytes(data[16:20], "big")
+        height = int.from_bytes(data[20:24], "big")
+        if b"acTL" in data:
+            return False
+    elif kind == "image/jpeg" and data.startswith(b"\xff\xd8"):
+        pos = 2
+        while pos + 9 <= len(data) and data[pos] == 255:
+            marker = data[pos + 1]
+            length = int.from_bytes(data[pos + 2:pos + 4], "big")
+            if length < 2 or pos + 2 + length > len(data):
+                return False
+            if marker in (192, 193, 194) and length >= 8:
+                height = int.from_bytes(data[pos + 5:pos + 7], "big")
+                width = int.from_bytes(data[pos + 7:pos + 9], "big")
+                break
+            pos += 2 + length
+        else:
+            return False
+    else:
+        return False
+    return 0 < width <= 2048 and 0 < height <= 2048 and width * height <= 2_000_000
+
+
+def _mail_images(message, markup: str) -> dict:
+    import re
+
+    wanted = set(re.findall(r'<img\b[^>]*\bsrc="cid:([a-zA-Z0-9._@+-]{1,180})"', markup))
+    images = {}
+    remaining = 1_500_000
+    if not wanted:
+        return images
+    for part in message.walk():
+        cid = str(part.get("Content-ID", "")).strip().strip("<>")
+        if cid not in wanted or cid in images or part.get_content_disposition() == "attachment":
+            continue
+        kind = part.get_content_type()
+        if kind not in ("image/png", "image/jpeg"):
+            continue
+        data = part.get_payload(decode=True) or b""
+        if len(data) <= min(remaining, 512_000) and _small_mail_image(data, kind):
+            images[cid] = base64.b64encode(data).decode("ascii")
+            remaining -= len(data)
+            if len(images) >= 8:
+                break
+    return images
+
+
+def _mobile_attribute(tag, name, value):
+    import re
+
+    if tag == "img":
+        return (name == "alt" and len(value) <= 240) or (
+            name == "src" and bool(re.fullmatch(r"cid:[a-zA-Z0-9._@+-]{1,180}", value))
+        )
+    return name == "style" or name in INCOMING_HTML_ATTRS.get(tag, ())
+
+
+def _html_body(message, *, rich_mobile=False) -> str:
     parts = message.walk() if message.is_multipart() else [message]
     for part in parts:
         if part.get_content_type() != "text/html" or part.get_content_disposition() == "attachment":
@@ -316,9 +399,10 @@ def _html_body(message) -> str:
         # receipts and security messages render consistently.
         return bleach.clean(
             _visible_markup(raw_html),
-            tags=INCOMING_HTML_TAGS,
-            attributes=INCOMING_HTML_ATTRS,
-            protocols=["http", "https", "mailto"],
+            tags=INCOMING_HTML_TAGS + (["img", "caption", "sup", "sub"] if rich_mobile else []),
+            attributes=_mobile_attribute if rich_mobile else INCOMING_HTML_ATTRS,
+            css_sanitizer=_MailStyles() if rich_mobile else None,
+            protocols=["http", "https", "mailto"] + (["cid"] if rich_mobile else []),
             strip=True,
             strip_comments=True,
         )[:1_000_000]
@@ -549,7 +633,7 @@ def _thread_metadata(parsed) -> dict:
     }
 
 
-def _message_json(uid: str, raw: bytes, meta: bytes | str = b"", include_body: bool = False) -> dict:
+def _message_json(uid: str, raw: bytes, meta: bytes | str = b"", include_body: bool = False, *, rich_mobile=False) -> dict:
     scan_execution = execute_binary("mail.mime_scan", raw)
     scan = scan_execution.value
     scan_engine = scan_execution.engine
@@ -568,7 +652,7 @@ def _message_json(uid: str, raw: bytes, meta: bytes | str = b"", include_body: b
             scan.nul_bytes,
         )
     attachments = _attachments(parsed, scan)
-    safe_html = _html_body(parsed) if include_body else ""
+    safe_html = _html_body(parsed, rich_mobile=rich_mobile) if include_body else ""
     thread = _thread_metadata(parsed)
     row = {
         "uid": uid,
@@ -597,6 +681,8 @@ def _message_json(uid: str, raw: bytes, meta: bytes | str = b"", include_body: b
     if include_body:
         row["body_text"] = body
         row["body_html"] = safe_html
+        if rich_mobile:
+            row["inline_images"] = _mail_images(parsed, safe_html)
         row["render_contract"] = _render_contract(body, safe_html, attachments, scan, scan_engine, raw)
     return row
 
@@ -830,13 +916,13 @@ def messages_with_bodies(
         _close_imap(client)
 
 
-def message(address: str, password: str, uid: str, folder: str = "INBOX") -> dict:
+def message(address: str, password: str, uid: str, folder: str = "INBOX", *, rich_mobile=False) -> dict:
     client = _imap(address, password)
     try:
         _select(client, folder, readonly=False)
         raw, meta = _fetch_raw(client, uid, mark_seen=True)
         try:
-            return _message_json(uid, raw, meta, include_body=True)
+            return _message_json(uid, raw, meta, include_body=True, rich_mobile=rich_mobile)
         except Exception as exc:
             logger.warning("Unable to parse webmail message folder=%s uid=%s: %s", folder, uid, exc)
             raise WebmailError("Unable to read message") from exc
