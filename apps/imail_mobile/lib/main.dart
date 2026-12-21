@@ -7,6 +7,7 @@ import 'features/mailbox/accounts_cubit.dart';
 import 'features/mailbox/accounts_screen.dart';
 import 'features/mailbox/account_workspace.dart';
 import 'features/compose/compose_screen.dart';
+import 'features/compose/document_studio.dart';
 import 'features/compose/draft_repository.dart';
 import 'features/auth/login_screen.dart';
 import 'features/mailbox/mailbox_cubit.dart';
@@ -267,6 +268,18 @@ class MailFolderNavigation extends StatelessWidget {
           leading: const Icon(Icons.account_circle_outlined),
           title: Text(state.address.isEmpty ? 'Current mailbox' : state.address, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: const Text('Signed-in account'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.business_center_outlined),
+          title: const Text('Business'),
+          subtitle: const Text('Documents, balances and reviews'),
+          enabled: !state.offline,
+          onTap: () {
+            final api = context.read<MailboxCubit>().api;
+            final nav = Navigator.of(context);
+            if (closeDrawer) nav.pop();
+            nav.push(MaterialPageRoute<void>(builder: (_) => BusinessWorkspace(api: api, address: state.address)));
+          },
         ),
         ListTile(
           leading: const Icon(Icons.switch_account_outlined),

@@ -23,7 +23,7 @@ class _BusinessReportsState extends State<BusinessReports> {
   Future<Map<String, dynamic>> fetch([String output = 'screen']) =>
     widget.api.request('POST', 'business-documents/reports', body: {
       'month': month.toIso8601String().substring(0, 10), 'output': output,
-      if (party.isNotEmpty) 'party': party,
+      if (party.isNotEmpty) 'customer': party,
     }).timeout(const Duration(seconds: 45));
 
   void shift(int count) => setState(() {
@@ -58,16 +58,16 @@ class _BusinessReportsState extends State<BusinessReports> {
         if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
         if (!snap.hasData) return Center(child: TextButton(onPressed: () => shift(0), child: const Text('Unable to load. Retry')));
         final data = snap.data!;
-        final customers = (data['customers'] as List).cast<String>();
+        final customers = (data['customers'] as Map).cast<String, String>();
         final totals = data['totals'] as Map;
         return ListView(padding: const EdgeInsets.symmetric(horizontal: 16), children: [
-          DropdownButton<String>(isExpanded: true, value: party, items: [
+          DropdownButton<String>(isExpanded: true, value: party.isEmpty || customers.containsKey(party) ? party : null, items: [
             const DropdownMenuItem(value: '', child: Text('All customers')),
-            for (final name in customers) DropdownMenuItem(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+            for (final entry in customers.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value, overflow: TextOverflow.ellipsis)),
           ], onChanged: exporting ? null : (v) { if (v != null) { party = v; shift(0); } }),
           Text(party.isEmpty ? 'Monthly summary' : 'Customer statement', style: Theme.of(context).textTheme.titleLarge),
           Text("${data['start']} to ${data['end']} · UTC+02 · Tax included"),
-          const Text('Based on tracked invoices. Identical customer names are grouped together.'),
+          const Text('Based on tracked invoices. Older unlinked invoices are shown individually.'),
           Wrap(children: [
             TextButton.icon(onPressed: exporting ? null : () => download('pdf'), icon: const Icon(Icons.picture_as_pdf), label: const Text('PDF')),
             TextButton.icon(onPressed: exporting ? null : () => download('xlsx'), icon: const Icon(Icons.table_chart_outlined), label: const Text('Excel')),

@@ -15,7 +15,6 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, TableStyle
 
 from app.services import imail_archive as store
-from app.services.ithute_docs import Label
 
 BUCKETS = ("Current", "1–30", "31–60", "61–90", "91+")
 METRICS = ("Opening", "Invoiced", "Credits", "Net sales", "Cash received", "Reversed", "Closing", *BUCKETS)
@@ -24,14 +23,18 @@ METRICS = ("Opening", "Invoiced", "Credits", "Net sales", "Cash received", "Reve
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     month: date
-    party: Label | None = None
+    customer: str | None = Field(default=None, pattern=r"^(customer|invoice):[a-f0-9-]{36}$")
     output: Literal["screen", "pdf", "xlsx"] = "screen"
 
 
-def summarize(invoices, start, end, party=None):
+def identity(item):
+    return "customer:" + item["customer_id"] if item.get("customer_id") else "invoice:" + str(item["id"])
+
+
+def summarize(invoices, start, end, customer_key=None):
     totals, activity, ageing = {}, [], []
     for item in invoices:
-        if party and item["party"] != party:
+        if customer_key and identity(item) != customer_key:
             continue
         currency, reference, customer = item["currency"], item["reference"], item["party"]
         issued = date.fromisoformat(item["issued"])
@@ -155,14 +158,16 @@ def generate(db, mailbox, selection):
     for item in invoices:
         if "issued" not in item:
             item["issued"] = store.read(db, mailbox, item["id"])["data"].issued.isoformat()
-    totals, activity, ageing = summarize(invoices, start, end, selection.party)
+    customers = {identity(i): i["party"] + (" · " + i["customer_id"][:8] if i.get("customer_id")
+                 else " · " + i["reference"] + " (unlinked)") for i in invoices}
+    totals, activity, ageing = summarize(invoices, start, end, selection.customer)
     if selection.output == "screen":
-        return dict(start=start, end=end, customers=sorted({i["party"] for i in invoices}),
+        return dict(start=start, end=end, customers=dict(sorted(customers.items(), key=lambda x: x[1])),
                     totals={code: {k: f"{v:.2f}" for k, v in row.items()} for code, row in totals.items()},
                     activity=[[*r[:-1], f"{r[-1]:.2f}"] for r in activity],
                     ageing=[[*r[:-1], f"{r[-1]:.2f}"] for r in ageing])
-    title = "Customer statement" if selection.party else "Monthly business report"
-    subtitle = f"{selection.party or 'All customers'}  |  {start} to {end}  |  UTC+02  |  Tax-inclusive amounts"
+    title = "Customer statement" if selection.customer else "Monthly business report"
+    subtitle = f"{customers.get(selection.customer, 'All customers')}  |  {start} to {end}  |  UTC+02  |  Tax-inclusive amounts"
     sections = [
         ("Summary", ["Currency", "Measure", "Amount"], [120, 460, 175],
          [[code, k, v] for code, metrics in totals.items() for k, v in metrics.items()]),
