@@ -8,12 +8,14 @@ import 'package:imail_mobile/core/mail_api.dart';
 import 'package:imail_mobile/features/mailbox/message_reader.dart';
 
 class _ThreadApi extends MailApi {
+  bool failSearch = false;
   final requests = <String>[];
 
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
     requests.add('$path/${query?['folder']}');
     if (path.endsWith('/conversation')) {
+      if (failSearch) throw StateError('offline');
       return {'items': [
         for (final folder in ['Sent', 'Sent'])
           <String, dynamic>{'folder': folder, 'uid': '2', 'from': 'Sent by me',
@@ -42,7 +44,7 @@ void main() {
       api: api, folder: 'INBOX', selected: reply, rows: [reply, original],
     )));
     await tester.pumpAndSettle();
-    expect(api.requests, ['messages/2/INBOX']);
+    expect(api.requests, ['messages/2/INBOX', 'messages/2/conversation/INBOX']);
     expect(find.textContaining('Ready tomorrow', findRichText: true), findsWidgets);
     final first = find.text('First sender', skipOffstage: false);
     Future<void> toggleFirst() async {
@@ -58,7 +60,7 @@ void main() {
     expect(find.textContaining('15 trays', findRichText: true), findsNothing);
     await toggleFirst();
     expect(find.textContaining('15 trays', findRichText: true), findsWidgets);
-    expect(api.requests, ['messages/2/INBOX', 'messages/1/INBOX']);
+    expect(api.requests, ['messages/2/INBOX', 'messages/2/conversation/INBOX', 'messages/1/INBOX']);
     expect(tester.takeException(), isNull);
   });
 
@@ -70,9 +72,7 @@ void main() {
       api: api, folder: 'INBOX', selected: selected, rows: [selected],
     )));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Find related messages'));
-    await tester.tap(find.text('Find related messages'));
-    await tester.pumpAndSettle();
+    expect(find.text('Find related messages'), findsNothing);
     expect(find.text('Sent by me'), findsOneWidget);
     expect(api.requests, ['messages/2/INBOX', 'messages/2/conversation/INBOX']);
     await tester.ensureVisible(find.text('Sent by me'));
@@ -80,5 +80,21 @@ void main() {
     await tester.tap(find.text('Sent by me'));
     await tester.pumpAndSettle();
     expect(api.requests.last, 'messages/2/Sent');
+  });
+
+  testWidgets('failed discovery keeps the message readable and retries without reloading it', (tester) async {
+    final api = _ThreadApi()..failSearch = true;
+    final selected = <String, dynamic>{'uid': '2', 'from': 'Received',
+      'thread': {'reference_tokens': ['shared']}};
+    await tester.pumpWidget(MaterialApp(home: MessageReader(
+      api: api, folder: 'INBOX', selected: selected, rows: [selected],
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ready tomorrow', findRichText: true), findsWidgets);
+    api.failSearch = false;
+    await tester.tap(find.byTooltip('Refresh conversation'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sent by me'), findsOneWidget);
+    expect(api.requests.where((r) => r == 'messages/2/INBOX'), hasLength(1));
   });
 }
