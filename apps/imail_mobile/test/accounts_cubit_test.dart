@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/features/mailbox/mail_alerts.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,6 +65,27 @@ class SyncApi extends MailApi {
 }
 
 void main() {
+  group('Inbox alerts', () {
+    test('silent baseline and duplicate or flag-only changes', () {
+      const current = InboxCounts(51, 12);
+      expect(current.arrivedSince(null), isFalse);
+      expect(current.arrivedSince(current), isFalse);
+      expect(current.arrivedSince(const InboxCounts(51, 11)), isFalse);
+      expect(current.arrivedSince(const InboxCounts(50, 12)), isFalse);
+      expect(current.arrivedSince(const InboxCounts(50, 11)), isTrue);
+    });
+
+    test('counts come from the whole Inbox, ignoring other folders and malformed data', () {
+      expect(InboxCounts.parse([
+        {'name': 'Sent', 'messages': 100, 'unseen': 5},
+        {'name': 'INBOX', 'messages': 205, 'unseen': 99},
+      ])?.unread, 99);
+      expect(InboxCounts.parse([{'name': 'INBOX', 'messages': 0, 'unseen': 1}]), isNull);
+      expect(InboxCounts.parse([{'name': 'Sent', 'messages': 4, 'unseen': 3}]), isNull);
+      expect(InboxCounts.parse(null), isNull);
+    });
+  });
+
   group('mailbox synchronization', () {
     late SyncApi api;
     late MailboxCubit mailbox;

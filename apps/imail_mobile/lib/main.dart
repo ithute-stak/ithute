@@ -6,6 +6,7 @@ import 'features/compose/compose_screen.dart';
 import 'features/compose/draft_repository.dart';
 import 'features/auth/login_screen.dart';
 import 'features/mailbox/mailbox_cubit.dart';
+import 'features/mailbox/mail_alerts.dart';
 import 'features/mailbox/message_reader.dart';
 import 'features/mailbox/message_tile.dart';
 
@@ -52,9 +53,14 @@ class InboxScreen extends StatefulWidget {
 
 class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Timer? _timer;
+  late final MailAlerts alerts;
   @override
   void initState() {
     super.initState();
+    alerts = MailAlerts(context.read<MailboxCubit>(), () {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New mail in Inbox')));
+    }, _sync);
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(minutes: 2), (_) => _sync());
   }
@@ -73,6 +79,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    alerts.dispose();
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -125,7 +132,16 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     }
     return Scaffold(
     appBar: AppBar(title: Row(children: [
-      Image.network('/brand/imail-mark.webp', width: 36, height: 36, errorBuilder: (_, __, ___) => const Icon(Icons.mail_outline)),
+      if (state.status == MailboxStatus.ready)
+        ListenableBuilder(listenable: alerts, builder: (context, _) {
+          final count = alerts.counts?.unread ?? 0;
+          return IconButton(
+            tooltip: alerts.badge && count > 0 ? '$count unread in Inbox · Notifications' : 'Notifications',
+            onPressed: () => showModalBottomSheet<void>(context: context, builder: alerts.settings),
+            icon: Badge.count(count: count, isLabelVisible: alerts.badge && count > 0,
+              child: const Icon(Icons.notifications_outlined)),
+          );
+        }),
       const SizedBox(width: 10),
       Flexible(child: Text(state.folder, overflow: TextOverflow.ellipsis)),
     ]), actions: [
