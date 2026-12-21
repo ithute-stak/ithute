@@ -72,6 +72,74 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> change(Map<String, dynamic> item, String action, {String? receipt}) async {
+    if (recording) return;
+    final credit = action == 'credit';
+    final reverse = action == 'reverse';
+    final revision = item['revision'];
+    final fields = <String, dynamic>{'revision': revision};
+    final endpoint = credit ? 'payments' : reverse ? 'reversals' : 'repeat';
+    if (credit) {
+      final input = await businessInput(context, 'Credit ${item['reference']}', 'Credit note reference',
+        'Amount (${item['currency']})');
+      if (!mounted || input == null) return;
+      fields.addAll({'kind': 'credit', 'receipt': input.first, 'amount': input.last});
+    } else if (reverse) {
+      fields['original'] = receipt;
+    } else {
+      fields['action'] = action;
+    }
+    final text = switch (action) {
+      'credit' => 'Reduce the balance by ${item['currency']} ${fields['amount']} with credit note ${fields['receipt']}? No cash is transferred.',
+      'reverse' => 'Reverse the full payment $receipt? The original entry stays in history. Record any corrected amount separately.',
+      'start' => 'Repeat monthly on the original issue day or the last day of shorter months. Create each due draft here for review. Nothing is sent automatically.',
+      'generate' => 'Create the ${item['next_issue']} draft in Saved documents using the original items and payment terms?',
+      _ => 'Stop future monthly drafts? Existing documents will stay in the archive.',
+    };
+    var reason = '';
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(item['reference'] as String),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(text),
+        if (credit || reverse) TextField(maxLength: 100, decoration: const InputDecoration(labelText: 'Reason (required)'),
+          onChanged: (v) => reason = v.trim()),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm')),
+      ]));
+    if (!mounted || ok != true) return;
+    if (credit || reverse) {
+      if (reason.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('A reason is required. No changes saved.')));
+        return;
+      }
+      fields['reason'] = reason;
+    }
+    setState(() => recording = true);
+    var message = 'Invoice updated.';
+    try {
+      final result = await widget.api.request('POST', '$path/${item['id']}/$endpoint', body: fields)
+          .timeout(const Duration(seconds: 25));
+      if (action == 'generate') message = "Draft ${result['reference']} is in Saved documents.";
+    } catch (e) {
+      message = e is MailRequestFailed && e.status == 422 ? 'Check the amount and outstanding balance.'
+          : 'Could not confirm this change. Check the reference and refresh before retrying.';
+    }
+    if (!mounted) return;
+    setState(() { recording = false; overview = load(); });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> creditPdf(Map<String, dynamic> item, int index) async {
+    try {
+      final file = await widget.api.request('GET', '$path/${item['id']}/credits/$index').timeout(const Duration(seconds: 25));
+      if (mounted) await saveBusinessExport(file);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not download credit note.')));
+    }
+  }
+
   Future<void> reminder(Map<String, dynamic> item) async {
     final draft = InvoiceReminder(item);
     final use = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -92,6 +160,9 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Invoice balances'), actions: [
+      IconButton(tooltip: 'Business reports', icon: const Icon(Icons.bar_chart), onPressed: recording ? null : () {
+        Navigator.push<void>(context, MaterialPageRoute(builder: (_) => BusinessReports(api: widget.api)));
+      }),
       IconButton(onPressed: recording ? null : refresh, tooltip: 'Refresh', icon: const Icon(Icons.refresh)),
     ]),
     body: SafeArea(child: FutureBuilder<Map<String, dynamic>>(future: overview, builder: (context, snapshot) {
@@ -107,15 +178,29 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
           if (recording) const LinearProgressIndicator(),
         ]);
         final item = items[i - 1];
+        final payments = (item['payments'] as List).cast<Map<String, dynamic>>();
+        final reversed = payments.map((e) => e['reverses']).whereType<String>().toSet();
         return Card(child: ExpansionTile(key: ValueKey(item['id']),
           title: Text('${item['reference']} · ${item['party']}'),
           subtitle: Text('${item['status']} · Due ${item['due']}\nRemaining ${item['currency']} ${item['balance']}'),
           children: [
             Text('Invoice total ${item['currency']} ${item['total']}'),
-            for (final payment in item['payments'] as List) ListTile(
-              title: Text('${payment['receipt']} · ${item['currency']} ${payment['amount']}'),
-              subtitle: Text('Recorded ${payment['recorded'].toString().split('T').first} UTC')),
-            if (item['status'] != 'Paid') Wrap(children: [
+            for (final pair in payments.indexed) ListTile(
+              title: Text("${pair.$2['kind'] ?? 'payment'} · ${pair.$2['reverses'] ?? pair.$2['receipt']} · ${item['currency']} ${pair.$2['amount']}"),
+              subtitle: Text("Recorded ${pair.$2['recorded'].toString().split('T').first} UTC\n${pair.$2['reason'] ?? ''}"),
+              trailing: pair.$2['kind'] == 'credit'
+                  ? IconButton(tooltip: 'Credit note PDF', icon: const Icon(Icons.picture_as_pdf), onPressed: () => creditPdf(item, pair.$1))
+                  : (pair.$2['kind'] ?? 'payment') == 'payment' && !reversed.contains(pair.$2['receipt'])
+                      ? TextButton(onPressed: recording ? null : () => change(item, 'reverse', receipt: pair.$2['receipt'] as String), child: const Text('Reverse'))
+                      : null),
+            if (item['next_issue'] != null) Text("Monthly · Next issue ${item['next_issue']}"),
+            Wrap(children: [
+              if (item['draft_due'] == true) TextButton(onPressed: recording ? null : () => change(item, 'generate'), child: const Text('Create due draft')),
+              TextButton(onPressed: recording ? null : () => change(item, item['next_issue'] == null ? 'start' : 'stop'),
+                child: Text(item['next_issue'] == null ? 'Repeat monthly' : 'Stop repeating')),
+            ]),
+            if (item['balance'] != '0.00') Wrap(children: [
+              TextButton(onPressed: recording ? null : () => change(item, 'credit'), child: const Text('Credit note')),
               TextButton(onPressed: recording ? null : () => record(item), child: const Text('Record payment')),
               if (item['status'] == 'Overdue') TextButton(onPressed: recording ? null : () => reminder(item), child: const Text('Draft reminder')),
             ]),

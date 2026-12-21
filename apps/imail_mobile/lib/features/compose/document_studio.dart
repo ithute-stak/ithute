@@ -7,6 +7,7 @@ import '../../core/mail_api.dart';
 import '../mailbox/attachment_download.dart';
 
 part 'business_tools.dart';
+part 'business_reports.dart';
 
 class DocumentState {
   final bool busy;

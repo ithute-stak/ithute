@@ -1,4 +1,5 @@
 """Mailbox-owned editable sources. The list never loads logos or item details."""
+import calendar
 import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -152,7 +153,7 @@ def save(db, mailbox, request):
     if request.track:
         if amount <= 0:
             raise HTTPException(422, "A tracked invoice requires a positive total")
-        snapshot = dict(reference=data.reference, party=data.party, due=data.detail,
+        snapshot = dict(issued=data.issued.isoformat(), reference=data.reference, party=data.party, due=data.detail,
                         currency=data.currency, total=f"{amount:.2f}", payments=[])
         try:
             db.execute(ledger.insert().values(id=entry_id, mailbox_id=mailbox, revision=1,
@@ -180,29 +181,50 @@ class Payment(BaseModel):
     revision: int = Field(ge=1)
     amount: str = Field(pattern=r"^[0-9]{1,17}(\.[0-9]{1,2})?$")
     receipt: Label
+    kind: Literal["payment", "credit"] = "payment"
+    reason: Label | None = None
 
 
 def balance(data):
     return Decimal(data["total"]) - sum(Decimal(p["amount"]) for p in data["payments"])
 
 
-def record(db, mailbox, entry_id, payment):
+LOCAL = timezone(timedelta(hours=2))
+
+
+def local_today():
+    return datetime.now(LOCAL).date()
+
+
+class Reversal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    original: Label
+    reason: Label
+
+
+class Repeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    action: Literal["start", "stop", "generate"]
+
+
+def locked(db, mailbox, entry_id, revision):
     c = ledger.c
     row = db.execute(select(c.payload, c.revision).where(
         c.id == entry_id, c.mailbox_id == mailbox).with_for_update()).one_or_none()
     if row is None:
         raise HTTPException(404, "Invoice unavailable")
     data = json.loads(decrypt_secret(row.payload))
-    if row.revision != payment.revision or any(
-            p["receipt"].casefold() == payment.receipt.casefold() for p in data["payments"]):
-        raise HTTPException(409, "Stale balance or duplicate receipt")
-    amount = Decimal(payment.amount)
-    if not 0 < amount <= balance(data):
-        raise HTTPException(422, "Payment outside outstanding balance")
-    data["payments"].append(dict(receipt=payment.receipt, amount=f"{amount:.2f}",
-                                 recorded=datetime.now(timezone.utc).isoformat()))
+    if row.revision != revision:
+        raise HTTPException(409, "Refresh the invoice")
+    return data
+
+
+def persist(db, mailbox, entry_id, revision, data):
+    c = ledger.c
     result = db.execute(update(ledger).where(c.id == entry_id, c.mailbox_id == mailbox,
-        c.revision == payment.revision).values(revision=row.revision + 1,
+        c.revision == revision).values(revision=revision + 1,
                                                payload=encrypt_secret(json.dumps(data))))
     if result.rowcount != 1:
         raise HTTPException(409, "Refresh the invoice")
@@ -210,8 +232,76 @@ def record(db, mailbox, entry_id, payment):
     return {"balance": f"{balance(data):.2f}"}
 
 
+def record(db, mailbox, entry_id, payment):
+    data = locked(db, mailbox, entry_id, payment.revision)
+    entries = data["payments"]
+    timestamp = datetime.now(timezone.utc).isoformat()
+    if isinstance(payment, Reversal):
+        original = next((p for p in entries if p["receipt"] == payment.original
+                         and p.get("kind", "payment") == "payment"), None)
+        if not original or any(p.get("reverses") == payment.original for p in entries):
+            raise HTTPException(409, "Payment missing or already reversed")
+        entries.append(dict(kind="reversal", receipt="REV-" + uuid4().hex,
+                            amount=f"{-Decimal(original['amount']):.2f}", recorded=timestamp,
+                            reverses=payment.original, reason=payment.reason))
+    else:
+        if any(p["receipt"].casefold() == payment.receipt.casefold() for p in entries):
+            raise HTTPException(409, "Duplicate reference")
+        amount = Decimal(payment.amount)
+        if not 0 < amount <= balance(data):
+            raise HTTPException(422, "Amount outside outstanding balance")
+        if payment.kind == "credit" and not payment.reason:
+            raise HTTPException(422, "Credit note requires a reason")
+        entries.append(dict(kind=payment.kind, receipt=payment.receipt, amount=f"{amount:.2f}",
+                            reason=payment.reason, recorded=timestamp))
+    return persist(db, mailbox, entry_id, payment.revision, data)
+
+
+def following_month(day, anchor):
+    year, month = day.year + day.month // 12, day.month % 12 + 1
+    return date(year, month, min(anchor, calendar.monthrange(year, month)[1]))
+
+
+def repeat(db, mailbox, entry_id, request):
+    data = locked(db, mailbox, entry_id, request.revision)
+    source = read(db, mailbox, entry_id)["data"]
+    today = local_today()
+    due = data.get("next_issue")
+    result = {}
+    if request.action == "stop":
+        data.pop("next_issue", None)
+    elif request.action == "start":
+        if due:
+            raise HTTPException(409, "Already scheduled")
+        first = following_month(source.issued, source.issued.day)
+        if first < today:
+            first = today.replace(day=min(source.issued.day, calendar.monthrange(today.year, today.month)[1]))
+            if first < today:
+                first = following_month(first, source.issued.day)
+        if data.get("last_draft") and first <= date.fromisoformat(data["last_draft"]):
+            first = following_month(date.fromisoformat(data["last_draft"]), source.issued.day)
+        data["next_issue"] = first.isoformat()
+    else:
+        if not due or date.fromisoformat(due) > today:
+            raise HTTPException(409, "No draft due")
+        issued = date.fromisoformat(due)
+        deadline = issued + (date.fromisoformat(source.detail) - source.issued)
+        draft = source.model_copy(update={"issued": issued, "detail": deadline.isoformat()})
+        draft.reference = next_reference(db, mailbox, draft)
+        result = {"reference": draft.reference}
+        # A reviewable source only. Do not add a receivable or send an email.
+        db.execute(archive.insert().values(id=uuid4(), mailbox_id=mailbox, category="document",
+            revision=1, updated=datetime.now(timezone.utc),
+            caption=encrypt_secret(f"Invoice draft {draft.reference} · {draft.party}"),
+            payload=encrypt_secret(draft.model_dump_json())))
+        data["last_draft"] = issued.isoformat()
+        data["next_issue"] = following_month(issued, source.issued.day).isoformat()
+    persist(db, mailbox, entry_id, request.revision, data)
+    return {**result, "next_issue": data.get("next_issue")}
+
+
 def dashboard(db, mailbox):
-    today = datetime.now(timezone(timedelta(hours=2))).date()
+    today = local_today()
     invoices, outstanding = [], {}
     c = ledger.c
     for row in db.execute(select(c.id, c.revision, c.payload).where(c.mailbox_id == mailbox)):
@@ -221,6 +311,11 @@ def dashboard(db, mailbox):
         outstanding[currency] = outstanding.get(currency, Decimal(0)) + remaining
         overdue = remaining > 0 and date.fromisoformat(data["due"]) < today
         status = "Paid" if not remaining else "Overdue" if overdue else "Partial" if data["payments"] else "Open"
+        data["draft_due"] = bool(data.get("next_issue") and data["next_issue"] <= today.isoformat())
+        if not remaining and any(p.get("kind") == "credit" for p in data["payments"]):
+            status = "Settled"
+        elif remaining == Decimal(data["total"]) and not overdue:
+            status = "Open"
         invoices.append(dict(data, id=row.id, revision=row.revision, balance=f"{remaining:.2f}", status=status))
     invoices.sort(key=lambda item: (item["status"] == "Paid", item["due"], item["reference"]))
     return {"items": invoices, "outstanding": {k: f"{v:.2f}" for k, v in outstanding.items()}}
