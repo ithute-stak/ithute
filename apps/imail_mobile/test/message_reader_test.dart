@@ -2,18 +2,21 @@
 @Tags(['browser'])
 library;
 
+import 'package:http/http.dart' show ClientException;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/core/mail_api.dart';
 import 'package:imail_mobile/features/mailbox/message_reader.dart';
 
 class _ThreadApi extends MailApi {
+  bool failSearch = false;
   final requests = <String>[];
 
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
     requests.add('$path/${query?['folder']}');
     if (path.endsWith('/conversation')) {
+      if (failSearch) throw StateError('offline');
       return {'items': [
         for (final folder in ['Sent', 'Sent'])
           <String, dynamic>{'folder': folder, 'uid': '2', 'from': 'Sent by me',
@@ -29,7 +32,55 @@ class _ThreadApi extends MailApi {
   }
 }
 
+class _ReaderTransport extends MailApi {
+  bool offline = false;
+  final requests = <String>[];
+
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    requests.add(path);
+    if (offline) throw ClientException('offline');
+    if (path == 'session') return {'address': 'reader@example.org'};
+    if (path.endsWith('/conversation')) return {'items': []};
+    if (query?['rich_mobile'] != 'true') throw StateError('Rich view required');
+    return {
+      'body_html': '<p style="font-weight:bold">Original invoice</p><img src="cid:brand">',
+      'inline_images': {'brand': '!!!'},
+      'body_text': 'Plain invoice',
+    };
+  }
+}
+
 void main() {
+  testWidgets('rich reader can reopen cached text during failed conversation lookup', (tester) async {
+    final api = _ReaderTransport();
+    addTearDown(api.close);
+    await api.get('session');
+    final row = <String, dynamic>{'uid': '7', 'from': 'Sender',
+      'thread': {'reference_tokens': ['shared']}};
+    Widget reader() => MaterialApp(home: MessageReader(
+        api: api, folder: 'INBOX', selected: row, rows: [row]));
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Original invoice', findRichText: true), findsWidgets);
+    expect(api.requests, contains('messages/7/conversation'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    api.offline = true;
+    await tester.pumpWidget(reader());
+    await tester.pumpAndSettle();
+    expect(find.text('Offline copy · Read only'), findsOneWidget);
+    expect(find.textContaining('Original invoice', findRichText: true), findsWidgets);
+    expect(find.byType(Image), findsNothing);
+    api.offline = false;
+    await tester.ensureVisible(find.text('Retry live message'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retry live message'));
+    await tester.pumpAndSettle();
+    expect(find.text('Offline copy · Read only'), findsNothing);
+    expect(find.textContaining('Original invoice', findRichText: true), findsWidgets);
+  });
+
   testWidgets('reads the original alongside a reply and reuses loaded messages', (tester) async {
     final api = _ThreadApi();
     Map<String, dynamic> row(int id, String name) => {
@@ -42,7 +93,7 @@ void main() {
       api: api, folder: 'INBOX', selected: reply, rows: [reply, original],
     )));
     await tester.pumpAndSettle();
-    expect(api.requests, ['messages/2/INBOX']);
+    expect(api.requests, ['messages/2/INBOX', 'messages/2/conversation/INBOX']);
     expect(find.textContaining('Ready tomorrow', findRichText: true), findsWidgets);
     final first = find.text('First sender', skipOffstage: false);
     Future<void> toggleFirst() async {
@@ -58,7 +109,7 @@ void main() {
     expect(find.textContaining('15 trays', findRichText: true), findsNothing);
     await toggleFirst();
     expect(find.textContaining('15 trays', findRichText: true), findsWidgets);
-    expect(api.requests, ['messages/2/INBOX', 'messages/1/INBOX']);
+    expect(api.requests, ['messages/2/INBOX', 'messages/2/conversation/INBOX', 'messages/1/INBOX']);
     expect(tester.takeException(), isNull);
   });
 
@@ -70,9 +121,7 @@ void main() {
       api: api, folder: 'INBOX', selected: selected, rows: [selected],
     )));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Find related messages'));
-    await tester.tap(find.text('Find related messages'));
-    await tester.pumpAndSettle();
+    expect(find.text('Find related messages'), findsNothing);
     expect(find.text('Sent by me'), findsOneWidget);
     expect(api.requests, ['messages/2/INBOX', 'messages/2/conversation/INBOX']);
     await tester.ensureVisible(find.text('Sent by me'));
@@ -80,5 +129,21 @@ void main() {
     await tester.tap(find.text('Sent by me'));
     await tester.pumpAndSettle();
     expect(api.requests.last, 'messages/2/Sent');
+  });
+
+  testWidgets('failed discovery keeps the message readable and retries without reloading it', (tester) async {
+    final api = _ThreadApi()..failSearch = true;
+    final selected = <String, dynamic>{'uid': '2', 'from': 'Received',
+      'thread': {'reference_tokens': ['shared']}};
+    await tester.pumpWidget(MaterialApp(home: MessageReader(
+      api: api, folder: 'INBOX', selected: selected, rows: [selected],
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ready tomorrow', findRichText: true), findsWidgets);
+    api.failSearch = false;
+    await tester.tap(find.byTooltip('Refresh conversation'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sent by me'), findsOneWidget);
+    expect(api.requests.where((r) => r == 'messages/2/INBOX'), hasLength(1));
   });
 }

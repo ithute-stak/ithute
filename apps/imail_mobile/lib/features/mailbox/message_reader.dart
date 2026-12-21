@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
 import '../compose/compose_screen.dart';
 
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'conversation.dart';
+import 'conversation_cubit.dart';
 import 'safe_mail_body.dart';
 import 'attachment_tile.dart';
 
@@ -17,67 +19,75 @@ class MessageReader extends StatefulWidget {
 }
 class _MessageReaderState extends State<MessageReader> {
   final selectedKey = GlobalKey();
-  bool loading = false;
-  bool searched = false;
-  String? notice;
-  List<Map<String, dynamic>> related = [];
-
-  Future<void> findRelated() async {
-    if (loading) return;
-    setState(() { loading = true; notice = null; });
-    try {
-      final uid = Uri.encodeComponent(widget.selected['uid'].toString());
-      final response = await widget.api.get('messages/$uid/conversation', {'folder': widget.folder});
-      if (!mounted) return;
-      final items = (response['items'] as List).cast<Map<String, dynamic>>()
-          .where((row) => const {'INBOX', 'Sent'}.contains(row['folder'])).toList();
-      setState(() {
-        related = items;
-        searched = true;
-        notice = response['partial'] == true
-            ? 'Some related messages may be missing.'
-            : 'Searched Inbox and Sent';
-      });
-    } catch (_) {
-      if (mounted) setState(() => notice = 'Could not search. Your open messages are still available.');
-    } finally {
-      if (mounted) setState(() => loading = false);
-    }
-  }
+  late final discovery = ConversationCubit(widget.api, widget.folder, widget.selected);
+  final scroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final target = selectedKey.currentContext;
-      if (target != null) Scrollable.ensureVisible(target);
+      if (target != null && widget.rows.length > 1) Scrollable.ensureVisible(target);
+      discovery.refresh();
     });
   }
 
   @override
-  Widget build(BuildContext context) {
+  void dispose() {
+    discovery.close();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  // Preserve the current reading position when older messages arrive above it.
+  void preservePosition() {
+    final box = selectedKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !scroll.hasClients) return;
+    final before = box.localToGlobal(Offset.zero).dy;
+    final offset = scroll.offset;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients || !box.attached || scroll.offset != offset) return;
+      final delta = box.localToGlobal(Offset.zero).dy - before;
+      if (delta > 0) scroll.jumpTo((offset + delta).clamp(0.0, scroll.position.maxScrollExtent).toDouble());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => BlocConsumer<ConversationCubit, ConversationState>(
+    bloc: discovery,
+    listener: (_, state) {
+      if (state.status == Discovery.ready || state.status == Discovery.partial) preservePosition();
+    },
+    builder: _buildConversation,
+  );
+
+  Widget _buildConversation(BuildContext context, ConversationState state) {
+    final loading = state.status == Discovery.loading;
+    final failed = state.status == Discovery.failed;
     final theme = Theme.of(context);
     final selected = {...widget.selected, 'folder': widget.folder};
     final rows = conversationRows(selected, [
       for (final row in widget.rows) {...row, 'folder': widget.folder},
-      ...related,
+      ...state.related,
     ]);
     return Scaffold(
-      appBar: AppBar(title: const Text('Conversation')),
+      appBar: AppBar(title: const Text('Conversation'), actions: [
+        if (discovery.supported)
+          IconButton(tooltip: 'Refresh conversation', onPressed: loading ? null : discovery.refresh,
+            icon: const Icon(Icons.refresh)),
+      ], bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2),
+        child: LinearProgressIndicator(minHeight: 2)) : null),
       body: SingleChildScrollView(
+        controller: scroll,
         padding: const EdgeInsets.all(12),
         child: Center(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(widget.selected['subject']?.toString() ?? '(No subject)', style: theme.textTheme.headlineSmall),
-            if (const {'INBOX', 'Sent'}.contains(widget.folder) && tokens(selected).isNotEmpty)
-              Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-                onPressed: loading ? null : findRelated,
-                icon: const Icon(Icons.manage_search),
-                label: Text(loading ? 'Searching…' : searched ? 'Refresh conversation' : 'Find related messages'),
-              )),
-            if (loading) const LinearProgressIndicator(),
-            if (notice != null) Text(notice!, style: theme.textTheme.bodySmall),
+            if (failed || state.status == Discovery.partial)
+              TextButton.icon(onPressed: discovery.refresh, icon: const Icon(Icons.refresh),
+                label: Text(failed ? 'Could not load related mail. Retry' : 'Some replies may be missing. Retry')),
             if (rows.length > 1)
               Padding(padding: const EdgeInsets.symmetric(vertical: 10),
                 child: Text('${rows.length} messages', style: theme.textTheme.labelLarge)),
@@ -111,7 +121,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
   String get uid => widget.row['uid'].toString();
   late bool open = widget.initiallyOpen;
   Future<Map<String, dynamic>>? message;
-  Future<Map<String, dynamic>> fetch() => widget.api.get('messages/${Uri.encodeComponent(uid)}', {'folder': widget.folder});
+  Future<Map<String, dynamic>> fetch() => widget.api.get('messages/${Uri.encodeComponent(uid)}', {'folder': widget.folder, 'rich_mobile': 'true'});
 
   @override
   void initState() {
@@ -143,6 +153,13 @@ class _ThreadMessageState extends State<_ThreadMessage> {
           final data = snapshot.data ?? {};
           final html = data['body_html']?.toString() ?? '';
           final plain = data['body_text']?.toString() ?? '';
+          if (data['offline_copy'] == true) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Offline copy · Read only'),
+              SafeMailBody(html: html, plain: plain),
+              TextButton(onPressed: () => setState(() => message = fetch()), child: const Text('Retry live message')),
+            ]);
+          }
           final contract = data['render_contract'];
           final segments = contract is Map ? contract['conversation'] : null;
           final main = segments is Map ? segments['main_text']?.toString() ?? '' : '';
@@ -161,7 +178,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
             Text(html.trim().isNotEmpty ? 'Safe formatted view · Remote content blocked' : 'Safe text view · Remote content blocked'),
             const SizedBox(height: 12),
             if (html.trim().isNotEmpty) ...[
-              SafeMailBody(html: html, plain: plain),
+              SafeMailBody(html: html, plain: plain, images: data['inline_images'] as Map? ?? const {}),
               if (plain.trim().isNotEmpty) ExpansionTile(title: const Text('Plain-text version'), children: [SelectableText(plain)]),
             ] else SelectableText(canCollapse ? main : plain.trim().isNotEmpty ? plain : 'No readable text in this message.', style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
             if (canCollapse && html.trim().isEmpty) ...[

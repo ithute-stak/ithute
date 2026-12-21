@@ -791,10 +791,12 @@ def get_message(request: Request,
     folder: str = Query(default="INBOX", min_length=1, max_length=255),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
     db: Session = Depends(get_db),
+    rich_mobile: bool = False,
 ):
     address, password = _scoped_credentials(request, token)
     try:
-        payload = message(address, password, uid=_uid(uid), folder=folder)
+        options = {"rich_mobile": True} if rich_mobile else {}
+        payload = message(address, password, uid=_uid(uid), folder=folder, **options)
         mailbox, trusted_registry = _trusted_sender_registry(db, address)
         intelligence = _analyze_with_reputation(
             db,

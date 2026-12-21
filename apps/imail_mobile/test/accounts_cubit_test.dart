@@ -2,6 +2,9 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/features/mailbox/mail_alerts.dart';
+import 'package:http/http.dart' show ClientException;
+import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/core/mail_api.dart';
 import 'package:imail_mobile/features/mailbox/accounts_cubit.dart';
@@ -38,7 +41,162 @@ class FakeMailApi extends MailApi {
   }
 }
 
+class SyncApi extends MailApi {
+  SyncApi({super.accountId});
+  Completer<void>? countsGate;
+  int unread = 4;
+  bool disconnected = false;
+  bool expired = false;
+  String address = 'one@example.com';
+  int checks = 0;
+  Completer<void>? gate;
+
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'session') {
+      checks++;
+      await gate?.future;
+    }
+    if (expired) throw const MailSessionExpired();
+    if (disconnected) throw ClientException('no connection');
+    if (path == 'session') return {'address': address};
+    if (path == 'folder-counts') {
+      await countsGate?.future;
+      return {'items': [{'name': 'INBOX', 'messages': unread + 5, 'unseen': unread}]};
+    }
+    if (path == 'folders') return {'items': [{'name': 'INBOX'}]};
+    if (path == 'messages') return {'items': [{'uid': '1'}]};
+    return {'body_text': path, 'attachments': ['not cached']};
+  }
+}
+
 void main() {
+  group('Inbox alerts', () {
+    testWidgets('scoped fallback updates and discards late results on sign out', (tester) async {
+      final api = SyncApi(accountId: 'scoped');
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      var arrivals = 0;
+      final alerts = MailAlerts(mailbox, () => arrivals++, () {});
+      try {
+        await tester.pump();
+        expect(alerts.counts?.unread, 4);
+        expect(arrivals, 0);
+        expect(alerts.browser, isFalse);
+        alerts.inApp = false;
+        api.unread++;
+        await tester.pump(const Duration(minutes: 2));
+        expect(alerts.counts?.unread, 5);
+        expect(arrivals, 0);
+        api.countsGate = Completer<void>();
+        await tester.pump(const Duration(minutes: 2));
+        await mailbox.logout();
+        await tester.pump();
+        api.countsGate!.complete();
+        await tester.pump();
+        expect(alerts.counts, isNull);
+        expect(alerts.inApp, isTrue);
+        expect(arrivals, 0);
+      } finally {
+        alerts.dispose();
+        await mailbox.close();
+        api.close();
+      }
+    });
+
+    test('silent baseline and duplicate or flag-only changes', () {
+      const current = InboxCounts(51, 12);
+      expect(current.arrivedSince(null), isFalse);
+      expect(current.arrivedSince(current), isFalse);
+      expect(current.arrivedSince(const InboxCounts(51, 11)), isFalse);
+      expect(current.arrivedSince(const InboxCounts(50, 12)), isFalse);
+      expect(current.arrivedSince(const InboxCounts(50, 11)), isTrue);
+    });
+
+    test('counts come from the whole Inbox, ignoring other folders and malformed data', () {
+      expect(InboxCounts.parse([
+        {'name': 'Sent', 'messages': 100, 'unseen': 5},
+        {'name': 'INBOX', 'messages': 205, 'unseen': 99},
+      ])?.unread, 99);
+      expect(InboxCounts.parse([{'name': 'INBOX', 'messages': 0, 'unseen': 1}]), isNull);
+      expect(InboxCounts.parse([{'name': 'Sent', 'messages': 4, 'unseen': 3}]), isNull);
+      expect(InboxCounts.parse(null), isNull);
+    });
+  });
+
+  group('mailbox synchronization', () {
+    late SyncApi api;
+    late MailboxCubit mailbox;
+    setUp(() async {
+      api = SyncApi();
+      mailbox = MailboxCubit(api);
+      await mailbox.load();
+    });
+    tearDown(() async {
+      await mailbox.close();
+      api.close();
+    });
+    const inbox = {'folder': 'INBOX'};
+
+    test('refreshes once, retains filters and blocks offline changes', () async {
+      api.gate = Completer<void>();
+      final pending = mailbox.sync();
+      await mailbox.sync();
+      expect(api.checks, 2);
+      expect(mailbox.state.status, MailboxStatus.ready);
+      mailbox.setFilter(MailFilter.unread);
+      api.gate!.complete();
+      await pending;
+      expect(mailbox.state.filter, MailFilter.unread);
+      api.disconnected = true;
+      await mailbox.sync();
+      expect(mailbox.state.offline, isTrue);
+      expect(mailbox.state.messages.single['uid'], '1');
+      expect(await mailbox.action(mailbox.state.messages.single, 'INBOX', 'delete'), isFalse);
+      api.disconnected = false;
+      await mailbox.sync();
+      expect(mailbox.state.offline, isFalse);
+    });
+
+    test('bounds the cache, isolates folders and clears on account change', () async {
+      for (var i = 1; i <= 13; i++) {
+        await api.get('messages/$i', inbox);
+      }
+      api.disconnected = true;
+      expect(await api.get('messages/13', inbox), {
+        'offline_copy': true, 'body_html': '', 'body_text': 'messages/13',
+      });
+      await expectLater(api.get('messages/13', {'folder': 'Sent'}), throwsA(isA<ClientException>()));
+      await expectLater(api.get('messages/1', inbox), throwsA(isA<ClientException>()));
+      api.disconnected = false;
+      api.address = 'two@example.com';
+      await mailbox.sync();
+      expect(mailbox.state.status, MailboxStatus.signedOut);
+      api.disconnected = true;
+      await expectLater(api.get('messages/13', inbox), throwsA(isA<ClientException>()));
+    });
+
+    test('expired sessions never serve cached text', () async {
+      await api.get('messages/1', inbox);
+      api.expired = true;
+      await mailbox.sync();
+      expect(mailbox.state.status, MailboxStatus.signedOut);
+      api.expired = false;
+      await api.get('session');
+      api.disconnected = true;
+      await expectLater(api.get('messages/1', inbox), throwsA(isA<ClientException>()));
+    });
+
+    test('logout drops locally stored text', () async {
+      await api.get('messages/1', inbox);
+      await mailbox.logout();
+      await api.get('session');
+      api.disconnected = true;
+      await expectLater(api.get('messages/1', inbox), throwsA(isA<ClientException>()));
+    });
+  });
+
   late FakeMailApi api;
   late AccountsCubit cubit;
   setUp(() {

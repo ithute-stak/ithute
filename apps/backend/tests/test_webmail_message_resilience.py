@@ -6,6 +6,29 @@ from app.services import webmail
 from app.services.engine_runtime import MimeScan
 
 
+def test_cancel_locks_job_and_rejects_claimed_delivery(monkeypatch):
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from app.api.v1 import webmail_productivity as jobs
+
+    mailbox = SimpleNamespace(id=uuid4())
+    row = SimpleNamespace(id=uuid4(), mailbox_id=mailbox.id, status="sending", auth_secret_encrypted="set")
+    monkeypatch.setattr(jobs, "_owner", lambda token, db: (mailbox, ""))
+    monkeypatch.setattr(jobs, "_scheduled_payload", lambda value: {"status": value.status})
+
+    def locked_get(model, key, *, with_for_update):
+        assert model is jobs.ScheduledMail and key == row.id and with_for_update is True
+        return row
+
+    db = SimpleNamespace(get=locked_get, commit=lambda: None)
+    with pytest.raises(HTTPException) as error:
+        jobs.cancel_scheduled(row.id, db=db)
+    assert error.value.status_code == 409 and row.status == "sending"
+    row.status = "queued"
+    assert jobs.cancel_scheduled(row.id, db=db) == {"status": "cancelled"}
+    assert row.auth_secret_encrypted is None
+
+
 class FakeMailbox:
     def __init__(self):
         self.selected = None
@@ -433,3 +456,26 @@ def test_formatted_mail_excludes_css_and_script_source():
         "Thu, 17 Dec 2026 10:00:00 +0000"
     )
     assert webmail._message_timestamp("unknown") is None
+
+
+def test_mobile_rich_message_keeps_only_referenced_inline_images_and_literal_styles():
+    import base64
+    from email.message import EmailMessage
+
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    message = EmailMessage()
+    message.set_content(
+        '<p style="color:#125678;text-align:center;display:none;background:url(https://tracker)">'
+        'Order<img src="cid:logo@x" alt="Brand"><img src="https://tracker">'
+        '<img src="cid:file"><img src="cid:large"></p>', subtype="html",
+    )
+    for cid in ("logo@x", "unused", "file", "large"):
+        payload = png if cid != "large" else png[:16] + (5000).to_bytes(4, "big") + png[20:]
+        message.add_related(payload, maintype="image", subtype="png", cid=f"<{cid}>",
+                            disposition="attachment" if cid == "file" else "inline")
+    desktop = webmail._html_body(message)
+    assert "<img" not in desktop and "style=" not in desktop
+    markup = webmail._html_body(message, rich_mobile=True)
+    assert "color:#125678" in markup and "text-align:center" in markup
+    assert "tracker" not in markup and "display" not in markup
+    assert webmail._mail_images(message, markup) == {"logo@x": base64.b64encode(png).decode("ascii")}
