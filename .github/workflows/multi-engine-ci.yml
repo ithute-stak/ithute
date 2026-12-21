@@ -5,6 +5,8 @@ on:
     paths:
       - "contracts/**"
       - "engines/**"
+      - "apps/backend/app/services/ithute_docs.py"
+      - "apps/backend/tests/test_ithute_docs.py"
       - "apps/backend/Dockerfile"
       - "apps/backend/app/services/engine_runtime.py"
       - "apps/backend/app/services/engine_router.py"
@@ -186,6 +188,7 @@ jobs:
             fi
             sleep 1
           done
+          (cd apps/backend && ITHUTE_JAVA_WORKER_URL=http://127.0.0.1:18081 python -m pytest -q tests/test_ithute_docs.py)
           curl -fsS http://127.0.0.1:18081/v1/capabilities > /tmp/java-capabilities.json
           python3 - <<'PY'
           import json

@@ -10,6 +10,7 @@ import 'recipient_editor.dart';
 import 'contacts_repository.dart';
 import 'draft_repository.dart';
 import 'draft_bloc.dart';
+import 'document_studio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 class ComposeScreen extends StatefulWidget {
@@ -45,6 +46,20 @@ class _ComposeScreenState extends State<ComposeScreen> {
   bool picking = false;
   final attachments = <PlatformFile>[];
   static const maxBytes = 15 * 1024 * 1024;
+  Future<void> openStudio() async {
+    if (busy || picking || closing) return;
+    final file = await Navigator.push<PlatformFile>(context,
+      MaterialPageRoute(builder: (_) => DocumentStudio(api: widget.api)));
+    if (!mounted || file == null) return;
+    final total = attachments.fold<int>(file.size, (sum, item) => sum + item.size);
+    if (attachments.length >= 20 || total > maxBytes) {
+      setState(() => error = 'PDF not attached. The limit is 20 files and 15 MB combined.');
+      return;
+    }
+    setState(() { attachments.add(file); error = null; });
+    _changed();
+  }
+
   Future<void> pickAttachments() async {
     if (busy || picking) return;
     setState(() { picking = true; error = null; });
@@ -155,7 +170,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         bodyText: rich ? MailFormatting.plain(source) : source,
         bodyHtml: rich ? MailFormatting.html(source) : '',
         attachments: [for (final file in files) <String, dynamic>{
-          'filename': file.name, 'content_type': 'application/octet-stream',
+          'filename': file.name, 'content_type': file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream',
           'content_b64': base64Encode(file.bytes!),
         }],
         previous: previous,
@@ -249,7 +264,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         if (delivery != null) 'scheduled_at': delivery.toIso8601String(),
         if (!schedule && settled.revision != null) 'draft_version': settled.revision!.toJson(),
         'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
       if (schedule) {
         if (result['status'] != 'queued' || result['id'] == null) throw StateError('Unconfirmed');
@@ -349,6 +364,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
               if (disabled) const LinearProgressIndicator(),
               if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(error!, style: TextStyle(color: colors.error))),
+              Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+                icon: const Icon(Icons.description_outlined),
+                onPressed: disabled ? null : openStudio,
+                label: const Text('Business documents'))),
               recipientRow(to, 'To', trailing: IconButton(
                 tooltip: showRecipients ? 'Hide Cc and Bcc' : 'Show Cc and Bcc',
                 onPressed: disabled ? null : () => setState(() => showRecipients = !showRecipients),

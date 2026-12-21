@@ -3,6 +3,8 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+import 'package:imail_mobile/features/compose/document_studio.dart';
 import 'package:imail_mobile/core/mail_api.dart';
 import 'package:flutter/material.dart';
 import 'package:imail_mobile/features/compose/delivery_options.dart';
@@ -20,7 +22,47 @@ class _ScheduledApi extends MailApi {
   }
 }
 
+class _DocumentApi extends MailApi {
+  bool fail = false;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    expect(method, 'POST');
+    expect(path, 'business-documents/render');
+    if (fail) throw const MailRequestFailed(422);
+    return {'pdf_base64': base64Encode(utf8.encode('%PDF-test')), 'filename': 'A.pdf', 'summary': 'Net pay  LSL 10.00'};
+  }
+}
+
 void main() {
+  test('editing and rejected documents clear the previous PDF', () async {
+    final api = _DocumentApi();
+    final cubit = DocumentCubit(api);
+    await cubit.preview({});
+    expect(cubit.state.file!.bytes, utf8.encode('%PDF-test'));
+    cubit.edit();
+    expect(cubit.state.file, isNull);
+    api.fail = true;
+    await cubit.preview({});
+    expect(cubit.state.file, isNull);
+    expect(cubit.state.error, isNotNull);
+    await cubit.close();
+    api.close();
+  });
+
+  testWidgets('delivery notes show quantity without monetary fields', (tester) async {
+    final api = _DocumentApi();
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.tap(find.text('Invoice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delivery note').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Delivery address'), findsOneWidget);
+    expect(find.text('Unit price'), findsNothing);
+    expect(find.text('Tax added (%)'), findsNothing);
+    api.close();
+  });
+
   testWidgets('scheduled queue recovers after a failed request and supports refresh', (tester) async {
     final api = _ScheduledApi();
     addTearDown(api.close);
