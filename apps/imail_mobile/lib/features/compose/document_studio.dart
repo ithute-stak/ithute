@@ -8,6 +8,7 @@ import '../mailbox/attachment_download.dart';
 
 part 'business_tools.dart';
 part 'business_reports.dart';
+part 'business_workspace.dart';
 
 class DocumentState {
   final bool busy;
@@ -50,7 +51,9 @@ class DocumentCubit extends Cubit<DocumentState> {
 }
 
 class DocumentStudio extends StatefulWidget {
-  const DocumentStudio({super.key, required this.api, this.allowReminder = false});
+  const DocumentStudio({super.key, required this.api, this.allowReminder = false, this.standalone = false, this.start});
+  final bool standalone;
+  final String? start;
   final bool allowReminder;
   final MailApi api;
   @override
@@ -69,6 +72,42 @@ class _DocumentStudioState extends State<DocumentStudio> {
   var form = GlobalKey<FormState>();
   final archive = <String, Map<String, dynamic>>{};
   bool working = false;
+  bool savedPreview = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final start = widget.start;
+    if (start == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (start == 'profile' || start == 'document' || start == 'template') {
+        browse(start == 'template' ? 'document' : start, asTemplate: start == 'template');
+      } else {
+        directory(start);
+      }
+    });
+  }
+
+  Future<void> requestReview() => runArchive(() async {
+    final entry = archive['document']!;
+    var address = '';
+    final proceed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Request staff approval'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('This colleague can read this saved PDF and approve or reject it. A new assignment replaces any previous review.'),
+        TextField(decoration: const InputDecoration(labelText: 'Staff mailbox'), onChanged: (v) => address = v.trim()),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Assign reviewer')),
+      ]));
+    if (!mounted || proceed != true || address.isEmpty) return;
+    await widget.api.request('POST', "business-documents/reviews/${entry['id']}/assign",
+      body: {'reviewer': address, 'revision': entry['revision']}).timeout(const Duration(seconds: 20));
+    if (mounted) notice('Review requested. Check Business → Approvals for the decision.');
+  });
+
   bool tracked = false;
   void refreshForm(VoidCallback change) {
     setState(() {
@@ -103,7 +142,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
     } catch (error) {
       if (!mounted) return;
       notice(error is MailRequestFailed && error.status == 409
-          ? 'Item changed or invoice reference already tracked. Reopen or use a new reference.'
+          ? 'Check the saved version, approval status and invoice reference.'
+          : error is MailRequestFailed && error.status == 422 ? 'Check the staff mailbox, customer details and document fields.'
           : error is MailSessionExpired ? 'Sign in again to access saved documents.'
           : 'Could not access the archive. Check your connection and try again.');
     } finally {
@@ -137,7 +177,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
     }).timeout(const Duration(seconds: 30));
     if (!mounted) return;
     archive[category] = result;
-    if (!profile) tracked = track;
+    if (!profile) { tracked = track; savedPreview = true; }
     notice(track ? 'Invoice added to balances.' : profile ? 'Business profile saved.' : 'Editable document saved.');
   });
 
@@ -178,7 +218,14 @@ class _DocumentStudioState extends State<DocumentStudio> {
           name: data['name'] ?? '', value: data[catalogue ? 'price' : 'contact'] ?? '',
           numeric: catalogue, optional: !catalogue);
         if (input == null || !mounted) return;
+        if (!catalogue) {
+          final extra = await businessInput(context, 'Contact details', 'Phone (optional)', 'Address (optional)',
+            name: data['phone'] ?? '', value: data['address'] ?? '', optional: true, numeric: false, contactDetails: true);
+          if (!mounted || extra == null) return;
+          data = {'phone': extra.first, 'address': extra.last};
+        }
         data = {'category': category, 'name': input.first,
+          if (!catalogue) ...data,
           if (catalogue) ...{'price': input.last, 'currency': unit} else 'contact': input.last};
         await widget.api.request('POST', endpoint, body: {
           if (entry.isNotEmpty) ...{'id': entry['id'], 'revision': entry['revision']}, 'data': data,
@@ -203,18 +250,36 @@ class _DocumentStudioState extends State<DocumentStudio> {
           rows.add({'description': data['name'] as String, 'quantity': '1', 'price': delivery ? '' : data['price'] as String});
         } else {
           fields['party'] = data['name'] as String;
+          fields.remove('customer_id');
+          if (category == 'customer') fields['customer_id'] = selection;
         }
       });
       return;
     }
   });
 
-  Future<void> browse(String category) => runArchive(() async {
+  Future<void> browse(String category, {bool asTemplate = false}) => runArchive(() async {
+    String search = '', filter = '';
     final profile = category == 'profile';
+    if (!profile) {
+      final proceed = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
+        builder: (ctx, redraw) => AlertDialog(
+          title: Text(asTemplate ? 'Choose a template' : 'Find documents'),
+          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(maxLength: 100, decoration: const InputDecoration(labelText: 'Reference or recipient'), onChanged: (v) => search = v.trim()),
+            DropdownButton<String>(isExpanded: true, value: filter, onChanged: (v) => redraw(() => filter = v ?? ''),
+              items: [const DropdownMenuItem(value: '', child: Text('All types')),
+                for (final entry in kinds.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))]),
+          ])),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Search'))],
+        )));
+      if (!mounted || proceed != true) return;
+    }
     var offset = 0;
     while (mounted) {
       final page = await widget.api.request('GET', endpoint, query: {
-        'category': category, 'offset': offset.toString(),
+        'category': category, 'offset': offset.toString(), 'search': search, 'kind': filter,
       }).timeout(const Duration(seconds: 20));
       if (!mounted) return;
       final items = (page['items'] as List).cast<Map<String, dynamic>>();
@@ -258,6 +323,15 @@ class _DocumentStudioState extends State<DocumentStudio> {
           fields.clear();
           for (final key in ['party','issued','detail','reference','tax','notes']) {
             fields[key] = data[key] as String;
+          }
+          if (!asTemplate) {
+            if (data['customer_id'] != null) fields['customer_id'] = data['customer_id'] as String;
+            fields['payment_url'] = data['payment_url'] ?? '';
+          } else {
+            archive.remove('document');
+            tracked = false;
+            for (final key in ['party', 'reference', 'detail', 'notes']) { fields.remove(key); }
+            fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
           }
           rows.clear();
           for (final line in data['items'] as List) {
@@ -327,7 +401,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
       keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
       decoration: InputDecoration(labelText: label, hintText: date ? 'YYYY-MM-DD' : null,
         counterText: '', border: const OutlineInputBorder()),
-      onChanged: (v) => target[key] = v.trim(),
+      onChanged: (v) {
+        target[key] = v.trim();
+        if (key == 'party') setState(() { fields.remove('customer_id'); });
+      },
       validator: (raw) {
         final v = raw?.trim() ?? '';
         if (v.isEmpty) return optional ? null : 'Required';
@@ -341,6 +418,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
           return 'Use e.g. 12.50';
         }
         if (key == 'tax' && double.parse(v) > 100) return 'Use 0 to 100';
+        if (key == 'payment_url' && !RegExp(r'^https://(portal\.)?pay\.ithute\.co\.ls/p/p_[A-Za-z0-9]{12,22}$').hasMatch(v)) return 'Use an iPay hosted payment link';
         if (key == 'reference' && !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(v)) return 'Use letters, numbers, - or _';
         return null;
       }));
@@ -348,6 +426,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
 
   Future<void> generate() async {
     if (!form.currentState!.validate()) return;
+    savedPreview = false;
     await cubit.preview(payload());
     if (mounted && cubit.state.file != null) fields['reference'] = cubit.number;
   }
@@ -378,6 +457,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
           if (v == kind) return;
           fields.remove('detail');
           fields.remove('reference');
+          fields.remove('payment_url');
+          fields.remove('customer_id');
           archive.remove('document');
           tracked = false;
           form = GlobalKey<FormState>();
@@ -403,6 +484,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
           TextButton(onPressed: () => directory('supplier'), child: const Text('Suppliers')),
         ]),
         field('party', payroll ? 'Employee' : 'Customer or recipient'),
+        if (fields['customer_id'] != null) SelectableText("Customer ID · ${fields['customer_id']}"),
         field('reference', 'Reference (auto if blank)', optional: true, limit: 24),
         field('issued', 'Issue date (YYYY-MM-DD)', date: true, limit: 10),
         field('detail', details[kind]! + (deadline ? ' (YYYY-MM-DD)' : ''), date: deadline),
@@ -428,6 +510,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
         TextButton.icon(onPressed: rows.length >= 50 ? null : () => setState(() => rows.add(newLine())),
           icon: const Icon(Icons.add), label: const Text('Add line')),
         if (!delivery && !payroll) field('tax', 'Tax added (%)'),
+        if (kind == 'invoice') ...[
+          field('payment_url', 'Existing iPay link (optional)', optional: true, limit: 110),
+          const Text('Check the merchant and amount in iPay. A link does not confirm payment.'),
+        ],
         field('notes', 'Notes or terms (optional)', optional: true, limit: 400),
         const SizedBox(height: 16),
         if (kind == 'quotation') OutlinedButton(onPressed: convertQuotation, child: const Text('Convert to invoice')),
@@ -455,7 +541,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
                 if (archive.containsKey('document')) TextButton(onPressed: () => save('document', copy: true), child: const Text('Save a copy')),
                 TextButton(onPressed: cubit.edit, child: const Text('Edit')),
                 TextButton(onPressed: () => saveBytes(file.bytes!, file.name, type: 'application/pdf'), child: const Text('Download')),
-                FilledButton(onPressed: () => Navigator.pop(context, file), child: const Text('Attach PDF')),
+                if (savedPreview && !tracked) TextButton(onPressed: requestReview, child: const Text('Request approval')),
+                if (!widget.standalone) FilledButton(onPressed: () => Navigator.pop(context, file), child: const Text('Attach PDF')),
               ]),
             ]))), if (working && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator()])));
     });

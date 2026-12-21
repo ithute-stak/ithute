@@ -1611,10 +1611,15 @@ def _archive_owner(
     return imail_archive.owner(db, address)
 
 
+class ArchiveFilters(BaseModel):
+    search: str = Field(default="", max_length=100)
+    kind: str = Field(default="", pattern="^(|invoice|quotation|receipt|delivery|payslip)$")
+
+
 @router.get("/business-documents/archive")
-def list_saved_documents(category: imail_archive.Category, offset: int = Query(0, ge=0, le=1000000),
+def list_saved_documents(category: imail_archive.Category, filters: ArchiveFilters = Depends(), offset: int = Query(0, ge=0, le=1000000),
                          mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
-    return imail_archive.listing(db, mailbox, category, offset)
+    return imail_archive.listing(db, mailbox, category, offset, filters.search, filters.kind)
 
 
 @router.get("/business-documents/archive/{entry_id}")
@@ -1664,3 +1669,35 @@ def business_report(payload: imail_reports.Selection, mailbox=Depends(_archive_o
 def invoice_credit_note(entry_id: ArchiveId, index: int, mailbox=Depends(_archive_owner),
                         db: Session = Depends(get_db)):
     return imail_reports.credit_note(db, mailbox, entry_id, index)
+
+
+@router.get("/business-documents/activity")
+def document_activity(offset: int = Query(0, ge=0, le=1000000), mailbox=Depends(_archive_owner),
+                      db: Session = Depends(get_db)):
+    return imail_archive.history(db, mailbox, offset)
+
+
+@router.get("/business-documents/reviews")
+def document_reviews(mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.review_queue(db, mailbox)
+
+
+@router.post("/business-documents/reviews/{entry_id}/assign")
+def request_document_review(entry_id: ArchiveId, payload: imail_archive.Assignment,
+                            mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.assign(db, mailbox, entry_id, payload)
+
+
+@router.get("/business-documents/reviews/{entry_id}/preview")
+def preview_for_review(entry_id: ArchiveId, revision: int, mailbox=Depends(_archive_owner),
+                       db: Session = Depends(get_db)):
+    try:
+        return imail_archive.review_preview(db, mailbox, entry_id, revision)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(503, "Cannot verify totals") from exc
+
+
+@router.post("/business-documents/reviews/{entry_id}/decision")
+def document_review_decision(entry_id: ArchiveId, payload: imail_archive.Decision,
+                             mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.decide(db, mailbox, entry_id, payload)

@@ -70,13 +70,25 @@ class _ReportsApi extends MailApi {
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
     expect(path, 'business-documents/reports');
-    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': ['Sample customer'],
-      'totals': {'LSL': {'Closing': body!['party'] == null ? '100.00' : '75.00'}},
+    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': {'customer:1':'Sample customer'},
+      'totals': {'LSL': {'Closing': body!['customer'] == null ? '100.00' : '75.00'}},
       'activity': [], 'ageing': []};
   }
 }
 
 void main() {
+  testWidgets('Business opens independently of Compose', (tester) async {
+    final api = _ReportsApi();
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    expect(find.text('staff@example.org'), findsOneWidget);
+    expect(find.text('Approvals'), findsOneWidget);
+    await tester.tap(find.text('New document'));
+    await tester.pumpAndSettle();
+    expect(find.text('Existing iPay link (optional)'), findsOneWidget);
+    expect(find.text('Send'), findsNothing);
+    api.close();
+  });
+
   testWidgets('customer selection reloads monthly statement and keeps export actions', (tester) async {
     final api = _ReportsApi();
     await tester.pumpWidget(MaterialApp(home: BusinessReports(api: api)));

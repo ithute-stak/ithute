@@ -17,7 +17,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Tab
 from app.core.security import decrypt_secret, encrypt_secret, hash_token
 from app.db.session import Base
 from app.models.mail import Mailbox, MailboxStatus
-from app.services.ithute_docs import Document, KINDS, Label, Money, logo_image, totals
+from app.services.ithute_docs import render, Document, KINDS, Label, Money, logo_image, totals
 
 archive = Table(
     "imail_archive", Base.metadata,
@@ -39,6 +39,17 @@ ledger = Table("imail_receivables", Base.metadata,
     Column("reference_key", String(64), nullable=False), Column("revision", Integer, nullable=False),
     Column("payload", Text, nullable=False),
     UniqueConstraint("mailbox_id", "reference_key", name="uq_imail_receivable_reference"))
+reviews = Table("imail_reviews", Base.metadata,
+    Column("document", Uuid, ForeignKey("imail_archive.id", ondelete="CASCADE"), primary_key=True),
+    Column("revision", Integer, nullable=False),
+    Column("reviewer", Uuid, ForeignKey("mailboxes.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("status", String(16), nullable=False))
+activity = Table("imail_activity", Base.metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("mailbox_id", Uuid, ForeignKey("mailboxes.id", ondelete="CASCADE"), nullable=False),
+    Column("recorded", DateTime(timezone=True), nullable=False),
+    Column("event", Text, nullable=False),
+    Index("ix_imail_activity_owner", "mailbox_id", "recorded"))
 Category = Literal["document", "profile", "customer", "supplier", "product", "service"]
 
 
@@ -47,6 +58,8 @@ class DirectoryEntry(BaseModel):
     category: Literal["customer", "supplier", "product", "service"]
     name: Label
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
+    address: str = Field(default="", max_length=180, pattern=r"^[^\x00-\x1f\x7f]*$")
+    phone: str = Field(default="", max_length=40, pattern=r"^[^\x00-\x1f\x7f]*$")
     price: Money | None = None
     currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"] | None = None
 
@@ -95,12 +108,30 @@ def owner(db, address):
     return mailbox
 
 
-def listing(db, mailbox, category, offset):
+def listing(db, mailbox, category, offset, search="", kind=""):
     c = archive.c
     query = select(c.id, c.revision, c.updated, c.caption).where(
         c.mailbox_id == mailbox, c.category == category
     ).order_by(c.updated.desc(), c.id.desc()).offset(offset).limit(26)
-    rows = db.execute(query).all()
+    if search or kind:
+        # Filter decrypted captions only. Never persist plaintext customer search terms.
+        matches = []
+        skipped = 0
+        for row in db.execute(query.offset(None).limit(None).execution_options(yield_per=100)):
+            caption = decrypt_secret(row.caption)
+            if kind and not caption.startswith(KINDS[kind][0] + " "):
+                continue
+            if search.casefold() not in caption.casefold():
+                continue
+            if skipped < offset:
+                skipped += 1
+                continue
+            matches.append(row)
+            if len(matches) == 26:
+                break
+        rows = matches
+    else:
+        rows = db.execute(query).all()
     return {"more": len(rows) > 25, "items": [
         {"id": row.id, "revision": row.revision, "updated": row.updated,
          "caption": decrypt_secret(row.caption)} for row in rows[:25]
@@ -124,6 +155,11 @@ def save(db, mailbox, request):
     if not isinstance(data, DirectoryEntry):
         logo_image(data.logo)
     if isinstance(data, Document):
+        if data.customer_id:
+            customer = db.scalar(select(archive.c.payload).where(archive.c.mailbox_id == mailbox,
+                archive.c.category == "customer", archive.c.id == data.customer_id))
+            if not customer or DirectoryEntry.model_validate_json(decrypt_secret(customer)).name != data.party:
+                raise HTTPException(422, "Reselect the customer")
         amount = totals(data)["total"]
         category = "document"
         caption = f"{KINDS[data.kind][0]} {data.reference} · {data.party}"
@@ -145,6 +181,13 @@ def save(db, mailbox, request):
         db.execute(select(c.id).where(c.id == entry_id, c.mailbox_id == mailbox).with_for_update())
         if db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id, ledger.c.mailbox_id == mailbox)):
             raise HTTPException(409, "Tracked invoices are locked")
+        review = db.execute(select(reviews).where(reviews.c.document == entry_id)).one_or_none()
+        if review and request.track:
+            if (review.status != "approved" or review.revision != request.revision
+                    or read(db, mailbox, entry_id)["data"] != data):
+                raise HTTPException(409, "This version requires approval")
+        if review and not request.track and category == "document":
+            db.execute(reviews.update().where(reviews.c.document == entry_id).values(status="changed"))
         result = db.execute(update(archive).where(
             c.id == entry_id, c.mailbox_id == mailbox, c.category == category,
             c.revision == request.revision).values(**values))
@@ -153,7 +196,8 @@ def save(db, mailbox, request):
     if request.track:
         if amount <= 0:
             raise HTTPException(422, "A tracked invoice requires a positive total")
-        snapshot = dict(issued=data.issued.isoformat(), reference=data.reference, party=data.party, due=data.detail,
+        snapshot = dict(customer_id=str(data.customer_id) if data.customer_id else None,
+                        issued=data.issued.isoformat(), reference=data.reference, party=data.party, due=data.detail,
                         currency=data.currency, total=f"{amount:.2f}", payments=[])
         try:
             db.execute(ledger.insert().values(id=entry_id, mailbox_id=mailbox, revision=1,
@@ -162,6 +206,8 @@ def save(db, mailbox, request):
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(409, "Invoice reference already tracked") from exc
+    log_event(db, mailbox, "Tracked invoice" if request.track else ("Updated " if request.id else "Saved ") + category,
+              entry_id, values["revision"])
     db.commit()
     return {"id": entry_id, "revision": values["revision"]}
 
@@ -221,13 +267,14 @@ def locked(db, mailbox, entry_id, revision):
     return data
 
 
-def persist(db, mailbox, entry_id, revision, data):
+def persist(db, mailbox, entry_id, revision, data, action):
     c = ledger.c
     result = db.execute(update(ledger).where(c.id == entry_id, c.mailbox_id == mailbox,
         c.revision == revision).values(revision=revision + 1,
                                                payload=encrypt_secret(json.dumps(data))))
     if result.rowcount != 1:
         raise HTTPException(409, "Refresh the invoice")
+    log_event(db, mailbox, action, entry_id, revision+1)
     db.commit()
     return {"balance": f"{balance(data):.2f}"}
 
@@ -254,7 +301,7 @@ def record(db, mailbox, entry_id, payment):
             raise HTTPException(422, "Credit note requires a reason")
         entries.append(dict(kind=payment.kind, receipt=payment.receipt, amount=f"{amount:.2f}",
                             reason=payment.reason, recorded=timestamp))
-    return persist(db, mailbox, entry_id, payment.revision, data)
+    return persist(db, mailbox, entry_id, payment.revision, data, "Recorded " + entries[-1]["kind"])
 
 
 def following_month(day, anchor):
@@ -287,6 +334,7 @@ def repeat(db, mailbox, entry_id, request):
         issued = date.fromisoformat(due)
         deadline = issued + (date.fromisoformat(source.detail) - source.issued)
         draft = source.model_copy(update={"issued": issued, "detail": deadline.isoformat()})
+        draft.payment_url = ""
         draft.reference = next_reference(db, mailbox, draft)
         result = {"reference": draft.reference}
         # A reviewable source only. Do not add a receivable or send an email.
@@ -296,7 +344,7 @@ def repeat(db, mailbox, entry_id, request):
             payload=encrypt_secret(draft.model_dump_json())))
         data["last_draft"] = issued.isoformat()
         data["next_issue"] = following_month(issued, source.issued.day).isoformat()
-    persist(db, mailbox, entry_id, request.revision, data)
+    persist(db, mailbox, entry_id, request.revision, data, "Monthly invoice · " + request.action)
     return {**result, "next_issue": data.get("next_issue")}
 
 
@@ -319,3 +367,91 @@ def dashboard(db, mailbox):
         invoices.append(dict(data, id=row.id, revision=row.revision, balance=f"{remaining:.2f}", status=status))
     invoices.sort(key=lambda item: (item["status"] == "Paid", item["due"], item["reference"]))
     return {"items": invoices, "outstanding": {k: f"{v:.2f}" for k, v in outstanding.items()}}
+
+
+def log_event(db, mailbox, action, entry_id, revision, actor=None):
+    event = {"action": action, "document": str(entry_id), "revision": revision, "actor": str(actor or mailbox)}
+    db.execute(activity.insert().values(id=uuid4(), mailbox_id=mailbox, recorded=datetime.now(timezone.utc),
+                                        event=encrypt_secret(json.dumps(event))))
+
+
+def history(db, mailbox, offset):
+    c = activity.c
+    rows = db.execute(select(c.recorded, c.event).where(c.mailbox_id == mailbox)
+                      .order_by(c.recorded.desc(), c.id.desc()).offset(offset).limit(51)).all()
+    return dict(more=len(rows) > 50, items=[dict(json.loads(decrypt_secret(r.event)), recorded=r.recorded)
+                                          for r in rows[:50]])
+
+
+class Assignment(BaseModel):
+    reviewer: str = Field(min_length=3, max_length=320)
+    revision: int = Field(ge=1)
+
+
+class Decision(BaseModel):
+    status: Literal["approved", "rejected"]
+    revision: int = Field(ge=1)
+
+
+def reviewer_id(db, mailbox, address):
+    tenant = db.scalar(select(Mailbox.tenant_id).where(Mailbox.id == mailbox))
+    return db.scalar(select(Mailbox.id).where(Mailbox.tenant_id == tenant,
+        Mailbox.address == address.strip().lower(), Mailbox.status == MailboxStatus.active))
+
+
+def assign(db, mailbox, entry_id, assignment):
+    actor = reviewer_id(db, mailbox, assignment.reviewer)
+    if not actor or actor == mailbox:
+        raise HTTPException(422, "Choose another active staff mailbox in your organisation")
+    c = archive.c
+    row = db.execute(select(c.revision).where(c.mailbox_id == mailbox, c.id == entry_id,
+                     c.category == "document").with_for_update()).one_or_none()
+    if not row:
+        raise HTTPException(404, "Document unavailable")
+    if row.revision != assignment.revision or db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id)):
+        raise HTTPException(409, "Document changed or already tracked")
+    db.execute(reviews.delete().where(reviews.c.document == entry_id))
+    db.execute(reviews.insert().values(document=entry_id, revision=row.revision, reviewer=actor, status="pending"))
+    log_event(db, mailbox, "Requested review by " + assignment.reviewer.strip(), entry_id, row.revision)
+    db.commit()
+    return {"status": "pending"}
+
+
+def colleagues(mailbox):
+    tenant = select(Mailbox.tenant_id).where(Mailbox.id == mailbox).scalar_subquery()
+    return select(Mailbox.id).where(Mailbox.tenant_id == tenant, Mailbox.status == MailboxStatus.active)
+
+
+def review_queue(db, mailbox):
+    c, r = archive.c, reviews.c
+    query = select(c.id, c.caption, c.mailbox_id, c.revision, r.status, r.reviewer).join_from(
+        archive, reviews, r.document == c.id).where((c.mailbox_id == mailbox) |
+        ((r.reviewer == mailbox) & c.mailbox_id.in_(colleagues(mailbox)) & (c.revision == r.revision) & (r.status == "pending"))).order_by(c.updated.desc())
+    return {"items": [dict(id=row.id, caption=decrypt_secret(row.caption), revision=row.revision,
+                           status=row.status, assigned=row.reviewer == mailbox) for row in db.execute(query)]}
+
+
+def assigned_source(db, mailbox, entry_id, revision):
+    c, r = archive.c, reviews.c
+    row = db.execute(select(c.mailbox_id, c.payload).join_from(archive, reviews, r.document == c.id).where(
+        c.id == entry_id, r.reviewer == mailbox, c.revision == revision, c.mailbox_id.in_(colleagues(mailbox)),
+        r.revision == revision, r.status == "pending")).one_or_none()
+    if not row:
+        raise HTTPException(404, "Review unavailable")
+    return row
+
+
+def decide(db, mailbox, entry_id, decision):
+    db.execute(select(archive.c.id).where(archive.c.id == entry_id).with_for_update())
+    source = assigned_source(db, mailbox, entry_id, decision.revision)
+    db.execute(reviews.update().where(reviews.c.document == entry_id).values(status=decision.status))
+    log_event(db, source.mailbox_id, "Review " + decision.status, entry_id, decision.revision, mailbox)
+    log_event(db, mailbox, "Review " + decision.status, entry_id, decision.revision)
+    db.commit()
+    return {"status": decision.status}
+
+
+def review_preview(db, mailbox, entry_id, revision):
+    source = assigned_source(db, mailbox, entry_id, revision)
+    address = db.scalar(select(Mailbox.address).where(Mailbox.id == source.mailbox_id))
+    return render(Document.model_validate_json(decrypt_secret(source.payload)), address)

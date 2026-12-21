@@ -1,15 +1,15 @@
 part of 'document_studio.dart';
 
 Future<List<String>?> businessInput(BuildContext context, String title, String label, String second,
-    {String name = '', String value = '', bool numeric = true, bool optional = false, bool payment = false}) {
+    {String name = '', String value = '', bool numeric = true, bool optional = false, bool payment = false, bool contactDetails = false}) {
   final key = GlobalKey<FormState>();
   return showDialog<List<String>>(context: context, builder: (ctx) => AlertDialog(
     title: Text(title),
     content: SingleChildScrollView(child: Form(key: key, child: Column(mainAxisSize: MainAxisSize.min, children: [
       if (payment) const Text('Record a payment already received. This does not transfer money. Check the amount before saving.'),
-      TextFormField(initialValue: name, maxLength: 100, decoration: InputDecoration(labelText: label),
-        onChanged: (v) => name = v.trim(), validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null),
-      TextFormField(initialValue: value, maxLength: numeric ? (payment ? 20 : 12) : 110,
+      TextFormField(initialValue: name, maxLength: contactDetails ? 40 : 100, decoration: InputDecoration(labelText: label),
+        onChanged: (v) => name = v.trim(), validator: (v) => !contactDetails && (v ?? '').trim().isEmpty ? 'Required' : null),
+      TextFormField(initialValue: value, maxLength: numeric ? (payment ? 20 : 12) : contactDetails ? 180 : 110,
         keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
         decoration: InputDecoration(labelText: second), onChanged: (v) => value = v.trim(),
         validator: (raw) {

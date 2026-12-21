@@ -4,7 +4,7 @@ import io
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from PIL import Image
@@ -42,6 +42,8 @@ class Document(BaseModel):
     company: Label
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
     party: Label
+    customer_id: UUID | None = None
+    payment_url: str = Field(default="", pattern=r"^$|^https://(portal\.)?pay\.ithute\.co\.ls/p/p_[A-Za-z0-9]{12,22}$")
     issued: date
     detail: Label
     reference: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,24}$")
@@ -54,6 +56,8 @@ class Document(BaseModel):
 
     @model_validator(mode="after")
     def validate_document(self):
+        if self.payment_url and self.kind != "invoice":
+            raise ValueError("Payment links are for invoices only")
         if self.kind in ("quotation", "invoice"):
             deadline = date.fromisoformat(self.detail)
             if deadline < self.issued or self.detail != deadline.isoformat():
@@ -225,6 +229,15 @@ def render(doc, sender):
     if delivery:
         text(left, y, "Received by  ________________________      Signature  ___________________      Date  __________")
         y -= 30
+    if doc.payment_url:
+        if y < 108:
+            pdf.showPage()
+            y = page()
+        box(left, y-11, 143, 29, accent)
+        text(left+10, y, "Pay online with iPay", 11, bold, "#ffffff")
+        text(left+155, y, doc.payment_url, 8, normal, muted, limit=350)
+        pdf.linkURL(doc.payment_url, (left, y-11, right, y+18), relative=0)
+        y -= 37
     if doc.notes:
         notes = lines(doc.notes, 505)
         if y - 15 - len(notes)*13 < 60:
