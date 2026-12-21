@@ -2,6 +2,9 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/core/appearance.dart';
+import 'package:imail_mobile/features/compose/compose_screen.dart';
+import 'package:imail_mobile/main.dart' show InboxScreen, imailTheme;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:imail_mobile/features/mailbox/account_workspace.dart';
@@ -112,6 +115,40 @@ class UnifiedApi extends MailApi {
 }
 
 void main() {
+  test('business categories use document names and subjects only', () {
+    expect(MailFilter.billing.matches({'attachments': [{'filename': 'Invoice_2026.pdf'}]}), isTrue);
+    expect(MailFilter.quotes.matches({'subject': 'Re: Request for quotation'}), isTrue);
+    expect(MailFilter.meetings.matches({'attachments': [{'filename': 'event.ics'}]}), isTrue);
+    expect(MailFilter.billing.matches({'subject': 'Hello', 'snippet': 'Payment'}), isFalse);
+    expect(MailFilter.quotes.matches({'subject': 'Unquoted'}), isFalse);
+  });
+
+  for (final width in [320.0, 1280.0]) {
+    testWidgets('mailbox and compose at width $width', (tester) async {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = ScopedTestApi('primary', []);
+      final mailbox = MailboxCubit(api);
+      final prefs = AppearanceCubit();
+      await mailbox.load();
+      await tester.pumpWidget(BlocProvider.value(value: prefs, child: BlocProvider.value(value: mailbox,
+        child: MaterialApp(theme: imailTheme(Brightness.dark), home: const InboxScreen()))));
+      await tester.pumpAndSettle();
+      expect(find.text('Mail for primary'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Compose'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ComposeScreen), findsOneWidget);
+      expect(find.text('From  primary@example.org'), findsOneWidget);
+      expect(find.byTooltip('Bold selection'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await mailbox.close();
+      await prefs.close();
+      api.close();
+    });
+  }
+
   testWidgets('switching a workspace disposes the old client and replaces the message list', (tester) async {
     final root = WorkspaceApi();
     final accounts = AccountsCubit(root);

@@ -1,9 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:imail_mobile/features/mailbox/message_tile.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
 import 'package:imail_mobile/features/mailbox/conversation.dart';
 
 void main() {
+  testWidgets('swiping toggles read and star without removing the row', (tester) async {
+    final actions = <String>[];
+    Widget view(bool offline) => MaterialApp(home: Scaffold(body: SizedBox(width: 320,
+      child: MessageTile(row: const {'uid': '1', 'from': 'Sender', 'subject': 'Quote'},
+        onAction: actions.add, onOpen: () {}, offline: offline))));
+    await tester.pumpWidget(view(false));
+    for (final distance in [240.0, -240.0]) {
+      await tester.drag(find.byType(MessageTile), Offset(distance, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Quote'), findsOneWidget);
+    }
+    expect(actions, ['seen', 'flagged']);
+    await tester.pumpWidget(view(true));
+    expect(find.byType(Dismissible), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('keeps the original and inline replies visible', () {
     final first = MailDocument.parse('<div><blockquote>First email</blockquote></div>');
     expect(first.body, contains('First email'));
