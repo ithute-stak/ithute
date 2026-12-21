@@ -2,6 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
+import 'core/offline_library.dart';
+import 'features/mailbox/accounts_cubit.dart';
+import 'features/mailbox/accounts_screen.dart';
+import 'features/mailbox/account_workspace.dart';
 import 'features/compose/compose_screen.dart';
 import 'features/compose/draft_repository.dart';
 import 'features/auth/login_screen.dart';
@@ -119,6 +123,11 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final state = context.watch<MailboxCubit>().state;
     if (state.status == MailboxStatus.signedOut) {
+      if (context.read<MailboxCubit>().api.accountId != null) {
+        return Scaffold(appBar: AppBar(title: const Text('Mailbox disconnected')),
+          body: Center(child: TextButton(onPressed: () => Navigator.pop(context),
+              child: const Text('Return to connected accounts'))));
+      }
       return LoginScreen(error: state.error);
     }
     if (state.status == MailboxStatus.loading) {
@@ -143,9 +152,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
           );
         }),
       const SizedBox(width: 10),
-      Flexible(child: Text(state.folder, overflow: TextOverflow.ellipsis)),
+      Flexible(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(state.folder, overflow: TextOverflow.ellipsis),
+        if (state.address.isNotEmpty) Text(state.address, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall),
+      ])),
     ]), actions: [
-      if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Sign out', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
+      if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: context.read<MailboxCubit>().api.accountId == null ? 'Sign out of all mailboxes' : 'Disconnect this mailbox', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
       if (state.status == MailboxStatus.ready && !state.offline) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
       IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
     ]),
@@ -161,7 +174,10 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       switch (state.status) {
         case MailboxStatus.loading: return const Center(child: CircularProgressIndicator());
         case MailboxStatus.signedOut: return const SizedBox.shrink();
-        case MailboxStatus.failed: return Center(child: TextButton(onPressed: () => context.read<MailboxCubit>().load(), child: const Text('Unable to load inbox. Retry')));
+        case MailboxStatus.failed: return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextButton(onPressed: () => context.read<MailboxCubit>().load(), child: const Text('Unable to load inbox. Retry')),
+          TextButton(onPressed: openLibrary, child: const Text('Open offline library')),
+        ]));
         case MailboxStatus.ready:
           final visible = state.visibleMessages;
           return Column(children: [
@@ -255,23 +271,36 @@ class MailFolderNavigation extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.switch_account_outlined),
           title: const Text('Switch account'),
-          subtitle: const Text('Sign out and sign in to another mailbox'),
+          subtitle: const Text('Connected accounts and all inboxes'),
+          enabled: !state.offline,
           onTap: () async {
-            final cubit = context.read<MailboxCubit>();
-            final confirmed = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
-              title: const Text('Switch mailbox?'),
-              content: const Text('Your current session will end. Sign in with the other mailbox credentials.'),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-                FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Continue')),
-              ],
-            ));
-            if (confirmed != true || !context.mounted) return;
-            if (closeDrawer) Navigator.of(context).pop();
-            await cubit.logout();
+            final mailbox = context.read<MailboxCubit>();
+            final nav = Navigator.of(context);
+            if (closeDrawer) nav.pop();
+            if (mailbox.api.accountId != null) {
+              nav.pop();
+              return;
+            }
+            await nav.push(MaterialPageRoute<void>(builder: (_) => BlocProvider(
+              create: (_) => AccountsCubit(mailbox.api)..refresh(),
+              child: Builder(builder: (manager) => AccountsScreen(
+                primary: state.address,
+                openAccount: (id) async {
+                  final accounts = manager.read<AccountsCubit>();
+                  await nav.push(MaterialPageRoute<void>(builder: (_) => BlocProvider.value(
+                    value: accounts,
+                    child: AccountWorkspace(mailboxBuilder: (_) => const InboxScreen()),
+                  )));
+                  if (!accounts.isClosed) await accounts.refresh();
+                },
+              )),
+            )));
+            if (!mailbox.isClosed) await mailbox.sync();
           },
         ),
         const SizedBox(height: 24),
+        const ListTile(leading: Icon(Icons.offline_pin_outlined),
+          title: Text('Offline library'), onTap: openLibrary),
         Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
         for (final folder in state.folders)
           ListTile(

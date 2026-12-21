@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.services import imail_push
 from app.db.session import get_db
 from app.models import MailNode, MailRelationship, MailThreatModelVersion, MailThreatShadowPrediction, PhishingFinding, TrustedSenderProfile
 from app.models.mail import Mailbox, MailboxStatus, MailboxStorageType
@@ -648,6 +649,9 @@ def _authenticate_mailbox(payload: WebmailLogin, request: Request, db: Session) 
 def login(payload: WebmailLogin, request: Request, response: Response, db: Session = Depends(get_db)):
     token = _authenticate_mailbox(payload, request, db)
     address = payload.address
+    # A fresh primary login must not inherit another user's connected accounts.
+    if request.cookies.get(ACCOUNT_COOKIE):
+        response.delete_cookie(ACCOUNT_COOKIE, path="/api/v1/webmail")
     response.set_cookie(settings.webmail_session_cookie_name, token, max_age=(30 * 86400 if payload.remember_me else None if payload.remember_me is False else settings.webmail_session_ttl_seconds), httponly=True, secure=settings.cookie_secure, samesite=settings.cookie_samesite, path="/api/v1/webmail")
     return {"authenticated": True, "address": address}
 
@@ -740,11 +744,51 @@ def logout(request: Request, response: Response, token: Annotated[str | None, Co
     if address:
         _security_event(db, request, address, "security.webmail.logout", "succeeded")
     response.delete_cookie(settings.webmail_session_cookie_name, path="/api/v1/webmail")
+    registry = request.cookies.get(ACCOUNT_COOKIE)
+    if registry:
+        response.delete_cookie(ACCOUNT_COOKIE, path="/api/v1/webmail")
+        try:
+            account_registry.revoke_registry(registry)
+        except WebmailError:
+            # Expired registries still require clearing both browser cookies.
+            pass
+
+
+class BrowserPush(BaseModel):
+    action: str = Field(pattern="^(status|enable|disable)$")
+    endpoint: str = Field(default="", max_length=2300)
+    address: str = Field(default="", max_length=320)
+
+
+@router.post("/browser-push")
+def browser_push(request: Request, payload: BrowserPush,
+                 token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    if request.headers.get("x-imail-push") != "1" or "x-imail-account-id" in request.headers or "x-imail-account-request" in request.headers:
+        raise HTTPException(status_code=403, detail="Primary mailbox required")
+    credentials = _credentials(token)
+    if payload.action != "status" and payload.address != credentials[0]:
+        raise HTTPException(status_code=409, detail="Mailbox changed")
+    try:
+        with imail_push._redis() as store:
+            if payload.action == "disable":
+                imail_push.revoke(store, token)
+                return {"enabled": False}
+            if payload.action == "enable":
+                imail_push.register(store, token, payload.endpoint, credentials)
+            return {
+                "enabled": imail_push.active(store, token, payload.endpoint),
+                "public_key": imail_push.public_key(imail_push.signing_key(store)),
+                "address": credentials[0],
+            }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Check browser support and session") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Browser push unavailable") from exc
 
 
 @router.get("/folders")
-def list_folders(token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
-    address, password = _credentials(token)
+def list_folders(request: Request, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
     try:
         return {"items": folders(address, password)}
     except WebmailError as exc:

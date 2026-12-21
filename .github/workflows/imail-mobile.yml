@@ -37,12 +37,15 @@ jobs:
         run: flutter test --platform chrome test/accounts_cubit_test.dart test/recipient_editor_test.dart test/contact_search_cubit_test.dart test/draft_bloc_test.dart test/message_reader_test.dart
       - run: flutter build web --release --base-href /webmail/mobile/
       - run: docker build -t imail-mobile-ci .
+      - name: Install browser test driver
+        run: python3 -m pip install playwright==1.55.0
       - run: |
           docker run -d --name imail-mobile-ci -p 127.0.0.1:18080:8080 imail-mobile-ci
           trap 'docker logs imail-mobile-ci; docker rm -f imail-mobile-ci' EXIT
           curl --retry 15 --retry-all-errors --retry-delay 2 --connect-timeout 3 --max-time 5 --fail http://127.0.0.1:18080/healthz
           curl --fail http://127.0.0.1:18080/webmail/mobile/ | grep -F '/webmail/mobile/'
           curl --fail http://127.0.0.1:18080/webmail/mobile/flutter_bootstrap.js
+          python3 test/offline_reader.py
       - run: sh test-routing.sh
       - name: Export validated staging image
         if: github.event_name == 'push' && github.ref == 'refs/heads/feat/imail-flutter-mobile'

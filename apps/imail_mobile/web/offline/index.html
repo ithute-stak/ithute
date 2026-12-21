@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Offline library · iMail</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="library.js"></script>
+</head>
+<body><main>
+<header><strong>iMail</strong><a href="/webmail/mobile/">Back to mail</a></header>
+<section>
+<h1>Offline library</h1>
+<p id="status" role="status">Preparing offline access…</p>
+<p id="incoming" hidden>Save one message as text. Attachments and images are excluded.</p>
+<form id="access" autocomplete="off">
+<p id="help"></p>
+<label>Offline passphrase<input type="password" id="pass" required minlength="12" maxlength="256" autocomplete="off"></label>
+<label id="repeat" hidden>Repeat passphrase<input type="password" id="confirm" maxlength="256" autocomplete="off"></label>
+<button id="go" disabled>Unlock</button>
+</form>
+<p id="error" role="alert"></p>
+<div id="opened" hidden>
+<div class="row"><button id="lock">Lock now</button><span id="count"></span></div>
+<label>Search saved mail<input type="search" id="search" autocomplete="off"></label>
+<div id="list"></div>
+</div>
+</section>
+<footer>Bookmark this page to reopen it without internet. Copies stay on this browser after sign-out, until removed or browser data is cleared. Use a private device. A forgotten passphrase cannot be recovered.</footer>
+<button class="danger" id="clear" hidden>Erase offline library</button>
+</main></body></html>

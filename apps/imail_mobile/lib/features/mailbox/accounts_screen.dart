@@ -1,17 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'accounts_cubit.dart';
+import '../../core/mail_api.dart';
+import 'unified_inbox.dart';
 
 class AccountsScreen extends StatelessWidget {
-  const AccountsScreen({super.key});
+  const AccountsScreen({super.key, this.primary, this.openAccount});
+  final String? primary;
+  final ValueChanged<String>? openAccount;
 
   Future<void> _add(BuildContext context) async {
     final cubit = context.read<AccountsCubit>();
-    final address = TextEditingController();
-    final password = TextEditingController();
+    var address = '';
+    var password = '';
     final form = GlobalKey<FormState>();
-    try {
-      final confirmed = await showDialog<bool>(
+    final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
           title: const Text('Connect another mailbox'),
@@ -20,14 +23,15 @@ class AccountsScreen extends StatelessWidget {
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 TextFormField(
-                  controller: address,
+                  onSaved: (v) => address = v!.trim(),
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(labelText: 'Email address'),
-                  validator: (value) => value == null || !value.contains('@') ? 'Enter your email address' : null,
+                  validator: (value) => value == null || !value.contains('@') ? 'Enter your email address' :
+                      value.trim().toLowerCase() == primary?.toLowerCase() ? 'Already your primary mailbox' : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
-                  controller: password,
+                  onSaved: (v) => password = v!,
                   obscureText: true,
                   decoration: const InputDecoration(labelText: 'Mailbox password'),
                   validator: (value) => value == null || value.isEmpty ? 'Enter your password' : null,
@@ -38,19 +42,17 @@ class AccountsScreen extends StatelessWidget {
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
             FilledButton(onPressed: () {
-              if (form.currentState!.validate()) Navigator.pop(dialog, true);
+              if (form.currentState!.validate()) {
+                form.currentState!.save();
+                Navigator.pop(dialog, true);
+              }
             }, child: const Text('Connect')),
           ],
         ),
       );
       if (confirmed == true && context.mounted) {
-        await cubit.add(address.text, password.text);
+        await cubit.add(address, password);
       }
-    } finally {
-      password.clear();
-      address.dispose();
-      password.dispose();
-    }
   }
 
   Future<void> _remove(BuildContext context, String? id) async {
@@ -58,7 +60,7 @@ class AccountsScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text(id == null ? 'Sign out of all accounts?' : 'Disconnect mailbox?'),
+        title: Text(id == null ? 'Disconnect all additional accounts?' : 'Disconnect mailbox?'),
         content: const Text('This ends the selected session. Your emails will not be deleted.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
@@ -86,6 +88,19 @@ class AccountsScreen extends StatelessWidget {
           const SizedBox(height: 24),
           Text('${state.accounts.length} of 5 connected', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
+          if (primary != null) ...[
+            ListTile(leading: const Icon(Icons.inbox_outlined), title: Text(primary!),
+              subtitle: const Text('Primary mailbox'), onTap: () => Navigator.pop(context)),
+            if (state.accounts.isNotEmpty)
+              ListTile(leading: const Icon(Icons.all_inbox), title: const Text('All inboxes'),
+                onTap: state.busy ? null : () {
+                  final accounts = [MailAccount(id: '', address: primary!),
+                    ...state.accounts.where((a) => a.address.toLowerCase() != primary!.toLowerCase())];
+                  final api = context.read<AccountsCubit>().api;
+                  Navigator.push(context, MaterialPageRoute<void>(builder: (_) =>
+                      UnifiedInbox(api: api, accounts: accounts)));
+                }),
+          ],
           if (state.busy) const LinearProgressIndicator(),
           if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           for (final account in state.accounts)
@@ -97,9 +112,12 @@ class AccountsScreen extends StatelessWidget {
                   child: const Icon(Icons.mail_outline),
                 ),
                 title: Text(account.address),
-                subtitle: Text(account.id == state.activeId ? 'Active mailbox' : 'Tap to select'),
+                subtitle: const Text('Tap to open mailbox'),
                 selected: account.id == state.activeId,
-                onTap: state.busy ? null : () => context.read<AccountsCubit>().select(account.id),
+                onTap: state.busy ? null : () {
+                  context.read<AccountsCubit>().select(account.id);
+                  openAccount?.call(account.id);
+                },
                 trailing: IconButton(
                   tooltip: 'Disconnect mailbox',
                   onPressed: state.busy ? null : () => _remove(context, account.id),
@@ -120,7 +138,7 @@ class AccountsScreen extends StatelessWidget {
           if (state.accounts.isNotEmpty)
             OutlinedButton(
               onPressed: state.busy ? null : () => _remove(context, null),
-              child: const Text('Sign out of all accounts'),
+              child: const Text('Disconnect all additional accounts'),
             ),
         ],
       ),
