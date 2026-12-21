@@ -40,6 +40,7 @@ from app.services.webmail import (
     message,
     messages,
     messages_with_bodies,
+    conversation_messages,
     move_message,
     save_display_name,
     save_draft,
@@ -764,6 +765,22 @@ def list_messages(request: Request, folder: str = Query(default="INBOX", min_len
     address, password = _scoped_credentials(request, token)
     try:
         return messages(address, password, folder=folder, limit=limit, offset=offset, query=q)
+    except WebmailError as exc:
+        raise _failure(exc) from exc
+
+
+@router.get("/messages/{uid}/conversation")
+def related_messages(
+    request: Request, response: Response, uid: str,
+    folder: str = Query(default="INBOX", pattern="^(INBOX|Sent)$"),
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+):
+    address, password = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return conversation_messages(address, password, folder, _uid(uid))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid conversation selection") from exc
     except WebmailError as exc:
         raise _failure(exc) from exc
 

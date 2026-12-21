@@ -13,6 +13,13 @@ class _ThreadApi extends MailApi {
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
     requests.add('$path/${query?['folder']}');
+    if (path.endsWith('/conversation')) {
+      return {'items': [
+        for (final folder in ['Sent', 'Sent'])
+          <String, dynamic>{'folder': folder, 'uid': '2', 'from': 'Sent by me',
+            'thread': {'reference_tokens': ['shared']}},
+      ]};
+    }
     return {
       'body_html': path == 'messages/1'
           ? '<blockquote><h3>Original order</h3><table><tr><td>15 trays</td></tr></table></blockquote>'
@@ -53,5 +60,25 @@ void main() {
     expect(find.textContaining('15 trays', findRichText: true), findsWidgets);
     expect(api.requests, ['messages/2/INBOX', 'messages/1/INBOX']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('same UID in Sent opens separately without reading unopened messages', (tester) async {
+    final api = _ThreadApi();
+    final selected = <String, dynamic>{'uid': '2', 'from': 'Received',
+      'thread': {'reference_tokens': ['shared']}};
+    await tester.pumpWidget(MaterialApp(home: MessageReader(
+      api: api, folder: 'INBOX', selected: selected, rows: [selected],
+    )));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Find related messages'));
+    await tester.tap(find.text('Find related messages'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sent by me'), findsOneWidget);
+    expect(api.requests, ['messages/2/INBOX', 'messages/2/conversation/INBOX']);
+    await tester.ensureVisible(find.text('Sent by me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sent by me'));
+    await tester.pumpAndSettle();
+    expect(api.requests.last, 'messages/2/Sent');
   });
 }

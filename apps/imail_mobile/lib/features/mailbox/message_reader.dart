@@ -17,6 +17,33 @@ class MessageReader extends StatefulWidget {
 }
 class _MessageReaderState extends State<MessageReader> {
   final selectedKey = GlobalKey();
+  bool loading = false;
+  bool searched = false;
+  String? notice;
+  List<Map<String, dynamic>> related = [];
+
+  Future<void> findRelated() async {
+    if (loading) return;
+    setState(() { loading = true; notice = null; });
+    try {
+      final uid = Uri.encodeComponent(widget.selected['uid'].toString());
+      final response = await widget.api.get('messages/$uid/conversation', {'folder': widget.folder});
+      if (!mounted) return;
+      final items = (response['items'] as List).cast<Map<String, dynamic>>()
+          .where((row) => const {'INBOX', 'Sent'}.contains(row['folder'])).toList();
+      setState(() {
+        related = items;
+        searched = true;
+        notice = response['partial'] == true
+            ? 'Some related messages may be missing.'
+            : 'Searched Inbox and Sent';
+      });
+    } catch (_) {
+      if (mounted) setState(() => notice = 'Could not search. Your open messages are still available.');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
 
   @override
   void initState() {
@@ -30,7 +57,11 @@ class _MessageReaderState extends State<MessageReader> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final rows = conversationRows(widget.selected, widget.rows);
+    final selected = {...widget.selected, 'folder': widget.folder};
+    final rows = conversationRows(selected, [
+      for (final row in widget.rows) {...row, 'folder': widget.folder},
+      ...related,
+    ]);
     return Scaffold(
       appBar: AppBar(title: const Text('Conversation')),
       body: SingleChildScrollView(
@@ -39,15 +70,23 @@ class _MessageReaderState extends State<MessageReader> {
           constraints: const BoxConstraints(maxWidth: 820),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(widget.selected['subject']?.toString() ?? '(No subject)', style: theme.textTheme.headlineSmall),
+            if (const {'INBOX', 'Sent'}.contains(widget.folder) && tokens(selected).isNotEmpty)
+              Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+                onPressed: loading ? null : findRelated,
+                icon: const Icon(Icons.manage_search),
+                label: Text(loading ? 'Searching…' : searched ? 'Refresh conversation' : 'Find related messages'),
+              )),
+            if (loading) const LinearProgressIndicator(),
+            if (notice != null) Text(notice!, style: theme.textTheme.bodySmall),
             if (rows.length > 1)
               Padding(padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Text('${rows.length} messages in this folder view', style: theme.textTheme.labelLarge)),
+                child: Text('${rows.length} messages', style: theme.textTheme.labelLarge)),
             for (final row in rows)
               _ThreadMessage(
-                key: row['uid'].toString() == widget.selected['uid'].toString()
-                    ? selectedKey : ValueKey(row['uid']),
-                api: widget.api, folder: widget.folder, row: row,
-                initiallyOpen: row['uid'].toString() == widget.selected['uid'].toString(),
+                key: messageKey(row) == messageKey(selected)
+                    ? selectedKey : ValueKey(messageKey(row)),
+                api: widget.api, folder: row['folder'] as String, row: row,
+                initiallyOpen: messageKey(row) == messageKey(selected),
               ),
           ]),
         )),
@@ -94,7 +133,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
           }),
           leading: Icon(open ? Icons.mark_email_read_outlined : Icons.mail_outline),
           title: Text(widget.row['from']?.toString() ?? '', maxLines: open ? null : 2, overflow: open ? null : TextOverflow.ellipsis),
-          subtitle: Text(widget.row['date']?.toString() ?? '', style: theme.textTheme.bodySmall),
+          subtitle: Text("${widget.folder} · ${widget.row['date'] ?? ''}", style: theme.textTheme.bodySmall),
           trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
         ),
         if (open) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
