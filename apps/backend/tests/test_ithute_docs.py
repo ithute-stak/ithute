@@ -180,3 +180,62 @@ def test_business_ledger_directory_and_series(monkeypatch):
         assert client.post(pay, json=dict(payment, revision=2, receipt="R2", amount="11989.99")).json()["balance"] == "0.00"
         assert client.get(invoices).json()["items"][-1]["status"] == "Paid"
         assert "Private-Receipt" not in db.scalar(select(store.ledger.c.payload))
+
+        from datetime import date
+        reverse = invoices + "/" + entry["id"] + "/reversals"
+        undo = dict(revision=3, original="R2", reason="Wrong receipt")
+        assert client.post(reverse, json=undo).json()["balance"] == "11989.99"
+        assert client.post(reverse, json=dict(undo, revision=4)).status_code == 409
+        credit = dict(kind="credit", revision=4, receipt="CN-1", amount="89.99", reason="Returned items")
+        assert client.post(pay, json=credit).json()["balance"] == "11900.00"
+        credit_url = invoices + "/" + entry["id"] + "/credits/3"
+        assert base64.b64decode(client.get(credit_url).json()["content"]).startswith(b"%PDF-")
+        today = store.local_today()
+        selection = dict(month=today.isoformat(), party=invoice["party"])
+        report = client.post(root + "/reports", json=selection).json()
+        assert report["totals"]["LSL"]["Closing"] == "11900.00"
+        assert report["totals"]["LSL"]["91+"] == "11900.00"
+        assert report["totals"]["LSL"]["Credits"] == "89.99"
+        assert report["totals"]["LSL"]["Reversed"] == "11989.99"
+        current[0] = second
+        assert client.get(credit_url).status_code == 404
+        assert client.post(root + "/reports", json=selection).json()["totals"] == {}
+        assert client.post(reverse, json=undo).status_code == 404
+        current[0] = first
+        repeat = invoices + "/" + entry["id"] + "/repeat"
+        monkeypatch.setattr(store, "local_today", lambda: date(2000, 1, 31))
+        assert client.post(repeat, json=dict(action="start", revision=5)).json()["next_issue"] == "2000-02-01"
+        assert client.post(repeat, json=dict(action="generate", revision=6)).status_code == 409
+        monkeypatch.setattr(store, "local_today", lambda: date(2000, 2, 1))
+        assert client.post(repeat, json=dict(action="generate", revision=6)).json()["next_issue"] == "2000-03-01"
+        assert client.post(repeat, json=dict(action="generate", revision=6)).status_code == 409
+        assert client.post(repeat, json=dict(action="stop", revision=7)).json()["next_issue"] is None
+        assert client.post(repeat, json=dict(action="start", revision=8)).json()["next_issue"] == "2000-03-01"
+        documents = client.get(url, params={"category": "document"}).json()["items"]
+        draft = client.get(url + "/" + documents[0]["id"]).json()
+        assert not draft["tracked"] and draft["data"]["detail"] == "2000-03-02"
+        assert len(client.get(invoices).json()["items"]) == 2
+
+
+def test_month_end_and_statement_exports(monkeypatch):
+    from datetime import date
+    from openpyxl import load_workbook
+    from app.services import imail_reports as reports
+    from app.services import imail_archive as store
+    assert store.following_month(date(2024, 1, 31), 31) == date(2024, 2, 29)
+    assert store.following_month(date(2024, 2, 29), 31) == date(2024, 3, 31)
+    data = dict(issued="2026-01-01", due="2026-01-29", party="=Example", reference="INV-1",
+                total="100.00", currency="LSL", payments=[
+                    dict(recorded="2026-01-31T23:00:00+00:00", amount="25.50", receipt="R1"),
+                    dict(recorded="2026-03-01T00:00:00+00:00", amount="10.00", receipt="R2")])
+    monkeypatch.setattr(store, "dashboard", lambda *_: {"items": [data, dict(data, party="Other")]})
+    monkeypatch.setattr(store, "local_today", lambda: date(2026, 3, 2))
+    def run(fmt):
+        return reports.generate(None, None, reports.Selection(month="2026-02-01", party="=Example", output=fmt))
+
+    row = run("screen")["totals"]["LSL"]
+    assert row["Opening"] == "100.00" and row["Closing"] == row["1–30"] == "74.50"
+    assert base64.b64decode(run("pdf")["content"]).startswith(b"%PDF-")
+    workbook = load_workbook(io.BytesIO(base64.b64decode(run("xlsx")["content"])))
+    assert workbook["Activity"]["C4"].data_type == "s"
+    assert workbook["Activity"]["G4"].value == -25.50

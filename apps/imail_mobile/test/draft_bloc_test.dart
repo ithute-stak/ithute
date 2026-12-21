@@ -65,7 +65,34 @@ class _InvoiceApi extends MailApi {
   }
 }
 
+class _ReportsApi extends MailApi {
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    expect(path, 'business-documents/reports');
+    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': ['Sample customer'],
+      'totals': {'LSL': {'Closing': body!['party'] == null ? '100.00' : '75.00'}},
+      'activity': [], 'ageing': []};
+  }
+}
+
 void main() {
+  testWidgets('customer selection reloads monthly statement and keeps export actions', (tester) async {
+    final api = _ReportsApi();
+    await tester.pumpWidget(MaterialApp(home: BusinessReports(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('100.00'), findsOneWidget);
+    await tester.tap(find.text('All customers'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample customer').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Customer statement'), findsOneWidget);
+    expect(find.text('75.00'), findsOneWidget);
+    expect(find.text('Excel'), findsOneWidget);
+    expect(find.text('PDF'), findsOneWidget);
+    api.close();
+  });
+
   testWidgets('overdue reminder uses outstanding amount and leaves sending to Compose', (tester) async {
     final api = _InvoiceApi();
     await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(api: api, allowReminder: true)));

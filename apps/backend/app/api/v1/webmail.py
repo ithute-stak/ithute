@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import httpx
 from uuid import UUID as ArchiveId
-from app.services import ithute_docs, imail_archive
+from app.services import ithute_docs, imail_archive, imail_reports
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1641,3 +1641,26 @@ def invoice_dashboard(mailbox=Depends(_archive_owner), db: Session = Depends(get
 def record_invoice_payment(entry_id: ArchiveId, payload: imail_archive.Payment,
                            mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
     return imail_archive.record(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/invoices/{entry_id}/reversals")
+def reverse_invoice_payment(entry_id: ArchiveId, payload: imail_archive.Reversal,
+                            mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.record(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/invoices/{entry_id}/repeat")
+def repeat_invoice(entry_id: ArchiveId, payload: imail_archive.Repeat,
+                   mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.repeat(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/reports")
+def business_report(payload: imail_reports.Selection, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_reports.generate(db, mailbox, payload)
+
+
+@router.get("/business-documents/invoices/{entry_id}/credits/{index}")
+def invoice_credit_note(entry_id: ArchiveId, index: int, mailbox=Depends(_archive_owner),
+                        db: Session = Depends(get_db)):
+    return imail_reports.credit_note(db, mailbox, entry_id, index)
