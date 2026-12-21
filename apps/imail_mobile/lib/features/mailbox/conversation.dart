@@ -8,17 +8,22 @@ Set<String> tokens(Map<String, dynamic> row) {
 List<Map<String, dynamic>> conversationRows(Map<String, dynamic> selected, List<Map<String, dynamic>> rows) {
   final result = [selected];
   final ids = tokens(selected);
-  final seen = {selected['uid']};
+  final seen = {selected['uid'].toString()};
   bool changed;
   do {
     changed = false;
     for (final row in rows) {
-      if (seen.contains(row['uid'])) continue;
+      if (seen.contains(row['uid'].toString())) continue;
       final related = tokens(row);
       if (related.intersection(ids).isEmpty) continue;
-      seen.add(row['uid']); ids.addAll(related); result.add(row); changed = true;
+      seen.add(row['uid'].toString()); ids.addAll(related); result.add(row); changed = true;
     }
   } while (changed);
-  result.sort((a,b) => (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString()));
+  int number(Object? value) => int.tryParse(value.toString()) ?? 0;
+  final dated = result.every((row) => row['date_unix'] is int);
+  result.sort((a, b) {
+    final order = dated ? number(a['date_unix']).compareTo(number(b['date_unix'])) : 0;
+    return order != 0 ? order : number(a['uid']).compareTo(number(b['uid']));
+  });
   return result;
 }
