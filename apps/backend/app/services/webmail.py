@@ -645,6 +645,100 @@ def folders(address: str, password: str) -> list[dict]:
         _close_imap(client)
 
 
+def _conversation_headers(client, folder: str, ids: list[str]) -> list[dict]:
+    import re
+
+    if not ids:
+        return []
+    fields = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES FROM DATE SUBJECT)])"
+    status, data = client.uid("fetch", ",".join(ids), fields)
+    if status != "OK":
+        raise WebmailError("Unable to load conversation headers")
+    items = []
+    for pair in data or []:
+        if not isinstance(pair, tuple) or len(pair) != 2:
+            continue
+        match = re.search(rb"\bUID (\d+)\b", pair[0])
+        if not match or match[1].decode() not in ids:
+            continue
+        parsed = BytesParser(policy=policy.default).parsebytes(pair[1], headersonly=True)
+        items.append({
+            "uid": match[1].decode(), "folder": folder, "thread": _thread_metadata(parsed),
+            "from": _decode(parsed.get("From")), "date": _decode(parsed.get("Date")),
+            "date_unix": _message_timestamp(parsed.get("Date")),
+            "subject": _decode(parsed.get("Subject")),
+        })
+    return items
+
+
+def conversation_messages(address: str, password: str, folder: str, uid: str) -> dict:
+    """Bound mailbox work and leave unread flags intact, including for the seed."""
+    import re
+
+    if folder not in {"INBOX", "Sent"} or not re.fullmatch(r"[1-9][0-9]{0,9}", uid):
+        raise ValueError("Invalid conversation selection")
+    client = _imap(address, password)
+    try:
+        _select(client, folder, readonly=True)
+        seed = _conversation_headers(client, folder, [uid])
+        if not seed:
+            raise WebmailError("Message was not found")
+        thread = seed[0]["thread"]
+        candidates = (thread["message_id_tokens"][:1] + thread["reference_tokens"][:1]
+                      + thread["in_reply_to_tokens"][:1] + thread["reference_tokens"][-1:])
+        def valid_key(key):
+            return re.fullmatch(r'<[!-~]{1,498}>', key) and not any(c in key for c in '"\\')
+
+        keys = [key for key in dict.fromkeys(candidates) if valid_key(key)]
+        if not keys:
+            return {"items": [], "partial": bool(candidates)}
+        # IMAP SEARCH HEADER uses substring matching. Recheck entire tokens below.
+        items = []
+        partial = False
+        seen = {(folder, uid)}
+        searched = set()
+        for depth in range(3):
+            parents = []
+            searched.update(keys)
+            criteria = [f'HEADER {field} "{key}"' for key in keys
+                        for field in ("Message-ID", "In-Reply-To", "References")]
+            search = "OR " * (len(criteria) - 1) + " ".join(criteria)
+            for target in (folder, "Sent" if folder == "INBOX" else "INBOX"):
+                if depth or target != folder:
+                    try:
+                        _select(client, target, readonly=True)
+                    except WebmailError:
+                        partial = True
+                        continue
+                status, data = client.uid("search", None, "UNDELETED", search)
+                if status != "OK":
+                    raise WebmailError("Unable to search conversation")
+                ids = [v.decode() for v in (data[0] or b"").split() if v.isdigit()] if data else []
+                if len(ids) > 50:
+                    partial = True
+                    ids = ids[:25] + ids[-25:]
+                ids = [v for v in ids if (target, v) not in seen]
+                seen.update((target, v) for v in ids)
+                matches = _conversation_headers(client, target, ids)
+                partial |= len(matches) != len(ids)
+                for row in matches:
+                    if target == folder and row["uid"] == uid:
+                        continue
+                    if any(set(keys).intersection(row["thread"][name]) for name in
+                           ("message_id_tokens", "in_reply_to_tokens", "reference_tokens")):
+                        items.append(row)
+                        parents.extend(row["thread"]["reference_tokens"][:1])
+                        parents.extend(row["thread"]["in_reply_to_tokens"][:1])
+            pending = [key for key in dict.fromkeys(parents) if key not in searched and valid_key(key)]
+            if not pending:
+                break
+            partial |= len(pending) > 4 or depth == 2
+            keys = pending[:4]
+        return {"items": items, "partial": partial}
+    finally:
+        _close_imap(client)
+
+
 def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50, offset: int = 0, query: str = "") -> dict:
     client = _imap(address, password)
     try:

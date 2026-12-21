@@ -5,18 +5,20 @@ Set<String> tokens(Map<String, dynamic> row) {
       .expand((key) => (thread[key] is List ? thread[key] as List : const []))
       .map((value) => value.toString()).where((value) => value.isNotEmpty).toSet();
 }
+String messageKey(Map<String, dynamic> row) => "${row['folder'] ?? ''}:${row['uid']}";
+
 List<Map<String, dynamic>> conversationRows(Map<String, dynamic> selected, List<Map<String, dynamic>> rows) {
   final result = [selected];
   final ids = tokens(selected);
-  final seen = {selected['uid'].toString()};
+  final seen = {messageKey(selected)};
   bool changed;
   do {
     changed = false;
     for (final row in rows) {
-      if (seen.contains(row['uid'].toString())) continue;
+      if (seen.contains(messageKey(row))) continue;
       final related = tokens(row);
       if (related.intersection(ids).isEmpty) continue;
-      seen.add(row['uid'].toString()); ids.addAll(related); result.add(row); changed = true;
+      seen.add(messageKey(row)); ids.addAll(related); result.add(row); changed = true;
     }
   } while (changed);
   int number(Object? value) => int.tryParse(value.toString()) ?? 0;

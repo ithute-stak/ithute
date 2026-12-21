@@ -99,3 +99,35 @@ def test_draft_lifecycle(tmp_path, monkeypatch):
     assert "Bcc" not in message
     assert smtp.send_message.call_args.kwargs["to_addrs"] == payload["to"] + payload["cc"] + payload["bcc"]
     assert next(message.iter_attachments()).get_payload(decode=True) == bytes([0, 1, 2])
+
+
+    # Same UID in different folders, with the original outside the first page.
+    from email.message import EmailMessage
+    with connect(account, "") as mailbox:
+        def append(folder, mid, parent=None):
+            mail = EmailMessage()
+            mail["From"] = "other@example.com"
+            mail["Subject"] = "Identical subject"
+            mail["Message-ID"] = f"<{mid}@example.com>"
+            if parent:
+                mail["In-Reply-To"] = f"<{parent}@example.com>"
+            mail.set_content("Body should not be returned by header lookup")
+            assert mailbox.append(folder, None, None, mail.as_bytes())[0] == "OK"
+
+        append("INBOX", "original")
+        for n in range(51):
+            append("INBOX", f"unrelated{n}")
+        append("Sent", "reply", "original")
+        append("INBOX", "last", "reply")
+    first, *_, latest = uids("INBOX")
+    reply = uids("Sent")[-1]
+    result = api.get(f"/webmail/messages/{latest}/conversation?folder=INBOX")
+    assert result.status_code == 200, result.text
+    assert result.headers["cache-control"] == "no-store"
+    assert {(r["folder"], int(r["uid"])) for r in result.json()["items"]} == {("Sent", reply), ("INBOX", first)}
+    result = api.get(f"/webmail/messages/{reply}/conversation?folder=Sent")
+    assert {int(r["uid"]) for r in result.json()["items"]} == {first, latest}
+    assert "Body should not" not in result.text
+    with connect(account, "") as mailbox:
+        mailbox.select("INBOX", readonly=True)
+        assert mailbox.uid("search", None, "SEEN")[1] == [b""]
