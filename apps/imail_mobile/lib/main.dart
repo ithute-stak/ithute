@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
@@ -43,8 +44,40 @@ class ImailApp extends StatelessWidget {
     ),
   );
 }
-class InboxScreen extends StatelessWidget {
+class InboxScreen extends StatefulWidget {
   const InboxScreen({super.key});
+  @override
+  State<InboxScreen> createState() => _InboxScreenState();
+}
+
+class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
+  Timer? _timer;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _timer = Timer.periodic(const Duration(minutes: 2), (_) => _sync());
+  }
+
+  void _sync() {
+    if (mounted && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      context.read<MailboxCubit>().sync();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _sync();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   Future<void> search(BuildContext context) async {
     final cubit = context.read<MailboxCubit>();
     String query = cubit.query;
@@ -97,10 +130,10 @@ class InboxScreen extends StatelessWidget {
       Flexible(child: Text(state.folder, overflow: TextOverflow.ellipsis)),
     ]), actions: [
       if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Sign out', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
-      if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
+      if (state.status == MailboxStatus.ready && !state.offline) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
       IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
     ]),
-    floatingActionButton: context.watch<MailboxCubit>().state.status == MailboxStatus.ready ? FloatingActionButton.extended(onPressed: () async { final cubit = context.read<MailboxCubit>(); final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: cubit.api))); if (context.mounted && sent == true) await cubit.load(); }, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
+    floatingActionButton: state.status == MailboxStatus.ready && !state.offline ? FloatingActionButton.extended(onPressed: () async { final cubit = context.read<MailboxCubit>(); final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: cubit.api))); if (context.mounted && sent == true) await cubit.load(); }, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
     drawer: state.status == MailboxStatus.ready && MediaQuery.sizeOf(context).width < 840
         ? Drawer(child: MailFolderNavigation(state: state, closeDrawer: true)) : null,
     body: Row(children: [
@@ -119,8 +152,13 @@ class InboxScreen extends StatelessWidget {
             SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
               for (final filter in MailFilter.values) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(switch (filter) { MailFilter.all => 'All', MailFilter.unread => 'Unread', MailFilter.starred => 'Starred', MailFilter.attachments => 'Attachments' }), selected: state.filter == filter, onSelected: (_) => context.read<MailboxCubit>().setFilter(filter))),
             ])),
+            if (state.offline)
+              ListTile(dense: true, leading: const Icon(Icons.cloud_off_outlined),
+                title: const Text('Offline · Recently opened mail only'),
+                subtitle: Text('Last synced ${TimeOfDay.fromDateTime(state.synced!).format(context)}'),
+                trailing: TextButton(onPressed: context.read<MailboxCubit>().sync, child: const Text('Retry'))),
             Padding(padding: const EdgeInsets.all(8), child: Text('${visible.length} of ${state.messages.length} loaded messages', style: Theme.of(context).textTheme.labelSmall)),
-            if (context.read<MailboxCubit>().query.isNotEmpty) ListTile(title: Text('Search: ${context.read<MailboxCubit>().query}'), trailing: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => context.read<MailboxCubit>().load(search: ''))),
+            if (!state.offline && context.read<MailboxCubit>().query.isNotEmpty) ListTile(title: Text('Search: ${context.read<MailboxCubit>().query}'), trailing: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => context.read<MailboxCubit>().load(search: ''))),
             Expanded(child: RefreshIndicator(
             onRefresh: () => context.read<MailboxCubit>().load(),
             child: ListView.builder(
@@ -133,9 +171,19 @@ class InboxScreen extends StatelessWidget {
                 return MessageTile(
                   key: ValueKey('${state.folder}:${row['uid']}'),
                   row: row,
-                  onAction: (action) => act(context, state, row, action),
+                  onAction: (action) {
+                    if (!state.offline) {
+                      act(context, state, row, action);
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reconnect to change mail.')));
+                    }
+                  },
                   onOpen: () async {
                     final cubit = context.read<MailboxCubit>();
+                    if (state.offline && state.folder == 'Drafts') {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reconnect to edit drafts.')));
+                      return;
+                    }
                     if (state.folder == 'Drafts') {
                       await Navigator.of(context).push(MaterialPageRoute<bool>(
                         builder: (_) => DraftOpener(api: cubit.api, row: row),
@@ -213,6 +261,7 @@ class MailFolderNavigation extends StatelessWidget {
           ListTile(
             leading: Icon(folderIcon(folder)),
             title: Text(folder, overflow: TextOverflow.ellipsis),
+            enabled: !state.offline,
             selected: folder == state.folder,
             selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

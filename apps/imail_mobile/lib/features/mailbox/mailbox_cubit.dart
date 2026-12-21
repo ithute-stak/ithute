@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:http/http.dart' show ClientException;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/mail_api.dart';
 
@@ -10,6 +12,8 @@ class MailboxState {
   final List<String> folders;
   final String folder;
   final String? error;
+  final bool offline;
+  final DateTime? synced;
   final MailFilter filter;
   final String address;
   List<Map<String, dynamic>> get visibleMessages => messages.where((row) => switch (filter) {
@@ -18,7 +22,7 @@ class MailboxState {
     MailFilter.starred => row['flagged'] == true,
     MailFilter.attachments => row['attachments'] is List && (row['attachments'] as List).isNotEmpty,
   }).toList();
-  const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error, this.filter = MailFilter.all, this.address = ''});
+  const MailboxState(this.status, {this.messages = const [], this.folders = const ['INBOX'], this.folder = 'INBOX', this.error, this.offline = false, this.synced, this.filter = MailFilter.all, this.address = ''});
 }
 class MailboxCubit extends Cubit<MailboxState> {
   final MailApi api;
@@ -27,30 +31,58 @@ class MailboxCubit extends Cubit<MailboxState> {
   bool _mutating = false;
   void setFilter(MailFilter filter) {
     if (state.status != MailboxStatus.ready) return;
-    emit(MailboxState(state.status, messages: state.messages, folders: state.folders, folder: state.folder, filter: filter, address: state.address));
+    emit(MailboxState(state.status, messages: state.messages, folders: state.folders, folder: state.folder, filter: filter, address: state.address, offline: state.offline, synced: state.synced, error: state.error));
   }
   MailboxCubit(this.api) : super(const MailboxState(MailboxStatus.loading));
+  bool _refreshing = false;
+
+  Future<void> sync() async {
+    if (isClosed || _refreshing || _mutating || state.status != MailboxStatus.ready) return;
+    await load();
+  }
+
   Future<void> load({String? folder, String? search}) async {
+    final previousQuery = query;
     if (search != null) query = search.trim();
     else if (folder != null && folder != state.folder) query = '';
     final filter = folder != null && folder != state.folder ? MailFilter.all : state.filter;
     final generation = ++_generation;
     final target = folder ?? state.folder;
-    emit(MailboxState(MailboxStatus.loading, folder: target, folders: state.folders, filter: filter));
+    final retain = state.status == MailboxStatus.ready && target == state.folder && query == previousQuery;
+    _refreshing = retain;
+    if (!retain) emit(MailboxState(MailboxStatus.loading, folder: target, folders: state.folders, filter: filter));
+    var sameAccount = true;
     try {
       final session = await api.get('session');
+      if (isClosed || generation != _generation) return;
+      sameAccount = state.address == (session['address']?.toString() ?? '');
+      if (retain && !sameAccount) {
+        emit(const MailboxState(MailboxStatus.signedOut));
+        api.clearRecent();
+        return;
+      }
       final results = await Future.wait([api.get('folders'), api.get('messages', {'folder': target, 'limit': '50', 'offset': '0', if (query.isNotEmpty) 'q': query})]);
       final folders = (results[0]['items'] as List? ?? []).map((row) => (row as Map)['name'].toString()).toList();
       final rows = (results[1]['items'] as List? ?? []).map((row) => Map<String, dynamic>.from(row as Map)).toList();
-      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target, filter: filter, address: session['address']?.toString() ?? ''));
+      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target, filter: state.filter, synced: DateTime.now(), address: session['address']?.toString() ?? ''));
     } on MailSessionExpired {
       if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut));
-    } catch (_) {
-      if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.failed, folder: target));
+    } catch (error) {
+      if (isClosed || generation != _generation) return;
+      if (retain && sameAccount && state.synced != null &&
+          DateTime.now().difference(state.synced!) < const Duration(minutes: 15) &&
+          (error is ClientException || error is TimeoutException)) {
+        emit(MailboxState(MailboxStatus.ready, messages: state.messages, folders: state.folders,
+            folder: target, filter: state.filter, address: state.address, synced: state.synced, offline: true));
+      } else {
+        emit(MailboxState(MailboxStatus.failed, folder: target));
+      }
+    } finally {
+      if (generation == _generation) _refreshing = false;
     }
   }
   Future<bool> action(Map<String, dynamic> row, String folder, String action, {String? destination}) async {
-    if (_mutating || state.status != MailboxStatus.ready || state.folder != folder) return false;
+    if (state.offline || _mutating || state.status != MailboxStatus.ready || state.folder != folder) return false;
     _mutating = true;
     final path = 'messages/${Uri.encodeComponent(row['uid'].toString())}';
     try {
@@ -61,13 +93,20 @@ class MailboxCubit extends Cubit<MailboxState> {
       } else if (action == 'seen' || action == 'flagged') {
         await api.request('PATCH', '$path/flags', query: {'folder': folder}, body: {action: row[action] != true});
       } else { return false; }
+      api.clearRecent();
       if (!isClosed && state.folder == folder && state.status == MailboxStatus.ready) await load();
       return true;
+    } on MailSessionExpired {
+      api.clearRecent();
+      if (!isClosed) emit(const MailboxState(MailboxStatus.signedOut));
+      return false;
     } catch (_) { return false; }
     finally { _mutating = false; }
   }
   Future<void> login(String address, String password, {bool rememberMe = false}) async {
     final generation = ++_generation;
+    api.clearRecent();
+    _refreshing = false;
     emit(const MailboxState(MailboxStatus.loading));
     try {
       await api.login(address, password, rememberMe: rememberMe);
@@ -80,6 +119,8 @@ class MailboxCubit extends Cubit<MailboxState> {
     if (_mutating || state.status == MailboxStatus.loading) return;
     query = '';
     final generation = ++_generation;
+    api.clearRecent();
+    _refreshing = false;
     emit(const MailboxState(MailboxStatus.loading));
     try {
       await api.logout();

@@ -143,6 +143,13 @@ class _ThreadMessageState extends State<_ThreadMessage> {
           final data = snapshot.data ?? {};
           final html = data['body_html']?.toString() ?? '';
           final plain = data['body_text']?.toString() ?? '';
+          if (data['offline_copy'] == true) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Offline copy · Read only'),
+              SafeMailBody(html: html, plain: plain),
+              TextButton(onPressed: () => setState(() => message = fetch()), child: const Text('Retry live message')),
+            ]);
+          }
           final contract = data['render_contract'];
           final segments = contract is Map ? contract['conversation'] : null;
           final main = segments is Map ? segments['main_text']?.toString() ?? '' : '';
