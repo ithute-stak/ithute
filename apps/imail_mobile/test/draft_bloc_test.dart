@@ -181,6 +181,10 @@ void main() {
     expect(email.message, contains('LSL 40.80'));
     expect(email.message, contains('29 October 2027'));
     expect(email.pdf, same(draft.pdf));
+    final scroll = tester.state<ScrollableState>(find.descendant(
+      of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
     expect(find.text('REF-22.pdf'), findsOneWidget);
     expect(api.requests, isEmpty);
   });
@@ -231,6 +235,10 @@ void main() {
       BusinessDraft(draft.subject, draft.message, pdf: draft.pdf, recipient: 'accounts@example.org'));
     await tester.pumpAndSettle();
     expect(find.text('accounts@example.org'), findsOneWidget);
+    final scroll = tester.state<ScrollableState>(find.descendant(
+      of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
     expect(find.text('REF-22.pdf'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
