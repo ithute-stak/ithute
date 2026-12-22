@@ -187,7 +187,7 @@ class _QuotesApi extends _ReportsApi {
         return {'number': 'INV-2', 'saved_invoice': {'id': 'new', 'tracked': false}};
       }
       return {'number': 'QTN-1', 'summary': 'Quoted total  LSL 40.80',
-              'filename': 'QTN-1.pdf', 'pdf_base64': base64Encode(utf8.encode('%PDF-quote'))};
+              'filename': 'QTN-QTN-1.pdf', 'pdf_base64': base64Encode(utf8.encode('%PDF-quote'))};
     }
     if (path.endsWith('/invoices')) return {'outstanding': {}, 'items': []};
     if (path.endsWith('/reviews')) return {'items': []};

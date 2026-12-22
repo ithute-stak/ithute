@@ -75,8 +75,11 @@ class DocumentCubit extends Cubit<DocumentState> {
         _draftKey = null;
       }
       number = data['number']?.toString() ?? '';
+      final filename = data['filename'] as String;
+      final name = payload['kind'] == 'quotation' && number.startsWith('QTN-') && filename == 'QTN-$number.pdf'
+          ? '$number.pdf' : filename;
       emit(DocumentState(summary: data['summary'] as String,
-        file: PlatformFile(name: data['filename'] as String, size: bytes.length, bytes: bytes)));
+        file: PlatformFile(name: name, size: bytes.length, bytes: bytes)));
     } catch (error) {
       if (isClosed) return;
       emit(DocumentState(error: error is MailSessionExpired
