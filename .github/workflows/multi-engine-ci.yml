@@ -94,10 +94,10 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip check
           python -m pip show Pillow reportlab
-          python -m pip index versions Pillow | head -1
+          python -m pip index versions Pillow
       - name: Rehearse iMail migrations on disposable PostgreSQL
         run: |
-          python -m pytest -q tests/test_alembic_single_head.py
+          python -m pytest -q --noconftest tests/test_alembic_single_head.py
           python -m alembic upgrade 0101_dnssec_incidents
           python -m alembic upgrade head
           python -m alembic downgrade 0101_dnssec_incidents
