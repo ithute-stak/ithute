@@ -11,7 +11,8 @@ import 'safe_mail_body.dart';
 import 'attachment_tile.dart';
 
 class MessageReader extends StatefulWidget {
-  const MessageReader({super.key, required this.api, required this.folder, required this.selected, required this.rows});
+  const MessageReader({super.key, required this.api, required this.folder, required this.selected, required this.rows, this.onClose});
+  final VoidCallback? onClose;
   final MailApi api;
   final String folder;
   final Map<String, dynamic> selected;
@@ -74,7 +75,10 @@ class _MessageReaderState extends State<MessageReader> {
       ...state.related,
     ]);
     return Scaffold(
-      appBar: AppBar(title: const Text('Conversation'), actions: [
+      appBar: AppBar(
+        leading: widget.onClose == null ? null : IconButton(tooltip: 'Close conversation',
+          icon: const Icon(Icons.close), onPressed: widget.onClose),
+        title: const Text('Conversation', overflow: TextOverflow.ellipsis), actions: [
         if (discovery.supported)
           IconButton(tooltip: 'Refresh conversation', onPressed: loading ? null : discovery.refresh,
             icon: const Icon(Icons.refresh)),

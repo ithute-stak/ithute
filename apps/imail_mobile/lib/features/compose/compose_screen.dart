@@ -333,7 +333,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
       appBar: AppBar(
         backgroundColor: colors.surface,
         surfaceTintColor: Colors.transparent,
-        title: Text(widget.restored == null ? 'Compose' : 'Edit draft'),
+        titleSpacing: 4,
+        title: Text(widget.restored == null ? 'Compose' : 'Edit draft', maxLines: 1, overflow: TextOverflow.ellipsis),
         leading: IconButton(tooltip: 'Close compose', icon: const Icon(Icons.arrow_back), onPressed: disabled ? null : _leave),
         actions: [
           IconButton(tooltip: 'Attach files', onPressed: disabled ? null : pickAttachments, icon: const Icon(Icons.attach_file)),
@@ -368,7 +369,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         child: Center(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 860),
           child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 420 ? 10 : 20),
             children: [
               BlocBuilder<DraftBloc, DraftState>(
                 bloc: draftBloc,

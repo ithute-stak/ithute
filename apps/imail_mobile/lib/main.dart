@@ -58,6 +58,20 @@ class InboxScreen extends StatefulWidget {
 
 class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Timer? _timer;
+  bool collapsed = false;
+  String? selected, selectionFolder, selectionAddress;
+  void closeReader() {
+    setState(() => selected = null);
+    context.read<MailboxCubit>().sync();
+  }
+
+  Future<void> compose() async {
+    final cubit = context.read<MailboxCubit>();
+    final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(
+      builder: (_) => ComposeScreen(api: cubit.api)));
+    if (mounted && sent == true) await cubit.load();
+  }
+
   bool unreadFirst = false;
   late final MailAlerts alerts;
   @override
@@ -124,6 +138,20 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<MailboxCubit>().state;
+    final width = MediaQuery.sizeOf(context).width;
+    final ready = state.status == MailboxStatus.ready;
+    final desktop = width >= 960;
+    final sidebar = desktop && !collapsed && ready;
+    final canCompose = ready && !state.offline;
+    final compact = width < 560;
+    final colors = Theme.of(context).colorScheme;
+    final api = context.read<MailboxCubit>().api;
+    final query = context.read<MailboxCubit>().query;
+    final current = ready && selected != null && selectionFolder == state.folder && selectionAddress == state.address ? state.messages.where((m) => m['uid'].toString() == selected).firstOrNull : null;
+    final split = width >= 1024 && current != null;
+    final readerOnly = current != null && !split;
+    final signOut = api.accountId == null ? 'Sign out of all mailboxes' : 'Disconnect this mailbox';
+
     if (state.status == MailboxStatus.signedOut) {
       if (context.read<MailboxCubit>().api.accountId != null) {
         return Scaffold(appBar: AppBar(title: const Text('Mailbox disconnected')),
@@ -141,10 +169,42 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         const Text('Opening iMail'),
       ])));
     }
-    return Scaffold(
-    appBar: AppBar(title: Row(children: [
-      if (state.status == MailboxStatus.ready)
-        ListenableBuilder(listenable: alerts, builder: (context, _) {
+    return BlocListener<MailboxCubit, MailboxState>(
+      listener: (_, next) {
+        if (selected != null && (next.status != MailboxStatus.ready || next.address != state.address ||
+            next.filter != state.filter || next.folder != state.folder || !next.messages.any((m) => m['uid'].toString() == selected))) {
+          setState(() => selected = null);
+        }
+      },
+      child: PopScope(
+        canPop: current == null,
+        onPopInvokedWithResult: (popped, _) { if (!popped && current != null) closeReader(); },
+        child: Scaffold(
+    appBar: readerOnly ? null : AppBar(
+      backgroundColor: colors.surfaceContainerLow,
+      automaticallyImplyLeading: !desktop,
+      leading: desktop && ready ? IconButton(
+        tooltip: collapsed ? 'Show sidebar' : 'Hide sidebar',
+        icon: const Icon(Icons.menu), onPressed: () => setState(() => collapsed = !collapsed)) : null,
+      titleSpacing: 8,
+      title: Row(children: [
+        if (desktop) SizedBox(width: 192, child: Row(children: [
+          Icon(Icons.mark_email_read_rounded, color: colors.primary, size: 29),
+          const SizedBox(width: 10),
+          Text('iMail', style: TextStyle(fontWeight: FontWeight.w800, color: colors.onSurface)),
+        ])),
+        Expanded(child: Text(state.folder, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600))),
+        if (canCompose && !compact) Flexible(flex: 2, child: Align(alignment: Alignment.centerRight,
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480),
+            child: Material(color: colors.surfaceContainerHighest, borderRadius: BorderRadius.circular(24),
+              child: ListTile(dense: true, shape: const StadiumBorder(), leading: const Icon(Icons.search),
+                title: Text(query.isEmpty ? 'Search mail' : query, maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => search(context)))))),
+      ]),
+      actions: [
+        if (canCompose && compact) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
+        if (ready) ListenableBuilder(listenable: alerts, builder: (context, _) {
           final count = alerts.counts?.unread ?? 0;
           return IconButton(
             tooltip: alerts.badge && count > 0 ? '$count unread in Inbox · Notifications' : 'Notifications',
@@ -153,26 +213,38 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               child: const Icon(Icons.notifications_outlined)),
           );
         }),
-      const SizedBox(width: 10),
-      Flexible(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(state.folder, overflow: TextOverflow.ellipsis),
-        if (state.address.isNotEmpty) Text(state.address, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall),
-      ])),
-    ]), actions: [
-      if (context.watch<MailboxCubit>().state.status == MailboxStatus.ready) IconButton(tooltip: context.read<MailboxCubit>().api.accountId == null ? 'Sign out of all mailboxes' : 'Disconnect this mailbox', onPressed: () => context.read<MailboxCubit>().logout(), icon: const Icon(Icons.logout)),
-      if (state.status == MailboxStatus.ready && !state.offline) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
-      IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
-    ]),
-    floatingActionButton: state.status == MailboxStatus.ready && !state.offline ? FloatingActionButton.extended(onPressed: () async { final cubit = context.read<MailboxCubit>(); final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: cubit.api))); if (context.mounted && sent == true) await cubit.load(); }, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
-    drawer: state.status == MailboxStatus.ready && MediaQuery.sizeOf(context).width < 840
+        if (!compact || !ready) IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
+        if (ready) PopupMenuButton<String>(tooltip: 'Mailbox options',
+          onSelected: (action) {
+            final cubit = context.read<MailboxCubit>();
+            if (action == 'refresh') cubit.load();
+            if (action == 'logout') cubit.logout();
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(enabled: false, child: Text(state.address)),
+            if (compact) const PopupMenuItem(value: 'refresh', child: Text('Refresh')),
+            PopupMenuItem(value: 'logout', child: Text(signOut)),
+          ]),
+        if (desktop && collapsed && canCompose)
+          FilledButton.icon(onPressed: compose, icon: const Icon(Icons.edit_outlined), label: const Text('Compose')),
+        const SizedBox(width: 8),
+      ]),
+    floatingActionButton: !desktop && canCompose && !readerOnly
+      ? FloatingActionButton.extended(onPressed: compose, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
+    drawer: ready && !desktop && !readerOnly
         ? Drawer(child: MailFolderNavigation(state: state, closeDrawer: true)) : null,
-    body: Row(children: [
-      if (state.status == MailboxStatus.ready && MediaQuery.sizeOf(context).width >= 840) ...[
-        SizedBox(width: 248, child: MailFolderNavigation(state: state)),
+    body: SafeArea(child: Row(children: [
+      if (sidebar && !readerOnly) ...[
+        Material(color: colors.surfaceContainerLow, child: SizedBox(width: 256, child: Column(children: [
+          if (canCompose) Padding(padding: const EdgeInsets.fromLTRB(16,16,16,4),
+            child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: compose, icon: const Icon(Icons.edit_outlined), label: const Text('Compose'))),
+          Expanded(child: MailFolderNavigation(state: state)),
+        ]))),
         const VerticalDivider(width: 1),
       ],
-      Expanded(child: BlocBuilder<MailboxCubit, MailboxState>(builder: (context, state) {
+      if (!readerOnly) Expanded(key: const ValueKey('mail-list'), flex: split ? 4 : 1,
+        child: BlocBuilder<MailboxCubit, MailboxState>(builder: (context, state) {
       switch (state.status) {
         case MailboxStatus.loading: return const Center(child: CircularProgressIndicator());
         case MailboxStatus.signedOut: return const SizedBox.shrink();
@@ -186,25 +258,58 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
             ...filtered.where((row) => row['seen'] != true),
             ...filtered.where((row) => row['seen'] == true),
           ] : filtered;
-          return Column(children: [
-            SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
-              Padding(padding: const EdgeInsets.only(right: 8), child: FilterChip(
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            LayoutBuilder(builder: (context, box) {
+              String label(MailFilter filter) => switch (filter) {
+                MailFilter.all => 'All', MailFilter.unread => 'Unread',
+                MailFilter.starred => 'Starred', MailFilter.attachments => 'Attachments',
+              };
+              final narrow = split || box.maxWidth < 630 || MediaQuery.textScalerOf(context).scale(14) > 16;
+              final sort = FilterChip(
                 avatar: const Icon(Icons.mark_email_unread_outlined, size: 18),
                 label: const Text('Unread first'), selected: unreadFirst,
-                onSelected: (value) => setState(() => unreadFirst = value))),
-              for (final filter in MailFilter.values) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(switch (filter) { MailFilter.all => 'All', MailFilter.unread => 'Unread', MailFilter.starred => 'Starred', MailFilter.attachments => 'Attachments' }), selected: state.filter == filter, onSelected: (_) => context.read<MailboxCubit>().setFilter(filter))),
-            ])),
+                onSelected: (value) => setState(() => unreadFirst = value));
+              if (!narrow) {
+                return Padding(padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Wrap(spacing: 8, children: [
+                    for (final filter in MailFilter.values)
+                      ChoiceChip(label: Text(label(filter)), selected: state.filter == filter,
+                        onSelected: (_) => context.read<MailboxCubit>().setFilter(filter)),
+                    sort,
+                  ]));
+              }
+              return Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+                Expanded(child: Align(alignment: Alignment.centerLeft,
+                  child: PopupMenuButton<MailFilter>(
+                    tooltip: 'Filter messages', initialValue: state.filter,
+                    onSelected: context.read<MailboxCubit>().setFilter,
+                    itemBuilder: (_) => [for (final filter in MailFilter.values)
+                      PopupMenuItem(value: filter, child: Text(label(filter)))],
+                    child: SizedBox(height: 48, child: Row(children: [
+                      const Icon(Icons.filter_list), const SizedBox(width: 8),
+                      Flexible(child: Text(label(state.filter), overflow: TextOverflow.ellipsis)),
+                      const Icon(Icons.arrow_drop_down),
+                    ]))))),
+                if (box.maxWidth < 440 || MediaQuery.textScalerOf(context).scale(14) > 18)
+                  IconButton(tooltip: 'Unread first', isSelected: unreadFirst,
+                    selectedIcon: const Icon(Icons.mark_email_unread),
+                    icon: const Icon(Icons.mark_email_unread_outlined),
+                    onPressed: () => setState(() => unreadFirst = !unreadFirst))
+                else sort,
+              ]));
+            }),
             if (state.offline)
               ListTile(dense: true, leading: const Icon(Icons.cloud_off_outlined),
                 title: const Text('Offline · Recently opened mail only'),
                 subtitle: Text('Last synced ${TimeOfDay.fromDateTime(state.synced!).format(context)}'),
                 trailing: TextButton(onPressed: context.read<MailboxCubit>().sync, child: const Text('Retry'))),
-            Padding(padding: const EdgeInsets.all(8), child: Text('${visible.length} of ${state.messages.length} loaded messages', style: Theme.of(context).textTheme.labelSmall)),
-            if (!state.offline && context.read<MailboxCubit>().query.isNotEmpty) ListTile(title: Text('Search: ${context.read<MailboxCubit>().query}'), trailing: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => context.read<MailboxCubit>().load(search: ''))),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 2, 12, 8), child: Text('${visible.length} of ${state.messages.length} loaded messages', style: Theme.of(context).textTheme.labelSmall)),
+            if (!state.offline && context.read<MailboxCubit>().query.isNotEmpty) ListTile(title: Text('Search: $query', maxLines: 1, overflow: TextOverflow.ellipsis), trailing: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => context.read<MailboxCubit>().load(search: ''))),
             Expanded(child: RefreshIndicator(
             onRefresh: () => context.read<MailboxCubit>().load(),
             child: ListView.builder(
-              padding: const EdgeInsets.only(top: 8, bottom: 96),
+              key: PageStorageKey('${state.address}:${state.folder}:$query'),
+              padding: EdgeInsets.only(bottom: desktop ? 12 : 96),
               physics: const AlwaysScrollableScrollPhysics(),
               itemCount: visible.isEmpty ? 1 : visible.length,
               itemBuilder: (_, index) {
@@ -220,6 +325,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                 return MessageTile(
                   key: ValueKey('${state.folder}:${row['uid']}'),
                   row: row,
+                  selected: current != null && row['uid'] == current['uid'],
                   onAction: (action) {
                     if (!state.offline) {
                       act(context, state, row, action);
@@ -237,6 +343,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                       await Navigator.of(context).push(MaterialPageRoute<bool>(
                         builder: (_) => DraftOpener(api: cubit.api, row: row),
                       ));
+                    } else if (width >= 1024) {
+                      setState(() {
+                        selected = row['uid'].toString();
+                        selectionFolder = state.folder;
+                        selectionAddress = state.address;
+                      });
+                      return;
                     } else {
                       await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages)));
                     }
@@ -249,8 +362,12 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
           ]);
       }
     })),
-    ]),
-  );
+      if (split) const VerticalDivider(width: 1),
+      if (current != null) Expanded(key: const ValueKey('reading-pane'), flex: 6,
+        child: MessageReader(key: ValueKey((state.address, state.folder, selected)),
+          api: api, folder: state.folder, selected: current, rows: state.messages, onClose: closeReader)),
+    ])),
+  )));
   }
 }
 
@@ -273,13 +390,8 @@ class MailFolderNavigation extends StatelessWidget {
     child: ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-          child: Image.network('/brand/imail-logo.webp', height: 64, fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => const Text('iMail')),
-        ),
-        const SizedBox(height: 16),
+        if (closeDrawer) const ListTile(leading: Icon(Icons.mark_email_read_rounded),
+          title: Text('iMail', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
         ListTile(
           leading: const Icon(Icons.account_circle_outlined),
           title: Text(state.address.isEmpty ? 'Current mailbox' : state.address, maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -288,7 +400,6 @@ class MailFolderNavigation extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.business_center_outlined),
           title: const Text('Business'),
-          subtitle: const Text('Documents, balances and reviews'),
           enabled: !state.offline,
           onTap: () {
             final api = context.read<MailboxCubit>().api;
@@ -300,7 +411,6 @@ class MailFolderNavigation extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.switch_account_outlined),
           title: const Text('Switch account'),
-          subtitle: const Text('Connected accounts and all inboxes'),
           enabled: !state.offline,
           onTap: () async {
             final mailbox = context.read<MailboxCubit>();
@@ -327,7 +437,7 @@ class MailFolderNavigation extends StatelessWidget {
             if (!mailbox.isClosed) await mailbox.sync();
           },
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 4),
         const ListTile(leading: Icon(Icons.offline_pin_outlined),
           title: Text('Offline library'), onTap: openLibrary),
         Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
