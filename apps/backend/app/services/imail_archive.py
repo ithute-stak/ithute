@@ -697,3 +697,113 @@ def customer_email(db, mailbox, source):
         return str(TypeAdapter(EmailStr).validate_python(contact))
     except ValueError:
         return None
+
+
+class PayrollMonth(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    month: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
+
+
+class PayrollReview(PayrollMonth):
+    employee_id: UUID
+    revision: int = Field(ge=1)
+
+
+class PayrollDelivery(PayrollReview):
+    ticket: str = Field(min_length=1, max_length=4096)
+
+
+def payroll_staff(db, mailbox):
+    c = archive.c
+    rows = db.execute(select(c.id, c.revision, c.payload).where(
+        c.mailbox_id == mailbox, c.category == "employee"))
+    staff = {}
+    counts = {}
+    for key, revision, payload in rows:
+        employee = Employee.model_validate_json(decrypt_secret(payload))
+        if employee.active:
+            staff[key] = (revision, employee)
+            email = employee.email.casefold()
+            counts[email] = counts.get(email, 0) + 1
+    return staff, counts
+
+
+def payroll_roster(db, mailbox, month):
+    staff, counts = payroll_staff(db, mailbox)
+    items = []
+    keys = {key: uuid5(key, "payslip:" + month) for key in staff}
+    c = archive.c
+    documents, statuses = {}, {}
+    ids = list(keys.values())
+    for start in range(0, len(ids), 400):
+        group = ids[start:start + 400]
+        for key, payload in db.execute(select(c.id, c.payload).where(
+                c.mailbox_id == mailbox, c.category == "document", c.id.in_(group))):
+            documents[key] = Document.model_validate_json(decrypt_secret(payload))
+        a = activity.c
+        for marker, event in db.execute(select(a.id, a.event).where(
+                a.mailbox_id == mailbox, a.id.in_([uuid5(k, "payroll-mail") for k in group]))):
+            statuses[marker] = json.loads(decrypt_secret(event))["status"]
+    for key, (revision, employee) in staff.items():
+        doc = documents.get(keys[key])
+        status = statuses.get(uuid5(keys[key], "payroll-mail"))
+        if not status:
+            status = "ready" if doc else "missing"
+            if counts[employee.email.casefold()] > 1:
+                status = "shared email"
+            elif doc and (doc.party != employee.name or doc.company != employee.company):
+                status = "profile mismatch"
+        items.append(dict(employee_id=key, revision=revision, name=employee.name, number=employee.number,
+                          email=employee.email, salary=employee.salary, currency=employee.currency,
+                          reference=doc.reference if doc else None, status=status))
+    return {"items": sorted(items, key=lambda row: row["number"])}
+
+
+def payroll_review(db, mailbox, payload, address):
+    c = archive.c
+    key = uuid5(payload.employee_id, "payslip:" + payload.month)
+    employee_row = db.execute(select(c.revision, c.payload).where(
+        c.mailbox_id == mailbox, c.category == "employee",
+        c.id == payload.employee_id).with_for_update()).one_or_none()
+    if not employee_row:
+        raise HTTPException(404, "Employee unavailable")
+    employee = Employee.model_validate_json(decrypt_secret(employee_row.payload))
+    doc = read(db, mailbox, key)["data"]
+    if (not employee.active or employee_row.revision != payload.revision or
+            not isinstance(doc, Document) or doc.kind != "payslip" or doc.detail != payload.month or
+            doc.employee_id != payload.employee_id or doc.party != employee.name or doc.company != employee.company):
+        raise HTTPException(409, "Refresh payroll and check employee details")
+    marker = uuid5(key, "payroll-mail")
+    if db.scalar(select(activity.c.id).where(activity.c.id == marker)):
+        raise HTTPException(409, "Already submitted. Check Sent before any manual resend.")
+    proof = json.dumps(["payroll.v1", str(mailbox), str(key), employee_row.revision,
+                        employee.email, hash_token(doc.model_dump_json())])
+    if isinstance(payload, PayrollDelivery):
+        try:
+            verified = decrypt_secret(payload.ticket) == proof
+        except Exception:
+            verified = False
+        if not verified or payroll_staff(db, mailbox)[1].get(employee.email.casefold()) != 1:
+            raise HTTPException(409, "Review the payslip and unique employee address again")
+    pdf = render(doc, address)
+    if not isinstance(payload, PayrollDelivery):
+        return dict(pdf_base64=pdf["pdf_base64"], summary=pdf["summary"], ticket=encrypt_secret(proof),
+                    email=employee.email, reference=doc.reference)
+    # Commit the claim before SMTP. A timeout must never silently replay a salary email.
+    event = dict(document=str(key), revision=1, actor=str(mailbox), action="Payslip email submitted",
+                 status="unconfirmed", recipient=employee.email)
+    try:
+        db.execute(activity.insert().values(id=marker, mailbox_id=mailbox, recorded=datetime.now(timezone.utc),
+                                             event=encrypt_secret(json.dumps(event))))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Already submitted") from exc
+    return marker, event, doc, pdf
+
+
+def payroll_sent(db, mailbox, marker, event):
+    event.update(action="Payslip email sent", status="sent")
+    db.execute(activity.update().where(activity.c.id == marker, activity.c.mailbox_id == mailbox)
+               .values(event=encrypt_secret(json.dumps(event))))
+    db.commit()

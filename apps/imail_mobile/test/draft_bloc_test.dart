@@ -189,6 +189,8 @@ class _DeliveryNotesApi extends _QuotesApi {
 }
 
 class _PayrollApi extends _ReportsApi {
+  final generatedIds = <String>[];
+  int sends = 0;
   Map<String, dynamic>? generated;
   bool active = true;
   @override
@@ -203,6 +205,19 @@ class _PayrollApi extends _ReportsApi {
           {'id': 'pay', 'caption': 'Payslip PAY-1 · Employee One · 2026-12',
            'revision': 1, 'updated': '2026-12-22'},
       ]};
+    }
+    if (path.endsWith('/payslips/roster')) {
+      return {'items': [
+        for (final id in ['a', 'b', 'c'])
+          {'employee_id': id, 'revision': 1, 'name': 'Worker $id', 'number': id,
+           'salary': '1200', 'currency': 'LSL', 'email': '$id@example.org',
+           'status': id == 'a' || generatedIds.contains(id) ? 'ready' : 'missing',
+           'reference': id == 'a' || generatedIds.contains(id) ? 'PAY-$id' : null},
+      ]};
+    }
+    if (path.endsWith('/payslips/send')) {
+      sends++;
+      return {'status': 'sent'};
     }
     if (path.endsWith('/emp')) {
       return {'id': 'emp', 'revision': 2, 'data': {'category': 'employee', 'number': 'E1',
@@ -219,6 +234,7 @@ class _PayrollApi extends _ReportsApi {
           'pdf_base64': base64Encode(utf8.encode('%PDF-pay'))};
     }
     if (path.endsWith('/payslips')) {
+      generatedIds.add(body!['employee_id'] as String);
       generated = body;
       return {'id': 'saved'};
     }
@@ -694,6 +710,34 @@ void main() {
     expect(find.text('Delivery address'), findsOneWidget);
     expect(find.text('Unit price'), findsNothing);
     expect(find.text('Tax added (%)'), findsNothing);
+  });
+
+  testWidgets('Monthly payroll generates only missing slips and does not email on generation', (tester) async {
+    final api = _PayrollApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'owner@example.org')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Payslips'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Payslips'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Monthly payroll'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 active · 2 missing · 0 approved'), findsOneWidget);
+    await tester.tap(find.text('Generate all missing'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(api.generatedIds, isEmpty);
+    await tester.tap(find.text('Generate all missing'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Generate'));
+    await tester.pumpAndSettle();
+    expect(api.generatedIds, ['b', 'c']);
+    expect(api.sends, 0);
+    expect(find.text('3 active · 0 missing · 0 approved'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Send approved (0)')).onPressed, isNull);
+    expect(find.text('Review PDF'), findsWidgets);
   });
 
   testWidgets('Payslips review a confidential draft on a phone', (tester) async {

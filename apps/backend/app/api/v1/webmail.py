@@ -1705,6 +1705,44 @@ def create_monthly_payslip(payload: imail_archive.MonthlyPayslip, mailbox=Depend
         raise HTTPException(503, "Cannot verify payslip totals") from exc
 
 
+@router.post("/business-documents/payslips/roster")
+def payroll_roster(payload: imail_archive.PayrollMonth, mailbox=Depends(_archive_owner),
+                   db: Session = Depends(get_db)):
+    return imail_archive.payroll_roster(db, mailbox, payload.month)
+
+
+@router.post("/business-documents/payslips/review")
+def review_payroll(request: Request, payload: imail_archive.PayrollReview, mailbox=Depends(_archive_owner),
+                   db: Session = Depends(get_db),
+                   token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
+    return imail_archive.payroll_review(db, mailbox, payload, address)
+
+
+@router.post("/business-documents/payslips/send")
+def send_payroll(request: Request, payload: imail_archive.PayrollDelivery, mailbox=Depends(_archive_owner),
+                 db: Session = Depends(get_db),
+                 token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
+    marker, event, doc, pdf = imail_archive.payroll_review(db, mailbox, payload, address)
+    recipient = event["recipient"]
+    try:
+        sender, plan = prepare_first_contact(db, sender_address=address, visible_recipients=[recipient])
+        body = (f"Dear {doc.party},\n\nPlease find your confidential payslip for {doc.detail} attached."
+                f"\n\nKind regards,\n{doc.company}")
+        result = send_rich_message(
+            address, password, [recipient], [], [], f"Confidential payslip for {doc.detail}",
+            decorate_first_contact_text(body, plan), decorate_first_contact_html("", plan),
+            attachments=[dict(filename=f"{doc.reference}.pdf", content_type="application/pdf",
+                              content_b64=pdf["pdf_base64"])])
+        if result.get("sent") is True:
+            imail_archive.payroll_sent(db, mailbox, marker, event)
+            record_successful_send(db, mailbox=sender, recipients=[recipient])
+    except Exception:
+        db.rollback()
+    return {"status": event["status"]}
+
+
 @router.get("/business-documents/invoices")
 def invoice_dashboard(mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
     return dict(imail_archive.dashboard(db, mailbox), ipay_enabled=imail_ipay.available(mailbox))

@@ -186,6 +186,9 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
               _Employees(api: widget.api, generate: true)),
               icon: const Icon(Icons.calendar_month), label: const Text('Monthly payslip')),
           OutlinedButton.icon(onPressed: busy != null ? null : () => widget.open(
+              _PayrollRun(api: widget.api)), icon: const Icon(Icons.groups_outlined),
+              label: const Text('Monthly payroll')),
+          OutlinedButton.icon(onPressed: busy != null ? null : () => widget.open(
               _Employees(api: widget.api)), icon: const Icon(Icons.people_outline),
               label: const Text('Employees')),
         ]) else Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
