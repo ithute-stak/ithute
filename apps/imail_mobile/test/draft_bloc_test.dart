@@ -3,6 +3,9 @@
 library;
 
 import 'dart:async';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:imail_mobile/main.dart' show InboxScreen, MailFolderNavigation, imailTheme;
+import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
 import 'package:imail_mobile/features/compose/compose_screen.dart';
 import 'package:imail_mobile/features/mailbox/message_tile.dart';
 import 'dart:convert';
@@ -95,7 +98,62 @@ class _ReportsApi extends MailApi {
   }
 }
 
+class _ResponsiveApi extends MailApi {
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
+    if (path == 'session') return {'address': ''};
+    if (path == 'folders') return {'items': [{'name': 'INBOX'}, {'name': 'Sent'}]};
+    if (path == 'messages') {
+      return {'items': [for (int i = 1; i <= 2; i++) {
+        'from': 'Long sender name <test@example.org>', 'uid': '$i', 'subject': 'Letter $i',
+        'date': 'Mon, 21 Dec 2026 07:28:52 +0200', 'snippet': 'Long text ' * 30,
+        'attachments': [{}], 'flagged': true,
+      }]};
+    }
+    return {'body_text': 'Reading $path', 'offline_copy': true};
+  }
+}
+
 void main() {
+  testWidgets('inbox adapts between desktop reading, tablet and phone', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _ResponsiveApi();
+    addTearDown(api.close);
+    await tester.binding.setSurfaceSize(const Size(1920, 1080));
+    await tester.pumpWidget(BlocProvider(create: (_) => MailboxCubit(api)..load(),
+      child: MaterialApp(theme: imailTheme(Brightness.dark), home: const InboxScreen())));
+    await tester.pumpAndSettle();
+    expect(find.byType(MailFolderNavigation), findsOneWidget);
+    await tester.tap(find.byTooltip('Hide sidebar'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MailFolderNavigation), findsNothing);
+    await tester.tap(find.byTooltip('Show sidebar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Letter 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reading messages/1'), findsOneWidget);
+    expect(find.byType(MessageTile), findsNWidgets(2));
+    await tester.tap(find.text('Letter 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reading messages/2'), findsOneWidget);
+    for (final width in [1366.0, 1024.0, 768.0, 320.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 640));
+      await tester.pumpAndSettle();
+      expect(find.text('Reading messages/2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(find.byTooltip('Close conversation'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MessageTile), findsNWidgets(2));
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    await tester.tap(find.text('Letter 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reading messages/1'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(MessageTile), findsNWidgets(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('iPay confirmation offers receipt and locks manual entries', (tester) async {
     final api = _InvoiceApi()..paid = true;
     await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(api: api, allowReminder: false)));

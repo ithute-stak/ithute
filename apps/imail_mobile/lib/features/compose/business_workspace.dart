@@ -64,9 +64,10 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
     return Scaffold(appBar: AppBar(title: const Text('Business'), actions: [
       IconButton(onPressed: refresh, tooltip: 'Refresh dashboard', icon: const Icon(Icons.refresh)),
     ]),
-      body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760),
-        child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1150),
+        child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: LayoutBuilder(builder: (context, box) {
+          final wide = box.maxWidth >= 840;
+          final overviewCards = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Card(color: const Color(0xff105849), child: Padding(padding: const EdgeInsets.all(18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(widget.address, style: const TextStyle(color: Colors.white)),
@@ -105,6 +106,8 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
                 trailing: const Icon(Icons.chevron_right));
             }),
           ])),
+          ]);
+          final tools = Card(child: Column(children: [
           tile(Icons.account_balance_wallet_outlined, 'Invoice balances', () => balances()),
           tile(Icons.bar_chart, 'Reports and statements', () => open(BusinessReports(api: api))),
           tile(Icons.history, 'Activity history', () => open(_Register(api: api, history: true))),
@@ -115,7 +118,12 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
           tile(Icons.local_shipping_outlined, 'Suppliers', () => studio('supplier')),
           tile(Icons.inventory_2_outlined, 'Products', () => studio('product')),
           tile(Icons.handyman_outlined, 'Services', () => studio('service')),
-        ]))))));
+          ]));
+          if (!wide) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [overviewCards, tools]);
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: overviewCards), const SizedBox(width: 18), Expanded(child: tools),
+          ]);
+        }))))));
   }
 }
 

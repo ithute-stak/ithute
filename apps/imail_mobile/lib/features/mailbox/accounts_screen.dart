@@ -80,7 +80,7 @@ class AccountsScreen extends StatelessWidget {
   Widget build(BuildContext context) => BlocBuilder<AccountsCubit, AccountsState>(
     builder: (context, state) => Scaffold(
       appBar: AppBar(title: const Text('Connected accounts')),
-      body: ListView(
+      body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
           Image.network('/brand/imail-logo.webp', height: 72,
@@ -141,7 +141,7 @@ class AccountsScreen extends StatelessWidget {
               child: const Text('Disconnect all additional accounts'),
             ),
         ],
-      ),
+      )))),
     ),
   );
 }
