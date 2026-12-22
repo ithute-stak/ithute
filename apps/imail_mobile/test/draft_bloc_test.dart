@@ -155,6 +155,46 @@ class _ActionsApi extends _ReportsApi {
   }
 }
 
+class _QuotesApi extends _ReportsApi {
+  static const id = '3708b9d9-e180-432d-bbc4-18562ec30bc9';
+  Map<String, dynamic>? converted;
+  String? key;
+  final quote = <String, dynamic>{
+    'kind': 'quotation', 'reference': 'QTN-1', 'party': 'Sample', 'customer_id': 'cust',
+    'company': 'Example', 'issued': '2025-01-01', 'detail': '2025-01-31', 'tax': '2',
+    'items': [{'description': 'Service', 'quantity': 2, 'price': '20'}],
+  };
+
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/archive') {
+      if (query?['kind'] != 'quotation') return {'items': []};
+      expect(query?['category'], 'document');
+      return {'items': [
+        if (query?['search'] != 'missing')
+          {'id': id, 'revision': 1, 'caption': 'Quotation QTN-1 · Sample', 'updated': '2025-01-01'},
+      ]};
+    }
+    if (path.endsWith('/$id')) return {'id': id, 'revision': 1, 'data': quote};
+    if (path.endsWith('/cust')) {
+      return {'id': 'cust', 'data': {'category': 'customer', 'name': 'Sample', 'contact': 'buyer@example.org'}};
+    }
+    if (path.endsWith('/render')) {
+      if (body?['kind'] == 'invoice') {
+        converted = body;
+        key = query?['draft_key'];
+        return {'number': 'INV-2', 'saved_invoice': {'id': 'new', 'tracked': false}};
+      }
+      return {'number': 'QTN-1', 'summary': 'Quoted total  LSL 40.80',
+              'filename': 'QTN-1.pdf', 'pdf_base64': base64Encode(utf8.encode('%PDF-quote'))};
+    }
+    if (path.endsWith('/invoices')) return {'outstanding': {}, 'items': []};
+    if (path.endsWith('/reviews')) return {'items': []};
+    throw const MailRequestFailed(404);
+  }
+}
+
 class _ReceiptsApi extends _ReportsApi {
   final calls = <String>[];
   bool reversed = false;
@@ -529,6 +569,58 @@ void main() {
     expect(find.text('Record payment'), findsNothing);
     expect(find.text('Retry checkout'), findsNothing);
     api.close();
+  });
+
+  testWidgets('Quotations search and email a saved quote on a phone', (tester) async {
+    final api = _QuotesApi();
+    addTearDown(api.close);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Quotations'));
+    await tester.tap(find.text('Quotations'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'missing');
+    await tester.tap(find.byTooltip('Search quotations'));
+    await tester.pumpAndSettle();
+    expect(find.text('No matching quotations.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Sample');
+    await tester.tap(find.byTooltip('Search quotations'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    final draft = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(draft.recipient, 'buyer@example.org');
+    expect(draft.message, contains('31 January 2025'));
+    expect(draft.pdf!.name, 'QTN-1.pdf');
+    expect(mailAttachment(draft.pdf!).containsKey('invoice_ticket'), isFalse);
+    expect(api.converted, isNull);
+  });
+
+  testWidgets('Convert quotation creates a separate draft after choosing a due date', (tester) async {
+    final api = _QuotesApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quotations'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Convert to invoice'));
+    await tester.pumpAndSettle();
+    expect(api.converted, isNull);
+    await tester.tap(find.text('Create draft'));
+    await tester.pumpAndSettle();
+    expect(api.converted!['kind'], 'invoice');
+    expect(api.converted!['reference'], isEmpty);
+    expect(api.converted!['detail'], isNot(api.quote['detail']));
+    expect(api.converted!['customer_id'], 'cust');
+    expect(api.converted!['items'], api.quote['items']);
+    expect(api.converted!['tax'], '2');
+    expect(api.key, _QuotesApi.id.replaceAll('-', ''));
+    expect(api.quote['kind'], 'quotation');
+    expect(find.textContaining('Invoice draft INV-2'), findsOneWidget);
   });
 
   testWidgets('Receipts keeps original payment indexes, filters and prepares a copy', (tester) async {

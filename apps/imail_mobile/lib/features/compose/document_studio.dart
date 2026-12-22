@@ -19,6 +19,7 @@ part 'business_reports.dart';
 part 'business_workspace.dart';
 part 'invoice_register.dart';
 part 'receipt_register.dart';
+part 'quotation_register.dart';
 part 'business_accounting.dart';
 
 class DocumentState {
@@ -194,6 +195,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
     }
     final start = widget.start;
     if (start == null) return;
+    if (start == 'quotation') {
+      kind = 'quotation';
+      return;
+    }
     if (widget.standalone && const {'customer','supplier','product','service'}.contains(start)) {
       directoryPage = start;
       listing = loadDirectory();
@@ -773,6 +778,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (kind == 'quotation') OutlinedButton(onPressed: convertQuotation, child: const Text('Convert to invoice')),
         const Text('Live drafts use no number. Generate PDF reserves the next number if the reference is blank.'),
         Text(kind == 'invoice' ? 'Generating the PDF saves a draft in Business. Sending or tracking adds it to balances.'
+            : kind == 'quotation' ? 'Choose Save quotation in the PDF preview to list it in Business → Quotations.'
             : 'Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (state.busy) const LinearProgressIndicator()
@@ -803,7 +809,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
                 if (kind == 'invoice' && !tracked) TextButton(onPressed: () => save('document', track: true), child: const Text('Save & track')),
                 if (kind == 'invoice' && savedPreview && !tracked) const Chip(label: Text('Draft saved in Business')),
                 if (tracked) const Text('Tracked invoice locked. Use as a template for a new invoice.'),
-                if (!tracked && kind != 'invoice') TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
+                if (!tracked && kind != 'invoice') TextButton(onPressed: () => save('document'), child: Text(kind == 'quotation'
+                    ? (archive.containsKey('document') ? 'Update quotation' : 'Save quotation')
+                    : (archive.containsKey('document') ? 'Update document' : 'Save document'))),
                 if (kind == 'invoice') TextButton(onPressed: () {
                   setState(() {
                     archive.remove('document');
