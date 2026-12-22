@@ -5,13 +5,13 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, BeforeValidator, EmailStr, Field, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import httpx
 from uuid import UUID as ArchiveId
-from app.services import ithute_docs, imail_archive, imail_reports, imail_ipay, imail_accounting
+from app.services import ithute_docs, imail_archive, imail_reminders, imail_reports, imail_ipay, imail_accounting
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1691,14 +1691,10 @@ def invoice_dashboard(mailbox=Depends(_archive_owner), db: Session = Depends(get
     return dict(imail_archive.dashboard(db, mailbox), ipay_enabled=imail_ipay.available(mailbox))
 
 
-def _receipt_recipient(db, mailbox, source):
-    contact = imail_archive.receipt_customer(db, mailbox, source)
-    if not contact or re.search(r"[\s,;<>]", contact):
-        return None
-    try:
-        return str(TypeAdapter(EmailStr).validate_python(contact))
-    except ValueError:
-        return None
+@router.post("/business-documents/invoices/{entry_id}/reminders")
+def invoice_reminders(entry_id: ArchiveId, payload: imail_reminders.Preference,
+                      mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_reminders.configure(db, mailbox, entry_id, payload)
 
 
 def _deliver_receipt(db, mailbox, entry_id, index, address, password, attempt):
@@ -1711,7 +1707,7 @@ def _deliver_receipt(db, mailbox, entry_id, index, address, password, attempt):
         if elapsed.total_seconds() < 300:
             raise HTTPException(409, "Receipt delivery in progress")
     source = imail_archive.read(db, mailbox, entry_id)["data"]
-    recipient = _receipt_recipient(db, mailbox, source)
+    recipient = imail_archive.customer_email(db, mailbox, source)
     number = payment["receipt_number"]
     payment["receipt_attempt"] += 1
     payment["receipt_started"] = datetime.now(timezone.utc).isoformat()

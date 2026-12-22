@@ -1,5 +1,6 @@
 """Mailbox-owned editable sources. The list never loads logos or item details."""
 import calendar
+import re
 import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -7,7 +8,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, EmailStr, TypeAdapter
 from sqlalchemy import BigInteger, UniqueConstraint
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -202,7 +203,8 @@ def save(db, mailbox, request, *, commit=True):
     if request.track:
         if amount <= 0:
             raise HTTPException(422, "A tracked invoice requires a positive total")
-        snapshot = dict(customer_id=str(data.customer_id) if data.customer_id else None,
+        snapshot = dict(reminders_enabled=True, tracked_at=datetime.now(LOCAL).isoformat(),
+                        customer_id=str(data.customer_id) if data.customer_id else None,
                         issued=data.issued.isoformat(), reference=data.reference, party=data.party, due=data.detail,
                         currency=data.currency, total=f"{amount:.2f}", payments=[])
         try:
@@ -370,6 +372,8 @@ def repeat(db, mailbox, entry_id, request):
 
 
 def dashboard(db, mailbox):
+    from app.services.imail_reminders import activation_date, enabled
+    start = activation_date()
     today = local_today()
     invoices, outstanding = [], {}
     c = ledger.c
@@ -382,6 +386,8 @@ def dashboard(db, mailbox):
             if (attempt["status"] == "open" and
                     datetime.fromisoformat(attempt["expires"]) > datetime.now(timezone.utc)):
                 data["ipay"]["url"] = attempt["candidate"]
+        data["reminders_enabled"] = enabled(data, start)
+        data["reminders_active"] = bool(start and today >= start)
         remaining = balance(data)
         currency = data["currency"]
         outstanding[currency] = outstanding.get(currency, Decimal(0)) + remaining
@@ -558,3 +564,13 @@ def receipt_status(db, row, data, payment, status):
         raise HTTPException(409, "Refresh the receipt")
     log_event(db, row.mailbox_id, f"Receipt {payment['receipt_number']} · {status}", row.id, row.revision)
     db.commit()
+
+
+def customer_email(db, mailbox, source):
+    contact = receipt_customer(db, mailbox, source)
+    if not contact or re.search(r"[\s,;<>]", contact):
+        return None
+    try:
+        return str(TypeAdapter(EmailStr).validate_python(contact))
+    except ValueError:
+        return None

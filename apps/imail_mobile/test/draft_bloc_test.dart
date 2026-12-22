@@ -76,6 +76,26 @@ class _ArchiveApi extends MailApi {
   }
 }
 
+class _ReminderApi extends MailApi {
+  bool enabled = true;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (method == 'POST') {
+      expect(path, 'business-documents/invoices/1/reminders');
+      expect(body!['revision'], 2);
+      enabled = body['enabled'] as bool;
+      return {};
+    }
+    return {'outstanding': {'LSL':'100.00'}, 'items': [
+      {'id':'1', 'reference':'INV-3', 'party':'Example', 'due':'2027-01-01', 'currency':'LSL',
+       'total':'100.00', 'balance':'100.00', 'status':'Open', 'revision':2, 'payments':[],
+       'customer_id':'1', 'reminders_enabled':enabled, 'reminders_active':true,
+       'reminders':{'before':{'status':'submitted','at':'2026-12-29T09:00:00+02:00'}}},
+    ]};
+  }
+}
+
 class _InvoiceApi extends MailApi {
   List<Map<String, dynamic>> payments = [];
   bool paid = false;
@@ -483,6 +503,20 @@ void main() {
     expect(find.textContaining('The balance will stay unchanged.'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('automatic reminder status and invoice pause', (tester) async {
+    final api = _ReminderApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(api: api, allowReminder: false)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('INV-3 · Example'));
+    await tester.pumpAndSettle();
+    expect(find.text('Submitted · 2026-12-29'), findsOneWidget);
+    await tester.tap(find.text('Automatic email reminders'));
+    await tester.pumpAndSettle();
+    expect(api.enabled, isFalse);
+    expect(find.text('Paused for this invoice.'), findsOneWidget);
   });
 
   testWidgets('standalone reminder opens a fresh editable message', (tester) async {

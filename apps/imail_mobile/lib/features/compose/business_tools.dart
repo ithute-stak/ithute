@@ -262,6 +262,46 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
     }
   }
 
+  Future<void> toggleReminders(Map<String, dynamic> item, bool enabled) async {
+    if (recording) return;
+    setState(() => recording = true);
+    try {
+      await widget.api.request('POST', "$path/${item['id']}/reminders",
+        body: {'enabled': enabled, 'revision': item['revision']}).timeout(const Duration(seconds: 25));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not confirm the change. Check the refreshed invoice.')));
+    } finally {
+      if (mounted) setState(() { recording = false; overview = load(); });
+    }
+  }
+
+  Widget automaticReminders(Map<String, dynamic> item) {
+    final enabled = item['reminders_enabled'] == true;
+    final states = item['reminders'] as Map? ?? const {};
+    String status(Map entry) => switch (entry['status']) {
+      'submitted' => "Submitted · ${entry['at'].toString().split('T').first}",
+      'no_email' => 'Check the customer email',
+      'unconfirmed' => 'Delivery unconfirmed. Check before sending manually.',
+      _ => 'Submission started',
+    };
+    return Column(children: [
+      SwitchListTile(
+        title: const Text('Automatic email reminders'),
+        subtitle: Text(item['customer_id'] == null
+            ? 'No linked customer. Use a manual reminder.'
+            : item['reminders_active'] != true ? 'Automatic delivery is not active yet.'
+            : enabled ? '9 AM Lesotho time · 3 days before due and on the first overdue day.'
+            : 'Paused for this invoice.'),
+        value: enabled && item['customer_id'] != null,
+        onChanged: recording || item['customer_id'] == null ? null : (value) => toggleReminders(item, value)),
+      for (final stage in ['before', 'overdue'])
+        if (states[stage] is Map)
+          ListTile(dense: true, title: Text(stage == 'before' ? 'Before due date' : 'Overdue notice'),
+            subtitle: Text(status(states[stage] as Map))),
+    ]);
+  }
+
   Future<void> reminder(Map<String, dynamic> item) async {
     final draft = InvoiceReminder(item);
     final use = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -343,6 +383,8 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
                     ]),
                   ])),
             ],
+            if (item.containsKey('reminders_enabled') && item['balance'] != '0.00')
+              automaticReminders(item),
             paymentTools(item, snapshot.data!['ipay_enabled'] == true),
             if (item['next_issue'] != null) Text("Monthly · Next issue ${item['next_issue']}"),
             Wrap(children: [
