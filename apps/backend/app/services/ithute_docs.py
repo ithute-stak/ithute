@@ -113,6 +113,8 @@ def logo_image(encoded):
 
 def render(doc, sender):
     title, prefix, party, detail, label = KINDS[doc.kind]
+    if "/pay/chk_" in doc.payment_url:
+        label = "Invoice total"
     number = doc.reference or f"{prefix}-{doc.issued.year}-{uuid4().hex[:10].upper()}"
     logo = logo_image(doc.logo)
     values = totals(doc)

@@ -281,6 +281,8 @@ def persist(db, mailbox, entry_id, revision, data, action):
 
 def record(db, mailbox, entry_id, payment):
     data = locked(db, mailbox, entry_id, payment.revision)
+    if data.get("ipay", {}).get("status") not in (None, "failed", "expired"):
+        raise HTTPException(409, "Reconcile the hosted checkout before adjusting this balance")
     entries = data["payments"]
     timestamp = datetime.now(timezone.utc).isoformat()
     if isinstance(payment, Reversal):
@@ -292,6 +294,8 @@ def record(db, mailbox, entry_id, payment):
                             amount=f"{-Decimal(original['amount']):.2f}", recorded=timestamp,
                             reverses=payment.original, reason=payment.reason))
     else:
+        if payment.receipt.lower().startswith("ipay-"):
+            raise HTTPException(422, "Reserved payment reference")
         if any(p["receipt"].casefold() == payment.receipt.casefold() for p in entries):
             raise HTTPException(409, "Duplicate reference")
         amount = Decimal(payment.amount)
@@ -354,6 +358,13 @@ def dashboard(db, mailbox):
     c = ledger.c
     for row in db.execute(select(c.id, c.revision, c.payload).where(c.mailbox_id == mailbox)):
         data = json.loads(decrypt_secret(row.payload))
+        if "ipay" in data:
+            attempt = data["ipay"]
+            data["ipay"] = {key: attempt[key] for key in
+                ("status", "amount", "reference", "intent", "recorded", "expires") if key in attempt}
+            if (attempt["status"] == "open" and
+                    datetime.fromisoformat(attempt["expires"]) > datetime.now(timezone.utc)):
+                data["ipay"]["url"] = attempt["candidate"]
         remaining = balance(data)
         currency = data["currency"]
         outstanding[currency] = outstanding.get(currency, Decimal(0)) + remaining
