@@ -97,6 +97,9 @@ class Employee(BaseModel):
     email: EmailStr
     company: Label
     position: ShortText = ""
+    tax_tin: str = Field(default="", pattern=r"^[0-9]{0,32}$")
+    tax_names: ShortText = ""
+    tax_surname: ShortText = ""
     currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"] = "LSL"
     salary: Money
     paye_mode: Literal["resident", "manual"] | None = None

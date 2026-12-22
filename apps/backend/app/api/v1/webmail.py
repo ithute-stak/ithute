@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import httpx
 from uuid import UUID as ArchiveId
-from app.services import imail_payroll_report
+from app.services import imail_payroll_report, imail_paye
 from app.services import ithute_docs, imail_archive, imail_reminders, imail_reports, imail_ipay, imail_accounting
 from app.core.config import settings
 from app.services import imail_push
@@ -1713,6 +1713,12 @@ def create_monthly_payslip(payload: imail_archive.MonthlyPayslip, mailbox=Depend
         raise HTTPException(422, "Check salary and deductions") from exc
     except (httpx.HTTPError, RuntimeError) as exc:
         raise HTTPException(503, "Cannot verify payslip totals") from exc
+
+
+@router.post("/business-documents/payslips/paye")
+def paye_schedule(payload: imail_paye.Selection, mailbox=Depends(_archive_owner),
+                  db: Session = Depends(get_db)):
+    return imail_paye.generate(db, mailbox, payload)
 
 
 @router.post("/business-documents/payslips/report")

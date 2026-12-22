@@ -212,6 +212,12 @@ class _PayrollApi extends _ReportsApi {
            'revision': 1, 'updated': '2026-12-22'},
       ]};
     }
+    if (path.endsWith('/payslips/paye')) {
+      return {'company': 'Demo', 'companies': ['Demo'], 'warnings': ['E2: no saved payslip.'],
+        'rows': [{'number': 'E1', 'name': 'Employee One', 'tin': '0012345', 'gross': '6000.00',
+                  'taxable': '6000.00', 'paye': '180.00'}],
+        'gross': '6000.00', 'paye': '180.00', 'version': 'v2'};
+    }
     if (path.endsWith('/payslips/report')) {
       reportMonths.add(body!['month'] as String);
       final amounts = ['6000.00', '500.00', '100.00', '6600.00', '312.00', '50.00', '362.00', '6238.00'];
@@ -728,6 +734,26 @@ void main() {
     expect(find.text('Delivery address'), findsOneWidget);
     expect(find.text('Unit price'), findsNothing);
     expect(find.text('Tax added (%)'), findsNothing);
+  });
+
+  testWidgets('PAYE schedule reviews one month without submitting a return', (tester) async {
+    final api = _PayrollApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'owner@example.org')));
+    await tester.pumpAndSettle();
+    for (final label in ['Payslips', 'Payroll report', 'RSL PAYE schedule', 'Check employee details']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    expect(find.textContaining('PAYE LSL 180.00'), findsOneWidget);
+    expect(find.textContaining('TIN 0012345'), findsOneWidget);
+    expect(find.text('E2: no saved payslip.'), findsOneWidget);
+    expect(find.text('Download review only'), findsOneWidget);
+    expect(find.text('Choose RSL template (.xlsx)'), findsOneWidget);
+    expect(find.text('Download filled schedule'), findsNothing);
+    expect(api.sends, 0);
   });
 
   testWidgets('Payroll report shows totals, employee detail and month navigation on a phone', (tester) async {

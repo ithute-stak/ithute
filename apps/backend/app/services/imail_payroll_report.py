@@ -44,7 +44,7 @@ def amounts(doc):
     return (basic, allowances, other, gross, paye, deductions, total, gross - total), uncertain
 
 
-def records(db, mailbox, month):
+def snapshots(db, mailbox, month):
     c = store.archive.c
     # Include former employees without using current salary, name or tax settings for paid rows.
     employees = {}
@@ -53,8 +53,7 @@ def records(db, mailbox, month):
         employee = store.Employee.model_validate_json(decrypt_secret(payload))
         employees[uuid5(key, "payslip:" + month)] = (key, employee)
     ids = list(employees)
-    groups = {}
-    legacy = False
+    paid = []
     for start in range(0, len(ids), 400):
         for key, payload in db.execute(select(c.id, c.payload).where(
                 c.mailbox_id == mailbox, c.category == "document", c.id.in_(ids[start:start+400]))):
@@ -62,11 +61,20 @@ def records(db, mailbox, month):
             doc = store.Document.model_validate_json(decrypt_secret(payload))
             if doc.kind != "payslip" or doc.detail != month or doc.employee_id != employee_id:
                 raise HTTPException(409, "Payroll record mismatch")
-            values, uncertain = amounts(doc)
-            legacy |= uncertain
-            label = f"{employee.number} · {doc.party} · {doc.reference}" + (" *" if uncertain else "")
-            groups.setdefault(doc.currency, []).append((label, *values))
-    missing = sorted((e.number, e.name) for _, e in employees.values() if e.active)
+            paid.append((employee, doc))
+    return paid, [e for _, e in employees.values() if e.active]
+
+
+def records(db, mailbox, month):
+    paid, absent = snapshots(db, mailbox, month)
+    groups = {}
+    legacy = False
+    for employee, doc in paid:
+        values, uncertain = amounts(doc)
+        legacy |= uncertain
+        label = f"{employee.number} · {doc.party} · {doc.reference}" + (" *" if uncertain else "")
+        groups.setdefault(doc.currency, []).append((label, *values))
+    missing = sorted((e.number, e.name) for e in absent)
     return [(currency, sorted(rows)) for currency, rows in sorted(groups.items())], missing, legacy
 
 

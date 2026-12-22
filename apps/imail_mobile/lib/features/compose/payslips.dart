@@ -121,7 +121,7 @@ class _PayrollFormState extends State<_PayrollForm> {
     final money = key == 'salary' || key == 'price';
     return TextFormField(initialValue: target[key] as String? ?? '',
       readOnly: key == 'number' && widget.entry != null,
-      maxLength: money ? 12 : key == 'number' ? 32 : key == 'position' ? 90 : key == 'email' ? 254 : 100,
+      maxLength: money ? 12 : key == 'number' ? 32 : key == 'tax_tin' ? 32 : key == 'position' || key.startsWith('tax_') ? 90 : key == 'email' ? 254 : 100,
       keyboardType: money ? const TextInputType.numberWithOptions(decimal: true) :
           key == 'email' ? TextInputType.emailAddress : TextInputType.text,
       decoration: InputDecoration(labelText: label),
@@ -133,6 +133,7 @@ class _PayrollFormState extends State<_PayrollForm> {
             RegExp(r'\b(p\W*a\W*y\W*e|pay\s+as\s+you\s+earn|tax)\b', caseSensitive: false).hasMatch(value)) {
           return 'Enter tax only on a manual monthly payslip';
         }
+        if (key == 'tax_tin' && !RegExp(r'^[0-9]{0,32}$').hasMatch(value)) return 'Use digits only';
         if (key == 'number' && !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(value)) return 'Use letters, digits, - or _';
         if (key == 'email' && (!RecipientEditor.valid(value) || RecipientEditor.address(value) != value)) {
           return 'Enter one email address';
@@ -225,6 +226,9 @@ class _PayrollFormState extends State<_PayrollForm> {
               field('email', 'Employee email'),
               field('company', 'Employer'),
               field('position', 'Job title (optional)', optional: true),
+              field('tax_tin', 'Employee TIN (optional)', optional: true),
+              field('tax_names', 'Registered given names (optional)', optional: true),
+              field('tax_surname', 'Registered surname (optional)', optional: true),
               DropdownButton<String>(value: data['currency'] as String, isExpanded: true,
                 items: [for (final code in ['LSL', 'ZAR', 'USD', 'EUR', 'GBP'])
                   DropdownMenuItem(value: code, child: Text(code))],
