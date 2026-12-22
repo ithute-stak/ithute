@@ -41,24 +41,62 @@ BusinessDraft documentEmail({
       'Dear $party,\n\n$content\n\nKind regards,\n$company', pdf: pdf);
 }
 
-class DocumentEmailButton extends StatelessWidget {
+class DocumentEmailButton extends StatefulWidget {
   const DocumentEmailButton({super.key, required this.api, required this.draft,
-    this.returnToComposer = false});
+    this.customerId, this.party, this.returnToComposer = false});
   final MailApi api;
   final BusinessDraft draft;
+  final String? customerId;
+  final String? party;
   final bool returnToComposer;
+
+  @override
+  State<DocumentEmailButton> createState() => _DocumentEmailButtonState();
+}
+
+class _DocumentEmailButtonState extends State<DocumentEmailButton> {
+  bool loading = false;
+
+  Future<void> openEmail() async {
+    if (loading) return;
+    final id = widget.customerId;
+    final party = widget.party;
+    var draft = widget.draft;
+    if (id != null && id.isNotEmpty && party != null) {
+      setState(() => loading = true);
+      try {
+        final entry = await widget.api.request('GET',
+            '${_DocumentStudioState.endpoint}/${Uri.encodeComponent(id)}')
+            .timeout(const Duration(seconds: 10));
+        final profile = entry['data'];
+        if (entry['id'] == id && profile is Map && profile['category'] == 'customer' &&
+            profile['name'] == party && profile['contact'] is String) {
+          final contact = (profile['contact'] as String).trim();
+          // The directory also accepts phone numbers. Only use one plain address.
+          if (RecipientEditor.address(contact) == contact && RecipientEditor.valid(contact)) {
+            draft = BusinessDraft(draft.subject, draft.message, pdf: draft.pdf, recipient: contact);
+          }
+        }
+      } catch (_) {
+        // Keep the reviewed PDF available for manual addressing when offline.
+      } finally {
+        if (mounted) setState(() => loading = false);
+      }
+      if (!mounted || widget.customerId != id || widget.party != party ||
+          widget.draft.pdf != draft.pdf || ModalRoute.isCurrentOf(context) == false) return;
+    }
+    if (widget.returnToComposer) {
+      Navigator.pop(context, draft);
+      return;
+    }
+    Navigator.push<bool>(context, MaterialPageRoute(
+      builder: (_) => ComposeScreen(api: widget.api, businessDraft: draft)));
+  }
 
   @override
   Widget build(BuildContext context) => FilledButton.icon(
     icon: const Icon(Icons.forward_to_inbox_outlined),
-    label: const Text('Send as email'),
-    onPressed: () {
-      if (returnToComposer) {
-        Navigator.pop(context, draft);
-        return;
-      }
-      Navigator.push<bool>(context, MaterialPageRoute(
-        builder: (_) => ComposeScreen(api: api, businessDraft: draft)));
-    },
+    label: Text(loading ? 'Checking customer…' : 'Send as email'),
+    onPressed: loading ? null : openEmail,
   );
 }

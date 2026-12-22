@@ -44,6 +44,20 @@ class _DocumentApi extends MailApi {
   }
 }
 
+class _CustomerMailApi extends MailApi {
+  String? contact;
+  String name = 'Sample Customer';
+  String category = 'customer';
+  final calls = <String>[];
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    calls.add('$method $path');
+    if (contact == null) throw const MailRequestFailed(404);
+    return {'id': 'cust-1', 'data': {'category': category, 'name': name, 'contact': contact}};
+  }
+}
+
 class _ArchiveApi extends MailApi {
   Map<String, dynamic>? saved;
   @override
@@ -169,6 +183,57 @@ void main() {
     expect(email.pdf, same(draft.pdf));
     expect(find.text('REF-22.pdf'), findsOneWidget);
     expect(api.requests, isEmpty);
+  });
+
+  testWidgets('Send as email fetches the latest linked address and shows a removable To chip', (tester) async {
+    final api = _CustomerMailApi()..contact = 'old@example.org';
+    addTearDown(api.close);
+    final draft = sampleEmail('invoice', 'Amount due  LSL 40.80');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DocumentEmailButton(
+      api: api, draft: draft, customerId: 'cust-1', party: 'Sample Customer'))));
+    api.contact = ' accounts@example.org ';
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['GET business-documents/archive/cust-1']);
+    final email = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(email.recipient, 'accounts@example.org');
+    expect(email.pdf, same(draft.pdf));
+    expect(find.text('accounts@example.org'), findsOneWidget);
+    expect(tester.widget<InputChip>(find.byType(InputChip).first).onDeleted, isNotNull);
+  });
+
+  testWidgets('missing, ambiguous and unrelated contacts leave To empty', (tester) async {
+    final api = _CustomerMailApi();
+    addTearDown(api.close);
+    for (final contact in [null, '', '58881234', 'a@example.org,b@example.org',
+        'different@example.org', 'supplier@example.org']) {
+      api.contact = contact;
+      api.name = contact == 'different@example.org' ? 'Another customer' : 'Sample Customer';
+      api.category = contact == 'supplier@example.org' ? 'supplier' : 'customer';
+      await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: Scaffold(body: DocumentEmailButton(
+        api: api, draft: sampleEmail('receipt', 'Amount received  LSL 40.80'),
+        customerId: 'cust-1', party: 'Sample Customer'))));
+      await tester.tap(find.text('Send as email'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!.recipient, isEmpty);
+      expect(find.byType(InputChip), findsNothing);
+    }
+  });
+
+  testWidgets('returning from Studio populates an existing empty composer', (tester) async {
+    final api = _CustomerMailApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: ComposeScreen(api: api)));
+    await tester.tap(find.text('Business documents'));
+    await tester.pumpAndSettle();
+    final draft = sampleEmail('invoice', 'Amount due  LSL 40.80');
+    Navigator.pop(tester.element(find.byType(DocumentStudio)),
+      BusinessDraft(draft.subject, draft.message, pdf: draft.pdf, recipient: 'accounts@example.org'));
+    await tester.pumpAndSettle();
+    expect(find.text('accounts@example.org'), findsOneWidget);
+    expect(find.text('REF-22.pdf'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   test('theme colours preserve emphasis and remove sender backgrounds', () {

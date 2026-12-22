@@ -14,7 +14,8 @@ import 'document_studio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 class BusinessDraft {
-  const BusinessDraft(this.subject, this.message, {this.pdf});
+  const BusinessDraft(this.subject, this.message, {this.pdf, this.recipient = ''});
+  final String recipient;
   final String subject;
   final String message;
   final PlatformFile? pdf;
@@ -54,6 +55,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   bool picking = false;
   final attachments = <PlatformFile>[];
   static const maxBytes = 15 * 1024 * 1024;
+  int recipientRevision = 0;
   Future<void> openStudio() async {
     if (busy || picking || closing) return;
     final result = await Navigator.push<Object>(context,
@@ -74,6 +76,11 @@ class _ComposeScreenState extends State<ComposeScreen> {
         formatted = false;
         error = null;
       });
+      if (result.recipient.isNotEmpty) {
+        // Recreate the To chips only when filling an existing empty composer.
+        recipientRevision++;
+        to.text = result.recipient;
+      }
       subject.text = result.subject;
       body.text = result.message;
       return;
@@ -119,6 +126,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     draftBloc = DraftBloc(initial: draft?.revision);
     final business = widget.businessDraft;
     if (business != null) {
+      to.text = business.recipient;
       subject.text = business.subject;
       body.text = business.message;
       if (business.pdf != null) attachments.add(business.pdf!);
@@ -326,7 +334,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   bool validAddress(String value) => RecipientEditor.valid(value);
 
   Widget recipientRow(TextEditingController controller, String label, {Widget? trailing}) =>
-      RecipientEditor(key: ValueKey(label), controller: controller, label: label,
+      RecipientEditor(key: ValueKey(controller == to && recipientRevision > 0 ? 'To-$recipientRevision' : label), controller: controller, label: label,
         enabled: !busy && !picking, trailing: trailing,
         contacts: ContactsRepository(widget.api));
 
