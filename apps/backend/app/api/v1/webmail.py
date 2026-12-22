@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import httpx
 from uuid import UUID as ArchiveId
-from app.services import ithute_docs, imail_archive
+from app.services import ithute_docs, imail_archive, imail_reports, imail_ipay
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1582,13 +1582,19 @@ def compose_rich(request: Request,
 
 @router.post("/business-documents/render")
 def render_business_document(
-    request: Request, payload: ithute_docs.Document, response: Response,
+    request: Request, payload: ithute_docs.Document, response: Response, db: Session = Depends(get_db),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
     address, _ = _scoped_credentials(request, token)
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return ithute_docs.render(payload, address)
+        if payload.reference:
+            return ithute_docs.render(payload, address)
+        mailbox = imail_archive.owner(db, address)
+        payload.reference = imail_archive.next_reference(db, mailbox, payload)
+        result = ithute_docs.render(payload, address)
+        db.commit()
+        return result
     except ValueError as exc:
         raise HTTPException(422, detail="Check logo, payment and deductions") from exc
     except (httpx.HTTPError, RuntimeError) as exc:
@@ -1605,10 +1611,15 @@ def _archive_owner(
     return imail_archive.owner(db, address)
 
 
+class ArchiveFilters(BaseModel):
+    search: str = Field(default="", max_length=100)
+    kind: str = Field(default="", pattern="^(|invoice|quotation|receipt|delivery|payslip)$")
+
+
 @router.get("/business-documents/archive")
-def list_saved_documents(category: imail_archive.Category, offset: int = Query(0, ge=0, le=1000000),
+def list_saved_documents(category: imail_archive.Category, filters: ArchiveFilters = Depends(), offset: int = Query(0, ge=0, le=1000000),
                          mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
-    return imail_archive.listing(db, mailbox, category, offset)
+    return imail_archive.listing(db, mailbox, category, offset, filters.search, filters.kind)
 
 
 @router.get("/business-documents/archive/{entry_id}")
@@ -1624,3 +1635,84 @@ def save_document(payload: imail_archive.Save, mailbox=Depends(_archive_owner), 
         raise HTTPException(422, "Check logo, payment and deductions") from exc
     except (httpx.HTTPError, RuntimeError) as exc:
         raise HTTPException(503, "Cannot verify document totals") from exc
+
+
+@router.get("/business-documents/invoices")
+def invoice_dashboard(mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return dict(imail_archive.dashboard(db, mailbox), ipay_enabled=imail_ipay.available(mailbox))
+
+
+@router.post("/business-documents/invoices/{entry_id}/payments")
+def record_invoice_payment(entry_id: ArchiveId, payload: imail_archive.Payment,
+                           mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.record(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/invoices/{entry_id}/reversals")
+def reverse_invoice_payment(entry_id: ArchiveId, payload: imail_archive.Reversal,
+                            mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.record(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/invoices/{entry_id}/repeat")
+def repeat_invoice(entry_id: ArchiveId, payload: imail_archive.Repeat,
+                   mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.repeat(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/reports")
+def business_report(payload: imail_reports.Selection, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_reports.generate(db, mailbox, payload)
+
+
+@router.get("/business-documents/invoices/{entry_id}/credits/{index}")
+def invoice_credit_note(entry_id: ArchiveId, index: int, mailbox=Depends(_archive_owner),
+                        db: Session = Depends(get_db)):
+    return imail_reports.credit_note(db, mailbox, entry_id, index)
+
+
+@router.get("/business-documents/activity")
+def document_activity(offset: int = Query(0, ge=0, le=1000000), mailbox=Depends(_archive_owner),
+                      db: Session = Depends(get_db)):
+    return imail_archive.history(db, mailbox, offset)
+
+
+@router.get("/business-documents/reviews")
+def document_reviews(mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.review_queue(db, mailbox)
+
+
+@router.post("/business-documents/reviews/{entry_id}/assign")
+def request_document_review(entry_id: ArchiveId, payload: imail_archive.Assignment,
+                            mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.assign(db, mailbox, entry_id, payload)
+
+
+@router.get("/business-documents/reviews/{entry_id}/preview")
+def preview_for_review(entry_id: ArchiveId, revision: int, mailbox=Depends(_archive_owner),
+                       db: Session = Depends(get_db)):
+    try:
+        return imail_archive.review_preview(db, mailbox, entry_id, revision)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(503, "Cannot verify totals") from exc
+
+
+@router.post("/business-documents/reviews/{entry_id}/decision")
+def document_review_decision(entry_id: ArchiveId, payload: imail_archive.Decision,
+                             mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_archive.decide(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/invoices/{entry_id}/ipay")
+def invoice_checkout(entry_id: ArchiveId, payload: imail_ipay.Command,
+                     mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_ipay.execute(db, mailbox, entry_id, payload)
+
+
+@router.get("/business-documents/invoices/{entry_id}/ipay/{file_kind}")
+def invoice_checkout_document(entry_id: ArchiveId, file_kind: imail_ipay.FileKind,
+                              mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    try:
+        return imail_ipay.document(db, mailbox, entry_id, file_kind)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(503, "Document totals unavailable") from exc

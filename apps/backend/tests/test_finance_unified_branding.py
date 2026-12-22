@@ -3,8 +3,8 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
+from app.services.finance_canvas import A4
+from app.services import finance_canvas as canvas
 
 from app.services import finance_branding
 
@@ -38,7 +38,7 @@ def test_shared_header_uses_approved_asset_when_present(tmp_path):
 
 def test_original_approved_header_is_packaged_with_exact_bytes():
     from hashlib import sha256
-    from reportlab.lib.utils import ImageReader
+    from app.services.finance_canvas import ImageReader
 
     assert finance_branding.ASSET.is_file()
     assert sha256(finance_branding.ASSET.read_bytes()).hexdigest() == (

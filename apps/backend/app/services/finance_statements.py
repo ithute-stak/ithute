@@ -5,23 +5,21 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from reportlab.lib import colors
-from reportlab.lib.colors import HexColor
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen import canvas
+from app.services.finance_canvas import A4
+from app.services.finance_canvas import ImageReader
+from app.services import finance_canvas as canvas
 
 from app.models import FinanceClient, FinanceInvoice
 from app.services.finance_ledger import invoice_financial_out
 from app.services.finance_invoices import FINANCE_SENDER
 
-NAVY = HexColor("#062D63")
-GREEN = HexColor("#087743")
-GOLD = HexColor("#D5A62F")
-MUTED = HexColor("#667A96")
-TEXT = HexColor("#102E59")
-LINE = HexColor("#C8DCEC")
-PALE_BLUE = HexColor("#F1F7FC")
+NAVY = "#062D63"
+GREEN = "#087743"
+GOLD = "#D5A62F"
+MUTED = "#667A96"
+TEXT = "#102E59"
+LINE = "#C8DCEC"
+PALE_BLUE = "#F1F7FC"
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets"
 _HEADER_PATH = _ASSET_DIR / "finance_invoice_header.jpg"
 
@@ -85,7 +83,7 @@ def render_statement_pdf(client: FinanceClient, invoices: list[FinanceInvoice], 
     width, height = A4
     left, right = 32, width - 32
     c.setTitle(f"Statement - {client.name} - {statement_date.isoformat()}")
-    c.setFillColor(colors.white); c.rect(0, 0, width, height, fill=1, stroke=0)
+    c.setFillColor("#ffffff"); c.rect(0, 0, width, height, fill=1, stroke=0)
     header_h = width * 270 / 1103
     c.drawImage(ImageReader(str(_HEADER_PATH)), 0, height - header_h, width=width, height=header_h, preserveAspectRatio=False)
 
@@ -108,7 +106,7 @@ def render_statement_pdf(client: FinanceClient, invoices: list[FinanceInvoice], 
     card_gap = 8; card_w = (right - left - card_gap * 3) / 4
     for idx, (label, amount) in enumerate(cards):
         x = left + idx * (card_w + card_gap)
-        c.setFillColor(colors.white); c.setStrokeColor(LINE); c.roundRect(x, y - 52, card_w, 52, 6, fill=1, stroke=1)
+        c.setFillColor("#ffffff"); c.setStrokeColor(LINE); c.roundRect(x, y - 52, card_w, 52, 6, fill=1, stroke=1)
         c.setFillColor(MUTED); c.setFont("Helvetica-Bold", 7.5); c.drawString(x + 9, y - 16, label.upper())
         c.setFillColor(GREEN if label == "Balance" else TEXT); c.setFont("Helvetica-Bold", 10.5); c.drawString(x + 9, y - 35, _money(amount))
 

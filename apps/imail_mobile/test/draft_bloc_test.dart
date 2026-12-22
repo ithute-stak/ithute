@@ -52,7 +52,87 @@ class _ArchiveApi extends MailApi {
   }
 }
 
+class _InvoiceApi extends MailApi {
+  bool paid = false;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    expect(method, 'GET');
+    expect(path, 'business-documents/invoices');
+    return {'ipay_enabled': paid, 'outstanding': {'LSL': '125.50'}, 'items': [
+      {if (paid) 'ipay': {'status':'paid', 'reference':'IM-sample', 'amount':'125.50', 'intent':'pi_sample'}, 'id': '1', 'reference': 'INV-1', 'party': 'Example', 'due': '2020-01-01',
+       'currency': 'LSL', 'balance': '125.50', 'total': '200.00', 'status': 'Overdue', 'payments': []},
+    ]};
+  }
+}
+
+class _ReportsApi extends MailApi {
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    expect(path, 'business-documents/reports');
+    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': {'customer:1':'Sample customer'},
+      'totals': {'LSL': {'Closing': body!['customer'] == null ? '100.00' : '75.00'}},
+      'activity': [], 'ageing': []};
+  }
+}
+
 void main() {
+  testWidgets('iPay confirmation offers receipt and locks manual entries', (tester) async {
+    final api = _InvoiceApi()..paid = true;
+    await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(api: api, allowReminder: false)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('INV-1 · Example'));
+    await tester.pumpAndSettle();
+    expect(find.text('Receipt PDF'), findsOneWidget);
+    expect(find.text('Record payment'), findsNothing);
+    expect(find.text('Retry checkout'), findsNothing);
+    api.close();
+  });
+
+  testWidgets('Business opens independently of Compose', (tester) async {
+    final api = _ReportsApi();
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    expect(find.text('staff@example.org'), findsOneWidget);
+    expect(find.text('Approvals'), findsOneWidget);
+    await tester.tap(find.text('New document'));
+    await tester.pumpAndSettle();
+    expect(find.text('Existing iPay link (optional)'), findsOneWidget);
+    expect(find.text('Send'), findsNothing);
+    api.close();
+  });
+
+  testWidgets('customer selection reloads monthly statement and keeps export actions', (tester) async {
+    final api = _ReportsApi();
+    await tester.pumpWidget(MaterialApp(home: BusinessReports(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('100.00'), findsOneWidget);
+    await tester.tap(find.text('All customers'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample customer').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Customer statement'), findsOneWidget);
+    expect(find.text('75.00'), findsOneWidget);
+    expect(find.text('Excel'), findsOneWidget);
+    expect(find.text('PDF'), findsOneWidget);
+    api.close();
+  });
+
+  testWidgets('overdue reminder uses outstanding amount and leaves sending to Compose', (tester) async {
+    final api = _InvoiceApi();
+    await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(api: api, allowReminder: true)));
+    await tester.pumpAndSettle();
+    expect(find.text('LSL 125.50'), findsOneWidget);
+    await tester.tap(find.text('INV-1 · Example'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Draft reminder'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('outstanding balance of LSL 125.50'), findsOneWidget);
+    expect(find.text('Use in Compose'), findsOneWidget);
+    expect(find.text('Send'), findsNothing);
+    api.close();
+  });
+
   testWidgets('applying and updating a profile excludes recipient and item data', (tester) async {
     final api = _ArchiveApi();
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));

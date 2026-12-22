@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from reportlab.lib.utils import ImageReader
+from app.services.finance_canvas import ImageReader
 
 from app.services.finance_invoice_v2 import render_invoice_pdf as render_invoice_pdf_v2
 from app.services.finance_invoices import (

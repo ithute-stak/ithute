@@ -1,8 +1,7 @@
 """Single source of truth for Ithute finance PDF branding."""
 from pathlib import Path
 import os
-from reportlab.lib.colors import HexColor
-from reportlab.lib.utils import ImageReader
+from app.services.finance_canvas import ImageReader
 
 CONTACT_PHONE = "59001394"
 CONTACT_EMAIL = "thekoetlisi@ithute.co.ls"
@@ -45,17 +44,17 @@ def draw_contact_footer(c, left=35, right=None, y=25):
     """
     c.saveState()
     width, _ = c._pagesize
-    c.setFillColor(HexColor("#FFFFFF"))
+    c.setFillColor("#FFFFFF")
     c.rect(0, 7, width, 46, stroke=0, fill=1)
-    c.setFillColor(HexColor("#092F58"))
+    c.setFillColor("#092F58")
     c.setFont("Helvetica-Bold", 7.5)
     c.drawString(left, y + 12, f"Tel: {CONTACT_PHONE}  |  {CONTACT_EMAIL}")
     c.setFont("Helvetica", 7.5)
     c.drawString(left, y, CONTACT_ADDRESS)
-    c.setStrokeColor(HexColor("#087747"))
+    c.setStrokeColor("#087747")
     c.setLineWidth(2.5)
     c.line(0, 5, width * 0.62, 5)
-    c.setStrokeColor(HexColor("#C7A039"))
+    c.setStrokeColor("#C7A039")
     c.line(width * 0.62, 5, width, 5)
     c.restoreState()
 
@@ -63,7 +62,7 @@ def draw_contact_footer(c, left=35, right=None, y=25):
 def draw_mpesa_note(c, x, y):
     """Add an explicit payment method without replacing existing bank options."""
     c.saveState()
-    c.setFillColor(HexColor("#064F3B"))
+    c.setFillColor("#064F3B")
     c.setFont("Helvetica-Bold", 8)
     c.drawString(x, y, f"M-Pesa: {MPESA_NUMBER}  |  {MPESA_NAME}")
     c.restoreState()
@@ -91,9 +90,9 @@ def draw_authorized_signature(c, x, line_y):
     """Signed block for finance documents that have no signature region."""
     c.drawImage(verified_signature(), x + 10, line_y + 5, width=110, height=44, preserveAspectRatio=True, mask="auto")
     c.saveState()
-    c.setStrokeColor(HexColor("#082E63"))
+    c.setStrokeColor("#082E63")
     c.line(x, line_y, x + 195, line_y)
-    c.setFillColor(HexColor("#082E63"))
+    c.setFillColor("#082E63")
     c.setFont("Helvetica-Bold", 8.4)
     c.drawString(x, line_y - 13, SIGNATORY_NAME)
     c.setFont("Helvetica", 7.5)

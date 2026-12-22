@@ -2,11 +2,9 @@ from app.services.finance_branding import draw_brand_header, draw_contact_footer
 from datetime import datetime, timezone
 from pathlib import Path
 
-from reportlab.lib import colors
-from reportlab.lib.colors import HexColor
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen import canvas
+from app.services.finance_canvas import A4
+from app.services.finance_canvas import ImageReader
+from app.services import finance_canvas as canvas
 from sqlalchemy.orm import Session
 
 from app.models import FinanceInvoice
@@ -26,15 +24,15 @@ from app.services.finance_invoices import (
 )
 from app.services.transactional_mail import send_message
 
-NAVY = HexColor("#062D63")
-GREEN = HexColor("#087743")
-DARK_GREEN = HexColor("#075135")
-GOLD = HexColor("#D5A62F")
-MUTED = HexColor("#667A96")
-TEXT = HexColor("#102E59")
-LINE = HexColor("#C8DCEC")
-PALE_BLUE = HexColor("#F1F7FC")
-PALE_GREEN = HexColor("#EFF8E6")
+NAVY = "#062D63"
+GREEN = "#087743"
+DARK_GREEN = "#075135"
+GOLD = "#D5A62F"
+MUTED = "#667A96"
+TEXT = "#102E59"
+LINE = "#C8DCEC"
+PALE_BLUE = "#F1F7FC"
+PALE_GREEN = "#EFF8E6"
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets"
 _HEADER_PATH = _ASSET_DIR / "finance_invoice_header.jpg"
@@ -56,7 +54,7 @@ def _fit_text(c: canvas.Canvas, text: str, font: str, size: float, max_width: fl
 
 def _draw_person_icon(c: canvas.Canvas, cx: float, cy: float) -> None:
     c.saveState()
-    c.setFillColor(HexColor("#E6F2FB"))
+    c.setFillColor("#E6F2FB")
     c.circle(cx, cy, 16, fill=1, stroke=0)
     c.setStrokeColor(NAVY)
     c.setLineWidth(1.2)
@@ -67,7 +65,7 @@ def _draw_person_icon(c: canvas.Canvas, cx: float, cy: float) -> None:
 
 def _draw_payment_icon(c: canvas.Canvas, cx: float, cy: float) -> None:
     c.saveState()
-    c.setFillColor(HexColor("#EAF8E8"))
+    c.setFillColor("#EAF8E8")
     c.circle(cx, cy, 16, fill=1, stroke=0)
     c.setStrokeColor(GREEN)
     c.setLineWidth(1.4)
@@ -82,7 +80,7 @@ def _draw_payment_icon(c: canvas.Canvas, cx: float, cy: float) -> None:
 
 def _draw_note_icon(c: canvas.Canvas, cx: float, cy: float) -> None:
     c.saveState()
-    c.setFillColor(HexColor("#E6F2FB"))
+    c.setFillColor("#E6F2FB")
     c.circle(cx, cy, 16, fill=1, stroke=0)
     c.setStrokeColor(NAVY)
     c.setLineWidth(1.2)
@@ -166,7 +164,7 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
     width, height = A4
     left, right = 30, width - 30
     c.setTitle(f"Invoice {invoice.invoice_number}")
-    c.setFillColor(colors.white)
+    c.setFillColor("#ffffff")
     c.rect(0, 0, width, height, fill=1, stroke=0)
 
     header_h = draw_brand_header(c, width, height)
@@ -175,7 +173,7 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
     c.setFillColor(NAVY)
     c.setFont("Helvetica-Bold", 31)
     c.drawString(left, title_y, "INVOICE")
-    c.setStrokeColor(HexColor("#0E65B5")); c.setLineWidth(2); c.line(left, title_y - 11, left + 110, title_y - 11)
+    c.setStrokeColor("#0E65B5"); c.setLineWidth(2); c.line(left, title_y - 11, left + 110, title_y - 11)
     c.setStrokeColor(GREEN); c.line(left + 110, title_y - 11, left + 182, title_y - 11)
     c.setStrokeColor(GOLD); c.line(left + 182, title_y - 11, left + 226, title_y - 11)
     c.setFillColor(MUTED); c.setFont("Helvetica", 9.8)
@@ -183,7 +181,7 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
 
     meta_w, meta_h = 210, 82
     meta_x, meta_y = right - meta_w, title_y - 45
-    c.setFillColor(PALE_BLUE); c.setStrokeColor(HexColor("#BDD4E7")); c.setLineWidth(.7)
+    c.setFillColor(PALE_BLUE); c.setStrokeColor("#BDD4E7"); c.setLineWidth(.7)
     c.roundRect(meta_x, meta_y, meta_w, meta_h, 8, fill=1, stroke=1)
     issue_date = invoice.created_at.strftime("%d %B %Y") if invoice.created_at else datetime.now(timezone.utc).strftime("%d %B %Y")
     meta = [("Invoice No.", invoice.invoice_number), ("Issue Date", issue_date), ("Due Date", invoice.due_date.strftime("%d %B %Y"))]
@@ -206,7 +204,7 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
 
     table_top, table_h = bill_y - 78, 77
     table_w = right - left
-    c.setFillColor(colors.white); c.setStrokeColor(HexColor("#BBD4E7")); c.setLineWidth(.8)
+    c.setFillColor("#ffffff"); c.setStrokeColor("#BBD4E7"); c.setLineWidth(.8)
     c.roundRect(left, table_top - table_h, table_w, table_h, 7, fill=1, stroke=1)
     c.setFillColor(PALE_BLUE); c.roundRect(left, table_top - 29, table_w, 29, 7, fill=1, stroke=0); c.rect(left, table_top - 29, table_w, 8, fill=1, stroke=0)
     x_qty, x_rate, x_amount = 339, 430, 526
@@ -230,7 +228,7 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
 
     totals_w, totals_h = 260, 88
     totals_x, totals_y = right - totals_w, table_top - table_h - 92
-    c.setFillColor(colors.white); c.setStrokeColor(LINE)
+    c.setFillColor("#ffffff"); c.setStrokeColor(LINE)
     c.roundRect(totals_x, totals_y, totals_w, totals_h, 7, fill=1, stroke=1)
     tax_pct = 0 if invoice.subtotal_minor <= 0 else round((invoice.tax_minor / invoice.subtotal_minor) * 100)
     for label, value, ry in (("Subtotal", money(invoice.subtotal_minor, invoice.currency), totals_y + 64), (f"Tax ({tax_pct}%)", money(invoice.tax_minor, invoice.currency), totals_y + 42)):

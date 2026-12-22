@@ -1,10 +1,15 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../../core/mail_api.dart';
 import '../mailbox/attachment_download.dart';
+
+part 'business_tools.dart';
+part 'business_reports.dart';
+part 'business_workspace.dart';
 
 class DocumentState {
   final bool busy;
@@ -47,7 +52,10 @@ class DocumentCubit extends Cubit<DocumentState> {
 }
 
 class DocumentStudio extends StatefulWidget {
-  const DocumentStudio({super.key, required this.api});
+  const DocumentStudio({super.key, required this.api, this.allowReminder = false, this.standalone = false, this.start});
+  final bool standalone;
+  final String? start;
+  final bool allowReminder;
   final MailApi api;
   @override
   State<DocumentStudio> createState() => _DocumentStudioState();
@@ -65,6 +73,62 @@ class _DocumentStudioState extends State<DocumentStudio> {
   var form = GlobalKey<FormState>();
   final archive = <String, Map<String, dynamic>>{};
   bool working = false;
+  bool savedPreview = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final start = widget.start;
+    if (start == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (start == 'profile' || start == 'document' || start == 'template') {
+        browse(start == 'template' ? 'document' : start, asTemplate: start == 'template');
+      } else {
+        directory(start);
+      }
+    });
+  }
+
+  Future<void> requestReview() => runArchive(() async {
+    final entry = archive['document']!;
+    var address = '';
+    final proceed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Request staff approval'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('This colleague can read this saved PDF and approve or reject it. A new assignment replaces any previous review.'),
+        TextField(decoration: const InputDecoration(labelText: 'Staff mailbox'), onChanged: (v) => address = v.trim()),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Assign reviewer')),
+      ]));
+    if (!mounted || proceed != true || address.isEmpty) return;
+    await widget.api.request('POST', "business-documents/reviews/${entry['id']}/assign",
+      body: {'reviewer': address, 'revision': entry['revision']}).timeout(const Duration(seconds: 20));
+    if (mounted) notice('Review requested. Check Business → Approvals for the decision.');
+  });
+
+  bool tracked = false;
+  void refreshForm(VoidCallback change) {
+    setState(() {
+      form = GlobalKey<FormState>();
+      change();
+    });
+  }
+
+  void convertQuotation() {
+    if (kind != 'quotation') return;
+    refreshForm(() {
+      archive.remove('document');
+      kind = 'invoice';
+      fields.remove('reference');
+      fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
+      fields.remove('detail');
+      tracked = false;
+    });
+    notice('Invoice copy created. Enter a due date and review the terms.');
+  }
   static const endpoint = 'business-documents/archive';
 
   void notice(String message) {
@@ -79,7 +143,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
     } catch (error) {
       if (!mounted) return;
       notice(error is MailRequestFailed && error.status == 409
-          ? 'This item changed elsewhere. Reopen it or save a new copy.'
+          ? 'Check the saved version, approval status and invoice reference.'
+          : error is MailRequestFailed && error.status == 422 ? 'Check the staff mailbox, customer details and document fields.'
           : error is MailSessionExpired ? 'Sign in again to access saved documents.'
           : 'Could not access the archive. Check your connection and try again.');
     } finally {
@@ -92,26 +157,130 @@ class _DocumentStudioState extends State<DocumentStudio> {
     'logo': logo, 'accent': accent, 'currency': currency,
   };
 
-  Future<void> save(String category, {bool copy = false}) => runArchive(() async {
+  Future<void> save(String category, {bool copy = false, bool track = false}) => runArchive(() async {
+    if (track) {
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Track this invoice?'),
+        content: const Text('This saves and locks the invoice and adds its full total to outstanding balances. Only track invoices you have issued.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Track invoice')),
+        ]));
+      if (ok != true || !mounted) return;
+    }
     final profile = category == 'profile';
     if (profile && (fields['company'] ?? '').isEmpty) {
       notice('Enter a business name before saving a profile.');
       return;
     }
     final result = await widget.api.request('POST', endpoint, body: {
-      if (!copy) ...?archive[category], 'data': profile ? branding() : payload(),
+      if (!copy) ...?archive[category], if (track) 'track': true, 'data': profile ? branding() : payload(),
     }).timeout(const Duration(seconds: 30));
     if (!mounted) return;
     archive[category] = result;
-    notice(profile ? 'Business profile saved.' : 'Editable document saved.');
+    if (!profile) { tracked = track; savedPreview = true; }
+    notice(track ? 'Invoice added to balances.' : profile ? 'Business profile saved.' : 'Editable document saved.');
   });
 
-  Future<void> browse(String category) => runArchive(() async {
-    final profile = category == 'profile';
+  Future<void> directory(String category) => runArchive(() async {
+    final catalogue = category == 'product' || category == 'service';
     var offset = 0;
     while (mounted) {
       final page = await widget.api.request('GET', endpoint, query: {
         'category': category, 'offset': offset.toString(),
+      }).timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      final selection = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
+        title: Text('Choose $category'),
+        children: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'new'), child: Text('Add $category')),
+          for (final item in page['items'] as List) ListTile(
+            title: Text(item['caption'] as String),
+            trailing: IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Edit $category',
+              onPressed: () => Navigator.pop(ctx, 'edit/${item['id']}')),
+            onTap: () => Navigator.pop(ctx, item['id'] as String)),
+          if (offset > 0) TextButton(onPressed: () => Navigator.pop(ctx, 'prev'), child: const Text('Previous')),
+          if (page['more'] == true) TextButton(onPressed: () => Navigator.pop(ctx, 'next'), child: const Text('Next')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ]));
+      if (!mounted || selection == null) return;
+      if (selection == 'prev' || selection == 'next') {
+        offset += selection == 'prev' ? -25 : 25;
+        continue;
+      }
+      final entry = selection == 'new' ? <String, dynamic>{} :
+          await widget.api.request('GET', '$endpoint/${selection.split('/').last}').timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      var data = (entry['data'] as Map<String, dynamic>?) ?? {};
+      if (selection == 'new' || selection.startsWith('edit/')) {
+        final unit = data['currency'] ?? currency;
+        final input = await businessInput(context, 'Save $category', 'Name',
+          catalogue ? 'Unit price ($unit)' : 'Email or phone (optional)',
+          name: data['name'] ?? '', value: data[catalogue ? 'price' : 'contact'] ?? '',
+          numeric: catalogue, optional: !catalogue);
+        if (input == null || !mounted) return;
+        if (!catalogue) {
+          final extra = await businessInput(context, 'Contact details', 'Phone (optional)', 'Address (optional)',
+            name: data['phone'] ?? '', value: data['address'] ?? '', optional: true, numeric: false, contactDetails: true);
+          if (!mounted || extra == null) return;
+          data = {'phone': extra.first, 'address': extra.last};
+        }
+        data = {'category': category, 'name': input.first,
+          if (!catalogue) ...data,
+          if (catalogue) ...{'price': input.last, 'currency': unit} else 'contact': input.last};
+        await widget.api.request('POST', endpoint, body: {
+          if (entry.isNotEmpty) ...{'id': entry['id'], 'revision': entry['revision']}, 'data': data,
+        }).timeout(const Duration(seconds: 20));
+        if (!mounted) return;
+        notice('Saved $category. Select it to use it.');
+        offset = 0;
+        continue;
+      }
+      if (catalogue && !delivery && data['currency'] != currency) {
+        notice('Choose ${data['currency']} as the document currency first.');
+        return;
+      }
+      final empty = rows.length == 1 && rows.first['description'] == '' && rows.first['price'] == '';
+      if (catalogue && !empty && rows.length >= 50) {
+        notice('Each document can contain up to 50 items.');
+        return;
+      }
+      refreshForm(() {
+        if (catalogue) {
+          if (empty) rows.clear();
+          rows.add({'description': data['name'] as String, 'quantity': '1', 'price': delivery ? '' : data['price'] as String});
+        } else {
+          fields['party'] = data['name'] as String;
+          fields.remove('customer_id');
+          if (category == 'customer') fields['customer_id'] = selection;
+        }
+      });
+      return;
+    }
+  });
+
+  Future<void> browse(String category, {bool asTemplate = false}) => runArchive(() async {
+    String search = '', filter = '';
+    final profile = category == 'profile';
+    if (!profile) {
+      final proceed = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
+        builder: (ctx, redraw) => AlertDialog(
+          title: Text(asTemplate ? 'Choose a template' : 'Find documents'),
+          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(maxLength: 100, decoration: const InputDecoration(labelText: 'Reference or recipient'), onChanged: (v) => search = v.trim()),
+            DropdownButton<String>(isExpanded: true, value: filter, onChanged: (v) => redraw(() => filter = v ?? ''),
+              items: [const DropdownMenuItem(value: '', child: Text('All types')),
+                for (final entry in kinds.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))]),
+          ])),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Search'))],
+        )));
+      if (!mounted || proceed != true) return;
+    }
+    var offset = 0;
+    while (mounted) {
+      final page = await widget.api.request('GET', endpoint, query: {
+        'category': category, 'offset': offset.toString(), 'search': search, 'kind': filter,
       }).timeout(const Duration(seconds: 20));
       if (!mounted) return;
       final items = (page['items'] as List).cast<Map<String, dynamic>>();
@@ -150,10 +319,20 @@ class _DocumentStudioState extends State<DocumentStudio> {
         archive[category] = {'id': entry['id'], 'revision': entry['revision']};
         if (!profile) {
           archive.remove('profile');
+          tracked = entry['tracked'] == true;
           kind = data['kind'] as String;
           fields.clear();
           for (final key in ['party','issued','detail','reference','tax','notes']) {
             fields[key] = data[key] as String;
+          }
+          if (!asTemplate) {
+            if (data['customer_id'] != null) fields['customer_id'] = data['customer_id'] as String;
+            fields['payment_url'] = data['payment_url'] ?? '';
+          } else {
+            archive.remove('document');
+            tracked = false;
+            for (final key in ['party', 'reference', 'detail', 'notes']) { fields.remove(key); }
+            fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
           }
           rows.clear();
           for (final line in data['items'] as List) {
@@ -223,7 +402,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
       keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
       decoration: InputDecoration(labelText: label, hintText: date ? 'YYYY-MM-DD' : null,
         counterText: '', border: const OutlineInputBorder()),
-      onChanged: (v) => target[key] = v.trim(),
+      onChanged: (v) {
+        target[key] = v.trim();
+        if (key == 'party') setState(() { fields.remove('customer_id'); });
+      },
       validator: (raw) {
         final v = raw?.trim() ?? '';
         if (v.isEmpty) return optional ? null : 'Required';
@@ -237,6 +419,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
           return 'Use e.g. 12.50';
         }
         if (key == 'tax' && double.parse(v) > 100) return 'Use 0 to 100';
+        if (key == 'payment_url' && !RegExp(r'^https://(portal\.)?pay\.ithute\.co\.ls/p/p_[A-Za-z0-9]{12,22}$').hasMatch(v)) return 'Use an iPay hosted payment link';
         if (key == 'reference' && !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(v)) return 'Use letters, numbers, - or _';
         return null;
       }));
@@ -244,6 +427,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
 
   Future<void> generate() async {
     if (!form.currentState!.validate()) return;
+    savedPreview = false;
     await cubit.preview(payload());
     if (mounted && cubit.state.file != null) fields['reference'] = cubit.number;
   }
@@ -265,8 +449,21 @@ class _DocumentStudioState extends State<DocumentStudio> {
           TextButton.icon(onPressed: () => browse('document'), icon: const Icon(Icons.folder_open), label: const Text('Saved documents')),
           TextButton(onPressed: () => browse('profile'), child: const Text('Business profiles')),
         ]),
+        OutlinedButton.icon(onPressed: () async {
+          final draft = await Navigator.push<InvoiceReminder>(context, MaterialPageRoute(
+            builder: (_) => InvoiceDashboard(api: widget.api, allowReminder: widget.allowReminder)));
+          if (mounted && draft != null) Navigator.pop(context, draft);
+        }, icon: const Icon(Icons.account_balance_wallet_outlined), label: const Text('Invoice balances')),
         choice('Document', kind, kinds, (v) {
-          if (v != kind) { fields.remove('detail'); kind = v; }
+          if (v == kind) return;
+          fields.remove('detail');
+          fields.remove('reference');
+          fields.remove('payment_url');
+          fields.remove('customer_id');
+          archive.remove('document');
+          tracked = false;
+          form = GlobalKey<FormState>();
+          kind = v;
         }),
         field('company', 'Business name'),
         field('contact', 'Contact details (optional)', optional: true, limit: 110),
@@ -283,13 +480,22 @@ class _DocumentStudioState extends State<DocumentStudio> {
           TextButton(onPressed: () => save('profile'), child: Text(archive.containsKey('profile') ? 'Update profile' : 'Save profile')),
           if (archive.containsKey('profile')) TextButton(onPressed: () => save('profile', copy: true), child: const Text('Save new profile')),
         ]),
+        if (!payroll) Wrap(children: [
+          TextButton(onPressed: () => directory('customer'), child: const Text('Customers')),
+          TextButton(onPressed: () => directory('supplier'), child: const Text('Suppliers')),
+        ]),
         field('party', payroll ? 'Employee' : 'Customer or recipient'),
+        if (fields['customer_id'] != null) SelectableText("Customer ID · ${fields['customer_id']}"),
         field('reference', 'Reference (auto if blank)', optional: true, limit: 24),
         field('issued', 'Issue date (YYYY-MM-DD)', date: true, limit: 10),
         field('detail', details[kind]! + (deadline ? ' (YYYY-MM-DD)' : ''), date: deadline),
         if (!delivery) choice('Currency', currency, const {'LSL':'LSL', 'ZAR':'ZAR', 'USD':'USD', 'GBP':'GBP', 'EUR':'EUR'}, (v) => currency = v),
         const SizedBox(height: 20),
         Text(payroll ? 'Earnings and deductions' : 'Line items', style: Theme.of(context).textTheme.titleMedium),
+        if (!payroll) Wrap(children: [
+          TextButton(onPressed: () => directory('product'), child: const Text('Products')),
+          TextButton(onPressed: () => directory('service'), child: const Text('Services')),
+        ]),
         for (final row in rows) Card(key: ObjectKey(row), child: Padding(padding: const EdgeInsets.all(10),
           child: Column(children: [
             field('description', 'Description', row: row),
@@ -305,8 +511,14 @@ class _DocumentStudioState extends State<DocumentStudio> {
         TextButton.icon(onPressed: rows.length >= 50 ? null : () => setState(() => rows.add(newLine())),
           icon: const Icon(Icons.add), label: const Text('Add line')),
         if (!delivery && !payroll) field('tax', 'Tax added (%)'),
+        if (kind == 'invoice') ...[
+          field('payment_url', 'Existing iPay link (optional)', optional: true, limit: 110),
+          const Text('Check the merchant and amount in iPay. A link does not confirm payment.'),
+        ],
         field('notes', 'Notes or terms (optional)', optional: true, limit: 400),
         const SizedBox(height: 16),
+        if (kind == 'quotation') OutlinedButton(onPressed: convertQuotation, child: const Text('Convert to invoice')),
+        const Text('A blank reference reserves the next number on preview. Unused previews can leave gaps.'),
         const Text('Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (state.busy) const LinearProgressIndicator()
@@ -324,11 +536,14 @@ class _DocumentStudioState extends State<DocumentStudio> {
               Expanded(child: PdfViewer.data(file.bytes!, sourceName: '${file.name}-${identityHashCode(file)}')),
               Text(state.summary, style: Theme.of(context).textTheme.titleMedium),
               Wrap(alignment: WrapAlignment.center, children: [
-                TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
+                if (kind == 'invoice' && !tracked) TextButton(onPressed: () => save('document', track: true), child: const Text('Save & track')),
+                if (tracked) const Text('Tracked invoice locked. Save changes as a copy.'),
+                if (!tracked) TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
                 if (archive.containsKey('document')) TextButton(onPressed: () => save('document', copy: true), child: const Text('Save a copy')),
                 TextButton(onPressed: cubit.edit, child: const Text('Edit')),
                 TextButton(onPressed: () => saveBytes(file.bytes!, file.name, type: 'application/pdf'), child: const Text('Download')),
-                FilledButton(onPressed: () => Navigator.pop(context, file), child: const Text('Attach PDF')),
+                if (savedPreview && !tracked) TextButton(onPressed: requestReview, child: const Text('Request approval')),
+                if (!widget.standalone) FilledButton(onPressed: () => Navigator.pop(context, file), child: const Text('Attach PDF')),
               ]),
             ]))), if (working && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator()])));
     });

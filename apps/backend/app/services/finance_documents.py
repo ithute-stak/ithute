@@ -5,11 +5,9 @@ from io import BytesIO
 import os
 from pathlib import Path
 
-from reportlab.lib import colors
-from reportlab.lib.colors import HexColor
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen import canvas
+from app.services.finance_canvas import A4
+from app.services.finance_canvas import ImageReader
+from app.services import finance_canvas as canvas
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -36,14 +34,14 @@ from app.services.finance_invoices import (
 from app.services.finance_mail import send_finance_message
 from app.services.finance_branding import draw_brand_header, draw_contact_footer, verified_signature
 
-NAVY = HexColor("#062D63")
-GREEN = HexColor("#087743")
-GOLD = HexColor("#D5A62F")
-MUTED = HexColor("#667A96")
-TEXT = HexColor("#102E59")
-LINE = HexColor("#C8DCEC")
-PALE_BLUE = HexColor("#F1F7FC")
-PALE_GREEN = HexColor("#EFF8E6")
+NAVY = "#062D63"
+GREEN = "#087743"
+GOLD = "#D5A62F"
+MUTED = "#667A96"
+TEXT = "#102E59"
+LINE = "#C8DCEC"
+PALE_BLUE = "#F1F7FC"
+PALE_GREEN = "#EFF8E6"
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets"
 _HEADER_PATH = _ASSET_DIR / "finance_invoice_header.jpg"
 _SIGNATURE_PATH = _ASSET_DIR / "koetlisi_theko_mofoka_signature.png"
@@ -169,7 +167,7 @@ def _header(c: canvas.Canvas, width: float, height: float, *, quotation: bool = 
         c.saveState()
         c.setFillColor(NAVY)
         c.rect(0, height - header_h, width, header_h, stroke=0, fill=1)
-        c.setFillColor(colors.white)
+        c.setFillColor("#ffffff")
         c.setFont("Helvetica-Bold", 24)
         c.drawString(40, height - 64, "ITHUTE")
         c.setFont("Helvetica", 12)
@@ -200,7 +198,7 @@ def _draw_items(c: canvas.Canvas, *, items: list[dict], currency: str, left: flo
     table_h = head_h + row_h * count
     table_w = right - left
     c.setStrokeColor(LINE)
-    c.setFillColor(colors.white)
+    c.setFillColor("#ffffff")
     c.roundRect(left, top - table_h, table_w, table_h, 6, fill=1, stroke=1)
     c.setFillColor(PALE_BLUE)
     c.roundRect(left, top - head_h, table_w, head_h, 6, fill=1, stroke=0)
@@ -242,7 +240,7 @@ def render_document_pdf(document: FinanceDocument) -> bytes:
     c = canvas.Canvas(buffer, pagesize=A4)
     width, height = A4
     left, right = 30, width - 30
-    c.setFillColor(colors.white)
+    c.setFillColor("#ffffff")
     c.rect(0, 0, width, height, fill=1, stroke=0)
     header_h = draw_brand_header(c, width, height)
 
@@ -290,7 +288,7 @@ def render_document_pdf(document: FinanceDocument) -> bytes:
 
     totals_w, totals_h = 260, 88
     totals_x, totals_y = right - totals_w, table_bottom - 98
-    c.setFillColor(colors.white); c.setStrokeColor(LINE)
+    c.setFillColor("#ffffff"); c.setStrokeColor(LINE)
     c.roundRect(totals_x, totals_y, totals_w, totals_h, 7, fill=1, stroke=1)
     for label, value, ry in (("Subtotal", money(document.subtotal_minor, document.currency), totals_y + 64), ("Tax", money(document.tax_minor, document.currency), totals_y + 42)):
         c.setFillColor(MUTED); c.setFont("Helvetica", 8.8); c.drawString(totals_x + 17, ry, label)
@@ -318,7 +316,7 @@ def render_receipt_pdf(payment: FinancePayment) -> bytes:
     invoice = payment.invoice
     buffer = BytesIO(); c = canvas.Canvas(buffer, pagesize=A4); width, height = A4
     left, right = 40, width - 40
-    c.setFillColor(colors.white); c.rect(0, 0, width, height, fill=1, stroke=0)
+    c.setFillColor("#ffffff"); c.rect(0, 0, width, height, fill=1, stroke=0)
     header_h = draw_brand_header(c, width, height)
     y = height - header_h - 45
     c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 30); c.drawString(left, y, "PAYMENT RECEIPT")
@@ -349,7 +347,7 @@ def render_credit_note_pdf(credit: FinanceCreditNote) -> bytes:
     invoice = credit.invoice
     buffer = BytesIO(); c = canvas.Canvas(buffer, pagesize=A4); width, height = A4
     left, right = 40, width - 40
-    c.setFillColor(colors.white); c.rect(0, 0, width, height, fill=1, stroke=0)
+    c.setFillColor("#ffffff"); c.rect(0, 0, width, height, fill=1, stroke=0)
     header_h = draw_brand_header(c, width, height)
     y = height - header_h - 45
     c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 30); c.drawString(left, y, "CREDIT NOTE")

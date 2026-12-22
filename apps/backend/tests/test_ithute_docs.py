@@ -7,11 +7,53 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from PIL import Image
 from pydantic import ValidationError
 
 from app.api.v1 import webmail
 from app.services import ithute_docs as docs
+
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAYAAAC0VX7mAAAAG0lEQVQoz2NkaGj4z0BFwERNw0YNHDVwsBgIAG2CAhO0v/HpAAAAAElFTkSuQmCC"
+JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAUAAoDAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAYJ/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8Anu1TQ4AAAAD/2Q=="
+
+
+def read_pdf(encoded):
+    from pypdf import PdfReader
+    return PdfReader(io.BytesIO(base64.b64decode(encoded)))
+
+
+def links(encoded):
+    return [annotation.get_object()["/A"]["/URI"] for page in read_pdf(encoded).pages
+            for annotation in page.get("/Annots", []) if annotation.get_object()["/Subtype"] == "/Link"]
+
+
+@pytest.mark.parametrize("logo", [PNG, JPG])
+def test_logo_embedded(logo):
+    doc = docs.Document(**sample(kind="delivery", detail="Maseru", logo=logo,
+                                items=[dict(description="Box")]))
+    page = read_pdf(docs.render(doc, "sender@example.org")["pdf_base64"]).pages[0]
+    assert any(obj.get_object()["/Subtype"] == "/Image" for obj in page["/Resources"]["/XObject"].values())
+    assert "Delivery note" in page.extract_text()
+
+
+def test_reject_oversized_and_animated_logo():
+    raw = base64.b64decode(PNG)
+    for bad in (raw[:16] + (2049).to_bytes(4, "big") + raw[20:], raw[:33] + b"acTL" + raw[33:], raw[:-3]):
+        with pytest.raises(ValueError):
+            docs.logo_image(base64.b64encode(bad).decode())
+
+
+def test_report_repeats_headers_and_preserves_amounts():
+    from decimal import Decimal
+    from app.services.imail_reports import pdf
+    report = pdf("Customer statement", "Test", [
+        ("Activity", ["Customer", "Change"], [480, 180],
+         [["Example", Decimal("12345.67")] for _ in range(85)])])
+    pages = read_pdf(base64.b64encode(report)).pages
+    assert len(pages) > 1
+    texts = [page.extract_text() for page in pages]
+    assert all("Change" in body for body in texts)
+    assert sum(body.count("12,345.67") for body in texts) == 85
 
 
 def sample(**overrides):
@@ -41,9 +83,7 @@ def test_delivery_access_and_pagination(monkeypatch):
     app.include_router(webmail.router)
     client = TestClient(app)
     url = "/webmail/business-documents/render"
-    logo = io.BytesIO()
-    Image.new("RGB", (20, 10)).save(logo, "PNG")
-    body = sample(kind="delivery", detail="Maseru", logo=base64.b64encode(logo.getvalue()).decode(),
+    body = sample(kind="delivery", detail="Maseru", logo=PNG,
                   items=[dict(description="W"*100, quantity=2)]*50)
     assert client.post(url, json=body).status_code == 401
     monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("test@example.org", ""))
@@ -53,7 +93,7 @@ def test_delivery_access_and_pagination(monkeypatch):
     data = response.json()
     assert data["filename"] == "DLV-A-1.pdf"
     assert data["summary"] == "Units delivered  100"
-    assert base64.b64decode(data["pdf_base64"]).count(b"/Type /Page") > 2
+    assert len(read_pdf(data["pdf_base64"]).pages) > 2
 
 
 @pytest.mark.parametrize("params", [
@@ -86,6 +126,9 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
 
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     store.archive.create(engine)
+    store.ledger.create(engine)
+    store.activity.create(engine)
+    store.reviews.create(engine)
     app = FastAPI()
     app.include_router(webmail.router)
     client = TestClient(app)
@@ -121,3 +164,318 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
             assert client.get(path).json()["data"]["company"] == "Private Revision"
         for row in db.execute(select(store.archive)):
             assert "Private" not in row.caption and "Private" not in row.payload
+
+
+
+def test_business_ledger_directory_and_series(monkeypatch):
+    from decimal import Decimal
+    from uuid import uuid4
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.series, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    first, second = uuid4(), uuid4()
+    current = [first]
+    root = "/webmail/business-documents"
+    url, invoices = root + "/archive", root + "/invoices"
+    with Session(engine) as db:
+        app.dependency_overrides[webmail.get_db] = lambda: db
+        assert client.get(invoices).status_code == 401
+        monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("a@example.org", ""))
+        monkeypatch.setattr(store, "owner", lambda db, address: current[0])
+        delivery = sample(kind="delivery", reference="", detail="Maseru", items=[dict(description="Box")])
+        for expected in ["000001", "000002"]:
+            assert client.post(root + "/render", json=delivery).json()["number"] == "DLV-2026-" + expected
+        for category in ["customer", "supplier", "product", "service"]:
+            extra = dict(price="10.25", currency="LSL") if category in ("product", "service") else dict(contact="Maseru")
+            item = dict(category=category, name="Example", **extra)
+            key = client.post(url, json={"data": item}).json()["id"]
+            assert client.get(url + "/" + key).json()["data"]["category"] == category
+            assert len(client.get(url, params={"category": category}).json()["items"]) == 1
+        monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000.00")})
+        invoice = sample(issued="2000-01-01", detail="2000-01-31")
+        entry = client.post(url, json={"track": True, "data": invoice}).json()
+        assert client.post(url, json={"track": True, "data": invoice}).status_code == 409
+        assert client.post(url, json={**entry, "data": invoice}).status_code == 409
+        assert client.post(url, json={"track": True, "data": dict(invoice, currency="USD", reference="A-2")}).status_code == 200
+        overview = client.get(invoices).json()
+        assert overview["outstanding"] == {"LSL": "12000.00", "USD": "12000.00"}
+        assert overview["items"][0]["status"] == "Overdue"
+        pay = invoices + "/" + entry["id"] + "/payments"
+        payment = dict(revision=1, amount="10.01", receipt="Private-Receipt")
+        assert client.post(pay, json=payment).json()["balance"] == "11989.99"
+        assert client.post(pay, json=dict(payment, receipt="R2")).status_code == 409
+        assert client.post(pay, json=dict(payment, revision=2)).status_code == 409
+        assert client.post(pay, json=dict(payment, revision=2, receipt="R2", amount="11990")).status_code == 422
+        current[0] = second
+        assert client.get(invoices).json()["items"] == []
+        assert client.post(pay, json=payment).status_code == 404
+        assert client.post(root + "/render", json=delivery).json()["number"] == "DLV-2026-000001"
+        current[0] = first
+        assert client.post(pay, json=dict(payment, revision=2, receipt="R2", amount="11989.99")).json()["balance"] == "0.00"
+        assert client.get(invoices).json()["items"][-1]["status"] == "Paid"
+        assert "Private-Receipt" not in db.scalar(select(store.ledger.c.payload))
+
+        from datetime import date
+        reverse = invoices + "/" + entry["id"] + "/reversals"
+        undo = dict(revision=3, original="R2", reason="Wrong receipt")
+        assert client.post(reverse, json=undo).json()["balance"] == "11989.99"
+        assert client.post(reverse, json=dict(undo, revision=4)).status_code == 409
+        credit = dict(kind="credit", revision=4, receipt="CN-1", amount="89.99", reason="Returned items")
+        assert client.post(pay, json=credit).json()["balance"] == "11900.00"
+        credit_url = invoices + "/" + entry["id"] + "/credits/3"
+        assert base64.b64decode(client.get(credit_url).json()["content"]).startswith(b"%PDF-")
+        today = store.local_today()
+        selection = dict(month=today.isoformat(), customer="invoice:" + entry["id"])
+        report = client.post(root + "/reports", json=selection).json()
+        assert report["totals"]["LSL"]["Closing"] == "11900.00"
+        assert report["totals"]["LSL"]["91+"] == "11900.00"
+        assert report["totals"]["LSL"]["Credits"] == "89.99"
+        assert report["totals"]["LSL"]["Reversed"] == "11989.99"
+        current[0] = second
+        assert client.get(credit_url).status_code == 404
+        assert client.post(root + "/reports", json=selection).json()["totals"] == {}
+        assert client.post(reverse, json=undo).status_code == 404
+        current[0] = first
+        repeat = invoices + "/" + entry["id"] + "/repeat"
+        monkeypatch.setattr(store, "local_today", lambda: date(2000, 1, 31))
+        assert client.post(repeat, json=dict(action="start", revision=5)).json()["next_issue"] == "2000-02-01"
+        assert client.post(repeat, json=dict(action="generate", revision=6)).status_code == 409
+        monkeypatch.setattr(store, "local_today", lambda: date(2000, 2, 1))
+        assert client.post(repeat, json=dict(action="generate", revision=6)).json()["next_issue"] == "2000-03-01"
+        assert client.post(repeat, json=dict(action="generate", revision=6)).status_code == 409
+        assert client.post(repeat, json=dict(action="stop", revision=7)).json()["next_issue"] is None
+        assert client.post(repeat, json=dict(action="start", revision=8)).json()["next_issue"] == "2000-03-01"
+        documents = client.get(url, params={"category": "document"}).json()["items"]
+        draft = client.get(url + "/" + documents[0]["id"]).json()
+        assert not draft["tracked"] and draft["data"]["detail"] == "2000-03-02"
+        assert len(client.get(invoices).json()["items"]) == 2
+
+
+def test_month_end_and_statement_exports(monkeypatch):
+    from datetime import date
+    from openpyxl import load_workbook
+    from app.services import imail_reports as reports
+    from app.services import imail_archive as store
+    assert store.following_month(date(2024, 1, 31), 31) == date(2024, 2, 29)
+    assert store.following_month(date(2024, 2, 29), 31) == date(2024, 3, 31)
+    from uuid import uuid4
+    data = dict(id=uuid4(), customer_id=str(uuid4()), issued="2026-01-01", due="2026-01-29", party="=Example", reference="INV-1",
+                total="100.00", currency="LSL", payments=[
+                    dict(recorded="2026-01-31T23:00:00+00:00", amount="25.50", receipt="R1"),
+                    dict(recorded="2026-03-01T00:00:00+00:00", amount="10.00", receipt="R2")])
+    monkeypatch.setattr(store, "dashboard", lambda *_: {"items": [data, dict(data, customer_id=str(uuid4()))]})
+    monkeypatch.setattr(store, "local_today", lambda: date(2026, 3, 2))
+    def run(fmt):
+        return reports.generate(None, None, reports.Selection(month="2026-02-01", customer="customer:" + data["customer_id"], output=fmt))
+
+    row = run("screen")["totals"]["LSL"]
+    assert row["Opening"] == "100.00" and row["Closing"] == row["1–30"] == "74.50"
+    assert base64.b64decode(run("pdf")["content"]).startswith(b"%PDF-")
+    workbook = load_workbook(io.BytesIO(base64.b64decode(run("xlsx")["content"])))
+    assert workbook["Activity"]["C4"].data_type == "s"
+    assert workbook["Activity"]["G4"].value == -25.50
+
+
+def test_staff_review_scope_and_version(monkeypatch):
+    from decimal import Decimal
+    from uuid import uuid4
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    tenant, owner, reviewer, other = uuid4(), uuid4(), uuid4(), uuid4()
+    current = [owner]
+    root = "/webmail/business-documents"
+    archive = root + "/archive"
+    with Session(engine) as db:
+        db.execute(text("CREATE TABLE mailboxes (id CHAR(32), tenant_id CHAR(32), address TEXT, status TEXT)"))
+        for actor, address in [(owner, "owner"), (reviewer, "staff"), (other, "outside")]:
+            db.execute(text("INSERT INTO mailboxes VALUES (:id, :tenant, :address, 'active')"),
+                       dict(id=actor.hex, tenant=(tenant if actor != other else uuid4()).hex,
+                            address=address+"@example.org"))
+        db.commit()
+        app.dependency_overrides[webmail.get_db] = lambda: db
+        monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("a@example.org", ""))
+        monkeypatch.setattr(store, "owner", lambda db, address: current[0])
+        monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000")})
+        customer = client.post(archive, json={"data": dict(category="customer", name="Customer",
+                               phone="123", address="Maseru")}).json()
+        form = sample(customer_id=customer["id"], payment_url="https://portal.pay.ithute.co.ls/p/p_abc123456789xyz")
+        entry = client.post(archive, json={"data": form}).json()
+        assert client.get(archive, params=dict(category="document", kind="invoice", search="a-1")).json()["items"]
+        assert not client.get(archive, params=dict(category="document", kind="receipt")).json()["items"]
+        review = root + "/reviews/" + entry["id"]
+        def assign(address, revision=1):
+            return client.post(review + "/assign", json=dict(reviewer=address+"@example.org", revision=revision))
+
+        assert assign("outside").status_code == assign("owner").status_code == 422
+        assert assign("staff").status_code == 200
+        assert client.post(archive, json=dict(entry, data=form, track=True)).status_code == 409
+        decision = dict(revision=1, status="approved")
+        assert client.post(review + "/decision", json=decision).status_code == 404
+        current[0] = other
+        assert not client.get(root + "/reviews").json()["items"]
+        assert client.get(review + "/preview?revision=1").status_code == 404
+        assert client.post(archive, json={"data": form}).status_code == 422
+        current[0] = reviewer
+        assert client.get(archive + "/" + entry["id"]).status_code == 404
+        assert client.get(root + "/reviews").json()["items"][0]["assigned"]
+        current[0] = owner
+        entry = client.post(archive, json=dict(entry, data=form)).json()
+        current[0] = reviewer
+        assert client.post(review + "/decision", json=decision).status_code == 404
+        current[0] = owner
+        assert assign("staff", 2).status_code == 200
+        current[0] = reviewer
+        assert client.post(review + "/decision", json=dict(decision, revision=2)).status_code == 200
+        current[0] = owner
+        assert client.post(archive, json=dict(entry, data=dict(form, notes="Changed"), track=True)).status_code == 409
+        assert client.post(archive, json=dict(entry, data=form, track=True)).status_code == 200
+        events = client.get(root + "/activity").json()["items"]
+        assert any(e["actor"] == str(reviewer) and e["action"] == "Review approved" for e in events)
+        assert not any("payment_url" in e for e in events)
+
+
+def test_invoice_payment_link_is_restricted(monkeypatch):
+    from decimal import Decimal
+    monkeypatch.setattr(docs, "totals", lambda doc: dict(total=Decimal("12000"), gross=Decimal("12000"), tax=Decimal(0)))
+    url = "https://portal.pay.ithute.co.ls/p/p_abc123456789xyz"
+    result = docs.render(docs.Document(**sample(payment_url=url)), "a@example.org")
+    assert links(result["pdf_base64"]) == [url]
+    for bad in [url+"?next=x", url.replace(".ls/", ".ls.example.com/"), url.replace("https:", "http:")]:
+        with pytest.raises(ValidationError):
+            docs.Document(**sample(payment_url=bad))
+
+
+
+def test_ipay_merchant_binding_and_hosted_collection(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from uuid import UUID, uuid4
+    from decimal import Decimal
+    import httpx
+    from sqlalchemy import create_engine, text, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store, imail_ipay as gateway
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.ledger, store.reviews, store.activity, gateway.jobs):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    owner, outsider = uuid4(), uuid4()
+    acting = [owner]
+    monkeypatch.delenv("IMAIL_IPAY_ENABLED", raising=False)
+    assert not gateway.available(owner)
+    cfg = dict(merchant="sample", application="sample-app", key="fixture")
+    monkeypatch.setattr(gateway, "binding", lambda _: cfg)
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("a@example.org", ""))
+    monkeypatch.setattr(store, "owner", lambda db, address: acting[0])
+    monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000")})
+    monkeypatch.setattr(docs, "totals", lambda doc: dict(total=Decimal("12000"), gross=Decimal("12000"), tax=Decimal("0")))
+    calls = []
+    checkout = {}
+    payment = {}
+    checkout_url = "https://portal.pay.ithute.co.ls/pay/chk_abcdefghijklmnop"
+
+    def fake(cfg, path, payload=None, key=None):
+        if payload:
+            calls.append(key)
+            if len(calls) == 1:
+                raise httpx.ReadTimeout("simulated lost reply")
+            checkout.update(session="cs_abcdefghijklmnop", merchant="sample", application="sample-app",
+                environment="live", reference=key, status="open", currency="LSL", amount="12000.00",
+                payment=None, expires_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat())
+            return dict(payload, public_id=checkout["session"], checkout_url=checkout_url)
+        assert path == gateway.ROOT + "/" + checkout["session"] + "/collection"
+        return checkout
+
+    monkeypatch.setattr(gateway, "request", fake)
+    with Session(engine) as db:
+        db.execute(text("CREATE TABLE mailboxes (id CHAR(32), address TEXT, status TEXT)"))
+        db.execute(text("INSERT INTO mailboxes VALUES (:id, 'a@example.org', 'active')"), {"id": owner.hex})
+        db.commit()
+        app.dependency_overrides[webmail.get_db] = lambda: db
+        prefix = "/webmail/business-documents"
+        entry = client.post(prefix + "/archive", json=dict(track=True, data=sample())).json()
+        url = prefix + "/invoices/" + entry["id"]
+        invoice = UUID(entry["id"])
+
+        def item():
+            return client.get(prefix + "/invoices").json()["items"][0]
+
+        def command(action):
+            return client.post(url + "/ipay", json=dict(action=action, revision=item()["revision"]))
+
+        assert command("create").json()["status"] == "unavailable"
+        assert command("create").status_code == 409
+        assert command("check").json()["status"] == "open"
+        assert len(calls) == 2 and calls[0] == calls[1]
+        assert item()["ipay"]["url"] == checkout_url
+        assert links(client.get(url + "/ipay/invoice").json()["content"]) == [checkout_url]
+        assert client.post(url + "/payments", json=dict(amount="10", receipt="R", revision=item()["revision"])).status_code == 409
+        acting[0] = outsider
+        assert client.post(url + "/ipay", json=dict(action="check", revision=3)).status_code == 404
+        assert client.get(url + "/ipay/invoice").status_code == 404
+        acting[0] = owner
+        assert client.get(url + "/ipay/receipt").status_code == 409
+        checkout["expires_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        assert command("check").json()["status"] == "expired"
+        assert command("retry").json()["status"] == "open"
+        assert calls[-1] != calls[0]
+        payment.update(status="unknown", provider="mpesa", reference=calls[-1], currency="LSL",
+                       id="pi_abcdefghijklmnop", amount="12000.00")
+        checkout.update(payment=payment, status="processing")
+        assert command("check").json()["status"] == "pending"
+        assert command("retry").status_code == 409
+        payment.update(status="succeeded", amount="12001")
+        assert command("check").json()["status"] == "review"
+        payment["amount"] = "12000.00"
+        checkout["merchant"] = "wrong"
+        assert command("check").json()["status"] == "review"
+        checkout["merchant"] = "sample"
+        checkout["environment"] = "test"
+        assert command("check").json()["status"] == "review"
+        assert item()["balance"] == "12000.00"
+        checkout["environment"] = "live"
+        monkeypatch.setattr(gateway, "SessionLocal", lambda: Session(engine))
+        db.execute(gateway.jobs.update().values(due=datetime.now(timezone.utc) - timedelta(minutes=1)))
+        db.commit()
+        gateway.tick()
+        gateway.tick()
+        assert item()["balance"] == "0.00"
+        assert len(item()["payments"]) == 1
+        assert gateway.reconcile(db, owner, invoice, cfg)["status"] == "paid"
+        assert command("retry").status_code == 409
+        assert db.scalar(select(gateway.jobs.c.settlement)) == payment["id"]
+        assert base64.b64decode(client.get(url + "/ipay/receipt").json()["content"]).startswith(b"%PDF-")
+        assert "candidate" not in item()["ipay"]
+        assert "fixture" not in str(item())
+
+
+def test_ipay_failed_checkout_requires_terminal_agreement(monkeypatch):
+    from app.services import imail_ipay as gateway
+    attempt = dict(session="cs_demo", merchant="m", application="a", reference="IM-ref", amount="50.00")
+    row = dict(attempt, currency="LSL", environment="live", status="processing",
+               payment=dict(provider="mpesa", id="pi_abcdefghijklmnop", status="failed",
+                            currency="LSL", amount="50", reference="IM-ref"))
+    monkeypatch.setattr(gateway, "request", lambda *_: row)
+    assert gateway.examine(attempt, attempt) == "pending"
+    row["status"] = "failed"
+    assert gateway.examine(attempt, attempt) == "failed"

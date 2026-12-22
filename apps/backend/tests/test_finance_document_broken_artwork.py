@@ -2,8 +2,8 @@
 from io import BytesIO
 from unittest.mock import patch
 
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
+from app.services.finance_canvas import A4
+from app.services import finance_canvas as canvas
 
 from app.services import finance_documents
 

@@ -1,18 +1,13 @@
 """Ithute Docs. Render an authenticated, single-request business PDF in memory."""
 import base64
-import io
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
-from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.utils import ImageReader, simpleSplit
-from reportlab.pdfgen.canvas import Canvas
-
+from app.services.imail_pdf import BusinessPDF, logo_image
 from app.services.engine_runtime import JAVA_WORKER_URL
 
 
@@ -42,6 +37,8 @@ class Document(BaseModel):
     company: Label
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
     party: Label
+    customer_id: UUID | None = None
+    payment_url: str = Field(default="", pattern=r"^$|^https://(portal\.)?pay\.ithute\.co\.ls/p/p_[A-Za-z0-9]{12,22}$")
     issued: date
     detail: Label
     reference: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,24}$")
@@ -54,6 +51,8 @@ class Document(BaseModel):
 
     @model_validator(mode="after")
     def validate_document(self):
+        if self.payment_url and self.kind != "invoice":
+            raise ValueError("Payment links are for invoices only")
         if self.kind in ("quotation", "invoice"):
             deadline = date.fromisoformat(self.detail)
             if deadline < self.issued or self.detail != deadline.isoformat():
@@ -95,20 +94,10 @@ def totals(doc):
     return values
 
 
-def logo_image(encoded):
-    if not encoded:
-        return None
-    try:
-        with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)), formats=["PNG", "JPEG"]) as image:
-            if image.width > 2048 or image.height > 2048 or getattr(image, "is_animated", False):
-                raise ValueError()
-            return ImageReader(image.convert("RGBA"))
-    except Exception as exc:
-        raise ValueError("Invalid logo") from exc
-
-
 def render(doc, sender):
     title, prefix, party, detail, label = KINDS[doc.kind]
+    if "/pay/chk_" in doc.payment_url:
+        label = "Invoice total"
     number = doc.reference or f"{prefix}-{doc.issued.year}-{uuid4().hex[:10].upper()}"
     logo = logo_image(doc.logo)
     values = totals(doc)
@@ -116,42 +105,17 @@ def render(doc, sender):
     payroll = doc.kind == "payslip"
     accent = {"jade": "#086452", "navy": "#215495", "plum": "#773962"}[doc.accent]
     ink, muted, tint = "#142d39", "#49606b", "#eff4f6"
-    stream = io.BytesIO()
-    pdf = Canvas(stream, pagesize=A4, pageCompression=1)
-    pdf.setTitle(f"{title} {number}")
-    pdf.setAuthor(doc.company)
-    width, height = A4
+    pdf = BusinessPDF(f"{title} {number}", doc.company)
+    width, height = pdf.width, pdf.height
     left, right = 40, width - 40
-    normal, bold = "Helvetica", "Helvetica-Bold"
-
-    def box(x, y, w, h, color):
-        pdf.setFillColor(color)
-        pdf.rect(x, y, w, h, stroke=0, fill=1)
-
-    def text(x, y, value, size=10, font=normal, color=ink, end=False, limit=None):
-        if limit:
-            size = min(size, size * limit / max(1, pdf.stringWidth(value, font, size)))
-        pdf.setFillColor(color)
-        pdf.setFont(font, size)
-        (pdf.drawRightString if end else pdf.drawString)(x, y, value)
-
-    def lines(value, space, size=10, font=normal):
-        # Break unspaced identifiers too, so sender content cannot cover amounts.
-        parts = []
-        for word in value.split():
-            start = 0
-            for index in range(len(word)):
-                if pdf.stringWidth(word[start:index+1], font, size) > space:
-                    parts.append(word[start:index])
-                    start = index
-            parts.append(word[start:])
-        return simpleSplit(" ".join(parts), font, size, space)
+    normal, bold = False, True
+    box, text, lines = pdf.box, pdf.text, pdf.lines
 
     def page(first=False):
         box(0, height-8, width, 8, accent)
         start = left
         if logo:
-            pdf.drawImage(logo, left, 740, 62, 60, mask="auto", preserveAspectRatio=True)
+            pdf.logo(logo, left, 740, 62, 60)
             start += 74
         name = lines(doc.company, 350-start, 13, bold)
         for index, part in enumerate(name):
@@ -165,7 +129,7 @@ def render(doc, sender):
             y -= 12
         box(left, 48, right-left, 1, tint)
         text(left, 30, sender, 8, normal, muted, limit=330)
-        text(right, 30, f"{number}   /   {pdf.getPageNumber()}", 8, normal, muted, True)
+        text(right, 30, f"{number}   /   {pdf.page}", 8, normal, muted, True)
         if first:
             y -= 28
             count = 0
@@ -192,7 +156,7 @@ def render(doc, sender):
         parts = lines(item.description, 420 if delivery else 213)
         row_height = 18 + len(parts)*13
         if y-row_height < 68:
-            pdf.showPage()
+            pdf.next_page()
             y = header(page())
         if idx % 2 == 0:
             box(left, y-row_height, right-left, row_height, tint)
@@ -206,7 +170,7 @@ def render(doc, sender):
         y -= row_height
 
     if y < 185:
-        pdf.showPage()
+        pdf.next_page()
         y = page()
     y -= 24
     if not delivery:
@@ -225,14 +189,22 @@ def render(doc, sender):
     if delivery:
         text(left, y, "Received by  ________________________      Signature  ___________________      Date  __________")
         y -= 30
+    if doc.payment_url:
+        if y < 108:
+            pdf.next_page()
+            y = page()
+        box(left, y-11, 143, 29, accent)
+        text(left+10, y, "Pay online with iPay", 11, bold, "#ffffff")
+        text(left+155, y, doc.payment_url, 8, normal, muted, limit=350)
+        pdf.link(doc.payment_url, left, y-11, right-left, 29)
+        y -= 37
     if doc.notes:
         notes = lines(doc.notes, 505)
         if y - 15 - len(notes)*13 < 60:
-            pdf.showPage()
+            pdf.next_page()
             y = page()
         text(left, y, "NOTES", 8, bold, accent)
         for index, part in enumerate(notes):
             text(left, y-17-13*index, part)
-    pdf.save()
     return {"number": number, "filename": f"{prefix}-{number}.pdf" if doc.reference else f"{number}.pdf",
-            "summary": f"{label}  {result}", "pdf_base64": base64.b64encode(stream.getvalue()).decode()}
+            "summary": f"{label}  {result}", "pdf_base64": base64.b64encode(pdf.finish()).decode()}

@@ -3,11 +3,22 @@ name: Multi-Engine CI
 on:
   pull_request:
     paths:
+      - "apps/backend/requirements.txt"
       - "contracts/**"
       - "engines/**"
       - "apps/backend/app/services/ithute_docs.py"
+      - "apps/backend/app/services/imail_pdf.py"
+      - "apps/backend/app/services/finance_*.py"
+      - "apps/backend/app/assets/finance_invoice_header.jpg"
+      - "apps/backend/app/services/corporate_quotation.py"
+      - "apps/backend/tests/test_finance_*.py"
       - "apps/backend/app/services/imail_archive.py"
+      - "apps/backend/app/services/imail_ipay.py"
+      - "apps/backend/alembic/versions/0105_imail_ipay.py"
+      - "apps/backend/app/services/imail_reports.py"
       - "apps/backend/alembic/versions/0102_imail_archive.py"
+      - "apps/backend/alembic/versions/0103_imail_business.py"
+      - "apps/backend/alembic/versions/0104_imail_reviews.py"
       - "apps/backend/tests/test_ithute_docs.py"
       - "apps/backend/Dockerfile"
       - "apps/backend/app/services/engine_runtime.py"
@@ -53,6 +64,65 @@ permissions:
   contents: read
 
 jobs:
+  imail-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: imail_ci
+          POSTGRES_PASSWORD: ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d imail_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:ci_only@127.0.0.1:5432/imail_ci
+      SECRET_KEY: ci-imail-migration-secret-key-000000000000000000000000
+      ENVIRONMENT: test
+      PLATFORM_MODE: bootstrap
+      IMAIL_IPAY_ENABLED: "0"
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Inspect resolved PDF dependencies
+        run: |
+          python -m pip install -r requirements.txt pypdf==6.21.4
+          python -m pip check
+          python -m pip show cairocffi imagesize
+          python -c "from importlib.util import find_spec; assert find_spec('PIL') is None"
+      - name: Rehearse iMail migrations on disposable PostgreSQL
+        run: |
+          python -m pytest -q --noconftest tests/test_alembic_single_head.py
+          python -m alembic upgrade 0101_dnssec_incidents
+          python -m alembic upgrade head
+          python -m alembic downgrade 0101_dnssec_incidents
+          python -m alembic upgrade head
+          python - <<'PY'
+          import os
+          import sqlalchemy as sa
+          engine = sa.create_engine(os.environ["DATABASE_URL"])
+          schema = sa.inspect(engine)
+          tables = {"imail_archive", "imail_series", "imail_receivables",
+                    "imail_reviews", "imail_activity", "imail_ipay_jobs"}
+          assert tables <= set(schema.get_table_names())
+          assert any(c["column_names"] == ["settlement"]
+                     for c in schema.get_unique_constraints("imail_ipay_jobs"))
+          assert any(c["column_names"] == ["mailbox_id", "reference_key"]
+                     for c in schema.get_unique_constraints("imail_receivables"))
+          PY
+      - name: Verify finance documents, branding and simulated mail on PostgreSQL
+        run: python -m pytest -q tests/test_finance_*.py
+
   engines:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -116,7 +186,7 @@ jobs:
       - name: Test Python engine fallback
         working-directory: apps/backend
         run: |
-          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check -r requirements.txt pypdf==6.21.4
           pytest -q tests/test_engine_runtime.py tests/test_engine_router.py tests/test_engine_operations.py tests/test_cluster_engine.py tests/test_webmail_message_resilience.py tests/test_platform_mail_attachments.py tests/test_dmarc_reports.py tests/test_infrastructure_monitoring.py tests/test_hardware_intelligence.py tests/test_hardware_prediction.py tests/test_network_topology.py
 
       - name: Build API with native engines
