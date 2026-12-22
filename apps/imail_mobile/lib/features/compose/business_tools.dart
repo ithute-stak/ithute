@@ -28,6 +28,36 @@ Future<List<String>?> businessInput(BuildContext context, String title, String l
     ]));
 }
 
+String _receiptStatus(Object? status) => switch (status) {
+  'sent' => 'Receipt emailed',
+  'sending' => 'Sending receipt. Refresh to check.',
+  'no_email' => 'Not emailed. Check the linked customer email.',
+  'generation_failed' => 'PDF unavailable. Retry receipt.',
+  'unconfirmed' => 'Email unconfirmed. Check Sent before retrying.',
+  _ => 'Receipt ready',
+};
+
+Future<bool> _recordInvoicePayment(BuildContext context, MailApi api, Map<String, dynamic> item) async {
+  final input = await businessInput(context, 'Record payment for ${item['reference']}',
+      'Payment reference', 'Amount (${item['currency']})', payment: true);
+  if (input == null || !context.mounted) return false;
+  var message = 'Payment recorded.';
+  try {
+    final result = await api.request('POST', 'business-documents/invoices/${item['id']}/payments', body: {
+      'receipt': input.first, 'amount': input.last, 'revision': item['revision'],
+    }).timeout(const Duration(seconds: 90));
+    if (result['receipt_number'] != null) {
+      message = "Payment recorded. ${result['receipt_number']} · ${_receiptStatus(result['receipt_status'])}";
+    }
+  } catch (e) {
+    message = e is MailRequestFailed && e.status == 409 ? 'Balance changed or receipt already recorded.'
+        : e is MailRequestFailed && e.status == 422 ? 'Enter a positive amount within the balance.'
+        : 'Could not confirm payment. Check payment history before retrying.';
+  }
+  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  return true;
+}
+
 class InvoiceReminder {
   final String subject;
   final String message;
@@ -128,26 +158,12 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
 
   Future<void> record(Map<String, dynamic> item) async {
     if (recording) return;
-    final input = await businessInput(context, 'Record payment for ${item['reference']}',
-        'Payment reference', 'Amount (${item['currency']})', payment: true);
-    if (input == null || !mounted) return;
     setState(() => recording = true);
-    var message = 'Payment recorded.';
     try {
-      final result = await widget.api.request('POST', '$path/${item['id']}/payments', body: {
-        'receipt': input.first, 'amount': input.last, 'revision': item['revision'],
-      }).timeout(const Duration(seconds: 90));
-      if (result['receipt_number'] != null) {
-        message = "Payment recorded. ${result['receipt_number']} · ${receiptStatus(result['receipt_status'])}";
-      }
-    } catch (e) {
-      message = e is MailRequestFailed && e.status == 409 ? 'Balance changed or receipt already recorded.'
-          : e is MailRequestFailed && e.status == 422 ? 'Enter a positive amount within the balance.'
-          : 'Could not confirm payment. Check payment history before retrying.';
+      if (await _recordInvoicePayment(context, widget.api, item) && mounted) refresh();
+    } finally {
+      if (mounted) setState(() => recording = false);
     }
-    if (!mounted) return;
-    setState(() { recording = false; overview = load(); });
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> change(Map<String, dynamic> item, String action, {String? receipt}) async {
@@ -209,15 +225,6 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  String receiptStatus(Object? status) => switch (status) {
-    'sent' => 'Receipt emailed',
-    'sending' => 'Sending receipt. Refresh to check.',
-    'no_email' => 'Not emailed. Check the linked customer email.',
-    'generation_failed' => 'PDF unavailable. Retry receipt.',
-    'unconfirmed' => 'Email unconfirmed. Check Sent before retrying.',
-    _ => 'Receipt ready',
-  };
-
   Future<void> paymentReceipt(Map<String, dynamic> item, int index, Map payment, {bool email = false}) async {
     if (recording) return;
     final url = "$path/${item['id']}/receipts/$index";
@@ -238,7 +245,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
       if (email) {
         final result = await widget.api.request('POST', '$url/email',
           query: {'attempt': payment['receipt_attempt'].toString()}).timeout(const Duration(seconds: 90));
-        message = receiptStatus(result['receipt_status']);
+        message = _receiptStatus(result['receipt_status']);
       } else {
         final result = await widget.api.request('GET', url).timeout(const Duration(seconds: 30));
         if (mounted) await saveBusinessExport(result);
@@ -388,7 +395,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
               if (pair.$2['receipt_number'] != null && !reversed.contains(pair.$2['receipt']))
                 Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text("${pair.$2['receipt_number']} · ${receiptStatus(pair.$2['receipt_status'])}"),
+                    Text("${pair.$2['receipt_number']} · ${_receiptStatus(pair.$2['receipt_status'])}"),
                     Wrap(children: [
                       TextButton.icon(icon: const Icon(Icons.picture_as_pdf_outlined),
                         onPressed: recording ? null : () => paymentReceipt(item, pair.$1, pair.$2),
