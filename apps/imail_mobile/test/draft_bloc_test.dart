@@ -729,6 +729,8 @@ void main() {
     addTearDown(api.close);
     await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'owner@example.org')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Payslips'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Payslips'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Monthly payslip'));

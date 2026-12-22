@@ -25,7 +25,7 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
   String term = '';
   int offset = 0;
   String? busy;
-  bool choosingDate = false;
+  bool dialogOpen = false;
   late Future<Map<String, dynamic>> page = load();
 
   @override
@@ -57,12 +57,12 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
     final api = widget.api;
     final now = DateTime.now().toUtc().add(const Duration(hours: 2));
     final today = DateTime(now.year, now.month, now.day);
-    setState(() => choosingDate = true);
+    setState(() => dialogOpen = true);
     final due = await showDatePicker(context: context, firstDate: today,
         lastDate: DateTime(9999, 12, 31), initialDate: today, currentDate: today,
         helpText: "Invoice due date · ${source['reference']}", confirmText: 'Create draft');
     if (due == null || !mounted || widget.api != api) return;
-    setState(() => choosingDate = false);
+    setState(() => dialogOpen = false);
     // Reuse the mailbox-scoped draft key on retries, even after reopening the tab.
     final key = id.replaceAll('-', '').toLowerCase();
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(key)) throw const FormatException();
@@ -129,8 +129,10 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
           }
         }
         if (!mounted || widget.api != api || ModalRoute.isCurrentOf(context) == false) return;
+        setState(() => dialogOpen = true);
         final proceed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
           title: const Text('Review confidential payslip'),
+          scrollable: true,
           content: Text("${source['party']} · ${source['detail']}\n\n${draft.recipient.isEmpty ? 'No matching active profile. Enter the employee email in Compose.' : draft.recipient}\n\nVerify the recipient before sending."),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -153,7 +155,7 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } finally {
       await renderer.close();
-      if (mounted) setState(() { busy = null; choosingDate = false; });
+      if (mounted) setState(() { busy = null; dialogOpen = false; });
     }
   }
 
@@ -164,7 +166,7 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(item['caption'] as String, style: Theme.of(context).textTheme.titleMedium),
         Text("Updated ${item['updated'].toString().split('T').first}"),
-        if (!choosingDate && busy == item['id']) const LinearProgressIndicator(),
+        if (!dialogOpen && busy == item['id']) const LinearProgressIndicator(),
         Wrap(spacing: 6, children: [
           button(_DocumentAction.preview, Icons.picture_as_pdf_outlined, 'Preview'),
           button(_DocumentAction.download, Icons.download_outlined, 'Download'),
