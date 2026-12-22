@@ -3,6 +3,30 @@ import 'package:file_picker/file_picker.dart';
 import 'mail_formatting.dart';
 import '../../core/mail_api.dart';
 
+// Associate tracking only with the actual generated file, never its filename.
+class InvoiceLink {
+  InvoiceLink(this.ticket, {this.id, this.revision, this.onTracked});
+  final String ticket;
+  String? id;
+  int? revision;
+  final void Function(Map<String, dynamic>)? onTracked;
+
+  Map<String, dynamic> toJson() => {
+    'invoice_ticket': ticket,
+    if (id != null) 'invoice_id': id,
+    if (revision != null) 'invoice_revision': revision,
+  };
+}
+
+final invoiceLinks = Expando<InvoiceLink>();
+
+Map<String, dynamic> mailAttachment(PlatformFile file) => {
+  'filename': file.name,
+  'content_type': file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream',
+  'content_b64': base64Encode(file.bytes!),
+  ...?invoiceLinks[file]?.toJson(),
+};
+
 class DraftRevision {
   final int uidvalidity;
   final int uid;
@@ -38,7 +62,13 @@ class EditableDraft {
         source = _source(data['body_text'] as String, data['body_html'] as String),
         files = (data['attachments'] as List).map((file) {
           final bytes = base64Decode(file['content_b64'] as String);
-          return PlatformFile(name: file['filename'] as String, bytes: bytes, size: bytes.length);
+          final attachment = PlatformFile(name: file['filename'] as String, bytes: bytes, size: bytes.length);
+          final ticket = file['invoice_ticket'];
+          if (ticket is String && ticket.isNotEmpty) {
+            invoiceLinks[attachment] = InvoiceLink(ticket,
+              id: file['invoice_id'] as String?, revision: file['invoice_revision'] as int?);
+          }
+          return attachment;
         }).toList();
 
   static String _source(String plain, String html) {

@@ -514,3 +514,86 @@ def test_invoice_branding_and_order(monkeypatch):
     assert "DRAFT" not in page
     for value in ("REG-12", "VAT-27", "Maseru", "PO-14", "Within 30 days", "Sales office", "Thank you"):
         assert value in page
+
+
+def test_invoice_email_tracks_once_on_success(monkeypatch):
+    from decimal import Decimal
+    from uuid import uuid4
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.series, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    mailbox = uuid4()
+    sender = "staff@example.org"
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda *a: (sender, ""))
+    monkeypatch.setattr(webmail, "prepare_first_contact", lambda *a, **kw: (Mock(id=mailbox), Mock(public_dict=lambda: {})))
+    monkeypatch.setattr(webmail, "decorate_first_contact_text", lambda text, plan: text)
+    monkeypatch.setattr(webmail, "decorate_first_contact_html", lambda html, plan: html)
+    monkeypatch.setattr(webmail, "record_successful_send", Mock())
+    monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000.00")})
+    monkeypatch.setattr(docs, "totals", lambda doc: dict(total=Decimal("12000.00"),
+                        gross=Decimal("12000.00"), tax=Decimal("0.00"), deductions=Decimal("0.00")))
+    smtp = Mock(return_value={"sent": True})
+    monkeypatch.setattr(webmail, "send_rich_message", smtp)
+    with Session(engine) as db:
+        app.dependency_overrides[webmail.get_db] = lambda: db
+
+        def attachment(**params):
+            rendered = client.post("/webmail/business-documents/render", json=sample(**params)).json()
+            return dict(filename=rendered["filename"], content_b64=rendered["pdf_base64"],
+                        content_type="application/pdf", invoice_ticket=rendered["invoice_ticket"])
+
+        def send(*files):
+            return client.post("/webmail/send-rich", json={"to": ["buyer@example.org"], "attachments": list(files)})
+
+        pdf = attachment()
+        assert not store.dashboard(db, mailbox)["items"]
+        assert send(dict(pdf, content_b64="YWJj")).status_code == 412
+        assert send(dict(pdf, invoice_ticket="invalid")).status_code == 412
+        smtp.assert_not_called()
+        smtp.side_effect = webmail.WebmailError("Unable to send rich message")
+        assert send(pdf).status_code >= 400
+        smtp.side_effect = None
+        assert not store.listing(db, mailbox, "document", 0)["items"]
+        assert not store.dashboard(db, mailbox)["items"]
+        assert send().status_code == 202
+        assert not store.dashboard(db, mailbox)["items"]
+        result = send(pdf)
+        assert result.status_code == 202
+        assert "invoice_ticket" not in smtp.call_args.args[9][0]
+        from uuid import UUID
+        entry = UUID(result.json()["tracked_invoices"][0]["id"])
+        assert store.read(db, mailbox, entry)["tracked"]
+        assert store.dashboard(db, mailbox)["outstanding"] == {"LSL": "12000.00"}
+        store.record(db, mailbox, entry, store.Payment(revision=1, amount="100.00", receipt="R1"))
+        assert send(pdf).status_code == 202
+        assert store.dashboard(db, mailbox)["outstanding"] == {"LSL": "11900.00"}
+        assert len(store.listing(db, mailbox, "document", 0)["items"]) == 1
+        assert send(attachment(party="Other")).status_code == 412
+        saved = store.save(db, mailbox, store.Save(data=docs.Document(**sample(reference="INV-2"))))
+        second = dict(attachment(reference="INV-2"), invoice_id=str(saved["id"]), invoice_revision=1)
+        assert send(second).status_code == 202
+        assert store.read(db, mailbox, saved["id"])["tracked"]
+        assert len(store.listing(db, mailbox, "document", 0)["items"]) == 2
+        assert store.dashboard(db, mailbox)["outstanding"] == {"LSL": "23900.00"}
+
+
+def test_invoice_tracking_survives_mime_draft():
+    from email.message import EmailMessage
+    from app.services.webmail import _draft_invoice_metadata, _editable_draft
+
+    msg = EmailMessage()
+    msg["Message-ID"] = "<invoice@example.org>"
+    msg.set_content("Invoice attached")
+    msg.add_attachment(b"%PDF-test", maintype="application", subtype="pdf", filename="invoice.pdf")
+    meta = dict(invoice_ticket="A" * 1500, invoice_id="doc", invoice_revision=3)
+    _draft_invoice_metadata(msg.get_payload()[-1], meta)
+    restored = _editable_draft(msg.as_bytes(), "<invoice@example.org>")["attachments"][0]
+    assert all(restored[k] == value for k, value in meta.items())

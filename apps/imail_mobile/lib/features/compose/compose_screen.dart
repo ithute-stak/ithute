@@ -212,10 +212,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         to: recipients, cc: copies, bcc: hidden, subject: title,
         bodyText: rich ? MailFormatting.plain(source) : source,
         bodyHtml: rich ? MailFormatting.html(source) : '',
-        attachments: [for (final file in files) <String, dynamic>{
-          'filename': file.name, 'content_type': file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream',
-          'content_b64': base64Encode(file.bytes!),
-        }],
+        attachments: files.map(mailAttachment).toList(),
         previous: previous,
       );
       savedEdit = version;
@@ -307,7 +304,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         if (delivery != null) 'scheduled_at': delivery.toIso8601String(),
         if (!schedule && settled.revision != null) 'draft_version': settled.revision!.toJson(),
         'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': [for (final file in attachments) {'filename': file.name, 'content_type': file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream', 'content_b64': base64Encode(file.bytes!)}], if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': attachments.map(mailAttachment).toList(), if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
       if (schedule) {
         if (result['status'] != 'queued' || result['id'] == null) throw StateError('Unconfirmed');
@@ -319,6 +316,21 @@ class _ComposeScreenState extends State<ComposeScreen> {
         return;
       }
       if (result['sent'] != true) throw StateError('Send unconfirmed');
+      final links = attachments.map((file) => invoiceLinks[file]).whereType<InvoiceLink>().toList();
+      if (links.isNotEmpty) {
+        final entries = result['tracked_invoices'];
+        final confirmed = entries is List && entries.length == links.length;
+        if (confirmed) {
+          for (var i = 0; i < links.length; i++) {
+            links[i].onTracked?.call(Map<String, dynamic>.from(entries[i] as Map));
+          }
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(confirmed
+              ? 'Email sent. Invoice tracking confirmed in Business.'
+              : 'Email sent. Check Business balances before tracking manually. Do not resend.')));
+        }
+      }
       if (mounted && settled.revision != null && result['draft_retired'] != true) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Email sent. A copy may remain in Drafts.')),
@@ -326,8 +338,15 @@ class _ComposeScreenState extends State<ComposeScreen> {
       }
       }
       if (mounted) Navigator.of(context).pop(true);
-    } catch (_) {
+    } catch (failure) {
       draftBloc.resumeWrites();
+      if (failure is MailRequestFailed && failure.status == 412) {
+        if (mounted) setState(() {
+          busy = false;
+          error = 'Email not sent. Check the invoice reference, saved version, approval and positive total in Business.';
+        });
+        return;
+      }
       if (mounted) setState(() { busy = false; error = schedule ? 'Check Scheduled mail before trying again.' : draft ? 'Draft save could not be confirmed.' : 'Send could not be confirmed. Check Sent before retrying.'; });
     }
   }
@@ -442,6 +461,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
                 decoration: const InputDecoration(hintText: 'Compose email', filled: false,
                   border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(vertical: 20))),
+              if (attachments.any((file) => invoiceLinks[file] != null))
+                const Text('Sending saves and locks the invoice in Business and tracks its balance. '
+                    'Resending the same invoice keeps its existing balance.'),
               for (var i = 0; i < attachments.length; i++)
                 Card(child: ListTile(
                   leading: Icon(Icons.insert_drive_file_outlined, color: colors.primary),

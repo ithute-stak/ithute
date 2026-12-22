@@ -57,6 +57,7 @@ def _deliver(job_id: str) -> None:
             db.commit()
             return
 
+        staged = []
         try:
             if row.connected_account_id:
                 account = db.get(ConnectedMailAccount, row.connected_account_id)
@@ -77,7 +78,10 @@ def _deliver(job_id: str) -> None:
                 if not row.auth_secret_encrypted:
                     raise RuntimeError("Scheduled hosted-mail authorization expired")
                 password = decrypt_secret(row.auth_secret_encrypted)
-                send_rich_message(
+                from app.services.imail_archive import stage_invoices
+                files = list(row.attachments_json or [])
+                staged = stage_invoices(db, mailbox.id, mailbox.address, files)
+                result = send_rich_message(
                     mailbox.address,
                     password,
                     list(row.to_json or []),
@@ -86,16 +90,21 @@ def _deliver(job_id: str) -> None:
                     row.subject,
                     row.body_text,
                     row.body_html,
-                    attachments=list(row.attachments_json or []),
+                    attachments=[{k: v for k, v in item.items() if not k.startswith("invoice_")} for item in files],
                     request_read_receipt=bool(row.request_read_receipt),
                 )
+                if staged and result.get("sent") is not True:
+                    raise RuntimeError("Invoice delivery unconfirmed")
             row.status = "sent"
             row.sent_at = datetime.now(timezone.utc)
             row.error = None
             row.auth_secret_encrypted = None
         except (ConnectedMailError, RuntimeError, ValueError, Exception) as exc:
+            db.rollback()
+            row.error = ("Check the invoice, approval and sending account before retrying"
+                         if any(item.get("invoice_ticket") for item in row.attachments_json or [])
+                         else str(exc)[:5000])
             row.status = "failed"
-            row.error = str(exc)[:5000]
             row.auth_secret_encrypted = None
         db.commit()
 

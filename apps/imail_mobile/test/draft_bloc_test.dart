@@ -147,6 +147,22 @@ class _AccountsApi extends MailApi {
 }
 
 void main() {
+  test('invoice metadata follows the restored PDF only, never a matching filename', () {
+    final draft = EditableDraft.fromJson({
+      'uid': 15, 'uidvalidity': 1, 'to': [], 'cc': [], 'bcc': [], 'subject': 'Invoice',
+      'body_text': 'Invoice attached', 'body_html': '',
+      'attachments': [
+        {'filename': 'INV.pdf', 'content_b64': 'JVBERi10ZXN0', 'invoice_ticket': 'proof',
+         'invoice_id': 'saved', 'invoice_revision': 4},
+        {'filename': 'INV.pdf', 'content_b64': 'JVBERi10ZXN0'},
+      ],
+    });
+    expect(mailAttachment(draft.files.first)['invoice_ticket'], 'proof');
+    expect(mailAttachment(draft.files.first)['invoice_id'], 'saved');
+    expect(mailAttachment(draft.files.first)['invoice_revision'], 4);
+    expect(mailAttachment(draft.files.last).containsKey('invoice_ticket'), isFalse);
+  });
+
   BusinessDraft sampleEmail(String kind, String summary, {String detail = '2027-10-29'}) {
     final bytes = base64Decode('JVBERi10ZXN0');
     return documentEmail(kind: kind, reference: 'REF-22', summary: summary,

@@ -1009,6 +1009,27 @@ def restore_draft(address: str, password: str, uid: int, message_id: str) -> dic
         _close_imap(client)
 
 
+def _draft_invoice_metadata(part, item):
+    # Fold the opaque ticket into short words in Drafts only. Outbound MIME
+    # is rebuilt from the PDF bytes and never includes these private fields.
+    token = item.get("invoice_ticket")
+    if token:
+        part["X-iMail-Invoice"] = " ".join(token[i:i+60] for i in range(0, len(token), 60))
+        if item.get("invoice_id"):
+            part["X-iMail-Document"] = str(item["invoice_id"])
+            part["X-iMail-Revision"] = str(item["invoice_revision"])
+
+
+def _read_draft_invoice(part):
+    token = "".join(str(part.get("X-iMail-Invoice", "")).split())
+    if not token:
+        return {}
+    metadata = {"invoice_ticket": token}
+    if part.get("X-iMail-Document"):
+        metadata.update(invoice_id=str(part["X-iMail-Document"]), invoice_revision=int(part["X-iMail-Revision"]))
+    return metadata
+
+
 def _editable_draft(raw: bytes, message_id: str) -> dict:
     """Accept only MIME parts the composer can reproduce without dropping content."""
     msg = BytesParser(policy=policy.default).parsebytes(raw)
@@ -1039,6 +1060,7 @@ def _editable_draft(raw: bytes, message_id: str) -> dict:
                     len(result["attachments"]) >= 20 or total > 15 * 1024 * 1024):
                 raise ValueError("Unsupported attachment")
             result["attachments"].append({
+                **_read_draft_invoice(part),
                 "filename": name, "content_b64": base64.b64encode(data).decode("ascii"),
             })
             continue
@@ -1122,6 +1144,7 @@ def _save_draft(address: str, password: str, to: list[str], cc: list[str], subje
             raise WebmailError("Total attachment size exceeds 15 MB")
         msg.add_attachment(payload, maintype="application", subtype="octet-stream",
                            filename=str(item.get("filename") or "attachment")[:255])
+        _draft_invoice_metadata(msg.get_payload()[-1], item)
     client = _imap(address, password)
     try:
         from app.services.webmail_draft_identity import (

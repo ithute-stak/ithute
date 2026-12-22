@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../../core/mail_api.dart';
 import 'compose_screen.dart';
+import 'draft_repository.dart';
 import 'recipient_editor.dart';
 import '../mailbox/attachment_download.dart';
 
@@ -29,6 +30,7 @@ class DocumentCubit extends Cubit<DocumentState> {
   DocumentCubit(this.api) : super(const DocumentState());
   final MailApi api;
   String number = '';
+  String? invoiceTicket;
 
   void edit() => emit(const DocumentState());
 
@@ -43,6 +45,7 @@ class DocumentCubit extends Cubit<DocumentState> {
       if (bytes.length < 5 || ascii.decode(bytes.take(5).toList()) != '%PDF-') {
         throw const FormatException();
       }
+      invoiceTicket = data['invoice_ticket'] as String?;
       number = data['number']?.toString() ?? '';
       emit(DocumentState(summary: data['summary'] as String,
         file: PlatformFile(name: data['filename'] as String, size: bytes.length, bytes: bytes)));
@@ -261,7 +264,16 @@ class _DocumentStudioState extends State<DocumentStudio> {
     }).timeout(const Duration(seconds: 30));
     if (!mounted) return;
     archive[category] = result;
-    if (!profile) { tracked = track; savedPreview = true; }
+    if (!profile) {
+      tracked = track;
+      savedPreview = true;
+      final file = cubit.state.file;
+      if (file != null) {
+        final link = invoiceLinks[file];
+        link?.id = result['id'] as String;
+        link?.revision = result['revision'] as int;
+      }
+    }
     notice(track ? 'Invoice added to balances.' : profile ? 'Business profile saved.' : 'Editable document saved.');
   });
 
@@ -527,7 +539,23 @@ class _DocumentStudioState extends State<DocumentStudio> {
     if (!form.currentState!.validate()) return;
     savedPreview = false;
     await cubit.preview(payload());
-    if (mounted && cubit.state.file != null) fields['reference'] = cubit.number;
+    final file = cubit.state.file;
+    if (!mounted || file == null) return;
+    fields['reference'] = cubit.number;
+    final ticket = cubit.invoiceTicket;
+    if (kind == 'invoice' && ticket != null) {
+      final saved = archive['document'];
+      invoiceLinks[file] = InvoiceLink(ticket,
+        id: saved?['id'] as String?, revision: saved?['revision'] as int?,
+        onTracked: (entry) {
+          if (!mounted || !identical(cubit.state.file, file)) return;
+          setState(() {
+            tracked = true;
+            savedPreview = true;
+            archive['document'] = entry;
+          });
+        });
+    }
   }
 
   Map<String, dynamic> payload() => {
