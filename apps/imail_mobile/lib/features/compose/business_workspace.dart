@@ -61,9 +61,10 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
     Widget tile(IconData icon, String name, VoidCallback action) => ListTile(
       leading: Icon(icon), title: Text(name), trailing: const Icon(Icons.chevron_right), onTap: action);
     final theme = Theme.of(context);
-    return DefaultTabController(length: 2, child: Scaffold(
+    return DefaultTabController(length: 3, child: Scaffold(
       appBar: AppBar(title: const Text('Business'),
-        bottom: const TabBar(tabs: [Tab(text: 'Overview'), Tab(text: 'Invoices')]),
+        bottom: const TabBar(labelPadding: EdgeInsets.symmetric(horizontal: 4),
+          tabs: [Tab(text: 'Overview'), Tab(text: 'Invoices'), Tab(text: 'Receipts')]),
         actions: [
       IconButton(onPressed: refresh, tooltip: 'Refresh dashboard', icon: const Icon(Icons.refresh)),
     ]),
@@ -145,6 +146,8 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
         }))))),
         _InvoiceRegister(key: ValueKey(widget.address), api: api, balances: invoices,
             open: open, refresh: refresh),
+        _ReceiptRegister(key: ValueKey('receipts-${widget.address}'), api: api,
+            balances: invoices, refresh: refresh),
       ])));
   }
 }

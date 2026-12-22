@@ -18,6 +18,7 @@ part 'business_tools.dart';
 part 'business_reports.dart';
 part 'business_workspace.dart';
 part 'invoice_register.dart';
+part 'receipt_register.dart';
 part 'business_accounting.dart';
 
 class DocumentState {
