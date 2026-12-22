@@ -37,7 +37,8 @@ class InvoiceReminder {
 }
 
 class InvoiceDashboard extends StatefulWidget {
-  const InvoiceDashboard({super.key, required this.api, required this.allowReminder, this.standalone = false, this.overdueOnly = false});
+  const InvoiceDashboard({super.key, required this.api, required this.allowReminder, this.standalone = false, this.overdueOnly = false, this.focusId});
+  final String? focusId;
   final bool standalone;
   final bool overdueOnly;
   final MailApi api;
@@ -329,7 +330,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.overdueOnly ? 'Overdue invoices' : 'Invoice balances'), actions: [
+    appBar: AppBar(title: Text(widget.focusId != null ? 'Invoice details' : widget.overdueOnly ? 'Overdue invoices' : 'Invoice balances'), actions: [
       IconButton(tooltip: 'Business reports', icon: const Icon(Icons.bar_chart), onPressed: recording ? null : () {
         Navigator.push<void>(context, MaterialPageRoute(builder: (_) => BusinessReports(api: widget.api)));
       }),
@@ -340,8 +341,14 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
       if (snapshot.hasError || !snapshot.hasData) return Center(child: TextButton(onPressed: refresh, child: const Text('Unable to load balances. Retry')));
       final totals = snapshot.data!['outstanding'] as Map;
       final all = (snapshot.data!['items'] as List).cast<Map<String, dynamic>>();
-      final items = widget.overdueOnly ? all.where((row) => row['status'] == 'Overdue').toList() : all;
+      final items = widget.focusId != null
+          ? all.where((row) => row['id'] == widget.focusId).toList()
+          : widget.overdueOnly ? all.where((row) => row['status'] == 'Overdue').toList() : all;
       return ListView.builder(padding: const EdgeInsets.all(16), itemCount: items.length + 1, itemBuilder: (context, i) {
+        if (i == 0 && widget.focusId != null) {
+          if (items.isEmpty) return const Text('Invoice unavailable. Refresh the invoice list.');
+          return recording ? const LinearProgressIndicator() : const SizedBox.shrink();
+        }
         if (i == 0 && widget.overdueOnly) {
           return Text(items.isEmpty ? 'No overdue invoices' : 'Overdue invoices (${items.length})');
         }
@@ -357,7 +364,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
         final reversed = payments.map((e) => e['reverses']).whereType<String>().toSet();
         final invoiceId = item['id'] as String;
         return Card(child: ExpansionTile(key: ValueKey(invoiceId),
-          initiallyExpanded: expandedInvoices.contains(invoiceId),
+          initiallyExpanded: widget.focusId == invoiceId || expandedInvoices.contains(invoiceId),
           onExpansionChanged: (expanded) {
             if (expanded) {
               expandedInvoices.add(invoiceId);
