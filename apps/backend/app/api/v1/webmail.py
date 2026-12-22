@@ -5,7 +5,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, BeforeValidator, EmailStr, Field
+from pydantic import BaseModel, BeforeValidator, EmailStr, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -1691,10 +1691,105 @@ def invoice_dashboard(mailbox=Depends(_archive_owner), db: Session = Depends(get
     return dict(imail_archive.dashboard(db, mailbox), ipay_enabled=imail_ipay.available(mailbox))
 
 
+def _receipt_recipient(db, mailbox, source):
+    contact = imail_archive.receipt_customer(db, mailbox, source)
+    if not contact or re.search(r"[\s,;<>]", contact):
+        return None
+    try:
+        return str(TypeAdapter(EmailStr).validate_python(contact))
+    except ValueError:
+        return None
+
+
+def _deliver_receipt(db, mailbox, entry_id, index, address, password, attempt):
+    row, data, payment = imail_archive.receipt_entry(db, mailbox, entry_id, index, lock=True)
+    if (payment["receipt_attempt"] != attempt or payment["receipt_status"] == "sent"
+            or any(p.get("reverses") == payment["receipt"] for p in data["payments"])):
+        raise HTTPException(409, "Receipt already handled or payment reversed")
+    if payment["receipt_status"] == "sending":
+        elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(payment["receipt_started"])
+        if elapsed.total_seconds() < 300:
+            raise HTTPException(409, "Receipt delivery in progress")
+    source = imail_archive.read(db, mailbox, entry_id)["data"]
+    recipient = _receipt_recipient(db, mailbox, source)
+    number = payment["receipt_number"]
+    payment["receipt_attempt"] += 1
+    payment["receipt_started"] = datetime.now(timezone.utc).isoformat()
+    try:
+        pdf = ithute_docs.payment_receipt(source, address, payment)
+    except Exception:
+        imail_archive.receipt_status(db, row, data, payment, "generation_failed")
+        return "generation_failed"
+    if not recipient:
+        imail_archive.receipt_status(db, row, data, payment, "no_email")
+        return "no_email"
+    imail_archive.receipt_status(db, row, data, payment, "sending")
+    status = "unconfirmed"
+    try:
+        sender, plan = prepare_first_contact(db, sender_address=address, visible_recipients=[recipient])
+        body = (f"Dear {source.party},\n\nThank you for your payment of {source.currency} "
+                f"{payment['amount']} towards invoice {source.reference}. "
+                f"Your receipt {number} is attached.\n\n"
+                f"Balance after this payment: {source.currency} {payment['balance_after']}."
+                f"\n\nKind regards,\n{source.company}")
+        result = send_rich_message(
+            address, password, [recipient], [], [], f"Receipt {number} for invoice {source.reference}",
+            decorate_first_contact_text(body, plan), decorate_first_contact_html("", plan),
+            attachments=[dict(filename=f"{number}.pdf", content_type="application/pdf",
+                              content_b64=pdf["pdf_base64"])])
+        if result.get("sent") is True:
+            status = "sent"
+            record_successful_send(db, mailbox=sender, recipients=[recipient])
+    except Exception:
+        db.rollback()
+    row, data, payment = imail_archive.receipt_entry(db, mailbox, entry_id, index, lock=True)
+    if payment["receipt_attempt"] == attempt + 1:
+        imail_archive.receipt_status(db, row, data, payment, status)
+    return status
+
+
 @router.post("/business-documents/invoices/{entry_id}/payments")
-def record_invoice_payment(entry_id: ArchiveId, payload: imail_archive.Payment,
-                           mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
-    return imail_archive.record(db, mailbox, entry_id, payload)
+def record_invoice_payment(request: Request, response: Response, entry_id: ArchiveId,
+                           payload: imail_archive.Payment, db: Session = Depends(get_db),
+                           token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
+    mailbox = imail_archive.owner(db, address)
+    result = imail_archive.record(db, mailbox, entry_id, payload)
+    if "receipt_index" in result:
+        try:
+            result["receipt_status"] = _deliver_receipt(
+                db, mailbox, entry_id, result["receipt_index"], address, password, 0)
+        except Exception:
+            # The payment is already committed. Never prompt a second payment on a mail error.
+            db.rollback()
+            result["receipt_status"] = "unconfirmed"
+    return result
+
+
+@router.get("/business-documents/invoices/{entry_id}/receipts/{index}")
+def download_payment_receipt(request: Request, response: Response, entry_id: ArchiveId, index: int,
+                             db: Session = Depends(get_db),
+                             token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, _ = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
+    mailbox = imail_archive.owner(db, address)
+    _, data, payment = imail_archive.receipt_entry(db, mailbox, entry_id, index)
+    if any(p.get("reverses") == payment["receipt"] for p in data["payments"]):
+        raise HTTPException(409, "Payment reversed")
+    source = imail_archive.read(db, mailbox, entry_id)["data"]
+    pdf = ithute_docs.payment_receipt(source, address, payment)
+    return {"filename": payment["receipt_number"] + ".pdf", "content": pdf["pdf_base64"]}
+
+
+@router.post("/business-documents/invoices/{entry_id}/receipts/{index}/email")
+def retry_payment_receipt(request: Request, response: Response, entry_id: ArchiveId, index: int,
+                          attempt: int = Query(ge=0), db: Session = Depends(get_db),
+                          token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+    address, password = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
+    mailbox = imail_archive.owner(db, address)
+    return {"receipt_status": _deliver_receipt(db, mailbox, entry_id, index, address, password, attempt)}
 
 
 @router.post("/business-documents/invoices/{entry_id}/reversals")
