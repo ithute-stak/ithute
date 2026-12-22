@@ -22,7 +22,10 @@ class MessageTile extends StatelessWidget {
     final theme = Theme.of(context);
     final unread = row['seen'] != true;
     final sender = (row['from']?.toString() ?? '').split('<').first.trim();
-    final name = sender.isEmpty ? 'Unknown sender' : sender;
+    final address = RegExp(r'<([^>]+)>').firstMatch(row['from']?.toString() ?? '')?.group(1)?.trim();
+    final name = sender.isNotEmpty ? sender : (address?.isNotEmpty == true ? address! : 'Unknown sender');
+    final subject = row['subject']?.toString().trim() ?? '';
+    final snippet = (row['snippet']?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
     final attachments = row['attachments'];
     return Card(
       elevation: 0,
@@ -43,14 +46,14 @@ class MessageTile extends StatelessWidget {
               if (unread) ...[const SizedBox(width: 6), Icon(Icons.circle, size: 8, color: theme.colorScheme.primary)],
             ]),
             const SizedBox(height: 4),
-            Text(row['subject']?.toString() ?? '(No subject)', maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: unread ? FontWeight.w600 : FontWeight.normal)),
+            Text(subject.isEmpty ? '(No subject)' : subject, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: unread ? FontWeight.w600 : FontWeight.normal)),
             const SizedBox(height: 4),
-            Text(row['snippet']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            if (snippet.isNotEmpty) Text(snippet, maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: 6),
             Row(children: [
               if (attachments is List && attachments.isNotEmpty) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.attach_file, size: 16)),
               if (row['flagged'] == true) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.star_rounded, size: 18, color: Color(0xffd3ad37))),
-              if (attachments is List && attachments.isNotEmpty) Expanded(child: Text('${attachments.length} attachment(s)', style: theme.textTheme.labelSmall)),
+              if (attachments is List && attachments.isNotEmpty) Expanded(child: Text(attachments.length == 1 ? '1 attachment' : '${attachments.length} attachments', style: theme.textTheme.labelSmall)),
             ]),
           ])),
           PopupMenuButton<String>(tooltip: 'Message actions', onSelected: onAction, itemBuilder: (_) => [

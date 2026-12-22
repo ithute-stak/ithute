@@ -43,6 +43,7 @@ class Document(BaseModel):
     detail: Label
     reference: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,24}$")
     currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"] = "LSL"
+    layout: Literal["classic", "banner", "minimal"] = "classic"
     accent: Literal["jade", "navy", "plum"] = "jade"
     logo: str = Field(default="", max_length=350000)
     notes: str = Field(default="", max_length=400)
@@ -112,18 +113,29 @@ def render(doc, sender):
     box, text, lines = pdf.box, pdf.text, pdf.lines
 
     def page(first=False):
-        box(0, height-8, width, 8, accent)
+        banner = doc.layout == "banner"
+        if doc.layout == "classic":
+            box(0, height-8, width, 8, accent)
+        elif banner:
+            box(0, 727, width, height-727, accent)
+        else:
+            box(left, 730, right-left, 1, accent)
         start = left
         if logo:
+            if banner:
+                box(left-4, 736, 70, 68, "#ffffff")
             pdf.logo(logo, left, 740, 62, 60)
             start += 74
         name = lines(doc.company, 350-start, 13, bold)
+        if banner and len(name) > 4:
+            box(0, 727-(len(name)-4)*15, width, (len(name)-4)*15+1, accent)
+        brand = "#ffffff" if banner else accent
         for index, part in enumerate(name):
-            text(start, 789-index*15, part, 13, bold, accent)
-        text(right, 779, title, 24, bold, ink, True)
-        text(right, 755, number, 11, bold, accent, True, 190)
-        text(right, 737, doc.issued.strftime("%d %b %Y"), 10, normal, muted, True)
-        y = min(720, 775-len(name)*15)
+            text(start, 789-index*15, part, 13, bold, brand)
+        text(right, 779, title, 24, bold, "#ffffff" if banner else ink, True, 190)
+        text(right, 755, number, 11, bold, brand, True, 190)
+        text(right, 737, doc.issued.strftime("%d %b %Y"), 10, normal, "#ffffff" if banner else muted, True)
+        y = min(710 if banner else 716, 770-len(name)*15)
         for part in lines(doc.contact, 510, 9):
             text(left, y, part, 9, normal, muted)
             y -= 12
@@ -143,12 +155,17 @@ def render(doc, sender):
         return y
 
     def header(y):
-        box(left, y-26, right-left, 26, accent)
+        label_color = "#ffffff"
+        if doc.layout == "minimal":
+            label_color = ink
+            box(left, y-26, right-left, 1, accent)
+        else:
+            box(left, y-26, right-left, 26, accent)
         for x, heading in [(left+10, "DESCRIPTION"), (right-10 if delivery else 307, "QTY")]:
-            text(x, y-17, heading, 8, bold, "#ffffff", x != left+10)
+            text(x, y-17, heading, 8, bold, label_color, x != left+10)
         if not delivery:
-            text(404, y-17, "RATE", 8, bold, "#ffffff", True)
-            text(right-10, y-17, f"AMOUNT  ({doc.currency})", 8, bold, "#ffffff", True)
+            text(404, y-17, "RATE", 8, bold, label_color, True)
+            text(right-10, y-17, f"AMOUNT  ({doc.currency})", 8, bold, label_color, True)
         return y-26
 
     y = header(page(True))
@@ -158,7 +175,7 @@ def render(doc, sender):
         if y-row_height < 68:
             pdf.next_page()
             y = header(page())
-        if idx % 2 == 0:
+        if doc.layout != "minimal" and idx % 2 == 0:
             box(left, y-row_height, right-left, row_height, tint)
         for i, part in enumerate(parts):
             text(left+10, y-19-i*13, part)

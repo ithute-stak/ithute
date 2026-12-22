@@ -31,6 +31,35 @@ class _BusinessReportsState extends State<BusinessReports> {
     report = fetch();
   });
 
+  Future<void> draftStatement(String customer, String start, String end) async {
+    if (exporting || party.isEmpty) return;
+    setState(() => exporting = true);
+    try {
+      final data = await fetch('pdf');
+      final content = data['content'] as String;
+      if (content.length > 20 * 1024 * 1024) throw const FormatException();
+      final bytes = base64Decode(content);
+      if (bytes.length < 5 || ascii.decode(bytes.take(5).toList()) != '%PDF-') {
+        throw const FormatException();
+      }
+      if (!mounted) return;
+      // Selector labels contain an internal customer ID or an unlinked invoice reference.
+      final suffix = customer.lastIndexOf(' · ');
+      final name = suffix > 0 ? customer.substring(0, suffix) : customer;
+      final draft = BusinessDraft('Customer statement · $start to $end',
+        'Hello $name,\n\nPlease find attached your statement for $start to $end. '
+        'Please let us know if you have any questions.\n\nThank you.',
+        pdf: PlatformFile(name: 'statement-$start.pdf', bytes: bytes, size: bytes.length));
+      await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) =>
+        ComposeScreen(api: widget.api, businessDraft: draft)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to prepare the statement PDF. Please retry.')));
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
+  }
+
   Future<void> download(String format) async {
     if (exporting) return;
     setState(() => exporting = true);
@@ -69,6 +98,10 @@ class _BusinessReportsState extends State<BusinessReports> {
           Text("${data['start']} to ${data['end']} · UTC+02 · Tax included"),
           const Text('Based on tracked invoices. Older unlinked invoices are shown individually.'),
           Wrap(children: [
+            if (party.isNotEmpty && customers.containsKey(party))
+              TextButton.icon(onPressed: exporting ? null : () => draftStatement(
+                customers[party]!, data['start'] as String, data['end'] as String),
+                icon: const Icon(Icons.forward_to_inbox), label: const Text('Draft statement email')),
             TextButton.icon(onPressed: exporting ? null : () => download('pdf'), icon: const Icon(Icons.picture_as_pdf), label: const Text('PDF')),
             TextButton.icon(onPressed: exporting ? null : () => download('xlsx'), icon: const Icon(Icons.table_chart_outlined), label: const Text('Excel')),
           ]),

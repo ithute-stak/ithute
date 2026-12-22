@@ -3,6 +3,8 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/features/compose/compose_screen.dart';
+import 'package:imail_mobile/features/mailbox/message_tile.dart';
 import 'dart:convert';
 import 'package:imail_mobile/features/compose/document_studio.dart';
 import 'package:imail_mobile/core/mail_api.dart';
@@ -70,8 +72,24 @@ class _ReportsApi extends MailApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/invoices') {
+      return {'outstanding': {'LSL': '50.00', 'USD': '2.00'}, 'items': [
+        {'status':'Overdue'}, {'status':'Paid'},
+      ]};
+    }
+    if (path == 'business-documents/reviews') {
+      return {'items': [
+        {'assigned':true,'status':'pending'},
+        {'assigned':false,'status':'pending'},
+        {'assigned':true,'status':'approved'},
+      ]};
+    }
     expect(path, 'business-documents/reports');
-    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': {'customer:1':'Sample customer'},
+    if (body?['output'] == 'pdf') {
+      expect(body?['customer'], 'customer:1');
+      return {'content':base64Encode(utf8.encode('%PDF-sample'))};
+    }
+    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': {'customer:1':'Sample customer · 3ce4ba0d'},
       'totals': {'LSL': {'Closing': body!['customer'] == null ? '100.00' : '75.00'}},
       'activity': [], 'ageing': []};
   }
@@ -93,6 +111,11 @@ void main() {
   testWidgets('Business opens independently of Compose', (tester) async {
     final api = _ReportsApi();
     await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    expect(find.text('LSL 50.00'), findsOneWidget);
+    expect(find.text('USD 2.00'), findsOneWidget);
+    expect(find.text('1 overdue invoice'), findsOneWidget);
+    expect(find.text('1 awaiting your review'), findsOneWidget);
     expect(find.text('staff@example.org'), findsOneWidget);
     expect(find.text('Approvals'), findsOneWidget);
     await tester.tap(find.text('New document'));
@@ -107,14 +130,50 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: BusinessReports(api: api)));
     await tester.pumpAndSettle();
     expect(find.text('100.00'), findsOneWidget);
+    expect(find.text('Draft statement email'), findsNothing);
     await tester.tap(find.text('All customers'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sample customer').last);
+    await tester.tap(find.text('Sample customer · 3ce4ba0d').last);
     await tester.pumpAndSettle();
     expect(find.text('Customer statement'), findsOneWidget);
     expect(find.text('75.00'), findsOneWidget);
+    expect(find.text('Draft statement email'), findsOneWidget);
     expect(find.text('Excel'), findsOneWidget);
     expect(find.text('PDF'), findsOneWidget);
+    await tester.tap(find.text('Draft statement email'));
+    await tester.pumpAndSettle();
+    final draft = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(draft.subject, contains('2026-02-01'));
+    expect(draft.message, startsWith('Hello Sample customer,'));
+    expect(draft.message, isNot(contains('3ce4ba0d')));
+    expect(draft.pdf!.bytes, utf8.encode('%PDF-sample'));
+    api.close();
+  });
+
+  testWidgets('empty subjects and address-only senders remain readable', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MessageTile(
+      row: const {'from':'<owner@example.org>', 'subject':' ', 'snippet':'Line 1\nLine 2'},
+      onOpen: () {}, onAction: (_) {},
+    ))));
+    expect(find.text('owner@example.org'), findsOneWidget);
+    expect(find.text('(No subject)'), findsOneWidget);
+    expect(find.text('Line 1 Line 2'), findsOneWidget);
+  });
+
+  testWidgets('standalone reminder opens a fresh editable message', (tester) async {
+    final api = _InvoiceApi();
+    await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(
+      api: api, allowReminder: false, standalone: true, overdueOnly: true)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('INV-1 · Example'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Draft reminder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use in Compose'));
+    await tester.pumpAndSettle();
+    final draft = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(draft.message, contains('LSL 125.50'));
+    expect(draft.pdf, isNull);
     api.close();
   });
 

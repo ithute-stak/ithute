@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../../core/mail_api.dart';
+import 'compose_screen.dart';
 import '../mailbox/attachment_download.dart';
 
 part 'business_tools.dart';
@@ -154,7 +155,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
 
   Map<String, dynamic> branding() => {
     'company': fields['company'] ?? '', 'contact': fields['contact'] ?? '',
-    'logo': logo, 'accent': accent, 'currency': currency,
+    'logo': logo, 'accent': accent, if (layout != 'classic') 'layout': layout, 'currency': currency,
   };
 
   Future<void> save(String category, {bool copy = false, bool track = false}) => runArchive(() async {
@@ -344,6 +345,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
         fields['company'] = data['company'] as String;
         fields['contact'] = data['contact'] as String;
         accent = data['accent'] as String;
+        layout = data['layout'] as String? ?? 'classic';
         currency = data['currency'] as String;
         logo = data['logo'] as String;
       });
@@ -356,7 +358,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
   };
   static Map<String, String> newLine() => {'quantity': '1', 'price': '', 'description': ''};
   final rows = [newLine()];
-  String kind = 'invoice', currency = 'LSL', accent = 'jade', logo = '';
+  String kind = 'invoice', currency = 'LSL', accent = 'jade', layout = 'classic', logo = '';
   bool get payroll => kind == 'payslip';
   bool get delivery => kind == 'delivery';
   bool get deadline => kind == 'invoice' || kind == 'quotation';
@@ -433,7 +435,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
   }
 
   Map<String, dynamic> payload() => {
-      ...fields, 'kind': kind, 'accent': accent, 'currency': currency, 'logo': logo,
+      ...fields, 'kind': kind, 'accent': accent, if (layout != 'classic') 'layout': layout, 'currency': currency, 'logo': logo,
       if (delivery || payroll) 'tax': '0',
       'items': [for (final row in rows) {
         'description': row['description'], 'quantity': int.parse(row['quantity']!),
@@ -467,6 +469,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
         }),
         field('company', 'Business name'),
         field('contact', 'Contact details (optional)', optional: true, limit: 110),
+        choice('PDF layout', layout, const {
+          'classic': 'Classic', 'banner': 'Colour banner', 'minimal': 'Minimal ink',
+        }, (v) => layout = v),
         Row(children: [
           Expanded(child: choice('Brand colour', accent, const {'jade':'Jade','navy':'Navy','plum':'Plum'}, (v) => accent = v)),
           const SizedBox(width: 12),

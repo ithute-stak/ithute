@@ -37,7 +37,9 @@ class InvoiceReminder {
 }
 
 class InvoiceDashboard extends StatefulWidget {
-  const InvoiceDashboard({super.key, required this.api, required this.allowReminder});
+  const InvoiceDashboard({super.key, required this.api, required this.allowReminder, this.standalone = false, this.overdueOnly = false});
+  final bool standalone;
+  final bool overdueOnly;
   final MailApi api;
   final bool allowReminder;
   @override
@@ -219,18 +221,25 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
         SelectableText(draft.message),
         const SizedBox(height: 16),
         Text(widget.allowReminder ? 'Return to Compose and choose a recipient. Unsaved document edits will be discarded.'
+            : widget.standalone ? 'Open a new email and select the recipient before sending.'
             : 'Copy the text or start from a blank email to create a draft.'),
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        if (widget.allowReminder) FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Use in Compose')),
+        if (widget.allowReminder || widget.standalone) FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Use in Compose')),
       ]));
-    if (mounted && use == true) Navigator.pop(context, draft);
+    if (!mounted || use != true) return;
+    if (widget.standalone) {
+      await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) =>
+        ComposeScreen(api: widget.api, businessDraft: BusinessDraft(draft.subject, draft.message))));
+    } else {
+      Navigator.pop(context, draft);
+    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Invoice balances'), actions: [
+    appBar: AppBar(title: Text(widget.overdueOnly ? 'Overdue invoices' : 'Invoice balances'), actions: [
       IconButton(tooltip: 'Business reports', icon: const Icon(Icons.bar_chart), onPressed: recording ? null : () {
         Navigator.push<void>(context, MaterialPageRoute(builder: (_) => BusinessReports(api: widget.api)));
       }),
@@ -240,8 +249,12 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
       if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
       if (snapshot.hasError || !snapshot.hasData) return Center(child: TextButton(onPressed: refresh, child: const Text('Unable to load balances. Retry')));
       final totals = snapshot.data!['outstanding'] as Map;
-      final items = (snapshot.data!['items'] as List).cast<Map<String, dynamic>>();
+      final all = (snapshot.data!['items'] as List).cast<Map<String, dynamic>>();
+      final items = widget.overdueOnly ? all.where((row) => row['status'] == 'Overdue').toList() : all;
       return ListView.builder(padding: const EdgeInsets.all(16), itemCount: items.length + 1, itemBuilder: (context, i) {
+        if (i == 0 && widget.overdueOnly) {
+          return Text(items.isEmpty ? 'No overdue invoices' : 'Overdue invoices (${items.length})');
+        }
         if (i == 0) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Outstanding by currency', style: Theme.of(context).textTheme.titleMedium),
           if (items.isEmpty) const Text('Choose Save & track on an issued invoice preview to add it here.'),
