@@ -87,7 +87,7 @@ class _PayrollRunState extends State<_PayrollRun> {
 
   Future<void> process(bool send) async {
     final selected = rows.where((r) => send
-        ? approvals.containsKey(r['employee_id']) : r['reference'] == null).toList();
+        ? approvals.containsKey(r['employee_id']) : r['reference'] == null && r['blocked'] == null).toList();
     if (busy || selected.isEmpty) return;
     final count = selected.length;
     final proceed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -96,8 +96,8 @@ class _PayrollRunState extends State<_PayrollRun> {
       content: Text(send
           ? 'Each approved employee will receive only their own $month PDF. Check for any emails already sent manually.\n\n'
               "${selected.map((r) => "${r['number']} · ${r['email']}").join('\n')}"
-          : 'Use saved basic salaries for $month. No tax or deductions are added automatically. '
-            'For adjustments, create individual payslips first. Existing payslips are kept. No emails will be sent.'),
+          : 'Use saved salaries and recurring items for $month. Apply Lesotho resident PAYE with the full credit. Check each estimate first. '
+            'Manual tax and blocked profiles are skipped. For adjustments, generate individually first. Existing payslips are kept. No emails will be sent.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(send ? 'Send emails' : 'Generate')),
@@ -133,6 +133,8 @@ class _PayrollRunState extends State<_PayrollRun> {
         Text("${row['number']} · ${row['name']}", style: Theme.of(context).textTheme.titleMedium),
         Text(row['email'] as String),
         Text(row['reference'] == null ? "Basic salary · ${row['currency']} ${row['salary']}" : row['reference'] as String),
+        if (row['estimate'] != null) Text(row['estimate'] as String),
+        if (row['blocked'] != null) Text(row['blocked'] as String, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         Text(approved ? 'Approved' : row['status'] as String),
         if (row['status'] == 'ready') Wrap(children: [
           TextButton(onPressed: busy ? null : () => review(row), child: const Text('Review PDF')),
@@ -147,6 +149,7 @@ class _PayrollRunState extends State<_PayrollRun> {
   @override
   Widget build(BuildContext context) {
     final missing = rows.where((r) => r['reference'] == null).length;
+    final blocked = rows.where((r) => r['blocked'] != null).length;
     return Scaffold(appBar: AppBar(title: const Text('Monthly payroll'), actions: [
       IconButton(onPressed: busy ? null : () => load(), icon: const Icon(Icons.refresh), tooltip: 'Refresh payroll'),
     ]), body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 800),
@@ -158,10 +161,11 @@ class _PayrollRunState extends State<_PayrollRun> {
             IconButton(onPressed: busy ? null : () => load(1), icon: const Icon(Icons.chevron_right), tooltip: 'Next month'),
           ]),
           Text('${rows.length} active · $missing missing · ${approvals.length} approved'),
+          if (blocked > 0) Text('$blocked excluded from automatic generation. See employee details below.'),
           const Text('Review each PDF and its recipient. Approvals reset on refresh or exit. '
               'Send status covers monthly payroll emails only.'),
           Wrap(spacing: 8, children: [
-            OutlinedButton(onPressed: busy || missing == 0 ? null : () => process(false),
+            OutlinedButton(onPressed: busy || missing == blocked ? null : () => process(false),
                 child: const Text('Generate all missing')),
             FilledButton(onPressed: busy || approvals.isEmpty ? null : () => process(true),
                 child: Text('Send approved (${approvals.length})')),

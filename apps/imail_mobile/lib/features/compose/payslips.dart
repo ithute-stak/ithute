@@ -108,6 +108,10 @@ class _PayrollFormState extends State<_PayrollForm> {
     'category': 'employee', 'active': true, 'currency': 'LSL',
     ...?widget.entry?['data'] as Map<String, dynamic>?,
   };
+  bool get automatic => data['currency'] == 'LSL' && data['paye_mode'] != 'manual';
+  late final recurring = [
+    for (final item in (data['recurring'] as List? ?? [])) Map<String, dynamic>.from(item as Map),
+  ];
   String month = DateTime.now().toUtc().add(const Duration(hours: 2)).toIso8601String().substring(0, 7);
   bool saving = false;
   String? error;
@@ -125,6 +129,10 @@ class _PayrollFormState extends State<_PayrollForm> {
       validator: (raw) {
         final value = raw?.trim() ?? '';
         if (!optional && value.isEmpty) return 'Required';
+        if (key == 'description' && (automatic || !widget.generate) &&
+            RegExp(r'\b(p\W*a\W*y\W*e|pay\s+as\s+you\s+earn|tax)\b', caseSensitive: false).hasMatch(value)) {
+          return 'Enter tax only on a manual monthly payslip';
+        }
         if (key == 'number' && !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(value)) return 'Use letters, digits, - or _';
         if (key == 'email' && (!RecipientEditor.valid(value) || RecipientEditor.address(value) != value)) {
           return 'Enter one email address';
@@ -138,19 +146,44 @@ class _PayrollFormState extends State<_PayrollForm> {
 
   Future<void> save() async {
     if (saving || !form.currentState!.validate()) return;
+    if (widget.generate && automatic && (month.compareTo('2026-04') < 0 || month.compareTo('2027-03') > 0)) {
+      setState(() => error = 'No verified Lesotho PAYE schedule for this pay month.');
+      return;
+    }
     setState(() { saving = true; error = null; });
     final entry = widget.entry;
     final generate = widget.generate;
     try {
-      final result = await widget.api.request('POST',
-        generate ? 'business-documents/payslips' : 'business-documents/archive',
-        body: generate ? {
+      final payload = <String, dynamic>{
+        if (generate) ...{
           'employee_id': entry!['id'], 'revision': entry['revision'],
           'month': month, 'salary': data['salary'], 'adjustments': adjustments,
-        } : {
+        } else ...{
           if (entry != null) ...{'id': entry['id'], 'revision': entry['revision']},
-          'data': data,
-        }).timeout(const Duration(seconds: 35));
+          'data': {...data, 'recurring': recurring, 'paye_mode': automatic ? 'resident' : 'manual'},
+        },
+      };
+      if (generate) {
+        final quote = await widget.api.request('POST', 'business-documents/payslips/estimate',
+            body: payload).timeout(const Duration(seconds: 30));
+        if (!mounted) return;
+        final saveSlip = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          scrollable: true, title: Text('Review $month'),
+          content: Text("${data['name']}\n\n${quote['tax_note']}\n\n${quote['summary']}\n\nSaved payroll amounts cannot be edited."),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back to edit')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save payslip')),
+          ],
+        ));
+        if (!mounted) return;
+        if (saveSlip != true) {
+          setState(() => saving = false);
+          return;
+        }
+      }
+      final result = await widget.api.request('POST',
+        generate ? 'business-documents/payslips' : 'business-documents/archive',
+        body: payload).timeout(const Duration(seconds: 35));
       if (result['id'] == null) throw const FormatException();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
@@ -164,7 +197,7 @@ class _PayrollFormState extends State<_PayrollForm> {
             ? generate ? 'Check for an existing payslip for this month or refresh the employee profile.'
                 : 'Employee number already used or profile changed. Refresh Employees.'
             : e is MailRequestFailed && e.status == 422
-                ? 'Check the details and ensure deductions do not exceed earnings.'
+                ? 'Check for duplicate labels, manual tax and deductions exceeding earnings.'
                 : 'Save unconfirmed. Refresh before retrying.';
       });
     }
@@ -173,6 +206,8 @@ class _PayrollFormState extends State<_PayrollForm> {
   @override
   Widget build(BuildContext context) {
     final generate = widget.generate;
+    final rows = generate ? adjustments : recurring;
+    final full = recurring.length + adjustments.length >= 48;
     return Scaffold(appBar: AppBar(title: Text(generate ? 'Monthly payslip' : 'Employee profile')),
       body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720),
         child: SingleChildScrollView(padding: const EdgeInsets.all(20), child: AbsorbPointer(absorbing: saving,
@@ -199,25 +234,42 @@ class _PayrollFormState extends State<_PayrollForm> {
             ],
             field('salary', "Basic salary (${data['currency']})"),
             if (generate) ...[
-              const Text('Enter any additional earnings and deductions, including tax. Changes apply only to this month.'),
-              for (final row in adjustments) Card(key: ObjectKey(row), child: Padding(
+              Text(automatic ? 'Lesotho resident PAYE · 2026/27 · calculated automatically'
+                  : 'Manual tax · add the required tax deduction for this month.'),
+              for (final item in recurring)
+                Text("${item['description']} · ${item['kind']} · ${item['price']}"),
+              const Text('One-time items apply only to this month. Earnings are taxable under automatic PAYE.'),
+            ] else ...[
+              if (data['currency'] == 'LSL') SwitchListTile(contentPadding: EdgeInsets.zero,
+                title: const Text('Automatic Lesotho PAYE'),
+                subtitle: const Text('Resident employee with full monthly tax credit · Apr 2026 – Mar 2027'),
+                value: automatic, onChanged: (v) => setState(() => data['paye_mode'] = v ? 'resident' : 'manual')),
+              if (!automatic) const Text('Manual tax · generate individually and enter tax each month.'),
+              const Divider(),
+              Text('Recurring monthly items', style: Theme.of(context).textTheme.titleMedium),
+              const Text('Use fixed amounts. Allowances are taxable. Ordinary deductions reduce net pay only. '
+                  'Only approved employee pension contributions qualify for relief, capped at 20% of earnings.'),
+            ],
+              for (final row in rows) Card(key: ObjectKey(row), child: Padding(
                 padding: const EdgeInsets.all(12), child: Column(children: [
                   Row(children: [
-                    Expanded(child: Text(row['deduction'] == true ? 'Deduction' : 'Earning')),
-                    IconButton(tooltip: 'Remove item', onPressed: () => setState(() => adjustments.remove(row)),
+                    Expanded(child: Text(generate ? (row['deduction'] == true ? 'Deduction' : 'Earning')
+                        : (row['kind'] == 'pension' ? 'Approved employee pension' : row['kind'] == 'allowance' ? 'Allowance' : 'Deduction'))),
+                    IconButton(tooltip: 'Remove item', onPressed: () => setState(() => rows.remove(row)),
                         icon: const Icon(Icons.close)),
                   ]),
                   field('description', 'Description', row: row),
                   field('price', 'Amount', row: row),
                 ]))),
               Wrap(spacing: 8, children: [
-                for (final deduction in [false, true]) TextButton.icon(
-                  onPressed: adjustments.length >= 49 ? null : () => setState(() => adjustments.add({'deduction': deduction})),
-                  icon: const Icon(Icons.add), label: Text(deduction ? 'Add deduction' : 'Add earning')),
+                for (final kind in ['allowance', 'deduction', if (!generate) 'pension']) TextButton.icon(
+                  onPressed: full ? null : () => setState(() => rows.add(generate
+                      ? {'deduction': kind == 'deduction'} : {'kind': kind})),
+                  icon: const Icon(Icons.add), label: Text(kind == 'pension' ? 'Add approved pension'
+                      : kind == 'deduction' ? 'Add deduction' : generate ? 'Add earning' : 'Add allowance')),
               ]),
-            ],
             if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            if (saving) const LinearProgressIndicator(),
+            if (saving) const Text('Checking payroll…'),
             FilledButton(onPressed: saving ? null : save, child: Text(generate ? 'Generate payslip' : 'Save employee')),
           ])),
         )),
