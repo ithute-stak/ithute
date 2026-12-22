@@ -718,3 +718,100 @@ def test_automatic_receipts_and_retries(monkeypatch):
         assert client.post(pay, json=dict(revision=5, kind="credit", receipt="C1",
                                           amount="10", reason="Discount")).status_code == 200
         assert smtp.call_count == 4
+
+
+def test_reminder_schedule_and_existing_invoices():
+    from datetime import date, datetime, timedelta
+    from app.services import imail_archive as store, imail_reminders as reminders
+
+    start = date(2030, 1, 10)
+    now = datetime(2030, 1, 10, 9, tzinfo=store.LOCAL)
+    invoice = dict(customer_id="customer", total="100", payments=[], due="2030-01-13")
+    candidate = reminders._candidate
+    assert candidate(invoice, now, None) is None
+    assert candidate(invoice, now - timedelta(minutes=1), start) is None
+    assert candidate(invoice, now, start) == "before"
+    assert candidate(dict(invoice, due="2030-01-14"), now, start) is None
+    assert candidate(invoice, now + timedelta(days=3), start) is None
+    assert candidate(invoice, now + timedelta(days=4), start) == "overdue"
+    assert candidate(dict(invoice, payments=[dict(amount="100")]), now, start) is None
+    assert candidate(dict(invoice, reminders_enabled=False), now, start) is None
+    assert candidate(dict(invoice, customer_id=None), now, start) is None
+    assert candidate(dict(invoice, ipay={"status": "review"}), now, start) is None
+    assert candidate(dict(invoice, tracked_at="2030-01-10T09:05:00+02:00"),
+                     now + timedelta(hours=1), start) is None
+    old = dict(invoice, due="2030-01-09")
+    assert candidate(old, now, start) is None
+    assert candidate(dict(old, reminders_enabled=True), now, start) == "overdue"
+    today = dict(invoice, due=start.isoformat())
+    assert candidate(today, now, start) is None
+    assert candidate(today, now + timedelta(days=1), start) == "overdue"
+
+
+def test_automatic_reminder_delivery_and_balance(monkeypatch):
+    from datetime import date, datetime, timedelta
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.services import imail_archive as store, imail_reminders as reminders
+
+    engine = create_engine("sqlite://")
+    for table in (store.archive, store.ledger, store.reviews, store.activity):
+        table.create(engine)
+    mailbox = SimpleNamespace(id=uuid4(), address="office@example.org", tenant_id=uuid4(),
+                              status=store.MailboxStatus.active)
+    def session():
+        db = Session(engine)
+        db.get = lambda model, key: mailbox if key == mailbox.id else None
+        return db
+
+    start = date(2030, 1, 10)
+    now = datetime(2030, 1, 10, 9, tzinfo=store.LOCAL)
+    monkeypatch.setenv("IMAIL_REMINDERS_START", start.isoformat())
+    monkeypatch.setattr(reminders, "SessionLocal", session)
+    monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000")})
+    smtp = Mock(return_value=SimpleNamespace(status="queued"))
+    monkeypatch.setattr(reminders.transactional_mail, "send_message", smtp)
+    def scan(day):
+        return reminders.process_reminders(start, lambda: now + timedelta(days=day))
+
+    with session() as db:
+        def customer(contact, previous=None):
+            return store.save(db, mailbox.id, store.Save(**(previous or {}), data=store.DirectoryEntry(
+                category="customer", name="Customer", contact=contact)))
+        customer_row = customer("55512345")
+        def invoice(reference):
+            doc = docs.Document(**sample(reference=reference, detail="2030-01-13", customer_id=customer_row["id"]))
+            return store.save(db, mailbox.id, store.Save(data=doc, track=True))["id"]
+        key = invoice("REM-1")
+        assert scan(0) == 0
+        smtp.assert_not_called()
+        customer_row = customer("accounts@example.org", customer_row)
+        assert scan(0) == 1
+        assert scan(0) == scan(1) == scan(3) == 0
+        assert smtp.call_count == 1
+        assert smtp.call_args.kwargs["recipients"] == ["accounts@example.org"]
+        assert smtp.call_args.kwargs["tenant_id"] == mailbox.tenant_id
+        assert "12,000.00" in smtp.call_args.kwargs["text_body"]
+        store.record(db, mailbox.id, key, store.Payment(
+            kind="credit", receipt="CN", amount="125.50", revision=1, reason="Discount"))
+        customer_row = customer("updated@example.org", customer_row)
+        assert scan(4) == 1
+        assert scan(5) == 0
+        assert smtp.call_args.kwargs["recipients"] == ["updated@example.org"]
+        assert "11,874.50" in smtp.call_args.kwargs["text_body"]
+        assert "Overdue" in smtp.call_args.kwargs["subject"]
+        row = store.dashboard(db, mailbox.id)["items"][0]
+        assert row["revision"] == 2
+        assert row["reminders"]["before"]["status"] == row["reminders"]["overdue"]["status"] == "submitted"
+        failed = invoice("REM-2")
+        reminders.configure(db, mailbox.id, failed, reminders.Preference(enabled=False, revision=1))
+        assert scan(4) == 0
+        reminders.configure(db, mailbox.id, failed, reminders.Preference(enabled=True, revision=2))
+        smtp.side_effect = RuntimeError("transport interrupted")
+        assert scan(4) == scan(5) == 0
+        assert smtp.call_count == 3
+        status = next(i for i in store.dashboard(db, mailbox.id)["items"] if i["id"] == failed)
+        assert status["reminders"]["overdue"]["status"] == "unconfirmed"

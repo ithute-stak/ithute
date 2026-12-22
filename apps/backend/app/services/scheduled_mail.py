@@ -141,3 +141,5 @@ def start_scheduled_mail_worker() -> None:
         thread = threading.Thread(target=_worker_loop, name="ithute-scheduled-mail", daemon=True)
         thread.start()
         _worker_started = True
+        from app.services.imail_reminders import start_worker
+        start_worker()
