@@ -13,6 +13,9 @@ on:
       - "apps/backend/app/services/corporate_quotation.py"
       - "apps/backend/tests/test_finance_*.py"
       - "apps/backend/app/services/imail_archive.py"
+      - "apps/backend/app/services/imail_accounting.py"
+      - "apps/backend/alembic/versions/0106_imail_accounting.py"
+      - "apps/backend/tests/test_imail_accounting.py"
       - "apps/backend/app/services/imail_ipay.py"
       - "apps/backend/alembic/versions/0105_imail_ipay.py"
       - "apps/backend/app/services/imail_reports.py"
@@ -113,7 +116,7 @@ jobs:
           engine = sa.create_engine(os.environ["DATABASE_URL"])
           schema = sa.inspect(engine)
           tables = {"imail_archive", "imail_series", "imail_receivables",
-                    "imail_reviews", "imail_activity", "imail_ipay_jobs"}
+                    "imail_reviews", "imail_activity", "imail_ipay_jobs", "imail_accounting"}
           assert tables <= set(schema.get_table_names())
           assert any(c["column_names"] == ["settlement"]
                      for c in schema.get_unique_constraints("imail_ipay_jobs"))
@@ -121,7 +124,7 @@ jobs:
                      for c in schema.get_unique_constraints("imail_receivables"))
           PY
       - name: Verify finance documents, branding and simulated mail on PostgreSQL
-        run: python -m pytest -q tests/test_finance_*.py
+        run: python -m pytest -q tests/test_finance_*.py tests/test_imail_accounting.py
 
   engines:
     runs-on: ubuntu-latest

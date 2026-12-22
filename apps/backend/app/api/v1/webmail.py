@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import httpx
 from uuid import UUID as ArchiveId
-from app.services import ithute_docs, imail_archive, imail_reports, imail_ipay
+from app.services import ithute_docs, imail_archive, imail_reports, imail_ipay, imail_accounting
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1716,3 +1716,18 @@ def invoice_checkout_document(entry_id: ArchiveId, file_kind: imail_ipay.FileKin
         return imail_ipay.document(db, mailbox, entry_id, file_kind)
     except (httpx.HTTPError, RuntimeError) as exc:
         raise HTTPException(503, "Document totals unavailable") from exc
+
+
+@router.post("/business-documents/accounts")
+def accounts_report(payload: imail_accounting.Period, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_accounting.generate(db, mailbox, payload)
+
+
+@router.post("/business-documents/accounts/entries", status_code=201)
+def accounts_entry(payload: imail_accounting.Entry, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_accounting.post(db, mailbox, payload)
+
+
+@router.get("/business-documents/accounts/orders/{entry_id}")
+def order_pdf(entry_id: ArchiveId, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_accounting.purchase_order(db, mailbox, entry_id)

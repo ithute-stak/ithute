@@ -106,6 +106,7 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
             }),
           ])),
           tile(Icons.account_balance_wallet_outlined, 'Invoice balances', () => balances()),
+          tile(Icons.account_balance_outlined, 'Business accounting', () => open(BusinessAccounting(api: api))),
           tile(Icons.bar_chart, 'Reports and statements', () => open(BusinessReports(api: api))),
           tile(Icons.history, 'Activity history', () => open(_Register(api: api, history: true))),
           const Divider(),

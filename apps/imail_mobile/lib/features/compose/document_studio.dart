@@ -11,6 +11,7 @@ import '../mailbox/attachment_download.dart';
 part 'business_tools.dart';
 part 'business_reports.dart';
 part 'business_workspace.dart';
+part 'business_accounting.dart';
 
 class DocumentState {
   final bool busy;
