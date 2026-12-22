@@ -155,6 +155,39 @@ class _ActionsApi extends _ReportsApi {
   }
 }
 
+class _ReceiptsApi extends _ReportsApi {
+  final calls = <String>[];
+  bool reversed = false;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    calls.add('$method $path');
+    if (path == 'business-documents/invoices') {
+      return {'outstanding': {'LSL': '30.00'}, 'items': [
+        {'id': 'inv', 'reference': 'INV-1', 'party': 'Customer', 'customer_id': 'cust',
+         'currency': 'LSL', 'status': 'Partially paid', 'payments': [
+           {'kind': 'payment', 'receipt': 'OLD', 'receipt_number': 'RCT-OLD'},
+           {'kind': 'reversal', 'reverses': 'OLD'},
+           {'kind': 'credit', 'receipt': 'CR-1'},
+           {'kind': 'payment', 'receipt': 'PAY-123', 'receipt_number': 'RCT-4',
+            'receipt_date': '2026-12-22', 'amount': '20.00', 'balance_after': '30.00',
+            'receipt_status': 'sent'},
+           if (reversed) {'kind': 'reversal', 'reverses': 'PAY-123'},
+         ]},
+      ]};
+    }
+    if (path == 'business-documents/invoices/inv/receipts/3') {
+      if (reversed) throw const MailRequestFailed(409);
+      return {'filename': 'RCT-4.pdf', 'content': base64Encode(utf8.encode('%PDF-receipt'))};
+    }
+    if (path.endsWith('/cust')) {
+      return {'id': 'cust', 'data': {'category': 'customer', 'name': 'Customer', 'contact': 'buyer@example.org'}};
+    }
+    if (path == 'business-documents/archive' || path == 'business-documents/reviews') return {'items': []};
+    throw const MailRequestFailed(404);
+  }
+}
+
 class _RegisterApi extends _ReportsApi {
   final offsets = <String>[];
   @override
@@ -496,6 +529,56 @@ void main() {
     expect(find.text('Record payment'), findsNothing);
     expect(find.text('Retry checkout'), findsNothing);
     api.close();
+  });
+
+  testWidgets('Receipts keeps original payment indexes, filters and prepares a copy', (tester) async {
+    final api = _ReceiptsApi();
+    addTearDown(api.close);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Receipts'));
+    await tester.pumpAndSettle();
+    expect(find.text('Payment receipts (1)'), findsOneWidget);
+    expect(find.text('RCT-OLD'), findsNothing);
+    expect(find.text('Preview'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), 'missing');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching receipts.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), 'pay-123');
+    await tester.pumpAndSettle();
+    expect(find.text('RCT-4'), findsOneWidget);
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    final draft = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(draft.subject, 'Receipt RCT-4 for invoice INV-1');
+    expect(draft.recipient, 'buyer@example.org');
+    expect(draft.message, contains('LSL 20.00'));
+    expect(draft.message, contains('LSL 30.00'));
+    expect(draft.pdf!.name, 'RCT-4.pdf');
+    expect(draft.pdf!.bytes, utf8.encode('%PDF-receipt'));
+    expect(mailAttachment(draft.pdf!).containsKey('invoice_ticket'), isFalse);
+    expect(api.calls, contains('GET business-documents/invoices/inv/receipts/3'));
+    expect(api.calls.any((c) => c.endsWith('/payments') || c.endsWith('/send-rich')), isFalse);
+  });
+
+  testWidgets('Receipt preview refreshes when the payment was reversed', (tester) async {
+    final api = _ReceiptsApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Receipts'));
+    await tester.pumpAndSettle();
+    api.reversed = true;
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Payment receipts (0)'), findsOneWidget);
+    expect(find.text('RCT-4'), findsNothing);
+    expect(find.textContaining('Payment reversed'), findsOneWidget);
   });
 
   testWidgets('Invoice actions use the original PDF link and current customer balance', (tester) async {
