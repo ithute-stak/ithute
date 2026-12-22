@@ -116,11 +116,11 @@ class _BusinessAccountingState extends State<BusinessAccounting> {
       appBar: AppBar(title: const Text('Business accounting'), actions: [
         IconButton(onPressed: busy ? null : () => reload(), tooltip: 'Refresh accounts', icon: const Icon(Icons.refresh)),
       ]),
-      body: SafeArea(child: Column(children: [
+      body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1040), child: Column(children: [
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           IconButton(tooltip: 'Previous month', onPressed: busy || month.year <= 1 ? null : () => reload(-1),
             icon: const Icon(Icons.chevron_left)),
-          Text(MaterialLocalizations.of(context).formatMonthYear(month)),
+          Flexible(child: Text(MaterialLocalizations.of(context).formatMonthYear(month), textAlign: TextAlign.center)),
           IconButton(tooltip: 'Next month', onPressed: busy || !month.isBefore(DateTime.utc(now.year, now.month))
               ? null : () => reload(1), icon: const Icon(Icons.chevron_right)),
         ]),
@@ -162,7 +162,7 @@ class _BusinessAccountingState extends State<BusinessAccounting> {
             ]);
           });
         })),
-      ])));
+      ])))));
   }
 }
 
@@ -286,7 +286,7 @@ class _EntryFormState extends State<_EntryForm> {
   Widget build(BuildContext context) {
     final source = widget.original;
     return Scaffold(appBar: AppBar(title: Text(_entryNames[widget.kind]!)),
-      body: SafeArea(child: AbsorbPointer(absorbing: busy, child: Form(key: form, child:
+      body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: AbsorbPointer(absorbing: busy, child: Form(key: form, child:
         ListView(padding: const EdgeInsets.all(16), children: [
           if (source != null) Text("Against ${source['reference']} · ${source['name'] ?? source['description']}"),
           if (widget.kind == 'income') const Text('Exclude tracked invoices and their receipts.'),
@@ -321,6 +321,6 @@ class _EntryFormState extends State<_EntryForm> {
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           if (busy) const LinearProgressIndicator(),
           FilledButton(onPressed: busy ? null : save, child: const Text('Review entry')),
-        ])))));
+        ])))))));
   }
 }

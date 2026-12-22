@@ -29,7 +29,7 @@ class MailDocument {
     return {'http','https'}.contains(uri.scheme) && uri.host.isNotEmpty ? uri : null;
   }
 
-  static String _format(String? style) {
+  static String _format(String? style, bool themeColors) {
     if (style == null || style.length > 2048) return '';
     const allowed = {
       'text-align': {'left', 'right', 'center', 'justify'},
@@ -44,7 +44,7 @@ class MailDocument {
       final key = parts.first.trim();
       final value = parts.last.trim();
       if (allowed[key]?.contains(value) == true) result[key] = value;
-      if ((key == 'color' || key == 'background-color') &&
+      if (!themeColors && (key == 'color' || key == 'background-color') &&
           RegExp(r'^#[0-9a-f]{3}([0-9a-f]{3})?$').hasMatch(value)) {
         result[key] = value.length == 4
             ? '#' + value.substring(1).split('').map((c) => c + c).join()
@@ -67,7 +67,7 @@ class MailDocument {
     return ' style="$css"';
   }
 
-  factory MailDocument.parse(String html, {Map images = const {}}) {
+  factory MailDocument.parse(String html, {Map images = const {}, bool themeColors = false}) {
     var imageCount = 0;
     final root = parser.parseFragment(html);
     const escape = HtmlEscape();
@@ -90,7 +90,7 @@ class MailDocument {
       if (tag == 'br' || tag == 'hr') return '<$tag>';
       final contents = node.nodes.map((child) => encode(child, depth + 1)).join();
       if (!tags.contains(tag)) return contents;
-      var attrs = tag == 'a' ? '' : _format(node.attributes['style']);
+      var attrs = tag == 'a' ? '' : _format(node.attributes['style'], themeColors);
       if (tag == 'a') {
         final uri = link(node.attributes['href']);
         if (uri == null) return contents;
@@ -167,7 +167,7 @@ class SafeMailBody extends StatelessWidget {
     final style = theme.textTheme.bodyLarge?.copyWith(height: 1.5);
     final fallback = SelectableText(plain.trim().isEmpty ? 'No readable text in this message.' : plain, style: style);
     final MailDocument document;
-    try { document = MailDocument.parse(html, images: images); } catch (_) { return fallback; }
+    try { document = MailDocument.parse(html, images: images, themeColors: true); } catch (_) { return fallback; }
     if (document.body.isEmpty) return fallback;
     Widget render(String source) => SelectionArea(child: HtmlWidget(
       source,
@@ -191,6 +191,9 @@ class SafeMailBody extends StatelessWidget {
       },
       customStylesBuilder: (element) {
         switch (element.localName) {
+          case 'a':
+            return {'color': theme.brightness == Brightness.dark ? '#80e5c1' : '#00624b',
+              'text-decoration': 'underline'};
           case 'blockquote':
             return {'margin': '6px 0', 'padding-left': '10px', 'border-left': '3px solid #8596a6'};
           case 'th':

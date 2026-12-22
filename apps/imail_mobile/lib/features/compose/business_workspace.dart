@@ -64,12 +64,22 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
     return Scaffold(appBar: AppBar(title: const Text('Business'), actions: [
       IconButton(onPressed: refresh, tooltip: 'Refresh dashboard', icon: const Icon(Icons.refresh)),
     ]),
-      body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1150),
+      body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1280),
         child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: LayoutBuilder(builder: (context, box) {
-          final wide = box.maxWidth >= 840;
+          final wide = box.maxWidth >= 900;
+          Widget group(String label, List<Widget> links) => Card(child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                child: Text(label, style: theme.textTheme.titleMedium?.copyWith(
+                  color: theme.colorScheme.primary, fontWeight: FontWeight.w700))),
+              ...links,
+            ])));
           final overviewCards = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Card(color: const Color(0xff105849), child: Padding(padding: const EdgeInsets.all(18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Business overview', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
+              const SizedBox(height: 6),
               Text(widget.address, style: const TextStyle(color: Colors.white)),
               const SizedBox(height: 14),
               Wrap(spacing: 8, runSpacing: 8, children: [
@@ -107,22 +117,26 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
             }),
           ])),
           ]);
-          final tools = Card(child: Column(children: [
+          final finance = group('Accounts and reports', [
           tile(Icons.account_balance_wallet_outlined, 'Invoice balances', () => balances()),
           tile(Icons.account_balance_outlined, 'Business accounting', () => open(BusinessAccounting(api: api))),
           tile(Icons.bar_chart, 'Reports and statements', () => open(BusinessReports(api: api))),
           tile(Icons.history, 'Activity history', () => open(_Register(api: api, history: true))),
-          const Divider(),
+          ]);
+          final tools = group('Documents and contacts', [
           tile(Icons.content_copy, 'Use a saved document as a template', () => studio('template')),
           tile(Icons.palette_outlined, 'Company branding', () => studio('profile')),
           tile(Icons.people_outline, 'Customers', () => studio('customer')),
           tile(Icons.local_shipping_outlined, 'Suppliers', () => studio('supplier')),
           tile(Icons.inventory_2_outlined, 'Products', () => studio('product')),
           tile(Icons.handyman_outlined, 'Services', () => studio('service')),
-          ]));
-          if (!wide) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [overviewCards, tools]);
+          ]);
+          if (!wide) return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [overviewCards, finance, tools]);
           return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: overviewCards), const SizedBox(width: 18), Expanded(child: tools),
+            Expanded(flex: 11, child: overviewCards), const SizedBox(width: 12),
+            Expanded(flex: 10, child: finance), const SizedBox(width: 12),
+            Expanded(flex: 10, child: tools),
           ]);
         }))))));
   }

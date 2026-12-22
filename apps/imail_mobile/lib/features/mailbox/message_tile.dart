@@ -45,7 +45,7 @@ class MessageTile extends StatelessWidget {
             const PopupMenuItem(value: 'delete', child: Text('Delete')),
           ]);
     final senderLabel = Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.titleSmall?.copyWith(fontWeight: unread ? FontWeight.w800 : FontWeight.w500));
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: unread ? FontWeight.w800 : FontWeight.w600));
     final date = Tooltip(message: row['date']?.toString() ?? '', child: Text(displayDate(context),
       maxLines: 1, overflow: TextOverflow.ellipsis,
       style: theme.textTheme.labelSmall?.copyWith(color: unread ? colors.primary : colors.onSurfaceVariant)));
@@ -59,7 +59,7 @@ class MessageTile extends StatelessWidget {
         child: const Icon(Icons.attach_file, size: 17)),
     ]);
     return Material(
-      color: selected ? colors.primaryContainer : unread ? colors.surface : colors.surfaceContainerLowest,
+      color: selected ? colors.primaryContainer.withValues(alpha: .55) : unread ? colors.surface : colors.surfaceContainerLowest,
       child: InkWell(onTap: onOpen, child: Container(
         decoration: BoxDecoration(border: Border(
           left: BorderSide(color: selected || unread ? colors.primary : Colors.transparent, width: 3),
@@ -70,8 +70,8 @@ class MessageTile extends StatelessWidget {
           final title = Text(subject.isEmpty ? '(No subject)' : subject, maxLines: wide ? 1 : 2,
             overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: unread ? FontWeight.w700 : FontWeight.w500));
-          final preview = Text(snippet, maxLines: wide ? 1 : 2, overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant));
+          final preview = Text(snippet, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant));
           return Padding(padding: EdgeInsets.fromLTRB(roomy ? 14 : 8, 9, 4, 9),
             child: Row(children: [
               if (roomy) ...[avatar, const SizedBox(width: 12)],
@@ -84,7 +84,7 @@ class MessageTile extends StatelessWidget {
                 const SizedBox(width: 12), flags,
                 SizedBox(width: 112, child: Align(alignment: Alignment.centerRight, child: date)),
               ] else Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [Expanded(child: senderLabel), flags, const SizedBox(width: 5), Flexible(child: date)]),
+                Row(children: [Expanded(child: senderLabel), flags, const SizedBox(width: 5), ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * .27), child: date)]),
                 const SizedBox(height: 3), title,
                 if (snippet.isNotEmpty) ...[const SizedBox(height: 3), preview],
               ])),
