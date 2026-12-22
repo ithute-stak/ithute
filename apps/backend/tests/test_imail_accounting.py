@@ -87,7 +87,12 @@ def test_purchase_cycle(monkeypatch):
         t = summary["totals"]["LSL"]
         assert t["Profit or loss"] == "35.00" and t["Net cash flow"] == "110.00"
         assert t["Open orders"] == "0.00" and t["Payables"] == "75.00"
-        assert b64decode(report(output="xlsx")["content"]).startswith(b"PK")
+        from io import BytesIO
+        from openpyxl import load_workbook
+        book = load_workbook(BytesIO(b64decode(report(output="xlsx")["content"])))
+        details = list(book["Entries and open items"].values)
+        assert any(row[2] == "B1" and "Against PO-1" in row[3] and "Remaining 75.00" in row[3] for row in details)
+        book.close()
         assert b64decode(report(output="pdf")["content"]).startswith(b"%PDF")
         post("reverse", "R1", "25", parent=paid)
         post("reverse", "R2", parent=bill)

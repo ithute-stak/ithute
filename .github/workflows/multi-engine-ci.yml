@@ -118,6 +118,8 @@ jobs:
           tables = {"imail_archive", "imail_series", "imail_receivables",
                     "imail_reviews", "imail_activity", "imail_ipay_jobs", "imail_accounting"}
           assert tables <= set(schema.get_table_names())
+          assert any(c["column_names"] == ["mailbox_id", "reference_key"]
+                     for c in schema.get_unique_constraints("imail_accounting"))
           assert any(c["column_names"] == ["settlement"]
                      for c in schema.get_unique_constraints("imail_ipay_jobs"))
           assert any(c["column_names"] == ["mailbox_id", "reference_key"]

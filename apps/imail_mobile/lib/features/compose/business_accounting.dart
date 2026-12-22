@@ -321,6 +321,6 @@ class _EntryFormState extends State<_EntryForm> {
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           if (busy) const LinearProgressIndicator(),
           FilledButton(onPressed: busy ? null : save, child: const Text('Review entry')),
-        ]))))));
+        ])))));
   }
 }

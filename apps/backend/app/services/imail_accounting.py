@@ -212,9 +212,14 @@ def generate(db, mailbox, period):
          [[code, label, Decimal(value)] for code, data in result["totals"].items() for label, value in data.items()]),
         ("Supplier balances", ["Supplier", "Currency", "Open orders", "Payable"], [345, 90, 150, 150],
          [[s["name"], s["currency"], Decimal(s["orders"]), Decimal(s["payable"])] for s in result["suppliers"]]),
-        ("Entries and open items", ["Date", "Type", "Reference", "Description", "Currency", "Amount"],
+        ("Entries and open items", ["Date", "Type", "Reference", "Details", "Currency", "Amount"],
          [75, 105, 110, 240, 65, 145],
-         [[x["day"], NAMES[x["kind"]], x["reference"], x["description"], x["currency"], Decimal(x["amount"])]
+         [[x["day"], NAMES[x["kind"]], x["reference"],
+           " | ".join(filter(None, [x.get("name"), x["description"],
+               "Against " + x["linked"] if x.get("linked") else None, x.get("status"),
+               "Due " + x["due"] if x.get("due") else None,
+               "Remaining " + x["balance"] if "balance" in x else None])),
+           x["currency"], Decimal(x["amount"])]
           for x in result["items"]]),
     ]
     render = reports.pdf if period.output == "pdf" else reports.spreadsheet
