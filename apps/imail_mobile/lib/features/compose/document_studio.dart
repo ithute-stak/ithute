@@ -102,12 +102,12 @@ class _DocumentStudioState extends State<DocumentStudio> {
       body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 880),
         child: AbsorbPointer(absorbing: working, child: ListView(padding: const EdgeInsets.all(16), children: [
-          if (working) const LinearProgressIndicator(),
+          if (working && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator(),
           Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
             runSpacing: 12, spacing: 16, children: [
               SizedBox(width: 440, child: TextField(
                 textInputAction: TextInputAction.search,
-                decoration: InputDecoration(hintText: 'Search saved $title',
+                decoration: InputDecoration(hintText: 'Search saved ${category}s',
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: IconButton(tooltip: 'Search', onPressed: () => reloadDirectory(0),
                     icon: const Icon(Icons.arrow_forward))),

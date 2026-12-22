@@ -153,6 +153,9 @@ void main() {
     await tester.tap(find.text('Add supplier'));
     await tester.pumpAndSettle();
     expect(find.text('Save supplier'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('No saved suppliers yet'), findsOneWidget);
   });
 
   testWidgets('document sections stack on phones and preserve input across resizes', (tester) async {
