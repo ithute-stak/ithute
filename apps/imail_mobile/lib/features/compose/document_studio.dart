@@ -17,6 +17,7 @@ part 'document_email.dart';
 part 'business_tools.dart';
 part 'business_reports.dart';
 part 'business_workspace.dart';
+part 'invoice_register.dart';
 part 'business_accounting.dart';
 
 class DocumentState {
@@ -88,7 +89,8 @@ class DocumentCubit extends Cubit<DocumentState> {
 }
 
 class DocumentStudio extends StatefulWidget {
-  const DocumentStudio({super.key, required this.api, this.allowReminder = false, this.standalone = false, this.start});
+  const DocumentStudio({super.key, required this.api, this.allowReminder = false, this.standalone = false, this.start, this.invoice});
+  final Map<String, dynamic>? invoice;
   final bool standalone;
   final String? start;
   final bool allowReminder;
@@ -185,6 +187,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
   @override
   void initState() {
     super.initState();
+    if (widget.invoice != null) {
+      applyEntry(widget.invoice!, 'document', false);
+      return;
+    }
     final start = widget.start;
     if (start == null) return;
     if (widget.standalone && const {'customer','supplier','product','service'}.contains(start)) {
@@ -445,51 +451,54 @@ class _DocumentStudioState extends State<DocumentStudio> {
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(profile ? 'Apply' : 'Open')),
         ]));
       if (!mounted || confirm != true) return;
-      final data = entry['data'] as Map<String, dynamic>;
       cubit.edit();
-      setState(() {
-        form = GlobalKey<FormState>();
-        archive[category] = {'id': entry['id'], 'revision': entry['revision']};
-        if (!profile) {
-          archive.remove('profile');
-          tracked = entry['tracked'] == true;
-          kind = data['kind'] as String;
-          fields.clear();
-          for (final key in ['party','issued','detail','reference','tax','notes']) {
-            fields[key] = data[key] as String;
-          }
-          if (!asTemplate) {
-            for (final key in ['ship_to', 'purchase_order']) {
-              fields[key] = data[key] as String? ?? '';
-            }
-            if (data['customer_id'] != null) fields['customer_id'] = data['customer_id'] as String;
-            fields['payment_url'] = data['payment_url'] ?? '';
-          } else {
-            archive.remove('document');
-            tracked = false;
-            for (final key in ['party', 'reference', 'detail', 'notes']) { fields.remove(key); }
-            fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
-          }
-          rows.clear();
-          for (final line in data['items'] as List) {
-            rows.add({'description': line['description'] as String,
-              'quantity': line['quantity'].toString(), 'price': line['price'] as String,
-              'deduction': line['deduction'] == true ? 'yes' : 'no'});
-          }
-        }
-        for (final key in _profileExtras) {
-          fields[key] = data[key] as String? ?? '';
-        }
-        fields['company'] = data['company'] as String;
-        fields['contact'] = data['contact'] as String;
-        accent = data['accent'] as String;
-        layout = data['layout'] as String? ?? 'classic';
-        currency = data['currency'] as String;
-        logo = data['logo'] as String;
-      });
+      setState(() => applyEntry(entry, category, asTemplate));
       return;
     }
   });
+
+  void applyEntry(Map<String, dynamic> entry, String category, bool asTemplate) {
+    final profile = category == 'profile';
+    final data = entry['data'] as Map<String, dynamic>;
+    form = GlobalKey<FormState>();
+    archive[category] = {'id': entry['id'], 'revision': entry['revision']};
+    if (!profile) {
+      archive.remove('profile');
+      tracked = entry['tracked'] == true;
+      kind = data['kind'] as String;
+      fields.clear();
+      for (final key in ['party','issued','detail','reference','tax','notes']) {
+        fields[key] = data[key] as String;
+      }
+      if (!asTemplate) {
+        for (final key in ['ship_to', 'purchase_order']) {
+          fields[key] = data[key] as String? ?? '';
+        }
+        if (data['customer_id'] != null) fields['customer_id'] = data['customer_id'] as String;
+        fields['payment_url'] = data['payment_url'] ?? '';
+      } else {
+        archive.remove('document');
+        tracked = false;
+        for (final key in ['party', 'reference', 'detail', 'notes']) { fields.remove(key); }
+        fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
+      }
+      rows.clear();
+      for (final line in data['items'] as List) {
+        rows.add({'description': line['description'] as String,
+          'quantity': line['quantity'].toString(), 'price': line['price'] as String,
+          'deduction': line['deduction'] == true ? 'yes' : 'no'});
+      }
+    }
+    for (final key in _profileExtras) {
+      fields[key] = data[key] as String? ?? '';
+    }
+    fields['company'] = data['company'] as String;
+    fields['contact'] = data['contact'] as String;
+    accent = data['accent'] as String;
+    layout = data['layout'] as String? ?? 'classic';
+    currency = data['currency'] as String;
+    logo = data['logo'] as String;
+  }
 
   final fields = <String, String>{
     'issued': DateTime.now().toIso8601String().substring(0, 10), 'tax': '0',

@@ -114,6 +114,27 @@ class _InvoiceApi extends MailApi {
   }
 }
 
+class _RegisterApi extends _ReportsApi {
+  final offsets = <String>[];
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/archive') {
+      expect(query!['kind'], 'invoice');
+      expect(query['category'], 'document');
+      offsets.add(query['offset']!);
+      const labels = ['Draft', 'Sent', 'Partially paid', 'Paid', 'Overdue', 'Open', 'Settled'];
+      final first = query['offset'] == '0';
+      return {'more': first, 'items': [
+        for (var i = first ? 0 : 3; i < (first ? 3 : labels.length); i++)
+          {'id': 'doc-$i', 'caption': 'Invoice INV-$i · Customer $i',
+           'status': labels[i], 'updated': '2026-12-22T10:00:00Z'},
+      ]};
+    }
+    return super.request(method, path, query: query, body: body);
+  }
+}
+
 class _ReportsApi extends MailApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
@@ -434,6 +455,34 @@ void main() {
     expect(find.text('Record payment'), findsNothing);
     expect(find.text('Retry checkout'), findsNothing);
     api.close();
+  });
+
+  testWidgets('Invoices filters the full archive on mobile and desktop', (tester) async {
+    final api = _RegisterApi();
+    addTearDown(api.close);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoices'));
+    await tester.pumpAndSettle();
+    expect(api.offsets, ['0', '3']);
+    expect(find.text('7 of 7 invoices'), findsOneWidget);
+    const labels = ['Draft', 'Sent', 'Partially paid', 'Paid', 'Overdue'];
+    for (var i = 0; i < labels.length; i++) {
+      await tester.tap(find.widgetWithText(ChoiceChip, labels[i]));
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 7 invoices'), findsOneWidget);
+      expect(find.text('Invoice INV-$i · Customer $i'), findsOneWidget);
+    }
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'customer 6');
+    await tester.pumpAndSettle();
+    expect(find.text('No invoices match these filters.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await tester.pumpAndSettle();
+    expect(find.text('Invoice INV-6 · Customer 6'), findsOneWidget);
   });
 
   testWidgets('Business opens independently of Compose', (tester) async {

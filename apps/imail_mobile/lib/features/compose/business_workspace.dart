@@ -61,10 +61,14 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
     Widget tile(IconData icon, String name, VoidCallback action) => ListTile(
       leading: Icon(icon), title: Text(name), trailing: const Icon(Icons.chevron_right), onTap: action);
     final theme = Theme.of(context);
-    return Scaffold(appBar: AppBar(title: const Text('Business'), actions: [
+    return DefaultTabController(length: 2, child: Scaffold(
+      appBar: AppBar(title: const Text('Business'),
+        bottom: const TabBar(tabs: [Tab(text: 'Overview'), Tab(text: 'Invoices')]),
+        actions: [
       IconButton(onPressed: refresh, tooltip: 'Refresh dashboard', icon: const Icon(Icons.refresh)),
     ]),
-      body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1280),
+      body: TabBarView(children: [
+        SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1280),
         child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: LayoutBuilder(builder: (context, box) {
           final wide = box.maxWidth >= 900;
           Widget group(String label, List<Widget> links) => Card(child: Padding(
@@ -138,7 +142,10 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
             Expanded(flex: 10, child: finance), const SizedBox(width: 12),
             Expanded(flex: 10, child: tools),
           ]);
-        }))))));
+        }))))),
+        _InvoiceRegister(key: ValueKey(widget.address), api: api, balances: invoices,
+            open: open, refresh: refresh),
+      ])));
   }
 }
 
