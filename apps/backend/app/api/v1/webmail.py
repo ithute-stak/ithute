@@ -97,6 +97,9 @@ class WebmailLogin(BaseModel):
 
 
 class WebmailAttachment(BaseModel):
+    invoice_ticket: str | None = Field(default=None, min_length=1, max_length=600000)
+    invoice_id: ArchiveId | None = None
+    invoice_revision: int = Field(default=0, ge=0, lt=2147483647)
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(default="application/octet-stream", min_length=1, max_length=255)
     content_b64: str = Field(min_length=1, max_length=25_000_000)
@@ -1182,7 +1185,7 @@ def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, 
     revision = payload.previous_version
     options = {} if revision is None else {"previous_version": (revision.uidvalidity, revision.uid)}
     try:
-        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=payload.body_html, attachments=[item.model_dump() for item in payload.attachments], **options)
+        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=payload.body_html, attachments=[item.model_dump(mode="json", exclude_defaults=True) | {"content_type": item.content_type} for item in payload.attachments], **options)
     except WebmailError as exc:
         if revision is not None and str(exc) in {
             "Draft mailbox version changed", "Draft replacement target unavailable",
@@ -1526,7 +1529,7 @@ def compose(request: Request,
             hidden_recipients=bcc,
         )
         body_text = decorate_first_contact_text(payload.body_text, first_contact)
-        result = send_message(address, password, recipients, cc, bcc, payload.subject, body_text, [item.model_dump() for item in payload.attachments], payload.in_reply_to, payload.references, payload.request_read_receipt)
+        result = send_message(address, password, recipients, cc, bcc, payload.subject, body_text, [item.model_dump(include={"filename", "content_type", "content_b64"}) for item in payload.attachments], payload.in_reply_to, payload.references, payload.request_read_receipt)
         record_successful_send(db, mailbox=mailbox, recipients=[*recipients, *cc, *bcc])
         return {**result, "first_contact": first_contact.public_dict()}
     except ValueError as exc:
@@ -1545,6 +1548,7 @@ def compose_rich(request: Request,
     to = [str(v).lower() for v in payload.to]
     cc = [str(v).lower() for v in payload.cc]
     bcc = [str(v).lower() for v in payload.bcc]
+    staged = []
     try:
         mailbox, first_contact = prepare_first_contact(
             db,
@@ -1552,6 +1556,13 @@ def compose_rich(request: Request,
             visible_recipients=[*to, *cc],
             hidden_recipients=bcc,
         )
+        files = [item.model_dump(mode="json") for item in payload.attachments]
+        if any(item.get("invoice_ticket") for item in files):
+            try:
+                staged = imail_archive.stage_invoices(db, mailbox.id, address, files)
+            except (ValueError, KeyError, HTTPException, RuntimeError, httpx.HTTPError) as exc:
+                db.rollback()
+                raise HTTPException(412, "Check invoice reference, saved version, approval and total") from exc
         result = send_rich_message(
             address,
             password,
@@ -1562,12 +1573,27 @@ def compose_rich(request: Request,
             decorate_first_contact_text(payload.body_text, first_contact),
             decorate_first_contact_html(payload.body_html, first_contact),
             payload.signature_html,
-            [item.model_dump() for item in payload.attachments],
+            [{k: item[k] for k in ("filename", "content_type", "content_b64")} for item in files],
             payload.in_reply_to,
             payload.references,
             payload.request_read_receipt,
         )
-        record_successful_send(db, mailbox=mailbox, recipients=[*to, *cc, *bcc])
+        if staged:
+            if result.get("sent") is not True:
+                db.rollback()
+                return result
+            try:
+                db.commit()
+                result["tracked_invoices"] = staged
+            except Exception:
+                db.rollback()
+                result["tracking_unconfirmed"] = True
+        try:
+            record_successful_send(db, mailbox=mailbox, recipients=[*to, *cc, *bcc])
+        except Exception:
+            if not staged:
+                raise
+            db.rollback()
         version = payload.draft_version
         if version is not None and result.get("sent") is True:
             result["draft_retired"] = retire_sent_draft(
@@ -1575,8 +1601,12 @@ def compose_rich(request: Request,
             )
         return {**result, "first_contact": first_contact.public_dict()}
     except ValueError as exc:
+        if staged:
+            db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WebmailError as exc:
+        if staged:
+            db.rollback()
         raise _failure(exc) from exc
 
 
@@ -1604,12 +1634,15 @@ def render_business_document(
     address, _ = _scoped_credentials(request, token)
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        if payload.reference:
-            return ithute_docs.render(payload, address)
-        mailbox = imail_archive.owner(db, address)
-        payload.reference = imail_archive.next_reference(db, mailbox, payload)
+        allocate = not payload.reference
+        if allocate:
+            mailbox = imail_archive.owner(db, address)
+            payload.reference = imail_archive.next_reference(db, mailbox, payload)
         result = ithute_docs.render(payload, address)
-        db.commit()
+        if payload.kind == "invoice":
+            result["invoice_ticket"] = imail_archive.invoice_ticket(address, payload, result["pdf_base64"])
+        if allocate:
+            db.commit()
         return result
     except ValueError as exc:
         raise HTTPException(422, detail="Check logo, payment and deductions") from exc

@@ -53,6 +53,9 @@ class RulePatch(BaseModel):
 
 
 class ScheduledAttachment(BaseModel):
+    invoice_ticket: str | None = Field(default=None, min_length=1, max_length=600000)
+    invoice_id: UUID | None = None
+    invoice_revision: int = Field(default=0, ge=0, lt=2147483647)
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(default="application/octet-stream", min_length=1, max_length=255)
     content_b64: str = Field(min_length=1, max_length=25_000_000)
@@ -343,7 +346,10 @@ def schedule_message(payload: ScheduleIn, token: Annotated[str | None, Cookie(al
         if account.status not in {"active", "error"}:
             raise HTTPException(status_code=409, detail="Connected account needs attention before scheduling mail")
 
-    attachments = [item.model_dump() for item in payload.attachments]
+    attachments = [item.model_dump(mode="json", exclude_defaults=True) | {"content_type": item.content_type}
+                   for item in payload.attachments]
+    if payload.connected_account_id and any(item.get("invoice_ticket") for item in attachments):
+        raise HTTPException(422, "Schedule invoices from the issuing mailbox")
     total_b64 = sum(len(item.get("content_b64") or "") for item in attachments)
     if total_b64 > 22_000_000:
         raise HTTPException(status_code=413, detail="Scheduled attachments are too large")

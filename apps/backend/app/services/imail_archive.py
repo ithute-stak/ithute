@@ -156,7 +156,7 @@ def read(db, mailbox, entry_id):
             "data": model.model_validate_json(decrypt_secret(row.payload))}
 
 
-def save(db, mailbox, request):
+def save(db, mailbox, request, *, commit=True):
     data = request.data
     if not isinstance(data, DirectoryEntry):
         logo_image(data.logo)
@@ -214,7 +214,8 @@ def save(db, mailbox, request):
             raise HTTPException(409, "Invoice reference already tracked") from exc
     log_event(db, mailbox, "Tracked invoice" if request.track else ("Updated " if request.id else "Saved ") + category,
               entry_id, values["revision"])
-    db.commit()
+    if commit:
+        db.commit()
     return {"id": entry_id, "revision": values["revision"]}
 
 
@@ -472,3 +473,40 @@ def review_preview(db, mailbox, entry_id, revision):
     source = assigned_source(db, mailbox, entry_id, revision)
     address = db.scalar(select(Mailbox.address).where(Mailbox.id == source.mailbox_id))
     return render(Document.model_validate_json(decrypt_secret(source.payload)), address)
+
+
+def invoice_ticket(address, doc, pdf_base64):
+    """Bind the validated source to the exact rendered PDF and sending mailbox."""
+    return encrypt_secret(json.dumps({
+        "purpose": "imail.invoice.v1", "sender": address.lower(),
+        "pdf": hash_token(pdf_base64), "source": doc.model_dump(mode="json"),
+    }, ensure_ascii=False))
+
+
+def stage_invoices(db, mailbox, address, attachments):
+    """Stage receivables in the caller's transaction before contacting SMTP."""
+    staged = []
+    for item in attachments:
+        token = item.get("invoice_ticket")
+        if not token:
+            continue
+        proof = json.loads(decrypt_secret(token))
+        if (proof.get("purpose") != "imail.invoice.v1" or proof.get("sender") != address.lower()
+                or proof.get("pdf") != hash_token(item["content_b64"])):
+            raise ValueError("Invoice attachment or sender changed")
+        doc = Document.model_validate(proof["source"])
+        request = Save(data=doc, track=True, id=item.get("invoice_id"),
+                       revision=item.get("invoice_revision") or 0)
+        existing = db.scalar(select(ledger.c.id).where(
+            ledger.c.mailbox_id == mailbox,
+            ledger.c.reference_key == hash_token(f"{mailbox}:{doc.reference.upper()}")))
+        if existing:
+            saved = read(db, mailbox, existing)
+            if (request.id and request.id != existing) or saved["data"] != doc:
+                raise HTTPException(409, "Invoice reference already used by a different document")
+            entry = {"id": existing, "revision": saved["revision"]}
+        else:
+            entry = save(db, mailbox, request, commit=False)
+        log_event(db, mailbox, "Emailed invoice", entry["id"], entry["revision"])
+        staged.append(entry)
+    return staged
