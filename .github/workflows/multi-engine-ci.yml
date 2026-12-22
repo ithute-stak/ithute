@@ -9,6 +9,7 @@ on:
       - "apps/backend/app/services/ithute_docs.py"
       - "apps/backend/app/services/imail_pdf.py"
       - "apps/backend/app/services/finance_*.py"
+      - "apps/backend/app/assets/finance_invoice_header.jpg"
       - "apps/backend/app/services/corporate_quotation.py"
       - "apps/backend/tests/test_finance_*.py"
       - "apps/backend/app/services/imail_archive.py"
@@ -95,7 +96,7 @@ jobs:
           python-version: "3.12"
       - name: Inspect resolved PDF dependencies
         run: |
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements.txt pypdf==6.21.4
           python -m pip check
           python -m pip show cairocffi imagesize
           python -c "from importlib.util import find_spec; assert find_spec('PIL') is None"
@@ -119,6 +120,8 @@ jobs:
           assert any(c["column_names"] == ["mailbox_id", "reference_key"]
                      for c in schema.get_unique_constraints("imail_receivables"))
           PY
+      - name: Verify finance documents, branding and simulated mail on PostgreSQL
+        run: python -m pytest -q tests/test_finance_*.py
 
   engines:
     runs-on: ubuntu-latest
@@ -257,7 +260,7 @@ jobs:
             fi
             sleep 1
           done
-          (cd apps/backend && ITHUTE_JAVA_WORKER_URL=http://127.0.0.1:18081 python -m pytest -q tests/test_ithute_docs.py tests/test_finance_*.py)
+          (cd apps/backend && ITHUTE_JAVA_WORKER_URL=http://127.0.0.1:18081 python -m pytest -q tests/test_ithute_docs.py)
           curl -fsS http://127.0.0.1:18081/v1/capabilities > /tmp/java-capabilities.json
           python3 - <<'PY'
           import json

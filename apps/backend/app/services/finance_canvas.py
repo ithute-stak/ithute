@@ -71,16 +71,9 @@ class Canvas(BusinessPDF):
         self.drawString(x-self.stringWidth(value)/2, y, value)
 
     def drawImage(self, image, x, y, width, height, preserveAspectRatio=False, mask=None):
-        if preserveAspectRatio:
-            return self.logo(image.surface, x, y, width, height)
-        iw, ih = image.getSize()
-        self.ctx.save()
-        self.ctx.translate(x, self.height-y-height)
-        self.ctx.scale(width/iw, height/ih)
-        self.ctx.set_source_surface(image.surface)
-        self.ctx.rectangle(0, 0, iw, ih)
-        self.ctx.fill()
-        self.ctx.restore()
+        # Older templates reserve a shorter banner than the approved artwork.
+        # Fit the complete image within that region without stretching the logo.
+        self.logo(image.surface, x, y, width, height)
 
     def _paint(self, stroke, fill):
         if fill:
