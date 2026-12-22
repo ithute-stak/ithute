@@ -597,3 +597,40 @@ def test_invoice_tracking_survives_mime_draft():
     _draft_invoice_metadata(msg.get_payload()[-1], meta)
     restored = _editable_draft(msg.as_bytes(), "<invoice@example.org>")["attachments"][0]
     assert all(restored[k] == value for k, value in meta.items())
+
+
+def test_scheduled_invoice_commits_only_after_delivery(monkeypatch):
+    from contextlib import nullcontext
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.services import imail_archive as store, scheduled_mail as jobs
+
+    engine = create_engine("sqlite://")
+    for table in (store.archive, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    sender = SimpleNamespace(id=uuid4(), address="a@example.org", status=jobs.MailboxStatus.active)
+    doc = docs.Document(**sample())
+    token = store.invoice_ticket(sender.address, doc, "YWJj")
+    row = SimpleNamespace(status="sending", mailbox_id=sender.id, connected_account_id=None,
+                          auth_secret_encrypted="secret", subject="Invoice", body_text="", body_html="",
+                          request_read_receipt=False, to_json=["b@example.org"], cc_json=[], bcc_json=[],
+                          attachments_json=[dict(content_b64="YWJj", invoice_ticket=token)])
+    monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000.00")})
+    monkeypatch.setattr(jobs, "decrypt_secret", lambda token: "test")
+    smtp = Mock(return_value={"sent": False})
+    monkeypatch.setattr(jobs, "send_rich_message", smtp)
+    with Session(engine) as db:
+        monkeypatch.setattr(jobs, "SessionLocal", lambda: nullcontext(db))
+        monkeypatch.setattr(db, "get", lambda model, key: row if model is jobs.ScheduledMail else sender)
+        jobs._deliver(str(uuid4()))
+        assert row.status == "failed"
+        assert store.dashboard(db, sender.id)["items"] == []
+        row.status, row.auth_secret_encrypted = "sending", "secret"
+        smtp.return_value = {"sent": True}
+        jobs._deliver(str(uuid4()))
+        assert row.status == "sent"
+        assert store.dashboard(db, sender.id)["outstanding"] == {"LSL": "12000.00"}
+        assert smtp.call_args.kwargs["attachments"] == [dict(content_b64="YWJj")]

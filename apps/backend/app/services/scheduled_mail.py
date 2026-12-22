@@ -57,6 +57,7 @@ def _deliver(job_id: str) -> None:
             db.commit()
             return
 
+        has_invoice = any(item.get("invoice_ticket") for item in row.attachments_json or [])
         staged = []
         try:
             if row.connected_account_id:
@@ -100,9 +101,10 @@ def _deliver(job_id: str) -> None:
             row.error = None
             row.auth_secret_encrypted = None
         except (ConnectedMailError, RuntimeError, ValueError, Exception) as exc:
-            db.rollback()
+            if has_invoice:
+                db.rollback()
             row.error = ("Check the invoice, approval and sending account before retrying"
-                         if any(item.get("invoice_ticket") for item in row.attachments_json or [])
+                         if has_invoice
                          else str(exc)[:5000])
             row.status = "failed"
             row.auth_secret_encrypted = None

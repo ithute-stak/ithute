@@ -1548,6 +1548,7 @@ def compose_rich(request: Request,
     to = [str(v).lower() for v in payload.to]
     cc = [str(v).lower() for v in payload.cc]
     bcc = [str(v).lower() for v in payload.bcc]
+    staged = []
     try:
         mailbox, first_contact = prepare_first_contact(
             db,
@@ -1556,7 +1557,6 @@ def compose_rich(request: Request,
             hidden_recipients=bcc,
         )
         files = [item.model_dump(mode="json") for item in payload.attachments]
-        staged = []
         if any(item.get("invoice_ticket") for item in files):
             try:
                 staged = imail_archive.stage_invoices(db, mailbox.id, address, files)
@@ -1601,10 +1601,12 @@ def compose_rich(request: Request,
             )
         return {**result, "first_contact": first_contact.public_dict()}
     except ValueError as exc:
-        db.rollback()
+        if staged:
+            db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WebmailError as exc:
-        db.rollback()
+        if staged:
+            db.rollback()
         raise _failure(exc) from exc
 
 
