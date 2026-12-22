@@ -1126,3 +1126,85 @@ def test_legacy_payroll_uses_saved_descriptions():
         docs.Line(description="P.A.Y.E.", price="80", deduction=True)])
     values, uncertain = amounts(doc)
     assert uncertain and values == (5000, 200, 300, 5500, 80, 0, 80, 5420)
+
+
+def test_paye_schedule(monkeypatch):
+    from uuid import uuid4, UUID
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.series, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    box, other = uuid4(), uuid4()
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda *a: ("staff@example.org", ""))
+    monkeypatch.setattr(store, "owner", lambda *a: box)
+    smtp = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(webmail, "send_rich_message", smtp)
+    archive = "/webmail/business-documents/archive"
+    monthly = "/webmail/business-documents/payslips"
+    employee = dict(category="employee", number="E-1", company="Example", name="Employee One",
+                    email="employee@example.org", position="Manager", salary="6000.00")
+    def session():
+        with Session(engine) as db:
+            yield db
+    app.dependency_overrides[webmail.get_db] = session
+    from openpyxl import Workbook, load_workbook
+    url = monthly + "/paye"
+    def post(**kw):
+        return client.post(url, json={"month": "2026-12", **kw})
+    assert not post().json()["rows"]
+    for i in range(3):
+        data = dict(employee, number=f"E{i}", name="=Example" if i == 0 else "Employee",
+                    company="Example" if i < 2 else "Second", tax_tin=f"00123456{i}", tax_surname="Sample")
+        profile = client.post(archive, json=dict(data=data)).json()
+        result = client.post(monthly, json=dict(employee_id=profile["id"], revision=1,
+                              salary="6000" if i == 0 else "4000", month="2026-12"))
+        assert result.status_code == 201
+    screen = post(company="Example")
+    assert "no-store" in screen.headers["cache-control"]
+    result = screen.json()
+    assert result["gross"] == "10000.00" and result["paye"] == "180.00"
+    assert result["rows"][0]["taxable"] == "6000.00"
+    assert post(company="Second").json()["gross"] == "4000.00"
+    assert post(month="2026-11").json()["rows"] == []
+    assert post(output="review", version="stale").status_code == 409
+    def read(response):
+        assert response.status_code == 200, response.text[:160]
+        return load_workbook(io.BytesIO(base64.b64decode(response.json()["content"])))
+    version = result["version"]
+    assert read(post(output="review", version=version)).active["K6"].value == 180
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Schedule"
+    sheet.append(["Monthly PAYE"])
+    sheet.append(["Employee TIN", "Employee name", "Gross salary", "Chargeable Income", "PAYE", "Custom"])
+    sheet["F3"] = "=C3-E3"
+    def encode():
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return base64.b64encode(buffer.getvalue()).decode()
+    template = encode()
+    layout = post(output="inspect", template=template).json()
+    assert layout["header"] == 2 and layout["mapping"]["F"] == ""
+    fill = dict(output="fill", template=template, version=version, header=2, sheet="Schedule", mapping=layout["mapping"])
+    out = read(post(**fill)).active
+    assert out["A3"].value == "001234560" and out["B3"].data_type == "s"
+    assert out["C3"].value == 6000 and out["D3"].value == 6000
+    assert out["E3"].value == 180 and out["E4"].value == 0 and out["F3"].value == "=C3-E3"
+    assert post(**dict(fill, mapping={"A": "tin"})).status_code == 422
+    sheet["A3"] = "existing"
+    assert post(**dict(fill, template=encode())).status_code == 422
+    assert post(output="inspect", template="bad").status_code == 422
+    data["company"] = "Example"
+    assert client.post(archive, json=dict(data=dict(data, number="Missing"))).status_code == 200
+    assert post(**fill).status_code == 409
+    monkeypatch.setattr(store, "owner", lambda *a: other)
+    assert not post().json()["rows"]
+    assert post(**fill).status_code == 409
+    smtp.assert_not_called()
