@@ -30,6 +30,7 @@ class _ScheduledApi extends MailApi {
 }
 
 class _DocumentApi extends MailApi {
+  Map<String, String>? lastQuery;
   final requests = <String>[];
   bool fail = false;
   @override
@@ -39,8 +40,10 @@ class _DocumentApi extends MailApi {
     requests.add(path);
     if (path == 'business-documents/draft') throw const MailRequestFailed(503);
     expect(path, 'business-documents/render');
+    lastQuery = query;
     if (fail) throw const MailRequestFailed(422);
-    return {'pdf_base64': base64Encode(utf8.encode('%PDF-test')), 'filename': 'A.pdf', 'summary': 'Net pay  LSL 10.00'};
+    return {'invoice_ticket': 'ticket', 'saved_invoice': {'id': 'test', 'revision': 1},
+      'pdf_base64': base64Encode(utf8.encode('%PDF-test')), 'filename': 'A.pdf', 'summary': 'Net pay  LSL 10.00'};
   }
 }
 
@@ -571,6 +574,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.saved!['revision'], 1);
     expect(api.saved!['data'], {'company':'Example Co', 'contact':'Maseru', 'currency':'ZAR', 'accent':'navy', 'logo':''});
+    api.close();
+  });
+
+  test('numbered invoices retry with the same key and edit by saved revision', () async {
+    final api = _DocumentApi()..fail = true;
+    final cubit = DocumentCubit(api);
+    await cubit.preview({'kind': 'invoice'});
+    final key = api.lastQuery!['draft_key'];
+    expect(key, hasLength(32));
+    expect(cubit.savedInvoice, isNull);
+    api.fail = false;
+    await cubit.preview({'kind': 'invoice'});
+    expect(api.lastQuery!['draft_key'], key);
+    expect(cubit.savedInvoice!['id'], 'test');
+    await cubit.preview({'kind': 'invoice'}, existing: cubit.savedInvoice);
+    expect(api.lastQuery, {'invoice_id': 'test', 'invoice_revision': '1'});
+    await cubit.close();
     api.close();
   });
 

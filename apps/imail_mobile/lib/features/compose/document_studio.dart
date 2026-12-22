@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -31,14 +32,30 @@ class DocumentCubit extends Cubit<DocumentState> {
   final MailApi api;
   String number = '';
   String? invoiceTicket;
+  Map<String, dynamic>? savedInvoice;
+  String? _draftKey;
+
+  String newKey() {
+    final random = Random.secure();
+    return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
 
   void edit() => emit(const DocumentState());
 
-  Future<void> preview(Map<String, dynamic> payload) async {
+  Future<void> preview(Map<String, dynamic> payload, {Map<String, dynamic>? existing}) async {
     if (state.busy) return;
     emit(const DocumentState(busy: true));
     try {
-      final data = await api.request('POST', 'business-documents/render', body: payload)
+      savedInvoice = null;
+      invoiceTicket = null;
+      final invoice = payload['kind'] == 'invoice';
+      final query = <String, String>{
+        if (invoice && existing != null) ...{
+          'invoice_id': existing['id'] as String,
+          'invoice_revision': existing['revision'].toString(),
+        } else if (invoice) 'draft_key': (_draftKey ??= newKey()),
+      };
+      final data = await api.request('POST', 'business-documents/render', query: query, body: payload)
           .timeout(const Duration(seconds: 30));
       if (isClosed) return;
       final bytes = base64Decode(data['pdf_base64'] as String);
@@ -46,6 +63,14 @@ class DocumentCubit extends Cubit<DocumentState> {
         throw const FormatException();
       }
       invoiceTicket = data['invoice_ticket'] as String?;
+      if (invoice) {
+        final saved = data['saved_invoice'] as Map<String, dynamic>;
+        if (invoiceTicket == null || saved['id'] is! String || saved['revision'] is! int) {
+          throw const FormatException();
+        }
+        savedInvoice = saved;
+        _draftKey = null;
+      }
       number = data['number']?.toString() ?? '';
       emit(DocumentState(summary: data['summary'] as String,
         file: PlatformFile(name: data['filename'] as String, size: bytes.length, bytes: bytes)));
@@ -53,6 +78,8 @@ class DocumentCubit extends Cubit<DocumentState> {
       if (isClosed) return;
       emit(DocumentState(error: error is MailSessionExpired
           ? 'Sign in again to create your PDF.'
+          : error is MailRequestFailed && error.status == 409
+              ? 'Reopen the latest invoice in Saved documents or use it as a template.'
           : error is MailRequestFailed && error.status == 422
               ? 'Check the dates, logo and amounts. Deductions cannot exceed earnings. Receipts need a positive payment.'
               : 'Unable to verify and create this PDF. Try again.'));
@@ -393,7 +420,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
           if (items.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No saved items yet.')),
           for (final item in items) ListTile(
             title: Text(item['caption'] as String),
-            subtitle: Text('Updated ${item['updated'].toString().split('T').first}'),
+            subtitle: Text([
+              if (item['status'] != null) item['status'].toString(),
+              "Updated ${item['updated'].toString().split('T').first}",
+            ].join(' · ')),
             onTap: () => Navigator.pop(ctx, item['id'] as String)),
           if (offset > 0) TextButton(onPressed: () => Navigator.pop(ctx, 'prev'), child: const Text('Previous')),
           if (page['more'] == true) TextButton(onPressed: () => Navigator.pop(ctx, 'next'), child: const Text('Next')),
@@ -538,15 +568,20 @@ class _DocumentStudioState extends State<DocumentStudio> {
   Future<void> generate() async {
     if (!form.currentState!.validate()) return;
     savedPreview = false;
-    await cubit.preview(payload());
+    await cubit.preview(payload(), existing: archive['document']);
     final file = cubit.state.file;
     if (!mounted || file == null) return;
     fields['reference'] = cubit.number;
     final ticket = cubit.invoiceTicket;
     if (kind == 'invoice' && ticket != null) {
-      final saved = archive['document'];
+      final saved = cubit.savedInvoice!;
+      setState(() {
+        archive['document'] = {'id': saved['id'], 'revision': saved['revision']};
+        tracked = saved['tracked'] == true;
+        savedPreview = true;
+      });
       invoiceLinks[file] = InvoiceLink(ticket,
-        id: saved?['id'] as String?, revision: saved?['revision'] as int?,
+        id: saved['id'] as String, revision: saved['revision'] as int,
         onTracked: (entry) {
           if (!mounted || !identical(cubit.state.file, file)) return;
           setState(() {
@@ -727,7 +762,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
         const SizedBox(height: 16),
         if (kind == 'quotation') OutlinedButton(onPressed: convertQuotation, child: const Text('Convert to invoice')),
         const Text('Live drafts use no number. Generate PDF reserves the next number if the reference is blank.'),
-        const Text('Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
+        Text(kind == 'invoice' ? 'Generating the PDF saves a draft in Business. Sending or tracking adds it to balances.'
+            : 'Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (state.busy) const LinearProgressIndicator()
         else FilledButton.icon(onPressed: generate, icon: const Icon(Icons.picture_as_pdf), label: const Text('Generate PDF')),
@@ -755,9 +791,21 @@ class _DocumentStudioState extends State<DocumentStudio> {
                   draft: documentEmail(kind: kind, reference: cubit.number,
                     summary: state.summary, fields: fields, pdf: file)),
                 if (kind == 'invoice' && !tracked) TextButton(onPressed: () => save('document', track: true), child: const Text('Save & track')),
-                if (tracked) const Text('Tracked invoice locked. Save changes as a copy.'),
-                if (!tracked) TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
-                if (archive.containsKey('document')) TextButton(onPressed: () => save('document', copy: true), child: const Text('Save a copy')),
+                if (kind == 'invoice' && savedPreview && !tracked) const Chip(label: Text('Draft saved in Business')),
+                if (tracked) const Text('Tracked invoice locked. Use as a template for a new invoice.'),
+                if (!tracked && kind != 'invoice') TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
+                if (kind == 'invoice') TextButton(onPressed: () {
+                  setState(() {
+                    archive.remove('document');
+                    fields.remove('reference');
+                    fields.remove('payment_url');
+                    tracked = false;
+                    savedPreview = false;
+                    form = GlobalKey<FormState>();
+                  });
+                  cubit.edit();
+                }, child: const Text('Use as template')),
+                if (kind != 'invoice' && archive.containsKey('document')) TextButton(onPressed: () => save('document', copy: true), child: const Text('Save a copy')),
                 TextButton(onPressed: cubit.edit, child: const Text('Edit')),
                 TextButton(onPressed: () => saveBytes(file.bytes!, file.name, type: 'application/pdf'), child: const Text('Download')),
                 if (savedPreview && !tracked) TextButton(onPressed: requestReview, child: const Text('Request approval')),
