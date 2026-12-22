@@ -901,3 +901,86 @@ def test_monthly_employee_payslips(monkeypatch):
         assert "employee@example.org" not in db.execute(store.archive.select().where(
             store.archive.c.id == UUID(profile["id"]))).one().payload
     smtp.assert_not_called()
+
+
+def test_payroll_run(monkeypatch):
+    from uuid import uuid4, UUID
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.series, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    box, other = uuid4(), uuid4()
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda *a: ("staff@example.org", ""))
+    monkeypatch.setattr(store, "owner", lambda *a: box)
+    smtp = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(webmail, "send_rich_message", smtp)
+    archive = "/webmail/business-documents/archive"
+    monthly = "/webmail/business-documents/payslips"
+    employee = dict(category="employee", number="E-1", company="Example", name="Employee One",
+                    email="employee@example.org", position="Manager", salary="6000.00")
+    def session():
+        with Session(engine) as db:
+            yield db
+    app.dependency_overrides[webmail.get_db] = session
+    profile = client.post(archive, json=dict(data=employee)).json()
+    def add(i, **kwargs):
+        values = dict(employee, number=f"N{i}", name=f"Worker {i}", email=f"worker{i}@example.org")
+        values.update(kwargs)
+        response = client.post(archive, json=dict(data=values))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    add(0, active=False)
+    for i in range(1, 28):
+        add(i)
+    month = {"month": "2027-03"}
+    roster = lambda: client.post(monthly + "/roster", json=month).json()["items"]
+    staff = roster()
+    assert len(staff) == 28 and all(s["status"] == "missing" for s in staff)
+    assert "N0" not in [s["number"] for s in staff]
+    checks = []
+    for member in staff[:3]:
+        check = dict(month, employee_id=member["employee_id"], revision=member["revision"])
+        assert client.post(monthly, json=dict(check, salary=member["salary"])).status_code == 201
+        checks.append(check)
+    review, send = monthly + "/review", monthly + "/send"
+    tickets = [client.post(review, json=check).json()["ticket"] for check in checks]
+    assert all(s["status"] == "ready" for s in roster()[:3])
+    deliveries = [dict(check, ticket=ticket) for check, ticket in zip(checks, tickets)]
+    assert client.post(send, json=dict(deliveries[0], email="other@example.org")).status_code == 422
+    assert client.post(send, json=dict(deliveries[0], ticket=tickets[1])).status_code == 409
+    monkeypatch.setattr(store, "owner", lambda *a: other)
+    assert not roster()
+    assert client.post(send, json=deliveries[0]).status_code == 404
+    monkeypatch.setattr(store, "owner", lambda *a: box)
+    assert client.post(archive, json=dict(profile, data=dict(employee, email="changed@example.org"))).status_code == 200
+    assert client.post(send, json=deliveries[0]).status_code == 409
+    add(30, email=staff[1]["email"])
+    assert client.post(send, json=deliveries[1]).status_code == 409
+    smtp.assert_not_called()
+    monkeypatch.setattr(webmail, "prepare_first_contact", lambda *a, **kw: (Mock(), Mock()))
+    monkeypatch.setattr(webmail, "decorate_first_contact_text", lambda text, plan: text)
+    monkeypatch.setattr(webmail, "decorate_first_contact_html", lambda html, plan: html)
+    monkeypatch.setattr(webmail, "record_successful_send", Mock())
+    smtp.side_effect = [{"sent": True}, TimeoutError()]
+    assert client.post(send, json=deliveries[2]).json()["status"] == "sent"
+    assert client.post(send, json=deliveries[2]).status_code == 409
+    check = dict(checks[0], revision=2)
+    retry = dict(check, ticket=client.post(review, json=check).json()["ticket"])
+    assert client.post(send, json=retry).json()["status"] == "unconfirmed"
+    assert client.post(send, json=retry).status_code == 409
+    assert smtp.call_count == 2
+    for call, recipient, name in zip(smtp.call_args_list, [staff[2]["email"], "changed@example.org"],
+                                     [staff[2]["name"], employee["name"]]):
+        assert call.args[2:5] == ([recipient], [], [])
+        attachment, = call.kwargs["attachments"]
+        assert name in read_pdf(attachment["content_b64"]).pages[0].extract_text()
+        assert "6000" not in call.args[6]
+    assert [s["status"] for s in roster()[:3]] == ["unconfirmed", "shared email", "sent"]
