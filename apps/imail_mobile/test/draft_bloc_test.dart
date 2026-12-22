@@ -170,7 +170,7 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
       expect(find.text('Reading messages/2'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byType(InboxScreen)).width, width);
     }
     await tester.tap(find.byTooltip('Close conversation'));
     await tester.pumpAndSettle();

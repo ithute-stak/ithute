@@ -264,9 +264,22 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                 MailFilter.all => 'All', MailFilter.unread => 'Unread',
                 MailFilter.starred => 'Starred', MailFilter.attachments => 'Attachments',
               };
-              final narrow = box.maxWidth < 630 || MediaQuery.textScalerOf(context).scale(14) > 16;
+              final narrow = split || box.maxWidth < 630 || MediaQuery.textScalerOf(context).scale(14) > 16;
+              final sort = FilterChip(
+                avatar: const Icon(Icons.mark_email_unread_outlined, size: 18),
+                label: const Text('Unread first'), selected: unreadFirst,
+                onSelected: (value) => setState(() => unreadFirst = value));
+              if (!narrow) {
+                return Padding(padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Wrap(spacing: 8, children: [
+                    for (final filter in MailFilter.values)
+                      ChoiceChip(label: Text(label(filter)), selected: state.filter == filter,
+                        onSelected: (_) => context.read<MailboxCubit>().setFilter(filter)),
+                    sort,
+                  ]));
+              }
               return Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
-                if (narrow) Expanded(child: Align(alignment: Alignment.centerLeft,
+                Expanded(child: Align(alignment: Alignment.centerLeft,
                   child: PopupMenuButton<MailFilter>(
                     tooltip: 'Filter messages', initialValue: state.filter,
                     onSelected: context.read<MailboxCubit>().setFilter,
@@ -277,19 +290,12 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                       Flexible(child: Text(label(state.filter), overflow: TextOverflow.ellipsis)),
                       const Icon(Icons.arrow_drop_down),
                     ])))))
-                else for (final filter in MailFilter.values)
-                  Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
-                    label: Text(label(filter)), selected: state.filter == filter,
-                    onSelected: (_) => context.read<MailboxCubit>().setFilter(filter))),
-                if (narrow && (box.maxWidth < 350 || MediaQuery.textScalerOf(context).scale(14) > 18))
+                if (box.maxWidth < 440 || MediaQuery.textScalerOf(context).scale(14) > 18)
                   IconButton(tooltip: 'Unread first', isSelected: unreadFirst,
                     selectedIcon: const Icon(Icons.mark_email_unread),
                     icon: const Icon(Icons.mark_email_unread_outlined),
                     onPressed: () => setState(() => unreadFirst = !unreadFirst))
-                else FilterChip(
-                  avatar: const Icon(Icons.mark_email_unread_outlined, size: 18),
-                  label: const Text('Unread first'), selected: unreadFirst,
-                  onSelected: (value) => setState(() => unreadFirst = value)),
+                else sort,
               ]));
             }),
             if (state.offline)
