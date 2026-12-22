@@ -65,7 +65,7 @@ class Document(BaseModel):
 
     @model_validator(mode="after")
     def validate_document(self):
-        if self.allowance_indices is not None and (not self.employee_id or
+        if self.allowance_indices is not None and (self.kind != 'payslip' or
                 any(i <= 0 or i >= len(self.items) or self.items[i].deduction for i in self.allowance_indices)):
             raise ValueError("Invalid payslip allowance")
         if self.employee_id and (self.kind != "payslip" or self.customer_id):

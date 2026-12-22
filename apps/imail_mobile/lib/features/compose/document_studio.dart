@@ -22,6 +22,7 @@ part 'receipt_register.dart';
 part 'quotation_register.dart';
 part 'payslips.dart';
 part 'payroll_run.dart';
+part 'payroll_report.dart';
 part 'business_accounting.dart';
 
 class DocumentState {
