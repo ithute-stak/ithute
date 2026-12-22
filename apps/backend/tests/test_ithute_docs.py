@@ -838,3 +838,66 @@ def test_automatic_reminder_delivery_and_balance(monkeypatch):
         assert smtp.call_count == 3
         status = next(i for i in store.dashboard(db, mailbox.id)["items"] if i["id"] == failed)
         assert status["reminders"]["overdue"]["status"] == "unconfirmed"
+
+
+def test_monthly_employee_payslips(monkeypatch):
+    from uuid import uuid4, UUID
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.series, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    box, other = uuid4(), uuid4()
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda *a: ("staff@example.org", ""))
+    monkeypatch.setattr(store, "owner", lambda *a: box)
+    smtp = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(webmail, "send_rich_message", smtp)
+    archive = "/webmail/business-documents/archive"
+    monthly = "/webmail/business-documents/payslips"
+    employee = dict(category="employee", number="E-1", company="Example", name="Employee One",
+                    email="employee@example.org", position="Manager", salary="6000.00")
+    def session():
+        with Session(engine) as db:
+            yield db
+    app.dependency_overrides[webmail.get_db] = session
+    profile = client.post(archive, json=dict(data=employee)).json()
+    assert client.post(archive, json=dict(data=dict(employee, number="e-1"))).status_code == 409
+    assert client.post(archive, json=dict(data=dict(employee, email="bad", number="E2"))).status_code == 422
+    assert "6000" not in client.get(archive, params=dict(category="employee")).text
+    request = dict(employee_id=profile["id"], revision=1, month="2026-12", salary="6000.00",
+                   adjustments=[dict(description="Bonus", price="200.00"),
+                                dict(description="Insurance", price="100.00", deduction=True)])
+    monkeypatch.setattr(store, "owner", lambda *a: other)
+    assert client.post(monthly, json=request).status_code == 404
+    monkeypatch.setattr(store, "owner", lambda *a: box)
+    assert client.post(monthly, json=dict(request, month="2026-13")).status_code == 422
+    assert client.post(monthly, json=dict(request, adjustments=[
+        dict(description="Excess", price="7000", deduction=True)])).status_code == 422
+    saved = client.post(monthly, json=request)
+    assert saved.status_code == 201, saved.text
+    assert client.post(monthly, json=request).status_code == 409
+    url = archive + "/" + saved.json()["id"]
+    doc = client.get(url).json()["data"]
+    assert doc["employee_id"] == profile["id"] and doc["detail"] == "2026-12"
+    assert client.post(archive, json=dict(saved.json(), data=dict(doc, employee_id=None))).status_code == 409
+    pdf = client.post("/webmail/business-documents/render", json=doc).json()
+    assert pdf["summary"] == "Net pay  LSL 6,100.00"
+    assert "Insurance" in read_pdf(pdf["pdf_base64"]).pages[0].extract_text()
+    assert len(client.get(archive, params=dict(category="document", kind="payslip",
+                                              search="2026-12")).json()["items"]) == 1
+    assert client.post(monthly, json=dict(request, month="2027-01")).status_code == 201
+    edited = client.post(archive, json=dict(profile, data=dict(employee, active=False, salary="8000")))
+    assert edited.status_code == 200
+    assert client.post(monthly, json=dict(request, month="2027-02", revision=2)).status_code == 409
+    assert client.get(url).json()["data"] == doc
+    with Session(engine) as db:
+        assert not store.dashboard(db, box)["items"]
+        assert "employee@example.org" not in db.execute(store.archive.select().where(
+            store.archive.c.id == UUID(profile["id"]))).one().payload
+    smtp.assert_not_called()

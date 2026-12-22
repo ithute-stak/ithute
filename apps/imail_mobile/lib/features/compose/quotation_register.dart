@@ -3,9 +3,9 @@ part of 'document_studio.dart';
 enum _DocumentAction { preview, download, email, convert }
 
 class _DocumentRegister extends StatefulWidget {
-  const _DocumentRegister({super.key, required this.delivery, required this.api, required this.balances,
+  const _DocumentRegister({super.key, required this.kind, required this.api, required this.balances,
       required this.open, required this.refresh});
-  final bool delivery;
+  final String kind;
   final MailApi api;
   final Future<Map<String, dynamic>> balances;
   final Future<void> Function(Widget) open;
@@ -16,15 +16,16 @@ class _DocumentRegister extends StatefulWidget {
 }
 
 class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeepAliveClientMixin {
-  String get kind => widget.delivery ? 'delivery' : 'quotation';
-  String get title => widget.delivery ? 'Delivery note' : 'Quotation';
+  String get kind => widget.kind;
+  bool get payroll => kind == 'payslip';
+  String get title => _DocumentStudioState.kinds[kind]!;
   String get label => title.toLowerCase();
 
   final search = TextEditingController();
   String term = '';
   int offset = 0;
   String? busy;
-  bool choosingDate = false;
+  bool dialogOpen = false;
   late Future<Map<String, dynamic>> page = load();
 
   @override
@@ -56,12 +57,12 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
     final api = widget.api;
     final now = DateTime.now().toUtc().add(const Duration(hours: 2));
     final today = DateTime(now.year, now.month, now.day);
-    setState(() => choosingDate = true);
+    setState(() => dialogOpen = true);
     final due = await showDatePicker(context: context, firstDate: today,
         lastDate: DateTime(9999, 12, 31), initialDate: today, currentDate: today,
         helpText: "Invoice due date · ${source['reference']}", confirmText: 'Create draft');
     if (due == null || !mounted || widget.api != api) return;
-    setState(() => choosingDate = false);
+    setState(() => dialogOpen = false);
     // Reuse the mailbox-scoped draft key on retries, even after reopening the tab.
     final key = id.replaceAll('-', '').toLowerCase();
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(key)) throw const FormatException();
@@ -93,7 +94,7 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
         throw const FormatException();
       }
       if (action == _DocumentAction.convert) {
-        if (!widget.delivery) await convert(id, source);
+        if (kind == 'quotation') await convert(id, source);
         return;
       }
       await renderer.preview(source);
@@ -115,7 +116,30 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
           summary: renderer.state.summary, pdf: file,
           fields: {for (final key in ['company', 'party', 'issued', 'detail']) key: source[key] as String});
       final customer = source['customer_id'] as String?;
-      if (customer != null && customer.isNotEmpty) {
+      if (payroll) {
+        final employee = source['employee_id'] as String?;
+        if (employee != null) {
+          final profile = await api.request('GET', 'business-documents/archive/$employee')
+              .timeout(const Duration(seconds: 20));
+          final data = profile['data'];
+          if (profile['id'] == employee && data is Map && data['category'] == 'employee' &&
+              data['name'] == source['party'] && data['active'] == true &&
+              data['email'] is String && RecipientEditor.valid(data['email'])) {
+            draft = BusinessDraft(draft.subject, draft.message, pdf: file, recipient: data['email'] as String);
+          }
+        }
+        if (!mounted || widget.api != api || ModalRoute.isCurrentOf(context) == false) return;
+        setState(() => dialogOpen = true);
+        final proceed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('Review confidential payslip'),
+          scrollable: true,
+          content: Text("${source['party']} · ${source['detail']}\n\n${draft.recipient.isEmpty ? 'No matching active profile. Enter the employee email in Compose.' : draft.recipient}\n\nVerify the recipient before sending."),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Open email')),
+          ]));
+        if (proceed != true) return;
+      } else if (customer != null && customer.isNotEmpty) {
         draft = await _addressDocument(api, draft, customer, source['party'] as String);
       }
       if (!mounted || widget.api != api || ModalRoute.isCurrentOf(context) == false) return;
@@ -131,7 +155,7 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } finally {
       await renderer.close();
-      if (mounted) setState(() { busy = null; choosingDate = false; });
+      if (mounted) setState(() { busy = null; dialogOpen = false; });
     }
   }
 
@@ -142,12 +166,12 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(item['caption'] as String, style: Theme.of(context).textTheme.titleMedium),
         Text("Updated ${item['updated'].toString().split('T').first}"),
-        if (!choosingDate && busy == item['id']) const LinearProgressIndicator(),
+        if (!dialogOpen && busy == item['id']) const LinearProgressIndicator(),
         Wrap(spacing: 6, children: [
           button(_DocumentAction.preview, Icons.picture_as_pdf_outlined, 'Preview'),
           button(_DocumentAction.download, Icons.download_outlined, 'Download'),
           button(_DocumentAction.email, Icons.forward_to_inbox_outlined, 'Send as email'),
-          if (!widget.delivery) button(_DocumentAction.convert, Icons.receipt_long_outlined, 'Convert to invoice'),
+          if (kind == 'quotation') button(_DocumentAction.convert, Icons.receipt_long_outlined, 'Convert to invoice'),
         ]),
       ])));
   }
@@ -157,14 +181,21 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
     super.build(context);
     return SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1120),
       child: ListView(padding: const EdgeInsets.all(16), children: [
-        Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
+        if (payroll) Wrap(spacing: 8, runSpacing: 6, children: [
+          FilledButton.icon(onPressed: busy != null ? null : () => widget.open(
+              _Employees(api: widget.api, generate: true)),
+              icon: const Icon(Icons.calendar_month), label: const Text('Monthly payslip')),
+          OutlinedButton.icon(onPressed: busy != null ? null : () => widget.open(
+              _Employees(api: widget.api)), icon: const Icon(Icons.people_outline),
+              label: const Text('Employees')),
+        ]) else Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
           onPressed: busy != null ? null : () => widget.open(DocumentStudio(
               api: widget.api, standalone: true, start: kind)),
           icon: const Icon(Icons.add), label: Text('New $label'))),
         const SizedBox(height: 12),
         TextField(controller: search, maxLength: 100, textInputAction: TextInputAction.search,
           onSubmitted: (_) => reload(0), decoration: InputDecoration(
-            labelText: 'Reference or customer', counterText: '', border: const OutlineInputBorder(),
+            labelText: payroll ? 'Employee, reference or month' : 'Reference or customer', counterText: '', border: const OutlineInputBorder(),
             suffixIcon: IconButton(tooltip: 'Search ${label}s', onPressed: () => reload(0),
                 icon: const Icon(Icons.search)))),
         const SizedBox(height: 12),
@@ -175,7 +206,7 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
           final items = (snapshot.requireData['items'] as List).cast<Map<String, dynamic>>();
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (items.isEmpty) Text(term.isEmpty && offset == 0
-                ? 'Choose Save $label from a PDF preview to see it here.' : 'No matching ${label}s.'),
+                ? (payroll ? 'Add an employee, then choose Monthly payslip.' : 'Choose Save $label from a PDF preview to see it here.') : 'No matching ${label}s.'),
             for (final item in items) card(item),
             Wrap(alignment: WrapAlignment.center, children: [
               if (offset > 0) TextButton(onPressed: () => reload(offset - 25), child: const Text('Previous')),
