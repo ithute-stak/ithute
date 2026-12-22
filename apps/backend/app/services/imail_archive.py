@@ -81,6 +81,10 @@ class RecurringItem(BaseModel):
     price: Money
 
 
+def allowance_label(text):
+    return bool(re.search(r"\ballowances?\b", text, re.I))
+
+
 def tax_label(text):
     return bool(re.search(r"\b(?:p\W*a\W*y\W*e|pay\s+as\s+you\s+earn|(?:income\s+)?tax)\b", text, re.I))
 
@@ -386,7 +390,10 @@ def monthly_payslip(db, mailbox, request, *, preview=False):
     notes = f"Employee number {employee.number}"
     if employee.position:
         notes += f" · {employee.position}"
-    doc = Document(kind="payslip", employee_id=request.employee_id,
+    allowances = [i for i, item in enumerate(employee.recurring, 1) if item.kind == "allowance"]
+    allowances.extend(i for i, line in enumerate(request.adjustments, 1 + len(employee.recurring))
+                      if not line.deduction and allowance_label(line.description))
+    doc = Document(kind="payslip", employee_id=request.employee_id, allowance_indices=allowances,
                    party=employee.name, company=employee.company, issued=local_today(),
                    currency=employee.currency, detail=request.month, notes=notes + " · " + tax_note,
                    items=items)

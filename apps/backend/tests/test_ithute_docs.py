@@ -1037,3 +1037,92 @@ def test_manual_and_non_lsl_payroll():
         items, note, summary = payroll_lines(employee, "2026-04", "8000", [
             docs.Line(description="PAYE", price="500", deduction=True)])
         assert len(items) == 2 and note == "Manual tax" and "7500.00" in summary
+
+
+def test_payroll_report(monkeypatch):
+    from uuid import uuid4, UUID
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.series, store.ledger, store.activity, store.reviews):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    box, other = uuid4(), uuid4()
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda *a: ("staff@example.org", ""))
+    monkeypatch.setattr(store, "owner", lambda *a: box)
+    smtp = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(webmail, "send_rich_message", smtp)
+    archive = "/webmail/business-documents/archive"
+    monthly = "/webmail/business-documents/payslips"
+    employee = dict(category="employee", number="E-1", company="Example", name="Employee One",
+                    email="employee@example.org", position="Manager", salary="6000.00")
+    def session():
+        with Session(engine) as db:
+            yield db
+    app.dependency_overrides[webmail.get_db] = session
+    from openpyxl import load_workbook
+    report = monthly + "/report"
+    month = {"month": "2026-12"}
+
+    def view(**options):
+        result = client.post(report, json=dict(month, **options))
+        assert result.status_code == 200, result.text[:100]
+        assert "no-store" in result.headers["cache-control"]
+        return result.json()
+
+    assert view()["groups"] == []
+    assert client.post(report, json={"month": "2026-13"}).status_code == 422
+    for i in range(30):
+        data = dict(employee, number=f"E-{i}", currency="USD" if i == 28 else "LSL",
+                    name=f"Worker {i}", recurring=[dict(kind="allowance", description="Travel", price="500")])
+        profile = client.post(archive, json=dict(data=data)).json()
+        if i == 29:
+            continue
+        payload = dict(month, employee_id=profile["id"], revision=1, salary="6000",
+                       adjustments=[dict(description="Bonus", price="100"),
+                                    dict(description="Loan", deduction=True, price="50")])
+        if i == 28:
+            payload["adjustments"].append(dict(description="PAYE", deduction=True, price="75"))
+        result = client.post(monthly, json=payload)
+        assert result.status_code == 201, result.text
+        if i == 0:
+            changed = dict(data, active=False, name="Renamed", salary="9999", recurring=[])
+            assert client.post(archive, json=dict(profile, data=changed)).status_code == 200
+    screen = view()
+    assert screen["count"] == 29 and screen["missing"] == [["E-29", "Worker 29"]]
+    assert "Renamed" not in str(screen) and "Worker 0" in str(screen)
+    lsl, usd = screen["groups"]
+    assert lsl["currency"] == "LSL" and len(lsl["employees"]) == 28
+    assert lsl["totals"] == ["168000.00", "14000.00", "2800.00", "184800.00",
+                             "8736.00", "1400.00", "10136.00", "174664.00"]
+    assert usd["totals"][-4:] == ["75.00", "50.00", "125.00", "6475.00"]
+    assert not view(month="2026-11")["groups"]
+    pdf = read_pdf(view(output="pdf", version=screen["version"])["content"])
+    assert len(pdf.pages) > 1
+    data = " ".join(p.extract_text() for p in pdf.pages)
+    assert "174,664.00" in data and "Worker 29" in data and "PAYE" in data
+    book = load_workbook(io.BytesIO(base64.b64decode(view(output="xlsx")["content"])))
+    assert book["Totals"]["I4"].value == 174664
+    assert book["Employees LSL"].max_row == 31
+    assert book["Employees USD"]["I4"].value == 6475
+    assert book["Missing payslips"]["A4"].value == "E-29"
+    assert client.post(report, json=dict(month, output="pdf", version="old")).status_code == 409
+    monkeypatch.setattr(store, "owner", lambda *a: other)
+    assert view()["count"] == 0 and not view()["missing"]
+    smtp.assert_not_called()
+
+
+def test_legacy_payroll_uses_saved_descriptions():
+    from app.services.imail_payroll_report import amounts
+    doc = Mock(allowance_indices=None, items=[
+        docs.Line(description="Basic salary", price="5000"),
+        docs.Line(description="Travel allowance", price="200"),
+        docs.Line(description="Bonus", price="150", quantity=2),
+        docs.Line(description="P.A.Y.E.", price="80", deduction=True)])
+    values, uncertain = amounts(doc)
+    assert uncertain and values == (5000, 200, 300, 5500, 80, 0, 80, 5420)

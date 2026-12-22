@@ -190,6 +190,7 @@ class _DeliveryNotesApi extends _QuotesApi {
 
 class _PayrollApi extends _ReportsApi {
   Map<String, dynamic>? savedEmployee;
+  final reportMonths = <String>[];
   final generatedIds = <String>[];
   int sends = 0;
   Map<String, dynamic>? generated;
@@ -210,6 +211,15 @@ class _PayrollApi extends _ReportsApi {
           {'id': 'pay', 'caption': 'Payslip PAY-1 · Employee One · 2026-12',
            'revision': 1, 'updated': '2026-12-22'},
       ]};
+    }
+    if (path.endsWith('/payslips/report')) {
+      reportMonths.add(body!['month'] as String);
+      final amounts = ['6000.00', '500.00', '100.00', '6600.00', '312.00', '50.00', '362.00', '6238.00'];
+      return {'count': 1, 'missing': [], 'note': 'Confidential', 'version': 'v1',
+        'columns': ['Basic', 'Allowances', 'Other pay', 'Gross', 'PAYE', 'Other ded.', 'Deductions', 'Net'],
+        'groups': [{'currency': 'LSL', 'totals': amounts, 'employees': [
+          {'label': 'E1 · Employee One · PAY-1', 'values': amounts},
+        ]}]};
     }
     if (path.endsWith('/payslips/roster')) {
       return {'items': [
@@ -718,6 +728,28 @@ void main() {
     expect(find.text('Delivery address'), findsOneWidget);
     expect(find.text('Unit price'), findsNothing);
     expect(find.text('Tax added (%)'), findsNothing);
+  });
+
+  testWidgets('Payroll report shows totals, employee detail and month navigation on a phone', (tester) async {
+    final api = _PayrollApi();
+    addTearDown(api.close);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'owner@example.org')));
+    await tester.pumpAndSettle();
+    for (final text in ['Payslips', 'Payroll report', 'E1 · Employee One · PAY-1']) {
+      await tester.ensureVisible(find.text(text));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('6,238.00'), findsNWidgets(2));
+    expect(find.text('PAYE'), findsNWidgets(2));
+    expect(find.text('Download PDF'), findsOneWidget);
+    expect(find.text('Download Excel'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous month'));
+    await tester.pumpAndSettle();
+    expect(api.reportMonths.toSet().length, 2);
   });
 
   testWidgets('Monthly payroll generates only missing slips and does not email on generation', (tester) async {

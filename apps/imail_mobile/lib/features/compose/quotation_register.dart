@@ -191,6 +191,9 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
           OutlinedButton.icon(onPressed: busy != null ? null : () => widget.open(
               _Employees(api: widget.api)), icon: const Icon(Icons.people_outline),
               label: const Text('Employees')),
+          OutlinedButton.icon(onPressed: busy != null ? null : () => widget.open(
+              _PayrollReport(api: widget.api)), icon: const Icon(Icons.assessment_outlined),
+              label: const Text('Payroll report')),
         ]) else Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
           onPressed: busy != null ? null : () => widget.open(DocumentStudio(
               api: widget.api, standalone: true, start: kind)),

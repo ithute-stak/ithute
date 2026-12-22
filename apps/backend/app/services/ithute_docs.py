@@ -43,6 +43,7 @@ class Document(BaseModel):
     party: Label
     customer_id: UUID | None = None
     employee_id: UUID | None = None
+    allowance_indices: list[int] | None = Field(default=None, max_length=49, exclude_if=lambda v: v is None)
     payment_url: str = Field(default="", pattern=r"^$|^https://(portal\.)?pay\.ithute\.co\.ls/p/p_[A-Za-z0-9]{12,22}$")
     issued: date
     detail: Label
@@ -64,6 +65,9 @@ class Document(BaseModel):
 
     @model_validator(mode="after")
     def validate_document(self):
+        if self.allowance_indices is not None and (self.kind != 'payslip' or
+                any(i <= 0 or i >= len(self.items) or self.items[i].deduction for i in self.allowance_indices)):
+            raise ValueError("Invalid payslip allowance")
         if self.employee_id and (self.kind != "payslip" or self.customer_id):
             raise ValueError("Invalid employee link")
         if self.payment_url and self.kind != "invoice":
