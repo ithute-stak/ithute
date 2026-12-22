@@ -532,6 +532,9 @@ def test_invoice_email_tracks_once_on_success(monkeypatch):
     client = TestClient(app)
     mailbox = uuid4()
     sender = "staff@example.org"
+    from datetime import date
+    monkeypatch.setattr(store, "owner", lambda *a: mailbox)
+    monkeypatch.setattr(store, "local_today", lambda: date(2027, 1, 21))
     monkeypatch.setattr(webmail, "_scoped_credentials", lambda *a: (sender, ""))
     monkeypatch.setattr(webmail, "prepare_first_contact", lambda *a, **kw: (Mock(id=mailbox), Mock(public_dict=lambda: {})))
     monkeypatch.setattr(webmail, "decorate_first_contact_text", lambda text, plan: text)
@@ -545,15 +548,25 @@ def test_invoice_email_tracks_once_on_success(monkeypatch):
     with Session(engine) as db:
         app.dependency_overrides[webmail.get_db] = lambda: db
 
-        def attachment(**params):
-            rendered = client.post("/webmail/business-documents/render", json=sample(**params)).json()
+        url = "/webmail/business-documents/render"
+
+        def attachment(query=None, **params):
+            rendered = client.post(url, params=query, json=sample(**params)).json()
             return dict(filename=rendered["filename"], content_b64=rendered["pdf_base64"],
                         content_type="application/pdf", invoice_ticket=rendered["invoice_ticket"])
 
         def send(*files):
             return client.post("/webmail/send-rich", json={"to": ["buyer@example.org"], "attachments": list(files)})
 
-        pdf = attachment()
+        query = {"draft_key": "a" * 32}
+        pdf = attachment(query)
+        assert attachment(query)["invoice_ticket"]
+        drafts = store.listing(db, mailbox, "document", 0)["items"]
+        assert len(drafts) == 1 and drafts[0]["status"] == "Draft"
+        assert drafts[0]["revision"] == 1
+        edit = {"invoice_id": str(drafts[0]["id"]), "invoice_revision": 1}
+        pdf = attachment(edit, notes="Updated")
+        assert client.post(url, params=edit, json=sample(notes="Stale")).status_code == 409
         assert not store.dashboard(db, mailbox)["items"]
         assert send(dict(pdf, content_b64="YWJj")).status_code == 412
         assert send(dict(pdf, invoice_ticket="invalid")).status_code == 412
@@ -561,7 +574,7 @@ def test_invoice_email_tracks_once_on_success(monkeypatch):
         smtp.side_effect = webmail.WebmailError("Unable to send rich message")
         assert send(pdf).status_code >= 400
         smtp.side_effect = None
-        assert not store.listing(db, mailbox, "document", 0)["items"]
+        assert store.listing(db, mailbox, "document", 0)["items"][0]["status"] == "Draft"
         assert not store.dashboard(db, mailbox)["items"]
         assert send().status_code == 202
         assert not store.dashboard(db, mailbox)["items"]
@@ -570,19 +583,29 @@ def test_invoice_email_tracks_once_on_success(monkeypatch):
         assert "invoice_ticket" not in smtp.call_args.args[9][0]
         from uuid import UUID
         entry = UUID(result.json()["tracked_invoices"][0]["id"])
+        assert entry == drafts[0]["id"]
         assert store.read(db, mailbox, entry)["tracked"]
+        assert store.listing(db, mailbox, "document", 0)["items"][0]["status"] == "Sent"
+        assert store.dashboard(db, mailbox)["items"][0]["status"] == "Sent"
         assert store.dashboard(db, mailbox)["outstanding"] == {"LSL": "12000.00"}
         store.record(db, mailbox, entry, store.Payment(revision=1, amount="100.00", receipt="R1"))
         assert send(pdf).status_code == 202
         assert store.dashboard(db, mailbox)["outstanding"] == {"LSL": "11900.00"}
         assert len(store.listing(db, mailbox, "document", 0)["items"]) == 1
-        assert send(attachment(party="Other")).status_code == 412
+        assert store.listing(db, mailbox, "document", 0)["items"][0]["status"] == "Partially paid"
+        monkeypatch.setattr(store, "local_today", lambda: date(2027, 1, 22))
+        assert store.dashboard(db, mailbox)["items"][0]["status"] == "Overdue"
+        assert store.listing(db, mailbox, "document", 0)["items"][0]["status"] == "Overdue"
+        assert client.post(url, params=edit, json=sample(party="Other")).status_code == 409
         saved = store.save(db, mailbox, store.Save(data=docs.Document(**sample(reference="INV-2"))))
-        second = dict(attachment(reference="INV-2"), invoice_id=str(saved["id"]), invoice_revision=1)
+        second = dict(attachment({"invoice_id": str(saved["id"]), "invoice_revision": 1}, reference="INV-2"), invoice_id=str(saved["id"]), invoice_revision=1)
         assert send(second).status_code == 202
         assert store.read(db, mailbox, saved["id"])["tracked"]
         assert len(store.listing(db, mailbox, "document", 0)["items"]) == 2
         assert store.dashboard(db, mailbox)["outstanding"] == {"LSL": "23900.00"}
+        store.record(db, mailbox, entry, store.Payment(revision=2, amount="11900.00", receipt="R2"))
+        assert store.listing(db, mailbox, "document", 0, search="A-1")["items"][0]["status"] == "Paid"
+        assert store.dashboard(db, mailbox)["items"][-1]["status"] == "Paid"
 
 
 def test_invoice_tracking_survives_mime_draft():

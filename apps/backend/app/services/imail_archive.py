@@ -5,7 +5,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator, EmailStr, TypeAdapter
@@ -139,10 +139,17 @@ def listing(db, mailbox, category, offset, search="", kind=""):
         rows = matches
     else:
         rows = db.execute(query).all()
-    return {"more": len(rows) > 25, "items": [
-        {"id": row.id, "revision": row.revision, "updated": row.updated,
-         "caption": decrypt_secret(row.caption)} for row in rows[:25]
-    ]}
+    items = [{"id": row.id, "revision": row.revision, "updated": row.updated,
+              "caption": decrypt_secret(row.caption)} for row in rows[:25]]
+    if category == "document":
+        ids = [item["id"] for item in items]
+        statuses = {row.id: invoice_status(json.loads(decrypt_secret(row.payload)))
+                    for row in db.execute(select(ledger.c.id, ledger.c.payload).where(
+                        ledger.c.mailbox_id == mailbox, ledger.c.id.in_(ids)))}
+        for item in items:
+            if item["caption"].startswith(KINDS["invoice"][0] + " "):
+                item["status"] = statuses.get(item["id"], "Draft")
+    return {"more": len(rows) > 25, "items": items}
 
 
 def read(db, mailbox, entry_id):
@@ -157,7 +164,34 @@ def read(db, mailbox, entry_id):
             "data": model.model_validate_json(decrypt_secret(row.payload))}
 
 
-def save(db, mailbox, request, *, commit=True):
+def autosave_invoice(db, mailbox, doc, entry_id, revision, draft_key):
+    # The client keeps this key across retries until the first response arrives.
+    create_id = uuid5(mailbox, "invoice:" + draft_key) if draft_key else None
+    if entry_id or create_id:
+        key = entry_id or create_id
+        found = db.scalar(select(archive.c.id).where(
+            archive.c.id == key, archive.c.mailbox_id == mailbox,
+            archive.c.category == "document").with_for_update())
+        if found:
+            current = read(db, mailbox, key)
+            if current["data"].kind != "invoice":
+                raise HTTPException(409, "Expected an invoice")
+            if not doc.reference and create_id:
+                doc.reference = current["data"].reference
+            if current["data"] == doc:
+                return dict(id=key, revision=current["revision"], tracked=current["tracked"])
+            if not entry_id or current["tracked"] or current["revision"] != revision:
+                raise HTTPException(409, "Reopen the saved invoice or use it as a template")
+        elif entry_id:
+            raise HTTPException(404, "Invoice unavailable")
+    if not doc.reference:
+        doc.reference = next_reference(db, mailbox, doc)
+    result = save(db, mailbox, Save(data=doc, id=entry_id, revision=revision),
+                  commit=False, create_id=create_id)
+    return dict(result, tracked=False)
+
+
+def save(db, mailbox, request, *, commit=True, create_id=None):
     data = request.data
     if not isinstance(data, DirectoryEntry):
         logo_image(data.logo)
@@ -179,7 +213,7 @@ def save(db, mailbox, request, *, commit=True):
         caption = data.company
     values = dict(revision=request.revision + 1, updated=datetime.now(timezone.utc),
                   caption=encrypt_secret(caption), payload=encrypt_secret(data.model_dump_json()))
-    entry_id = request.id or uuid4()
+    entry_id = request.id or create_id or uuid4()
     if request.id is None:
         db.execute(archive.insert().values(id=entry_id, mailbox_id=mailbox, category=category, **values))
     else:
@@ -371,6 +405,17 @@ def repeat(db, mailbox, entry_id, request):
     return {**result, "next_issue": data.get("next_issue")}
 
 
+def invoice_status(data, today=None):
+    remaining = balance(data)
+    if remaining <= 0:
+        return "Settled" if any(p.get("kind") == "credit" for p in data["payments"]) else "Paid"
+    if date.fromisoformat(data["due"]) < (today or local_today()):
+        return "Overdue"
+    if remaining < Decimal(data["total"]):
+        return "Partially paid"
+    return "Sent" if data.get("emailed") else "Open"
+
+
 def dashboard(db, mailbox):
     from app.services.imail_reminders import activation_date, enabled
     start = activation_date()
@@ -391,13 +436,8 @@ def dashboard(db, mailbox):
         remaining = balance(data)
         currency = data["currency"]
         outstanding[currency] = outstanding.get(currency, Decimal(0)) + remaining
-        overdue = remaining > 0 and date.fromisoformat(data["due"]) < today
-        status = "Paid" if not remaining else "Overdue" if overdue else "Partial" if data["payments"] else "Open"
+        status = invoice_status(data, today)
         data["draft_due"] = bool(data.get("next_issue") and data["next_issue"] <= today.isoformat())
-        if not remaining and any(p.get("kind") == "credit" for p in data["payments"]):
-            status = "Settled"
-        elif remaining == Decimal(data["total"]) and not overdue:
-            status = "Open"
         invoices.append(dict(data, id=row.id, revision=row.revision, balance=f"{remaining:.2f}", status=status))
     invoices.sort(key=lambda item: (item["status"] == "Paid", item["due"], item["reference"]))
     return {"items": invoices, "outstanding": {k: f"{v:.2f}" for k, v in outstanding.items()}}
@@ -491,9 +531,10 @@ def review_preview(db, mailbox, entry_id, revision):
     return render(Document.model_validate_json(decrypt_secret(source.payload)), address)
 
 
-def invoice_ticket(address, doc, pdf_base64):
+def invoice_ticket(address, doc, pdf_base64, saved=None):
     """Bind the validated source to the exact rendered PDF and sending mailbox."""
     return encrypt_secret(json.dumps({
+        "draft": {"id": str(saved["id"]), "revision": saved["revision"]} if saved else {},
         "purpose": "imail.invoice.v1", "sender": address.lower(),
         "pdf": hash_token(pdf_base64), "source": doc.model_dump(mode="json"),
     }, ensure_ascii=False))
@@ -511,8 +552,9 @@ def stage_invoices(db, mailbox, address, attachments):
                 or proof.get("pdf") != hash_token(item["content_b64"])):
             raise ValueError("Invoice attachment or sender changed")
         doc = Document.model_validate(proof["source"])
-        request = Save(data=doc, track=True, id=item.get("invoice_id"),
-                       revision=item.get("invoice_revision") or 0)
+        draft = proof.get("draft", {})
+        request = Save(data=doc, track=True, id=item.get("invoice_id") or draft.get("id"),
+                       revision=item.get("invoice_revision") or draft.get("revision", 0))
         existing = db.scalar(select(ledger.c.id).where(
             ledger.c.mailbox_id == mailbox,
             ledger.c.reference_key == hash_token(f"{mailbox}:{doc.reference.upper()}")))
@@ -523,6 +565,13 @@ def stage_invoices(db, mailbox, address, attachments):
             entry = {"id": existing, "revision": saved["revision"]}
         else:
             entry = save(db, mailbox, request, commit=False)
+        # This change commits only after confirmed submission, including scheduled sends.
+        c = ledger.c
+        target = (c.id == entry["id"]) & (c.mailbox_id == mailbox)
+        data = json.loads(decrypt_secret(db.scalar(select(c.payload).where(target).with_for_update())))
+        if not data.get("emailed"):
+            data["emailed"] = True
+            db.execute(update(ledger).where(target).values(payload=encrypt_secret(json.dumps(data))))
         log_event(db, mailbox, "Emailed invoice", entry["id"], entry["revision"])
         staged.append(entry)
     return staged

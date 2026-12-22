@@ -1630,18 +1630,26 @@ def draft_business_document(
 def render_business_document(
     request: Request, payload: ithute_docs.Document, response: Response, db: Session = Depends(get_db),
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+    invoice_id: ArchiveId | None = None, invoice_revision: int = Query(0, ge=0, lt=2147483647),
+    draft_key: str | None = Query(None, pattern="^[0-9a-f]{32}$"),
 ):
     address, _ = _scoped_credentials(request, token)
     response.headers["Cache-Control"] = "private, no-store"
     try:
         allocate = not payload.reference
-        if allocate:
+        if payload.kind == "invoice":
+            if bool(invoice_id) != bool(invoice_revision) or (invoice_id and draft_key):
+                raise HTTPException(422, "Invalid invoice version")
+            mailbox = imail_archive.owner(db, address)
+            saved = imail_archive.autosave_invoice(db, mailbox, payload, invoice_id, invoice_revision, draft_key)
+        elif allocate:
             mailbox = imail_archive.owner(db, address)
             payload.reference = imail_archive.next_reference(db, mailbox, payload)
         result = ithute_docs.render(payload, address)
         if payload.kind == "invoice":
-            result["invoice_ticket"] = imail_archive.invoice_ticket(address, payload, result["pdf_base64"])
-        if allocate:
+            result["invoice_ticket"] = imail_archive.invoice_ticket(address, payload, result["pdf_base64"], saved)
+            result["saved_invoice"] = saved
+        if allocate or payload.kind == "invoice":
             db.commit()
         return result
     except ValueError as exc:

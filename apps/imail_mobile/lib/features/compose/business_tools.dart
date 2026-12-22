@@ -347,7 +347,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
         }
         if (i == 0) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Outstanding by currency', style: Theme.of(context).textTheme.titleMedium),
-          if (items.isEmpty) const Text('Choose Save & track on an issued invoice preview to add it here.'),
+          if (items.isEmpty) const Text('Find drafts in Saved documents. Send an invoice or choose Save & track to add its balance here.'),
           for (final entry in totals.entries) Text('${entry.key} ${entry.value}', style: Theme.of(context).textTheme.headlineSmall),
           if (recording) const LinearProgressIndicator(),
         ]);
