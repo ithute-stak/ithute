@@ -155,6 +155,39 @@ class _ActionsApi extends _ReportsApi {
   }
 }
 
+class _DeliveryNotesApi extends _QuotesApi {
+  final requests = <String>[];
+  bool stale = false;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/archive') {
+      if (query?['kind'] != 'delivery') return {'items': []};
+      expect(query?['category'], 'document');
+      return {'items': [
+        if (query?['search'] != 'unknown')
+          {'id': 'note', 'revision': 2, 'caption': 'Delivery note DLV-1 · Sample', 'updated': '2026-12-22'},
+      ]};
+    }
+    if (path.endsWith('/note')) {
+      return {'id': 'note', 'revision': 2, 'data': {
+        'kind': stale ? 'quotation' : 'delivery', 'reference': 'DLV-1',
+        'party': 'Sample', 'customer_id': 'cust', 'company': 'Example',
+        'issued': '2026-12-22', 'detail': 'Hlotse', 'items': [{'description': 'Box', 'quantity': 3}],
+      }};
+    }
+    if (method == 'POST') requests.add(path);
+    if (path.endsWith('/render')) {
+      expect(body?['kind'], 'delivery');
+      expect(body?['reference'], 'DLV-1');
+      expect(body?['detail'], 'Hlotse');
+      return {'number': 'DLV-1', 'summary': 'Units delivered  3',
+        'filename': 'DLV-DLV-1.pdf', 'pdf_base64': base64Encode(utf8.encode('%PDF-note'))};
+    }
+    return super.request(method, path, query: query, body: body);
+  }
+}
+
 class _QuotesApi extends _ReportsApi {
   static const id = '3708b9d9-e180-432d-bbc4-18562ec30bc9';
   Map<String, dynamic>? converted;
@@ -569,6 +602,59 @@ void main() {
     expect(find.text('Record payment'), findsNothing);
     expect(find.text('Retry checkout'), findsNothing);
     api.close();
+  });
+
+  testWidgets('Delivery Notes search and prepare the customer PDF on a phone', (tester) async {
+    final api = _DeliveryNotesApi();
+    addTearDown(api.close);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Delivery Notes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delivery Notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Convert to invoice'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'unknown');
+    await tester.tap(find.byTooltip('Search delivery notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('No matching delivery notes.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'DLV-1');
+    await tester.tap(find.byTooltip('Search delivery notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delivery note DLV-1 · Sample'), findsOneWidget);
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    final draft = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(draft.subject, contains('Delivery note DLV-1'));
+    expect(draft.recipient, 'buyer@example.org');
+    expect(draft.message, contains('3 units'));
+    expect(draft.message, isNot(contains('payment')));
+    expect(draft.pdf!.name, 'DLV-1.pdf');
+    expect(draft.pdf!.bytes, utf8.encode('%PDF-note'));
+    expect(mailAttachment(draft.pdf!).containsKey('invoice_ticket'), isFalse);
+    expect(api.requests, ['business-documents/render']);
+  });
+
+  testWidgets('Delivery Notes reject a mismatched source and open a new delivery form', (tester) async {
+    final api = _DeliveryNotesApi()..stale = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delivery Notes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not open the delivery note'), findsOneWidget);
+    expect(api.requests, isEmpty);
+    await tester.tap(find.text('New delivery note'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delivery address'), findsOneWidget);
+    expect(find.text('Unit price'), findsNothing);
+    expect(find.text('Tax added (%)'), findsNothing);
   });
 
   testWidgets('Quotations search and email a saved quote on a phone', (tester) async {
