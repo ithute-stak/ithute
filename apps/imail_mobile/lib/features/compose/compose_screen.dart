@@ -67,6 +67,17 @@ class _ComposeScreenState extends State<ComposeScreen> {
       setState(() => formatted = false);
       return;
     }
+    if (result is BusinessDraft && result.pdf != null) {
+      if (fields.any((f) => f.text.isNotEmpty) || attachments.isNotEmpty) return;
+      setState(() {
+        attachments.add(result.pdf!);
+        formatted = false;
+        error = null;
+      });
+      subject.text = result.subject;
+      body.text = result.message;
+      return;
+    }
     if (result is! PlatformFile) return;
     final file = result;
     final total = attachments.fold<int>(file.size, (sum, item) => sum + item.size);

@@ -10,6 +10,7 @@ import 'compose_screen.dart';
 import '../mailbox/attachment_download.dart';
 
 part 'studio_design.dart';
+part 'document_email.dart';
 part 'business_tools.dart';
 part 'business_reports.dart';
 part 'business_workspace.dart';
@@ -716,7 +717,13 @@ class _DocumentStudioState extends State<DocumentStudio> {
           : Column(children: [
               Expanded(child: PdfViewer.data(file.bytes!, sourceName: '${file.name}-${identityHashCode(file)}')),
               Text(state.summary, style: Theme.of(context).textTheme.titleMedium),
-              Wrap(alignment: WrapAlignment.center, children: [
+              ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .32),
+                child: SingleChildScrollView(padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                  child: Wrap(alignment: WrapAlignment.center, spacing: 6, runSpacing: 4, children: [
+                DocumentEmailButton(api: widget.api,
+                  returnToComposer: !widget.standalone && widget.allowReminder,
+                  draft: documentEmail(kind: kind, reference: cubit.number,
+                    summary: state.summary, fields: fields, pdf: file)),
                 if (kind == 'invoice' && !tracked) TextButton(onPressed: () => save('document', track: true), child: const Text('Save & track')),
                 if (tracked) const Text('Tracked invoice locked. Save changes as a copy.'),
                 if (!tracked) TextButton(onPressed: () => save('document'), child: Text(archive.containsKey('document') ? 'Update document' : 'Save document')),
@@ -725,7 +732,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
                 TextButton(onPressed: () => saveBytes(file.bytes!, file.name, type: 'application/pdf'), child: const Text('Download')),
                 if (savedPreview && !tracked) TextButton(onPressed: requestReview, child: const Text('Request approval')),
                 if (!widget.standalone) FilledButton(onPressed: () => Navigator.pop(context, file), child: const Text('Attach PDF')),
-              ]),
+              ]))),
             ]))), if (working && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator()])));
     });
 }

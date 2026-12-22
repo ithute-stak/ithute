@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'package:file_picker/file_picker.dart' show PlatformFile;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:imail_mobile/main.dart' show InboxScreen, MailFolderNavigation, imailTheme;
 import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
@@ -132,6 +133,44 @@ class _AccountsApi extends MailApi {
 }
 
 void main() {
+  BusinessDraft sampleEmail(String kind, String summary, {String detail = '2027-10-29'}) {
+    final bytes = base64Decode('JVBERi10ZXN0');
+    return documentEmail(kind: kind, reference: 'REF-22', summary: summary,
+      fields: {'company':'Example Co', 'party':'Sample Customer', 'issued':'2026-12-22',
+        'detail':detail, 'notes':'Private note', 'contact':'sender@example.org'},
+      pdf: PlatformFile(name: 'REF-22.pdf', size: bytes.length, bytes: bytes));
+  }
+
+  test('document emails use the PDF values and keep payroll amounts private', () {
+    final quote = sampleEmail('quotation', 'Quoted total  LSL 40.80');
+    expect(quote.message, contains('valid until 29 October 2027'));
+    expect(quote.message, contains('LSL 40.80'));
+    expect(sampleEmail('delivery', 'Units delivered  2').message, contains('2 units'));
+    expect(sampleEmail('receipt', 'Amount received  LSL 40.80').message, contains('payment of LSL 40.80'));
+    final slip = sampleEmail('payslip', 'Net pay  LSL 500.00', detail: 'December 2026');
+    expect(slip.message, contains('December 2026'));
+    expect(slip.message, isNot(contains('500.00')));
+    expect(slip.message, isNot(contains('Private note')));
+  });
+
+  testWidgets('Send as email opens an editable invoice with the reviewed attachment', (tester) async {
+    final api = _DocumentApi();
+    addTearDown(api.close);
+    final draft = sampleEmail('invoice', 'Amount due  LSL 40.80');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DocumentEmailButton(api: api, draft: draft))));
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    final email = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(email.subject, 'Invoice REF-22 — Example Co');
+    expect(email.message, startsWith('Dear Sample Customer,'));
+    expect(email.message, contains('22 December 2026'));
+    expect(email.message, contains('LSL 40.80'));
+    expect(email.message, contains('29 October 2027'));
+    expect(email.pdf, same(draft.pdf));
+    expect(find.text('REF-22.pdf'), findsOneWidget);
+    expect(api.requests, isEmpty);
+  });
+
   test('theme colours preserve emphasis and remove sender backgrounds', () {
     final body = MailDocument.parse('<p style="color:#777;background-color:#fff;font-weight:bold">Visible</p>',
       themeColors: true).body;
