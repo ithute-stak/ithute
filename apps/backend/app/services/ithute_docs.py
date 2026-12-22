@@ -106,13 +106,35 @@ def totals(doc):
     return values
 
 
+def payment_receipt(invoice, sender, payment):
+    """Render the ledger snapshot, without applying invoice taxes a second time."""
+    amount = Decimal(payment["amount"])
+    # A payment can cover multiple lines and exceed a single item's price limit.
+    line = invoice.items[0].model_copy(update={
+        "description": f"Payment for invoice {invoice.reference}", "quantity": 1,
+        "price": payment["amount"], "deduction": False,
+    })
+    receipt = invoice.model_copy(update={
+        "kind": "receipt", "issued": date.fromisoformat(payment["receipt_date"]),
+        "detail": payment["receipt"], "reference": payment["receipt_number"],
+        "tax": "0", "payment_url": "", "items": [line], "closing": "Thank you for your payment.",
+        "notes": f"Remaining balance after this payment: {invoice.currency} {money(Decimal(payment['balance_after']))}",
+    })
+    return _render(receipt, sender, {"total": amount}, recorded_payment=True)
+
+
 def render(doc, sender, *, draft=False):
+    return _render(doc, sender, totals(doc), draft=draft)
+
+
+def _render(doc, sender, values, *, draft=False, recorded_payment=False):
     title, prefix, party, detail, label = KINDS[doc.kind]
     if "/pay/chk_" in doc.payment_url:
         label = "Invoice total"
     number = doc.reference or f"{prefix}-{doc.issued.year}-{uuid4().hex[:10].upper()}"
     logo = logo_image(doc.logo)
-    values = totals(doc)
+    if recorded_payment:
+        detail = "Payment reference"
     delivery = doc.kind == "delivery"
     payroll = doc.kind == "payslip"
     accent = {"jade": "#086452", "navy": "#215495", "plum": "#773962"}[doc.accent]
@@ -237,7 +259,7 @@ def render(doc, sender, *, draft=False):
             text(left+10, y-19-i*13, part)
         text(right-10 if delivery else 307, y-19, str(item.quantity), end=True)
         if not delivery:
-            text(404, y-19, money(Decimal(item.price)), 9, end=True)
+            text(404, y-19, money(Decimal(item.price)), 9, end=True, limit=88)
             amount = Decimal(item.price)*item.quantity
             text(right-10, y-19, money(-amount if item.deduction else amount), 10, bold, end=True, limit=130)
         y -= row_height
@@ -246,7 +268,7 @@ def render(doc, sender, *, draft=False):
         pdf.next_page()
         y = page()
     y -= 24
-    if not delivery:
+    if not delivery and not recorded_payment:
         for caption, value in [
             ("Gross pay" if payroll else "Subtotal", values["gross"]),
             ("Deductions" if payroll else f"Tax ({doc.tax}%)", values["deductions" if payroll else "tax"]),

@@ -312,7 +312,17 @@ def record(db, mailbox, entry_id, payment):
             raise HTTPException(422, "Credit note requires a reason")
         entries.append(dict(kind=payment.kind, receipt=payment.receipt, amount=f"{amount:.2f}",
                             reason=payment.reason, recorded=timestamp))
-    return persist(db, mailbox, entry_id, payment.revision, data, "Recorded " + entries[-1]["kind"])
+        if payment.kind == "payment":
+            source = read(db, mailbox, entry_id)["data"]
+            day = datetime.fromisoformat(timestamp).astimezone(LOCAL).date()
+            receipt = source.model_copy(update={"kind": "receipt", "issued": day})
+            entries[-1].update(receipt_number=next_reference(db, mailbox, receipt),
+                               receipt_date=day.isoformat(), balance_after=f"{balance(data):.2f}",
+                               receipt_status="ready", receipt_attempt=0)
+    result = persist(db, mailbox, entry_id, payment.revision, data, "Recorded " + entries[-1]["kind"])
+    if "receipt_number" in entries[-1]:
+        result.update(receipt_number=entries[-1]["receipt_number"], receipt_index=len(entries)-1)
+    return result
 
 
 def following_month(day, anchor):
@@ -510,3 +520,41 @@ def stage_invoices(db, mailbox, address, attachments):
         log_event(db, mailbox, "Emailed invoice", entry["id"], entry["revision"])
         staged.append(entry)
     return staged
+
+
+def receipt_entry(db, mailbox, entry_id, index, *, lock=False):
+    c = ledger.c
+    query = select(ledger).where(c.id == entry_id, c.mailbox_id == mailbox)
+    row = db.execute(query.with_for_update() if lock else query).one_or_none()
+    if not row or index < 0:
+        raise HTTPException(404, "Receipt unavailable")
+    data = json.loads(decrypt_secret(row.payload))
+    entries = data["payments"]
+    if index >= len(entries) or not entries[index].get("receipt_number"):
+        raise HTTPException(404, "Receipt unavailable")
+    return row, data, entries[index]
+
+
+def receipt_customer(db, mailbox, source):
+    if not source.customer_id:
+        return None
+    payload = db.scalar(select(archive.c.payload).where(
+        archive.c.mailbox_id == mailbox, archive.c.category == "customer",
+        archive.c.id == source.customer_id))
+    if not payload:
+        return None
+    customer = DirectoryEntry.model_validate_json(decrypt_secret(payload))
+    return customer.contact.strip() if customer.name == source.party else None
+
+
+def receipt_status(db, row, data, payment, status):
+    # Delivery metadata must not advance the financial revision or overwrite another payment.
+    payment["receipt_status"] = status
+    c = ledger.c
+    result = db.execute(update(ledger).where(
+        c.id == row.id, c.mailbox_id == row.mailbox_id, c.revision == row.revision,
+        c.payload == row.payload).values(payload=encrypt_secret(json.dumps(data))))
+    if result.rowcount != 1:
+        raise HTTPException(409, "Refresh the receipt")
+    log_event(db, row.mailbox_id, f"Receipt {payment['receipt_number']} · {status}", row.id, row.revision)
+    db.commit()

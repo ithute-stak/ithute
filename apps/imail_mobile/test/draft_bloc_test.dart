@@ -77,6 +77,7 @@ class _ArchiveApi extends MailApi {
 }
 
 class _InvoiceApi extends MailApi {
+  List<Map<String, dynamic>> payments = [];
   bool paid = false;
   @override
   Future<Map<String, dynamic>> request(String method, String path,
@@ -85,7 +86,7 @@ class _InvoiceApi extends MailApi {
     expect(path, 'business-documents/invoices');
     return {'ipay_enabled': paid, 'outstanding': {'LSL': '125.50'}, 'items': [
       {if (paid) 'ipay': {'status':'paid', 'reference':'IM-sample', 'amount':'125.50', 'intent':'pi_sample'}, 'id': '1', 'reference': 'INV-1', 'party': 'Example', 'due': '2020-01-01',
-       'currency': 'LSL', 'balance': '125.50', 'total': '200.00', 'status': 'Overdue', 'payments': []},
+       'currency': 'LSL', 'balance': '125.50', 'total': '200.00', 'status': 'Overdue', 'payments': payments},
     ]};
   }
 }
@@ -462,6 +463,26 @@ void main() {
     expect(find.text('owner@example.org'), findsOneWidget);
     expect(find.text('(No subject)'), findsOneWidget);
     expect(find.text('Line 1 Line 2'), findsOneWidget);
+  });
+
+  testWidgets('payment history offers receipt recovery without another payment', (tester) async {
+    final api = _InvoiceApi()..payments = [
+      {'kind':'payment', 'receipt':'BANK-1', 'amount':'74.50', 'recorded':'2026-12-22T10:00:00Z',
+       'receipt_number':'RCT-2026-000001', 'receipt_status':'no_email', 'receipt_attempt':1},
+    ];
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: InvoiceDashboard(api: api, allowReminder: false)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('INV-1 · Example'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('RCT-2026-000001'), findsOneWidget);
+    expect(find.text('Receipt PDF'), findsOneWidget);
+    expect(find.text('Email receipt'), findsOneWidget);
+    await tester.tap(find.text('Email receipt'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('The balance will stay unchanged.'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('standalone reminder opens a fresh editable message', (tester) async {

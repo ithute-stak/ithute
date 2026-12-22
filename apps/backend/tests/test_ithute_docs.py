@@ -634,3 +634,87 @@ def test_scheduled_invoice_commits_only_after_delivery(monkeypatch):
         assert row.status == "sent"
         assert store.dashboard(db, sender.id)["outstanding"] == {"LSL": "12000.00"}
         assert smtp.call_args.kwargs["attachments"] == [dict(content_b64="YWJj")]
+
+
+def test_automatic_receipts_and_retries(monkeypatch):
+    from decimal import Decimal
+    from uuid import uuid4
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.ledger, store.reviews, store.series, store.activity):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    mailbox = uuid4()
+    current = [mailbox]
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda *args: ("staff@example.org", "test"))
+    monkeypatch.setattr(store, "owner", lambda *args: current[0])
+    monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000.00")})
+    monkeypatch.setattr(webmail, "prepare_first_contact", lambda *a, **kw: (Mock(), Mock()))
+    monkeypatch.setattr(webmail, "decorate_first_contact_text", lambda text, plan: text)
+    monkeypatch.setattr(webmail, "decorate_first_contact_html", lambda html, plan: html)
+    monkeypatch.setattr(webmail, "record_successful_send", Mock())
+    smtp = Mock(return_value={"sent": True})
+    monkeypatch.setattr(webmail, "send_rich_message", smtp)
+    with Session(engine) as db:
+        app.dependency_overrides[webmail.get_db] = lambda: db
+
+        def customer(contact, previous=None):
+            return store.save(db, mailbox, store.Save(**(previous or {}), data=store.DirectoryEntry(
+                category="customer", name="Customer", contact=contact)))
+
+        contact = customer("accounts@example.org")
+        invoice = docs.Document(**sample(customer_id=contact["id"], layout="emerald"))
+        saved = store.save(db, mailbox, store.Save(track=True, data=invoice))
+        path = f"/webmail/business-documents/invoices/{saved['id']}"
+        pay = path + "/payments"
+        first = dict(revision=1, receipt="BANK-1", amount="1500")
+        result = client.post(pay, json=first).json()
+        assert result["balance"] == "10500.00"
+        assert result["receipt_status"] == "sent"
+        assert smtp.call_args.args[2] == ["accounts@example.org"]
+        file = smtp.call_args.kwargs["attachments"][0]
+        assert file["content_type"] == "application/pdf"
+        page = read_pdf(file["content_b64"]).pages[0].extract_text()
+        for value in ("BANK-1", "A-1", "1,500.00", "10,500.00", result["receipt_number"]):
+            assert value in page
+        assert client.post(pay, json=first).status_code == 409
+        assert client.post(path + "/receipts/0/email?attempt=1").status_code == 409
+        assert smtp.call_count == 1
+        smtp.side_effect = webmail.WebmailError("SMTP unavailable")
+        second = dict(revision=2, receipt="BANK-2", amount="500")
+        result2 = client.post(pay, json=second).json()
+        assert result2["balance"] == "10000.00" and result2["receipt_status"] == "unconfirmed"
+        assert result2["receipt_number"] != result["receipt_number"]
+        smtp.side_effect = None
+        retry = path + "/receipts/1/email?attempt=1"
+        assert client.post(retry).json()["receipt_status"] == "sent"
+        assert client.post(retry).status_code == 409
+        assert smtp.call_count == 3
+        assert store.dashboard(db, mailbox)["outstanding"] == {"LSL": "10000.00"}
+        contact = customer("55512345", contact)
+        third = dict(revision=3, receipt="BANK-3", amount="10000")
+        final = client.post(pay, json=third).json()
+        assert final["receipt_status"] == "no_email" and final["balance"] == "0.00"
+        assert smtp.call_count == 3
+        customer("new@example.org", contact)
+        assert client.post(path + "/receipts/2/email?attempt=1").json()["receipt_status"] == "sent"
+        assert smtp.call_args.args[2] == ["new@example.org"]
+        assert "0.00" in smtp.call_args.args[6]
+        original = client.get(path + "/receipts/0").json()
+        assert "10,500.00" in read_pdf(original["content"]).pages[0].extract_text()
+        current[0] = uuid4()
+        assert client.get(path + "/receipts/0").status_code == 404
+        assert client.post(retry).status_code == 404
+        current[0] = mailbox
+        assert client.post(path + "/reversals", json=dict(
+            revision=4, original="BANK-3", reason="Correction")).status_code == 200
+        assert client.get(path + "/receipts/2").status_code == 409
+        assert client.post(pay, json=dict(revision=5, kind="credit", receipt="C1",
+                                          amount="10", reason="Discount")).status_code == 200
+        assert smtp.call_count == 4
