@@ -45,7 +45,7 @@ class _LoginScreenState extends State<LoginScreen> {
               constraints: BoxConstraints(minHeight: (constraints.maxHeight - 48).clamp(0.0, double.infinity).toDouble()),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: constraints.maxWidth >= 940 ? 960 : 460),
+                  constraints: BoxConstraints(maxWidth: constraints.maxWidth >= 940 ? 960 : 460),
                   child: Builder(builder: (context) {
                     final brand = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Align(
