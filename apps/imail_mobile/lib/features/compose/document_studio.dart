@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../../core/mail_api.dart';
 import 'compose_screen.dart';
+import 'recipient_editor.dart';
 import '../mailbox/attachment_download.dart';
 
 part 'studio_design.dart';
@@ -721,6 +722,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
                 child: SingleChildScrollView(padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
                   child: Wrap(alignment: WrapAlignment.center, spacing: 6, runSpacing: 4, children: [
                 DocumentEmailButton(api: widget.api,
+                  customerId: payroll ? null : fields['customer_id'], party: fields['party'],
                   returnToComposer: !widget.standalone && widget.allowReminder,
                   draft: documentEmail(kind: kind, reference: cubit.number,
                     summary: state.summary, fields: fields, pdf: file)),
