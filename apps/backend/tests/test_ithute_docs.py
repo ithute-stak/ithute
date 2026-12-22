@@ -7,11 +7,53 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from PIL import Image
 from pydantic import ValidationError
 
 from app.api.v1 import webmail
 from app.services import ithute_docs as docs
+
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAYAAAC0VX7mAAAAG0lEQVQoz2NkaGj4z0BFwERNw0YNHDVwsBgIAG2CAhO0v/HpAAAAAElFTkSuQmCC"
+JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAUAAoDAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAYJ/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8Anu1TQ4AAAAD/2Q=="
+
+
+def read_pdf(encoded):
+    from pypdf import PdfReader
+    return PdfReader(io.BytesIO(base64.b64decode(encoded)))
+
+
+def links(encoded):
+    return [annotation.get_object()["/A"]["/URI"] for page in read_pdf(encoded).pages
+            for annotation in page.get("/Annots", []) if annotation.get_object()["/Subtype"] == "/Link"]
+
+
+@pytest.mark.parametrize("logo", [PNG, JPG])
+def test_logo_embedded(logo):
+    doc = docs.Document(**sample(kind="delivery", detail="Maseru", logo=logo,
+                                items=[dict(description="Box")]))
+    page = read_pdf(docs.render(doc, "sender@example.org")["pdf_base64"]).pages[0]
+    assert any(obj.get_object()["/Subtype"] == "/Image" for obj in page["/Resources"]["/XObject"].values())
+    assert "Delivery note" in page.extract_text()
+
+
+def test_reject_oversized_and_animated_logo():
+    raw = base64.b64decode(PNG)
+    for bad in (raw[:16] + (2049).to_bytes(4, "big") + raw[20:], raw[:33] + b"acTL" + raw[33:], raw[:-3]):
+        with pytest.raises(ValueError):
+            docs.logo_image(base64.b64encode(bad).decode())
+
+
+def test_report_repeats_headers_and_preserves_amounts():
+    from decimal import Decimal
+    from app.services.imail_reports import pdf
+    report = pdf("Customer statement", "Test", [
+        ("Activity", ["Customer", "Change"], [480, 180],
+         [["Example", Decimal("12345.67")] for _ in range(85)])])
+    pages = read_pdf(base64.b64encode(report)).pages
+    assert len(pages) > 1
+    texts = [page.extract_text() for page in pages]
+    assert all("Change" in body for body in texts)
+    assert sum(body.count("12,345.67") for body in texts) == 85
 
 
 def sample(**overrides):
@@ -41,9 +83,7 @@ def test_delivery_access_and_pagination(monkeypatch):
     app.include_router(webmail.router)
     client = TestClient(app)
     url = "/webmail/business-documents/render"
-    logo = io.BytesIO()
-    Image.new("RGB", (20, 10)).save(logo, "PNG")
-    body = sample(kind="delivery", detail="Maseru", logo=base64.b64encode(logo.getvalue()).decode(),
+    body = sample(kind="delivery", detail="Maseru", logo=PNG,
                   items=[dict(description="W"*100, quantity=2)]*50)
     assert client.post(url, json=body).status_code == 401
     monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("test@example.org", ""))
@@ -53,7 +93,7 @@ def test_delivery_access_and_pagination(monkeypatch):
     data = response.json()
     assert data["filename"] == "DLV-A-1.pdf"
     assert data["summary"] == "Units delivered  100"
-    assert base64.b64decode(data["pdf_base64"]).count(b"/Type /Page") > 2
+    assert len(read_pdf(data["pdf_base64"]).pages) > 2
 
 
 @pytest.mark.parametrize("params", [
@@ -316,7 +356,7 @@ def test_invoice_payment_link_is_restricted(monkeypatch):
     monkeypatch.setattr(docs, "totals", lambda doc: dict(total=Decimal("12000"), gross=Decimal("12000"), tax=Decimal(0)))
     url = "https://portal.pay.ithute.co.ls/p/p_abc123456789xyz"
     result = docs.render(docs.Document(**sample(payment_url=url)), "a@example.org")
-    assert url.encode() in base64.b64decode(result["pdf_base64"])
+    assert links(result["pdf_base64"]) == [url]
     for bad in [url+"?next=x", url.replace(".ls/", ".ls.example.com/"), url.replace("https:", "http:")]:
         with pytest.raises(ValidationError):
             docs.Document(**sample(payment_url=bad))
@@ -388,7 +428,7 @@ def test_ipay_merchant_binding_and_hosted_collection(monkeypatch):
         assert command("check").json()["status"] == "open"
         assert len(calls) == 2 and calls[0] == calls[1]
         assert item()["ipay"]["url"] == checkout_url
-        assert checkout_url.encode() in base64.b64decode(client.get(url + "/ipay/invoice").json()["content"])
+        assert links(client.get(url + "/ipay/invoice").json()["content"]) == [checkout_url]
         assert client.post(url + "/payments", json=dict(amount="10", receipt="R", revision=item()["revision"])).status_code == 409
         acting[0] = outsider
         assert client.post(url + "/ipay", json=dict(action="check", revision=3)).status_code == 404

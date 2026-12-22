@@ -5,15 +5,10 @@ from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 from typing import Literal
-from xml.sax.saxutils import escape
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, TableStyle
-
+from app.services.imail_pdf import BusinessPDF
 from app.services import imail_archive as store
 
 BUCKETS = ("Current", "1–30", "31–60", "61–90", "91+")
@@ -72,41 +67,55 @@ def summarize(invoices, start, end, customer_key=None):
 
 
 def pdf(title, subtitle, sections):
-    output = BytesIO()
-    page = SimpleDocTemplate(output, pagesize=landscape(A4), topMargin=36, bottomMargin=40,
-                             leftMargin=40, rightMargin=40, title=title)
-    styles = getSampleStyleSheet()
-    small = ParagraphStyle("detail", fontName="Helvetica", fontSize=9, leading=12, splitLongWords=True)
-    story = [Paragraph(escape(title), styles["Title"]), Paragraph(escape(subtitle), styles["Normal"])]
-    heading = ParagraphStyle("section", parent=styles["Heading2"], keepWithNext=True, spaceBefore=8)
+    page = BusinessPDF(title, landscape=True)
+    green = "#12594f"
+
+    def start():
+        page.text(40, 550, title, 19, True, green)
+        y = 530
+        for line in page.lines(subtitle, 755, 10):
+            page.text(40, y, line)
+            y -= 13
+        page.text(40, 20, "iMail   /   Business documents", 9)
+        page.text(800, 20, f"Page {page.page}", 9, end=True)
+        return y - 10
+
+    def row_at(y, cells, widths, height, background, header=False):
+        page.box(40, y-height, sum(widths), height, background)
+        x = 40
+        for i, (cell, width) in enumerate(zip(cells, widths)):
+            right = i == len(widths)-1
+            for j, part in enumerate(cell):
+                page.text(x+width-6 if right else x+6, y-13-j*12, part, 9, header,
+                          "#ffffff" if header else "#142d39", right, width-12)
+            x += width
+        return y-height
+
+    y = start()
     for section, headers, widths, rows in sections:
-        story.append(Paragraph(section, heading))
+        heading = [[h] for h in headers]
         if not rows:
-            story.append(Paragraph("No entries", styles["Normal"]))
+            if y < 94:
+                page.next_page()
+                y = start()
+            page.text(40, y-14, section, 13, True, green)
+            page.text(40, y-32, "No entries")
+            y -= 48
             continue
-        values = [[f"{v:,.2f}" if isinstance(v, Decimal) else Paragraph(escape(str(v)), small)
-                   for v in row] for row in rows]
-        table = LongTable([headers, *values], colWidths=widths, repeatRows=1, hAlign="LEFT")
-        table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#12594f")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("TOPPADDING", (0, 0), (-1, -1), 2),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 9),
-            ("ALIGN", (-1, 0), (-1, -1), "RIGHT"),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#eef5f4")]),
-        ]))
-        story.append(table)
-
-    def footer(canvas, doc):
-        canvas.setFont("Helvetica", 9)
-        canvas.drawString(40, 20, "iMail   /   Business documents")
-        canvas.drawRightString(800, 20, f"Page {doc.page}")
-
-    page.build(story, onFirstPage=footer, onLaterPages=footer)
-    return output.getvalue()
+        for index, row in enumerate(rows):
+            cells = [[f"{v:,.2f}"] if isinstance(v, Decimal) else page.lines(str(v), width-12, 9)
+                     for v, width in zip(row, widths)]
+            height = 8 + 12 * max(1, max(map(len, cells)))
+            new_page = y - height - (44 if index == 0 else 0) < 40
+            if new_page:
+                page.next_page()
+                y = start()
+            if index == 0 or new_page:
+                page.text(40, y-14, section, 13, True, green)
+                y = row_at(y-22, heading, widths, 22, green, True)
+            y = row_at(y, cells, widths, height, "#eef5f4" if index % 2 else "#ffffff")
+        y -= 10
+    return page.finish()
 
 
 def spreadsheet(title, subtitle, sections):
