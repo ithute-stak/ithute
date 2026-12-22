@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 
 class MessageTile extends StatelessWidget {
-  const MessageTile({super.key, required this.row, required this.onOpen, required this.onAction});
+  const MessageTile({super.key, required this.row, required this.onOpen, required this.onAction, this.selected = false});
+  final bool selected;
   final Map<String, dynamic> row;
   final VoidCallback onOpen;
   final ValueChanged<String> onAction;
   String displayDate(BuildContext context) {
     final raw = row['date']?.toString() ?? '';
-    final date = DateTime.tryParse(raw)?.toLocal();
+    var date = DateTime.tryParse(raw)?.toLocal();
+    final match = RegExp(r'^(?:\w+,\s*)?(\d{1,2}) (\w{3}) (\d{4}) (\d\d:\d\d(?::\d\d)?) ([+-]\d{4})').firstMatch(raw);
+    if (date == null && match != null) {
+      final month = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(match[2]!.toLowerCase()) + 1;
+      if (month > 0) {
+        date = DateTime.tryParse("${match[3]}-${month.toString().padLeft(2, '0')}-${match[1]!.padLeft(2, '0')}T${match[4]}${match[5]}")?.toLocal();
+      }
+    }
     if (date == null) return raw;
     final now = DateTime.now();
     final l10n = MaterialLocalizations.of(context);
@@ -27,43 +35,61 @@ class MessageTile extends StatelessWidget {
     final subject = row['subject']?.toString().trim() ?? '';
     final snippet = (row['snippet']?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
     final attachments = row['attachments'];
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: unread ? theme.colorScheme.primary.withValues(alpha: .35) : theme.colorScheme.outlineVariant)),
-      color: unread ? theme.colorScheme.primaryContainer.withValues(alpha: .45) : theme.colorScheme.surface,
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onOpen,
-        child: Padding(padding: const EdgeInsets.fromLTRB(12, 12, 4, 12), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          CircleAvatar(radius: 22, backgroundColor: unread ? theme.colorScheme.primary : theme.colorScheme.secondaryContainer, foregroundColor: unread ? theme.colorScheme.onPrimary : theme.colorScheme.onSecondaryContainer, child: Text(name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w700))),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall?.copyWith(fontWeight: unread ? FontWeight.bold : FontWeight.normal))),
-              const SizedBox(width: 8),
-              Flexible(child: Text(displayDate(context), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
-              if (unread) ...[const SizedBox(width: 6), Icon(Icons.circle, size: 8, color: theme.colorScheme.primary)],
-            ]),
-            const SizedBox(height: 4),
-            Text(subject.isEmpty ? '(No subject)' : subject, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: unread ? FontWeight.w600 : FontWeight.normal)),
-            const SizedBox(height: 4),
-            if (snippet.isNotEmpty) Text(snippet, maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-            const SizedBox(height: 6),
-            Row(children: [
-              if (attachments is List && attachments.isNotEmpty) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.attach_file, size: 16)),
-              if (row['flagged'] == true) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.star_rounded, size: 18, color: Color(0xffd3ad37))),
-              if (attachments is List && attachments.isNotEmpty) Expanded(child: Text(attachments.length == 1 ? '1 attachment' : '${attachments.length} attachments', style: theme.textTheme.labelSmall)),
-            ]),
-          ])),
-          PopupMenuButton<String>(tooltip: 'Message actions', onSelected: onAction, itemBuilder: (_) => [
+    final colors = theme.colorScheme;
+    final hasFiles = attachments is List && attachments.isNotEmpty;
+    final starred = row['flagged'] == true;
+    final menu = PopupMenuButton<String>(tooltip: 'Message actions', onSelected: onAction, itemBuilder: (_) => [
             PopupMenuItem(value: 'seen', child: Text(unread ? 'Mark read' : 'Mark unread')),
             PopupMenuItem(value: 'flagged', child: Text(row['flagged'] == true ? 'Remove star' : 'Star')),
             const PopupMenuItem(value: 'move', child: Text('Move to folder')),
             const PopupMenuItem(value: 'delete', child: Text('Delete')),
-          ]),
-        ])),
-      ),
-    );
+          ]);
+    final senderLabel = Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: unread ? FontWeight.w800 : FontWeight.w500));
+    final date = Tooltip(message: row['date']?.toString() ?? '', child: Text(displayDate(context),
+      maxLines: 1, overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.labelSmall?.copyWith(color: unread ? colors.primary : colors.onSurfaceVariant)));
+    final avatar = CircleAvatar(radius: 18,
+      backgroundColor: unread ? colors.primary : colors.secondaryContainer,
+      foregroundColor: unread ? colors.onPrimary : colors.onSecondaryContainer,
+      child: Text(name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold)));
+    final flags = Row(mainAxisSize: MainAxisSize.min, children: [
+      if (starred) const Icon(Icons.star_rounded, size: 18, color: Color(0xffd3ad37)),
+      if (hasFiles) Tooltip(message: attachments.length == 1 ? '1 attachment' : '${attachments.length} attachments',
+        child: const Icon(Icons.attach_file, size: 17)),
+    ]);
+    return Material(
+      color: selected ? colors.primaryContainer : unread ? colors.surface : colors.surfaceContainerLowest,
+      child: InkWell(onTap: onOpen, child: Container(
+        decoration: BoxDecoration(border: Border(
+          left: BorderSide(color: selected || unread ? colors.primary : Colors.transparent, width: 3),
+          bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: .6)))),
+        child: LayoutBuilder(builder: (context, box) {
+          final wide = box.maxWidth >= 760;
+          final roomy = box.maxWidth > 365;
+          final title = Text(subject.isEmpty ? '(No subject)' : subject, maxLines: wide ? 1 : 2,
+            overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: unread ? FontWeight.w700 : FontWeight.w500));
+          final preview = Text(snippet, maxLines: wide ? 1 : 2, overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant));
+          return Padding(padding: EdgeInsets.fromLTRB(roomy ? 14 : 8, 9, 4, 9),
+            child: Row(children: [
+              if (roomy) ...[avatar, const SizedBox(width: 12)],
+              if (wide) ...[
+                SizedBox(width: (box.maxWidth * .2).clamp(145, 275).toDouble(), child: senderLabel),
+                const SizedBox(width: 16),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  title, if (snippet.isNotEmpty) ...[const SizedBox(height: 3), preview],
+                ])),
+                const SizedBox(width: 12), flags,
+                SizedBox(width: 112, child: Align(alignment: Alignment.centerRight, child: date)),
+              ] else Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [Expanded(child: senderLabel), flags, const SizedBox(width: 5), Flexible(child: date)]),
+                const SizedBox(height: 3), title,
+                if (snippet.isNotEmpty) ...[const SizedBox(height: 3), preview],
+              ])),
+              menu,
+            ]));
+        }))));
   }
 }
