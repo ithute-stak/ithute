@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:html/parser.dart' as parser;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
 import 'package:imail_mobile/features/mailbox/conversation.dart';
@@ -18,9 +20,9 @@ void main() {
   test('links bare HTML text once and preserves explicit destinations', () {
     final doc = MailDocument.parse('<p>https://example.org/?a=1&amp;b=2</p>'
         '<a href="https://other.example/"><b>https://example.org/</b></a>');
-    expect('<a href='.allMatches(doc.body).length, 2);
-    expect(doc.body, contains('href="https://other.example/"'));
-    expect(doc.body, contains('a=1&amp;b=2'));
+    final anchors = parser.parseFragment(doc.body).querySelectorAll('a');
+    expect(anchors.map((a) => a.attributes['href']),
+        ['https://example.org/?a=1&b=2', 'https://other.example/']);
   });
 
   testWidgets('narrow safe text fallback previews the entire URL before opening', (tester) async {
@@ -34,8 +36,16 @@ void main() {
     expect(find.text('Open external link?'), findsOneWidget);
     expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, address);
     expect(find.text('Copy link'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.text('Copy link'));
     await tester.pumpAndSettle();
+    expect(copied, address);
     expect(find.text('Open external link?'), findsNothing);
     expect(tester.takeException(), isNull);
   });
