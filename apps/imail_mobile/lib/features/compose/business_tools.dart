@@ -51,6 +51,77 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
   Future<Map<String, dynamic>> load() => widget.api.request('GET', path).timeout(const Duration(seconds: 25));
   void refresh() => setState(() { overview = load(); });
 
+  Future<void> checkout(Map<String, dynamic> item, String action) async {
+    if (recording) return;
+    if (action == 'create' || action == 'retry') {
+      final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Create M-PESA checkout?'),
+        content: Text("Invoice ${item['reference']} · LSL ${item['balance']}\n\niPay will create a 24-hour link. The customer must approve the payment. Manual entries are locked while the checkout is active."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create link')),
+        ]));
+      if (!mounted || confirm != true) return;
+    }
+    setState(() => recording = true);
+    final endpoint = "$path/${item['id']}/ipay";
+    String? message;
+    try {
+      if (action == 'invoice' || action == 'receipt') {
+        final result = await widget.api.request('GET', '$endpoint/$action').timeout(const Duration(seconds: 25));
+        if (mounted) await saveBusinessExport(result);
+      } else {
+        final result = await widget.api.request('POST', endpoint, body: {
+          'action': action, 'revision': item['revision'],
+        }).timeout(const Duration(seconds: 30));
+        message = "iPay status · ${result['status']}";
+      }
+    } catch (error) {
+      message = error is MailRequestFailed && error.status == 422
+          ? 'Choose an unpaid LSL invoice without an existing payment link.'
+          : 'Refresh the checkout before trying again. No payment was confirmed here.';
+    }
+    if (!mounted) return;
+    setState(() { recording = false; overview = load(); });
+    if (message != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget paymentTools(Map<String, dynamic> item, bool enabled) {
+    final payment = item['ipay'] as Map?;
+    final status = payment?['status'];
+    if (payment == null && (!enabled || item['currency'] != 'LSL' || item['balance'] == '0.00')) {
+      return const SizedBox.shrink();
+    }
+    Widget action(String name, String command) => TextButton(
+      onPressed: recording ? null : () => checkout(item, command), child: Text(name));
+    return Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Column(children: [
+      if (payment != null) ...[
+        Text("iPay · $status · LSL ${payment['amount']}"),
+        SelectableText("${payment['reference']}"),
+        if (payment['intent'] != null) SelectableText("M-PESA via iPay · ${payment['intent']}"),
+        if (status == 'review' || status == 'unavailable') const Text('Unconfirmed. Check the merchant transaction before taking further payment.'),
+        if (status == 'open' && payment['url'] != null) ...[
+          SelectableText(payment['url'] as String),
+          Text("Expires ${payment['expires']}"),
+        ],
+      ],
+      Wrap(alignment: WrapAlignment.center, children: [
+        if (payment == null) action('Create iPay link', 'create'),
+        if (status == 'open' && payment?['url'] != null) ...[
+          TextButton(onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: payment!['url'] as String));
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('iPay link copied.')));
+          }, child: const Text('Copy link')),
+          action('Invoice with link', 'invoice'),
+        ],
+        if (status == 'paid') action('Receipt PDF', 'receipt')
+        else if (status == 'expired' || status == 'failed') ...[
+          if (enabled && item['balance'] != '0.00') action('Retry checkout', 'retry'),
+        ] else if (status != null && enabled) action('Check status', 'check'),
+      ]),
+    ]));
+  }
+
   Future<void> record(Map<String, dynamic> item) async {
     if (recording) return;
     final input = await businessInput(context, 'Record payment for ${item['reference']}',
@@ -179,6 +250,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
         ]);
         final item = items[i - 1];
         final payments = (item['payments'] as List).cast<Map<String, dynamic>>();
+        final manual = [null, 'failed', 'expired'].contains(item['ipay']?['status']);
         final reversed = payments.map((e) => e['reverses']).whereType<String>().toSet();
         return Card(child: ExpansionTile(key: ValueKey(item['id']),
           title: Text('${item['reference']} · ${item['party']}'),
@@ -190,16 +262,17 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
               subtitle: Text("Recorded ${pair.$2['recorded'].toString().split('T').first} UTC\n${pair.$2['reason'] ?? ''}"),
               trailing: pair.$2['kind'] == 'credit'
                   ? IconButton(tooltip: 'Credit note PDF', icon: const Icon(Icons.picture_as_pdf), onPressed: () => creditPdf(item, pair.$1))
-                  : (pair.$2['kind'] ?? 'payment') == 'payment' && !reversed.contains(pair.$2['receipt'])
+                  : manual && (pair.$2['kind'] ?? 'payment') == 'payment' && !reversed.contains(pair.$2['receipt'])
                       ? TextButton(onPressed: recording ? null : () => change(item, 'reverse', receipt: pair.$2['receipt'] as String), child: const Text('Reverse'))
                       : null),
+            paymentTools(item, snapshot.data!['ipay_enabled'] == true),
             if (item['next_issue'] != null) Text("Monthly · Next issue ${item['next_issue']}"),
             Wrap(children: [
               if (item['draft_due'] == true) TextButton(onPressed: recording ? null : () => change(item, 'generate'), child: const Text('Create due draft')),
               TextButton(onPressed: recording ? null : () => change(item, item['next_issue'] == null ? 'start' : 'stop'),
                 child: Text(item['next_issue'] == null ? 'Repeat monthly' : 'Stop repeating')),
             ]),
-            if (item['balance'] != '0.00') Wrap(children: [
+            if (manual && item['balance'] != '0.00') Wrap(children: [
               TextButton(onPressed: recording ? null : () => change(item, 'credit'), child: const Text('Credit note')),
               TextButton(onPressed: recording ? null : () => record(item), child: const Text('Record payment')),
               if (item['status'] == 'Overdue') TextButton(onPressed: recording ? null : () => reminder(item), child: const Text('Draft reminder')),

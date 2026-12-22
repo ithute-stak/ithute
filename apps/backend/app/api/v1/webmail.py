@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import httpx
 from uuid import UUID as ArchiveId
-from app.services import ithute_docs, imail_archive, imail_reports
+from app.services import ithute_docs, imail_archive, imail_reports, imail_ipay
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1639,7 +1639,7 @@ def save_document(payload: imail_archive.Save, mailbox=Depends(_archive_owner), 
 
 @router.get("/business-documents/invoices")
 def invoice_dashboard(mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
-    return imail_archive.dashboard(db, mailbox)
+    return dict(imail_archive.dashboard(db, mailbox), ipay_enabled=imail_ipay.available(mailbox))
 
 
 @router.post("/business-documents/invoices/{entry_id}/payments")
@@ -1701,3 +1701,18 @@ def preview_for_review(entry_id: ArchiveId, revision: int, mailbox=Depends(_arch
 def document_review_decision(entry_id: ArchiveId, payload: imail_archive.Decision,
                              mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
     return imail_archive.decide(db, mailbox, entry_id, payload)
+
+
+@router.post("/business-documents/invoices/{entry_id}/ipay")
+def invoice_checkout(entry_id: ArchiveId, payload: imail_ipay.Command,
+                     mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return imail_ipay.execute(db, mailbox, entry_id, payload)
+
+
+@router.get("/business-documents/invoices/{entry_id}/ipay/{file_kind}")
+def invoice_checkout_document(entry_id: ArchiveId, file_kind: imail_ipay.FileKind,
+                              mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    try:
+        return imail_ipay.document(db, mailbox, entry_id, file_kind)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(503, "Document totals unavailable") from exc

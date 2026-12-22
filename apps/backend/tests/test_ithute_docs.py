@@ -320,3 +320,122 @@ def test_invoice_payment_link_is_restricted(monkeypatch):
     for bad in [url+"?next=x", url.replace(".ls/", ".ls.example.com/"), url.replace("https:", "http:")]:
         with pytest.raises(ValidationError):
             docs.Document(**sample(payment_url=bad))
+
+
+
+def test_ipay_merchant_binding_and_hosted_collection(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from uuid import UUID, uuid4
+    from decimal import Decimal
+    import httpx
+    from sqlalchemy import create_engine, text, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.services import imail_archive as store, imail_ipay as gateway
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    for table in (store.archive, store.ledger, store.reviews, store.activity, gateway.jobs):
+        table.create(engine)
+    app = FastAPI()
+    app.include_router(webmail.router)
+    client = TestClient(app)
+    owner, outsider = uuid4(), uuid4()
+    acting = [owner]
+    monkeypatch.delenv("IMAIL_IPAY_ENABLED", raising=False)
+    assert not gateway.available(owner)
+    cfg = dict(merchant="sample", application="sample-app", key="fixture")
+    monkeypatch.setattr(gateway, "binding", lambda _: cfg)
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("a@example.org", ""))
+    monkeypatch.setattr(store, "owner", lambda db, address: acting[0])
+    monkeypatch.setattr(store, "totals", lambda doc: {"total": Decimal("12000")})
+    monkeypatch.setattr(docs, "totals", lambda doc: dict(total=Decimal("12000"), gross=Decimal("12000"), tax=Decimal("0")))
+    calls = []
+    checkout = {}
+    payment = {}
+    checkout_url = "https://portal.pay.ithute.co.ls/pay/chk_abcdefghijklmnop"
+
+    def fake(cfg, path, payload=None, key=None):
+        if payload:
+            calls.append(key)
+            if len(calls) == 1:
+                raise httpx.ReadTimeout("simulated lost reply")
+            checkout.update(session="cs_abcdefghijklmnop", merchant="sample", application="sample-app",
+                environment="live", reference=key, status="open", currency="LSL", amount="12000.00",
+                payment=None, expires_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat())
+            return dict(payload, public_id=checkout["session"], checkout_url=checkout_url)
+        assert path == gateway.ROOT + "/" + checkout["session"] + "/collection"
+        return checkout
+
+    monkeypatch.setattr(gateway, "request", fake)
+    with Session(engine) as db:
+        db.execute(text("CREATE TABLE mailboxes (id CHAR(32), address TEXT, status TEXT)"))
+        db.execute(text("INSERT INTO mailboxes VALUES (:id, 'a@example.org', 'active')"), {"id": owner.hex})
+        db.commit()
+        app.dependency_overrides[webmail.get_db] = lambda: db
+        prefix = "/webmail/business-documents"
+        entry = client.post(prefix + "/archive", json=dict(track=True, data=sample())).json()
+        url = prefix + "/invoices/" + entry["id"]
+        invoice = UUID(entry["id"])
+
+        def item():
+            return client.get(prefix + "/invoices").json()["items"][0]
+
+        def command(action):
+            return client.post(url + "/ipay", json=dict(action=action, revision=item()["revision"]))
+
+        assert command("create").json()["status"] == "unavailable"
+        assert command("create").status_code == 409
+        assert command("check").json()["status"] == "open"
+        assert len(calls) == 2 and calls[0] == calls[1]
+        assert item()["ipay"]["url"] == checkout_url
+        assert checkout_url.encode() in base64.b64decode(client.get(url + "/ipay/invoice").json()["content"])
+        assert client.post(url + "/payments", json=dict(amount="10", receipt="R", revision=item()["revision"])).status_code == 409
+        acting[0] = outsider
+        assert client.post(url + "/ipay", json=dict(action="check", revision=3)).status_code == 404
+        assert client.get(url + "/ipay/invoice").status_code == 404
+        acting[0] = owner
+        assert client.get(url + "/ipay/receipt").status_code == 409
+        checkout["expires_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        assert command("check").json()["status"] == "expired"
+        assert command("retry").json()["status"] == "open"
+        assert calls[-1] != calls[0]
+        payment.update(status="unknown", provider="mpesa", reference=calls[-1], currency="LSL",
+                       id="pi_abcdefghijklmnop", amount="12000.00")
+        checkout.update(payment=payment, status="processing")
+        assert command("check").json()["status"] == "pending"
+        assert command("retry").status_code == 409
+        payment.update(status="succeeded", amount="12001")
+        assert command("check").json()["status"] == "review"
+        payment["amount"] = "12000.00"
+        checkout["merchant"] = "wrong"
+        assert command("check").json()["status"] == "review"
+        checkout["merchant"] = "sample"
+        checkout["environment"] = "test"
+        assert command("check").json()["status"] == "review"
+        assert item()["balance"] == "12000.00"
+        checkout["environment"] = "live"
+        monkeypatch.setattr(gateway, "SessionLocal", lambda: Session(engine))
+        db.execute(gateway.jobs.update().values(due=datetime.now(timezone.utc) - timedelta(minutes=1)))
+        db.commit()
+        gateway.tick()
+        gateway.tick()
+        assert item()["balance"] == "0.00"
+        assert len(item()["payments"]) == 1
+        assert gateway.reconcile(db, owner, invoice, cfg)["status"] == "paid"
+        assert command("retry").status_code == 409
+        assert db.scalar(select(gateway.jobs.c.settlement)) == payment["id"]
+        assert base64.b64decode(client.get(url + "/ipay/receipt").json()["content"]).startswith(b"%PDF-")
+        assert "candidate" not in item()["ipay"]
+        assert "fixture" not in str(item())
+
+
+def test_ipay_failed_checkout_requires_terminal_agreement(monkeypatch):
+    from app.services import imail_ipay as gateway
+    attempt = dict(session="cs_demo", merchant="m", application="a", reference="IM-ref", amount="50.00")
+    row = dict(attempt, currency="LSL", environment="live", status="processing",
+               payment=dict(provider="mpesa", id="pi_abcdefghijklmnop", status="failed",
+                            currency="LSL", amount="50", reference="IM-ref"))
+    monkeypatch.setattr(gateway, "request", lambda *_: row)
+    assert gateway.examine(attempt, attempt) == "pending"
+    row["status"] = "failed"
+    assert gateway.examine(attempt, attempt) == "failed"
