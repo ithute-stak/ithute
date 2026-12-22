@@ -114,7 +114,41 @@ class _ResponsiveApi extends MailApi {
   }
 }
 
+class _AccountsApi extends MailApi {
+  Map<String, dynamic>? entry;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path.endsWith('/entries')) {
+      entry = body;
+      return {'id':'1'};
+    }
+    return {'totals': {}, 'items': [], 'suppliers': [], 'start': '2026-12-01', 'end': '2026-12-22'};
+  }
+}
+
 void main() {
+  testWidgets('accounting requires review before recording direct expenses', (tester) async {
+    final api = _AccountsApi();
+    await tester.pumpWidget(MaterialApp(home: BusinessAccounting(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('No account activity yet'), findsOneWidget);
+    await tester.tap(find.text('Paid expense'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'EXP-1');
+    await tester.enterText(fields.at(1), 'Stationery');
+    await tester.enterText(fields.at(2), '42.50');
+    await tester.ensureVisible(find.text('Review entry'));
+    await tester.tap(find.text('Review entry'));
+    await tester.pumpAndSettle();
+    expect(api.entry, isNull);
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(api.entry?['kind'], 'expense');
+    expect(api.entry?['currency'], 'LSL');
+    expect(api.entry?['amount'], '42.50');
+  });
   testWidgets('small landscape inbox keeps filters and actions accessible', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);
