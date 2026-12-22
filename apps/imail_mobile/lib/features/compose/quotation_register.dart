@@ -1,20 +1,25 @@
 part of 'document_studio.dart';
 
-enum _QuoteAction { preview, download, email, convert }
+enum _DocumentAction { preview, download, email, convert }
 
-class _QuotationRegister extends StatefulWidget {
-  const _QuotationRegister({super.key, required this.api, required this.balances,
+class _DocumentRegister extends StatefulWidget {
+  const _DocumentRegister({super.key, required this.delivery, required this.api, required this.balances,
       required this.open, required this.refresh});
+  final bool delivery;
   final MailApi api;
   final Future<Map<String, dynamic>> balances;
   final Future<void> Function(Widget) open;
   final VoidCallback refresh;
 
   @override
-  State<_QuotationRegister> createState() => _QuotationRegisterState();
+  State<_DocumentRegister> createState() => _DocumentRegisterState();
 }
 
-class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKeepAliveClientMixin {
+class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeepAliveClientMixin {
+  String get kind => widget.delivery ? 'delivery' : 'quotation';
+  String get title => widget.delivery ? 'Delivery note' : 'Quotation';
+  String get label => title.toLowerCase();
+
   final search = TextEditingController();
   String term = '';
   int offset = 0;
@@ -32,13 +37,13 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
   }
 
   @override
-  void didUpdateWidget(_QuotationRegister oldWidget) {
+  void didUpdateWidget(_DocumentRegister oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.api != widget.api || oldWidget.balances != widget.balances) page = load();
   }
 
   Future<Map<String, dynamic>> load() => widget.api.request('GET', 'business-documents/archive',
-      query: {'category': 'document', 'kind': 'quotation', 'search': term, 'offset': '$offset'})
+      query: {'category': 'document', 'kind': kind, 'search': term, 'offset': '$offset'})
       .timeout(const Duration(seconds: 25));
 
   void reload(int start) => setState(() {
@@ -72,7 +77,7 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
         content: Text("$label ${result['number']} is in Invoices. The quotation is unchanged.")));
   }
 
-  Future<void> act(Map<String, dynamic> item, _QuoteAction action) async {
+  Future<void> act(Map<String, dynamic> item, _DocumentAction action) async {
     if (busy != null) return;
     final id = item['id'] as String;
     final api = widget.api;
@@ -83,30 +88,30 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
           .timeout(const Duration(seconds: 20));
       if (!mounted || widget.api != api || ModalRoute.isCurrentOf(context) == false) return;
       final source = entry['data'] as Map<String, dynamic>;
-      if (entry['id'] != id || entry['revision'] != item['revision'] || source['kind'] != 'quotation') {
+      if (entry['id'] != id || entry['revision'] != item['revision'] || source['kind'] != kind) {
         reload(offset);
         throw const FormatException();
       }
-      if (action == _QuoteAction.convert) {
-        await convert(id, source);
+      if (action == _DocumentAction.convert) {
+        if (!widget.delivery) await convert(id, source);
         return;
       }
       await renderer.preview(source);
       if (!mounted || widget.api != api || ModalRoute.isCurrentOf(context) == false) return;
       final file = renderer.state.file;
       if (file == null || renderer.number != source['reference']) throw const FormatException();
-      if (action == _QuoteAction.download) {
+      if (action == _DocumentAction.download) {
         await saveBytes(file.bytes!, file.name, type: 'application/pdf');
         return;
       }
-      if (action == _QuoteAction.preview) {
+      if (action == _DocumentAction.preview) {
         await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => Scaffold(
-          appBar: AppBar(title: Text('Quotation ${renderer.number}')),
+          appBar: AppBar(title: Text('$title ${renderer.number}')),
           body: SafeArea(child: PdfViewer.data(file.bytes!, sourceName: '$id-${entry['revision']}.pdf')),
         )));
         return;
       }
-      var draft = documentEmail(kind: 'quotation', reference: renderer.number,
+      var draft = documentEmail(kind: kind, reference: renderer.number,
           summary: renderer.state.summary, pdf: file,
           fields: {for (final key in ['company', 'party', 'issued', 'detail']) key: source[key] as String});
       final customer = source['customer_id'] as String?;
@@ -118,8 +123,8 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
           builder: (_) => ComposeScreen(api: api, businessDraft: draft)));
     } catch (error) {
       if (!mounted || widget.api != api) return;
-      final message = action != _QuoteAction.convert
-          ? 'Could not open the quotation. Refresh and try again.'
+      final message = action != _DocumentAction.convert
+          ? 'Could not open the $label. Refresh and try again.'
           : error is MailRequestFailed && error.status == 409
               ? 'This quotation was already converted. Check Invoices for the existing invoice.'
               : 'Conversion unconfirmed. Check Invoices before retrying.';
@@ -131,7 +136,7 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
   }
 
   Widget card(Map<String, dynamic> item) {
-    Widget button(_QuoteAction action, IconData icon, String label) => TextButton.icon(
+    Widget button(_DocumentAction action, IconData icon, String label) => TextButton.icon(
       onPressed: busy == null ? () => act(item, action) : null, icon: Icon(icon, size: 18), label: Text(label));
     return Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -139,10 +144,10 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
         Text("Updated ${item['updated'].toString().split('T').first}"),
         if (!choosingDate && busy == item['id']) const LinearProgressIndicator(),
         Wrap(spacing: 6, children: [
-          button(_QuoteAction.preview, Icons.picture_as_pdf_outlined, 'Preview'),
-          button(_QuoteAction.download, Icons.download_outlined, 'Download'),
-          button(_QuoteAction.email, Icons.forward_to_inbox_outlined, 'Send as email'),
-          button(_QuoteAction.convert, Icons.receipt_long_outlined, 'Convert to invoice'),
+          button(_DocumentAction.preview, Icons.picture_as_pdf_outlined, 'Preview'),
+          button(_DocumentAction.download, Icons.download_outlined, 'Download'),
+          button(_DocumentAction.email, Icons.forward_to_inbox_outlined, 'Send as email'),
+          if (!widget.delivery) button(_DocumentAction.convert, Icons.receipt_long_outlined, 'Convert to invoice'),
         ]),
       ])));
   }
@@ -154,23 +159,23 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
       child: ListView(padding: const EdgeInsets.all(16), children: [
         Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
           onPressed: busy != null ? null : () => widget.open(DocumentStudio(
-              api: widget.api, standalone: true, start: 'quotation')),
-          icon: const Icon(Icons.add), label: const Text('New quotation'))),
+              api: widget.api, standalone: true, start: kind)),
+          icon: const Icon(Icons.add), label: Text('New $label'))),
         const SizedBox(height: 12),
         TextField(controller: search, maxLength: 100, textInputAction: TextInputAction.search,
           onSubmitted: (_) => reload(0), decoration: InputDecoration(
             labelText: 'Reference or customer', counterText: '', border: const OutlineInputBorder(),
-            suffixIcon: IconButton(tooltip: 'Search quotations', onPressed: () => reload(0),
+            suffixIcon: IconButton(tooltip: 'Search ${label}s', onPressed: () => reload(0),
                 icon: const Icon(Icons.search)))),
         const SizedBox(height: 12),
         FutureBuilder<Map<String, dynamic>>(future: page, builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
           if (!snapshot.hasData) return TextButton(onPressed: () => reload(offset),
-              child: const Text('Could not load quotations. Retry'));
+              child: Text('Could not load ${label}s. Retry'));
           final items = (snapshot.requireData['items'] as List).cast<Map<String, dynamic>>();
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (items.isEmpty) Text(term.isEmpty && offset == 0
-                ? 'Choose Save quotation from a PDF preview to see it here.' : 'No matching quotations.'),
+                ? 'Choose Save $label from a PDF preview to see it here.' : 'No matching ${label}s.'),
             for (final item in items) card(item),
             Wrap(alignment: WrapAlignment.center, children: [
               if (offset > 0) TextButton(onPressed: () => reload(offset - 25), child: const Text('Previous')),

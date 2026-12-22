@@ -61,12 +61,13 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
     Widget tile(IconData icon, String name, VoidCallback action) => ListTile(
       leading: Icon(icon), title: Text(name), trailing: const Icon(Icons.chevron_right), onTap: action);
     final theme = Theme.of(context);
-    return DefaultTabController(length: 4, child: Scaffold(
+    return DefaultTabController(length: 5, child: Scaffold(
       appBar: AppBar(title: const Text('Business'),
-        bottom: TabBar(isScrollable: MediaQuery.sizeOf(context).width < 480,
-          tabAlignment: MediaQuery.sizeOf(context).width < 480 ? TabAlignment.start : TabAlignment.fill,
+        bottom: TabBar(isScrollable: MediaQuery.sizeOf(context).width < 650,
+          tabAlignment: MediaQuery.sizeOf(context).width < 650 ? TabAlignment.start : TabAlignment.fill,
           labelPadding: const EdgeInsets.symmetric(horizontal: 8),
-          tabs: const [Tab(text: 'Overview'), Tab(text: 'Invoices'), Tab(text: 'Receipts'), Tab(text: 'Quotations')]),
+          tabs: const [Tab(text: 'Overview'), Tab(text: 'Invoices'), Tab(text: 'Receipts'), Tab(text: 'Quotations'),
+            Tab(text: 'Delivery Notes')]),
         actions: [
       IconButton(onPressed: refresh, tooltip: 'Refresh dashboard', icon: const Icon(Icons.refresh)),
     ]),
@@ -150,7 +151,9 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
             open: open, refresh: refresh),
         _ReceiptRegister(key: ValueKey('receipts-${widget.address}'), api: api,
             balances: invoices, refresh: refresh),
-        _QuotationRegister(key: ValueKey('quotes-${widget.address}'), api: api,
+        _DocumentRegister(delivery: false, key: ValueKey('quotes-${widget.address}'), api: api,
+            balances: invoices, open: open, refresh: refresh),
+        _DocumentRegister(delivery: true, key: ValueKey('deliveries-${widget.address}'), api: api,
             balances: invoices, open: open, refresh: refresh),
       ])));
   }

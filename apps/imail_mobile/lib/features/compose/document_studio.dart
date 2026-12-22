@@ -76,7 +76,12 @@ class DocumentCubit extends Cubit<DocumentState> {
       }
       number = data['number']?.toString() ?? '';
       final filename = data['filename'] as String;
-      final name = payload['kind'] == 'quotation' && number.startsWith('QTN-') && filename == 'QTN-$number.pdf'
+      final prefix = switch (payload['kind']) {
+        'quotation' => 'QTN',
+        'delivery' => 'DLV',
+        _ => null,
+      };
+      final name = prefix != null && number.startsWith('$prefix-') && filename == '$prefix-$number.pdf'
           ? '$number.pdf' : filename;
       emit(DocumentState(summary: data['summary'] as String,
         file: PlatformFile(name: name, size: bytes.length, bytes: bytes)));
@@ -198,8 +203,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
     }
     final start = widget.start;
     if (start == null) return;
-    if (start == 'quotation') {
-      kind = 'quotation';
+    if (start == 'quotation' || start == 'delivery') {
+      kind = start;
       return;
     }
     if (widget.standalone && const {'customer','supplier','product','service'}.contains(start)) {
@@ -781,6 +786,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (kind == 'quotation') OutlinedButton(onPressed: convertQuotation, child: const Text('Convert to invoice')),
         const Text('Live drafts use no number. Generate PDF reserves the next number if the reference is blank.'),
         Text(kind == 'invoice' ? 'Generating the PDF saves a draft in Business. Sending or tracking adds it to balances.'
+            : delivery ? 'Choose Save delivery note in the PDF preview to list it in Business → Delivery Notes.'
             : kind == 'quotation' ? 'Choose Save quotation in the PDF preview to list it in Business → Quotations.'
             : 'Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -814,6 +820,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
                 if (tracked) const Text('Tracked invoice locked. Use as a template for a new invoice.'),
                 if (!tracked && kind != 'invoice') TextButton(onPressed: () => save('document'), child: Text(kind == 'quotation'
                     ? (archive.containsKey('document') ? 'Update quotation' : 'Save quotation')
+                    : delivery ? (archive.containsKey('document') ? 'Update delivery note' : 'Save delivery note')
                     : (archive.containsKey('document') ? 'Update document' : 'Save document'))),
                 if (kind == 'invoice') TextButton(onPressed: () {
                   setState(() {
