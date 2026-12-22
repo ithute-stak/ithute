@@ -172,7 +172,6 @@ class SafeMailBody extends StatelessWidget {
     Widget render(String source) => SelectionArea(child: HtmlWidget(
       source,
       textStyle: style,
-      hyperlinkColor: theme.colorScheme.primary,
       onTapUrl: (url) => _open(context, url),
       customWidgetBuilder: (element) {
         final id = element.attributes['data-mail-image'];
@@ -192,6 +191,9 @@ class SafeMailBody extends StatelessWidget {
       },
       customStylesBuilder: (element) {
         switch (element.localName) {
+          case 'a':
+            return {'color': theme.brightness == Brightness.dark ? '#80e5c1' : '#00624b',
+              'text-decoration': 'underline'};
           case 'blockquote':
             return {'margin': '6px 0', 'padding-left': '10px', 'border-left': '3px solid #8596a6'};
           case 'th':
