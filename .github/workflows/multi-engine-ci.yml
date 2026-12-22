@@ -8,6 +8,9 @@ on:
       - "engines/**"
       - "apps/backend/app/services/ithute_docs.py"
       - "apps/backend/app/services/imail_pdf.py"
+      - "apps/backend/app/services/finance_*.py"
+      - "apps/backend/app/services/corporate_quotation.py"
+      - "apps/backend/tests/test_finance_*.py"
       - "apps/backend/app/services/imail_archive.py"
       - "apps/backend/app/services/imail_ipay.py"
       - "apps/backend/alembic/versions/0105_imail_ipay.py"
@@ -180,7 +183,6 @@ jobs:
       - name: Test Python engine fallback
         working-directory: apps/backend
         run: |
-          git grep -nE '^(from|import) (PIL|reportlab)([. ]|$)' -- app tests || true
           python -m pip install --disable-pip-version-check -r requirements.txt pypdf==6.21.4
           pytest -q tests/test_engine_runtime.py tests/test_engine_router.py tests/test_engine_operations.py tests/test_cluster_engine.py tests/test_webmail_message_resilience.py tests/test_platform_mail_attachments.py tests/test_dmarc_reports.py tests/test_infrastructure_monitoring.py tests/test_hardware_intelligence.py tests/test_hardware_prediction.py tests/test_network_topology.py
 
@@ -255,7 +257,7 @@ jobs:
             fi
             sleep 1
           done
-          (cd apps/backend && ITHUTE_JAVA_WORKER_URL=http://127.0.0.1:18081 python -m pytest -q tests/test_ithute_docs.py)
+          (cd apps/backend && ITHUTE_JAVA_WORKER_URL=http://127.0.0.1:18081 python -m pytest -q tests/test_ithute_docs.py tests/test_finance_*.py)
           curl -fsS http://127.0.0.1:18081/v1/capabilities > /tmp/java-capabilities.json
           python3 - <<'PY'
           import json

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from reportlab.pdfgen.canvas import Canvas
+from app.services.finance_canvas import Canvas
 
 from app.services.finance_invoice_v2 import render_invoice_pdf
 from app.services.finance_branding import SIGNATORY_NAME, SIGNATORY_TITLE

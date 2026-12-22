@@ -5,11 +5,9 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
-from reportlab.lib import colors
-from reportlab.lib.colors import HexColor
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen import canvas
+from app.services.finance_canvas import A4
+from app.services.finance_canvas import ImageReader
+from app.services import finance_canvas as canvas
 
 from app.models import FinanceInvoice
 from app.services.finance_invoice_v2 import render_invoice_pdf as render_single_item_invoice_pdf
@@ -23,14 +21,14 @@ from app.services.finance_invoices import (
     money,
 )
 
-NAVY = HexColor("#062D63")
-GREEN = HexColor("#087743")
-GOLD = HexColor("#D5A62F")
-MUTED = HexColor("#667A96")
-TEXT = HexColor("#102E59")
-LINE = HexColor("#C8DCEC")
-PALE_BLUE = HexColor("#F1F7FC")
-PALE_GREEN = HexColor("#EFF8E6")
+NAVY = "#062D63"
+GREEN = "#087743"
+GOLD = "#D5A62F"
+MUTED = "#667A96"
+TEXT = "#102E59"
+LINE = "#C8DCEC"
+PALE_BLUE = "#F1F7FC"
+PALE_GREEN = "#EFF8E6"
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets"
 _HEADER_PATH = _ASSET_DIR / "finance_invoice_header.jpg"
 _SIGNATURE_PATH = _ASSET_DIR / "koetlisi_theko_mofoka_signature.png"
@@ -57,7 +55,7 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
     buffer = BytesIO(); c = canvas.Canvas(buffer, pagesize=A4); width, height = A4
     left, right = 30, width - 30
     c.setTitle(f"Invoice {invoice.invoice_number}")
-    c.setFillColor(colors.white); c.rect(0, 0, width, height, fill=1, stroke=0)
+    c.setFillColor("#ffffff"); c.rect(0, 0, width, height, fill=1, stroke=0)
     header_h = draw_brand_header(c, width, height)
     title_y = height - header_h - 36
     c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 30); c.drawString(left, title_y, "INVOICE")
@@ -82,7 +80,7 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
     visible = items[:8]
     row_h, head_h = 35, 25
     top = bill_y - 60; table_h = head_h + row_h * len(visible); table_w = right - left
-    c.setFillColor(colors.white); c.setStrokeColor(LINE); c.roundRect(left, top-table_h, table_w, table_h, 6, fill=1, stroke=1)
+    c.setFillColor("#ffffff"); c.setStrokeColor(LINE); c.roundRect(left, top-table_h, table_w, table_h, 6, fill=1, stroke=1)
     c.setFillColor(PALE_BLUE); c.roundRect(left, top-head_h, table_w, head_h, 6, fill=1, stroke=0); c.rect(left, top-head_h, table_w, 6, fill=1, stroke=0)
     x_qty, x_rate, x_amount = 345, 435, 525
     c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 8.2)
@@ -99,14 +97,14 @@ def render_invoice_pdf(invoice: FinanceInvoice, *, include_stamp: bool = False) 
 
     table_bottom = top - table_h
     totals_w, totals_h = 260, 88; totals_x, totals_y = right-totals_w, table_bottom-96
-    c.setFillColor(colors.white); c.setStrokeColor(LINE); c.roundRect(totals_x, totals_y, totals_w, totals_h, 7, fill=1, stroke=1)
+    c.setFillColor("#ffffff"); c.setStrokeColor(LINE); c.roundRect(totals_x, totals_y, totals_w, totals_h, 7, fill=1, stroke=1)
     for label, value, ry in (("Subtotal", money(invoice.subtotal_minor, invoice.currency), totals_y+64), ("Tax", money(invoice.tax_minor, invoice.currency), totals_y+42)):
         c.setFillColor(MUTED); c.setFont("Helvetica", 8.8); c.drawString(totals_x+17, ry, label); c.setFillColor(TEXT); c.setFont("Helvetica-Bold", 8.8); c.drawRightString(totals_x+totals_w-17, ry, value)
     c.setFillColor(PALE_GREEN); c.roundRect(totals_x+1, totals_y+1, totals_w-2, 31, 6, fill=1, stroke=0)
     c.setFillColor(GREEN); c.setFont("Helvetica-Bold", 10); c.drawString(totals_x+17, totals_y+11, "TOTAL DUE"); c.setFont("Helvetica-Bold", 15); c.drawRightString(totals_x+totals_w-17, totals_y+9, money(invoice.total_minor, invoice.currency))
 
     cards_y = max(168, totals_y - 112); card_h = 88; gap = 14; card_w = (table_w-gap)/2
-    c.setFillColor(colors.white); c.setStrokeColor(LINE); c.roundRect(left, cards_y, card_w, card_h, 7, fill=1, stroke=1); c.roundRect(left+card_w+gap, cards_y, card_w, card_h, 7, fill=1, stroke=1)
+    c.setFillColor("#ffffff"); c.setStrokeColor(LINE); c.roundRect(left, cards_y, card_w, card_h, 7, fill=1, stroke=1); c.roundRect(left+card_w+gap, cards_y, card_w, card_h, 7, fill=1, stroke=1)
     c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 8.8); c.drawString(left+14, cards_y+card_h-21, "PAYMENT DETAILS")
     c.setFillColor(TEXT); c.setFont("Helvetica", 7.6); c.drawString(left+14, cards_y+card_h-40, f"Bank: {BANK_NAME}"); c.drawString(left+14, cards_y+card_h-55, f"Account Name: {BANK_ACCOUNT_NAME}"); c.drawString(left+14, cards_y+card_h-70, f"Account Number: {BANK_ACCOUNT_NUMBER}")
     nx = left+card_w+gap+14; c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 8.8); c.drawString(nx, cards_y+card_h-21, "NOTE")

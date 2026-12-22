@@ -5,22 +5,20 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
-from reportlab.lib import colors
-from reportlab.lib.colors import HexColor
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen import canvas
+from app.services.finance_canvas import A4
+from app.services.finance_canvas import ImageReader
+from app.services import finance_canvas as canvas
 
 from app.services.finance_branding import draw_brand_header, draw_contact_footer, draw_authorized_signature
 from app.models import FinanceDocument
 from app.services.finance_invoices import money
 
-NAVY = HexColor("#0B4F91")
-GREEN = HexColor("#0B6B3A")
-LIGHT = HexColor("#F4F8F5")
-MID = HexColor("#DCE7E1")
-TEXT = HexColor("#17312A")
-MUTED = HexColor("#5A6B65")
+NAVY = "#0B4F91"
+GREEN = "#0B6B3A"
+LIGHT = "#F4F8F5"
+MID = "#DCE7E1"
+TEXT = "#17312A"
+MUTED = "#5A6B65"
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets"
 _HEADER_PATH = _ASSET_DIR / "finance_invoice_header.jpg"
 PREFIX = "ITHUTE_CORPORATE_QUOTE_V1:"
@@ -84,7 +82,7 @@ def render_corporate_quote_pdf(document: FinanceDocument) -> bytes:
     validity = int(meta.get("validity_days") or 30)
 
     # page 1
-    c.setFillColor(colors.white); c.rect(0, 0, width, height, fill=1, stroke=0)
+    c.setFillColor("#ffffff"); c.rect(0, 0, width, height, fill=1, stroke=0)
     header_h = draw_brand_header(c, width, height)
     y = height - header_h - 26
     c.setFillColor(GREEN); c.setFont("Helvetica-Bold", 22); c.drawCentredString(width / 2, y, "CORPORATE EMAIL HOSTING QUOTATION")
@@ -125,7 +123,7 @@ def render_corporate_quote_pdf(document: FinanceDocument) -> bytes:
     c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 12); c.drawString(left, yy, "Commercial Options"); yy -= 18
     widths = [92, 92, 112, 145, 87]; labels = ["Billing", "Price", "Effective / month", "Per mailbox / month", "Saving"]
     x = left
-    c.setFillColor(GREEN); c.rect(left, yy-22, sum(widths), 22, fill=1, stroke=0); c.setFillColor(colors.white); c.setFont("Helvetica-Bold", 7.3)
+    c.setFillColor(GREEN); c.rect(left, yy-22, sum(widths), 22, fill=1, stroke=0); c.setFillColor("#ffffff"); c.setFont("Helvetica-Bold", 7.3)
     for w, label in zip(widths, labels): c.drawCentredString(x+w/2, yy-14, label); x += w
     options = [
         ("Monthly", monthly, monthly, monthly//max(1, mailbox_count), max(0, 1 - monthly/max(1, retail_monthly))),
@@ -134,14 +132,14 @@ def render_corporate_quote_pdf(document: FinanceDocument) -> bytes:
     ]
     yy -= 22
     for idx, (label, price, eff, per, saving) in enumerate(options):
-        c.setFillColor(colors.white if idx % 2 == 0 else LIGHT); c.rect(left, yy-24, sum(widths), 24, fill=1, stroke=0)
+        c.setFillColor("#ffffff" if idx % 2 == 0 else LIGHT); c.rect(left, yy-24, sum(widths), 24, fill=1, stroke=0)
         values = [label, _money(price), _money(eff), _money(per), f"{saving*100:.2f}%".rstrip("0").rstrip(".")]
         x = left; c.setFillColor(TEXT); c.setFont("Helvetica-Bold" if label == "Annual" else "Helvetica", 7.8)
         for w, value in zip(widths, values): c.drawCentredString(x+w/2, yy-15, value); x += w
         yy -= 24
 
     yy -= 12; c.setFillColor(NAVY); c.rect(left+18, yy-88, right-left-36, 88, fill=1, stroke=0)
-    c.setFillColor(colors.white); c.setFont("Helvetica-Bold", 8.5); c.drawCentredString(width/2, yy-17, "RECOMMENDED ANNUAL PACKAGE")
+    c.setFillColor("#ffffff"); c.setFont("Helvetica-Bold", 8.5); c.drawCentredString(width/2, yy-17, "RECOMMENDED ANNUAL PACKAGE")
     c.setFillColor(LIGHT); c.rect(left+19, yy-87, right-left-38, 64, fill=1, stroke=0)
     c.setFillColor(GREEN); c.setFont("Helvetica-Bold", 17); c.drawCentredString(width/2, yy-48, f"{_money(annual)} / year")
     c.setFillColor(MUTED); c.setFont("Helvetica", 7.8); c.drawCentredString(width/2, yy-66, f"Equivalent to {_money(annual//12)}/month, or {_money(annual//12//max(1, mailbox_count))} per {storage_gb} GB mailbox per month.")
@@ -150,7 +148,7 @@ def render_corporate_quote_pdf(document: FinanceDocument) -> bytes:
     _footer(c, 1, width); c.showPage()
 
     # page 2
-    c.setFillColor(colors.white); c.rect(0,0,width,height,fill=1,stroke=0)
+    c.setFillColor("#ffffff"); c.rect(0,0,width,height,fill=1,stroke=0)
     y = height - 48
     c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 13); c.drawString(left, y, "Service Inclusions"); y -= 18
     inclusions = [
@@ -175,7 +173,7 @@ def render_corporate_quote_pdf(document: FinanceDocument) -> bytes:
         ("6", "Verification", "Confirm access and migration status before retiring the old service."),
     ]
     for no, title, desc in steps:
-        c.setFillColor(GREEN); c.rect(left, y-23, 24, 23, fill=1, stroke=0); c.setFillColor(colors.white); c.setFont("Helvetica-Bold", 8); c.drawCentredString(left+12, y-15, no)
+        c.setFillColor(GREEN); c.rect(left, y-23, 24, 23, fill=1, stroke=0); c.setFillColor("#ffffff"); c.setFont("Helvetica-Bold", 8); c.drawCentredString(left+12, y-15, no)
         c.setFillColor(LIGHT); c.rect(left+24, y-23, right-left-24, 23, fill=1, stroke=0); c.setFillColor(TEXT); c.setFont("Helvetica-Bold", 7.8); c.drawString(left+34, y-15, title)
         c.setFont("Helvetica", 7.5); c.drawString(left+132, y-15, desc); y -= 23
 
@@ -190,7 +188,7 @@ def render_corporate_quote_pdf(document: FinanceDocument) -> bytes:
         ("Acceptable use", "No spam, unlawful bulk messaging, malware distribution or activity that threatens service/IP reputation."),
     ]
     for idx, (label, value) in enumerate(terms):
-        c.setFillColor(colors.white if idx%2==0 else LIGHT); c.rect(left, y-22, right-left, 22, fill=1, stroke=0)
+        c.setFillColor("#ffffff" if idx%2==0 else LIGHT); c.rect(left, y-22, right-left, 22, fill=1, stroke=0)
         c.setFillColor(TEXT); c.setFont("Helvetica-Bold", 7.4); c.drawString(left+8, y-14, label); c.setFont("Helvetica", 7.2); c.drawString(left+122, y-14, _fit(value, 96)); y -= 22
 
     y -= 13; c.setFillColor(NAVY); c.setFont("Helvetica-Bold", 13); c.drawString(left, y, "Acceptance & Next Steps"); y -= 18
