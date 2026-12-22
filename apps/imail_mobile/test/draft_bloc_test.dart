@@ -151,7 +151,7 @@ void main() {
 
   testWidgets('empty subjects and address-only senders remain readable', (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MessageTile(
-      row: const {'from':'<owner@example.org>', 'subject':' ', 'snippet':'Line 1\\nLine 2'},
+      row: const {'from':'<owner@example.org>', 'subject':' ', 'snippet':'Line 1\nLine 2'},
       onOpen: () {}, onAction: (_) {},
     ))));
     expect(find.text('owner@example.org'), findsOneWidget);
