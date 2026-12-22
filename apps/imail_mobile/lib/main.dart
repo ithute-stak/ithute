@@ -289,7 +289,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                       const Icon(Icons.filter_list), const SizedBox(width: 8),
                       Flexible(child: Text(label(state.filter), overflow: TextOverflow.ellipsis)),
                       const Icon(Icons.arrow_drop_down),
-                    ])))))
+                    ]))))),
                 if (box.maxWidth < 440 || MediaQuery.textScalerOf(context).scale(14) > 18)
                   IconButton(tooltip: 'Unread first', isSelected: unreadFirst,
                     selectedIcon: const Icon(Icons.mark_email_unread),
