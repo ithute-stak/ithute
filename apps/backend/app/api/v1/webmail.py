@@ -1694,6 +1694,15 @@ def save_document(payload: imail_archive.Save, mailbox=Depends(_archive_owner), 
         raise HTTPException(503, "Cannot verify document totals") from exc
 
 
+@router.post("/business-documents/payslips/estimate")
+def estimate_payslip(payload: imail_archive.MonthlyPayslip, mailbox=Depends(_archive_owner),
+                      db: Session = Depends(get_db)):
+    try:
+        return imail_archive.monthly_payslip(db, mailbox, payload, preview=True)
+    except ValueError as exc:
+        raise HTTPException(422, "Check pay items and deductions") from exc
+
+
 @router.post("/business-documents/payslips", status_code=201)
 def create_monthly_payslip(payload: imail_archive.MonthlyPayslip, mailbox=Depends(_archive_owner),
                            db: Session = Depends(get_db)):

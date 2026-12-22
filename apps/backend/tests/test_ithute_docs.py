@@ -887,14 +887,41 @@ def test_monthly_employee_payslips(monkeypatch):
     assert doc["employee_id"] == profile["id"] and doc["detail"] == "2026-12"
     assert client.post(archive, json=dict(saved.json(), data=dict(doc, employee_id=None))).status_code == 409
     pdf = client.post("/webmail/business-documents/render", json=doc).json()
-    assert pdf["summary"] == "Net pay  LSL 6,100.00"
+    assert pdf["summary"] == "Net pay  LSL 5,880.00"
     assert "Insurance" in read_pdf(pdf["pdf_base64"]).pages[0].extract_text()
     assert len(client.get(archive, params=dict(category="document", kind="payslip",
                                               search="2026-12")).json()["items"]) == 1
     assert client.post(monthly, json=dict(request, month="2027-01")).status_code == 201
-    edited = client.post(archive, json=dict(profile, data=dict(employee, active=False, salary="8000")))
+    assert doc["items"][-1]["price"] == "220.00"
+    recurring = [
+        dict(kind="allowance", description="Transport", price="1000"),
+        dict(kind="pension", description="Approved pension", price="300"),
+        dict(kind="deduction", description="Loan", price="100"),
+    ]
+    for invalid in [recurring * 2, [dict(recurring[2], description="P.A.Y.E.")],
+                    [dict(recurring[0], price="0")]]:
+        assert client.post(archive, json=dict(profile, data=dict(employee, recurring=invalid))).status_code == 422
+    updated = client.post(archive, json=dict(profile, data=dict(employee, recurring=recurring))).json()
+    req = dict(request, month="2027-02", revision=2, adjustments=[])
+    assert client.post(monthly, json=dict(req, month="2027-04")).status_code == 422
+    assert client.post(monthly, json=dict(req, adjustments=[
+        dict(description="PAYE", price="300", deduction=True)])).status_code == 422
+    roster = client.post(monthly + "/roster", json={"month": req["month"]}).json()["items"][0]
+    estimate = client.post(monthly + "/estimate", json=req).json()
+    assert "Taxable LSL 6700.00" in estimate["tax_note"]
+    assert "PAYE LSL 342.00" in estimate["tax_note"]
+    assert "Net LSL 6258.00" in estimate["summary"] and estimate["summary"] in roster["estimate"]
+    for month in ("2027-02", "2027-03"):
+        new = client.post(monthly, json=dict(req, month=month))
+        assert new.status_code == 201, new.text
+        source = client.get(archive + "/" + new.json()["id"]).json()["data"]
+        assert [i["price"] for i in source["items"]] == ["6000.00", "1000", "300", "100", "342.00"]
+        assert client.post("/webmail/business-documents/render", json=source).json()["summary"] == "Net pay  LSL 6,258.00"
+    zero = client.post(monthly, json=dict(req, month="2026-09", salary="3000"))
+    assert zero.status_code == 201, zero.text
+    edited = client.post(archive, json=dict(updated, data=dict(employee, recurring=[], active=False, salary="8000")))
     assert edited.status_code == 200
-    assert client.post(monthly, json=dict(request, month="2027-02", revision=2)).status_code == 409
+    assert client.post(monthly, json=dict(request, month="2026-08", revision=3)).status_code == 409
     assert client.get(url).json()["data"] == doc
     with Session(engine) as db:
         assert not store.dashboard(db, box)["items"]
@@ -984,3 +1011,29 @@ def test_payroll_run(monkeypatch):
         assert name in read_pdf(attachment["content_b64"]).pages[0].extract_text()
         assert "6000" not in call.args[6]
     assert [s["status"] for s in roster()[:3]] == ["unconfirmed", "shared email", "sent"]
+
+
+@pytest.mark.parametrize("gross,pension,taxable,tax", [
+    ("5100", "0", "5100", "0.00"),
+    ("6480", "0", "6480", "276.00"),
+    ("10000", "0", "10000", "1332.00"),
+    ("10000", "3000", "8000", "732.00"),
+    ("6480.05", "0", "6480.05", "276.02"),
+])
+def test_resident_paye_schedule(gross, pension, taxable, tax):
+    from decimal import Decimal
+    from app.services.imail_archive import resident_paye
+    for month in ("2026-04", "2027-03"):
+        assert resident_paye(month, Decimal(gross), Decimal(pension)) == (Decimal(taxable), Decimal(tax))
+
+
+def test_manual_and_non_lsl_payroll():
+    from app.services.imail_archive import Employee, payroll_lines
+    fields = dict(category="employee", number="A", company="Staff", name="Test", email="a@example.org",
+                  currency="USD", salary="8000")
+    with pytest.raises(ValidationError):
+        Employee(**fields, paye_mode="resident")
+    for employee in [Employee(**fields), Employee(**dict(fields, currency="LSL"), paye_mode="manual")]:
+        items, note, summary = payroll_lines(employee, "2026-04", "8000", [
+            docs.Line(description="PAYE", price="500", deduction=True)])
+        assert len(items) == 2 and note == "Manual tax" and "7500.00" in summary

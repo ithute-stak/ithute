@@ -189,6 +189,7 @@ class _DeliveryNotesApi extends _QuotesApi {
 }
 
 class _PayrollApi extends _ReportsApi {
+  Map<String, dynamic>? savedEmployee;
   final generatedIds = <String>[];
   int sends = 0;
   Map<String, dynamic>? generated;
@@ -197,6 +198,10 @@ class _PayrollApi extends _ReportsApi {
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
     if (path == 'business-documents/archive') {
+      if (method == 'POST' && body?['data']?['category'] == 'employee') {
+        savedEmployee = body?['data'] as Map<String, dynamic>;
+        return {'id': 'emp'};
+      }
       if (query?['category'] == 'employee') {
         return {'items': [{'id': 'emp', 'caption': 'E1 · Employee One', 'revision': 2}]};
       }
@@ -218,6 +223,9 @@ class _PayrollApi extends _ReportsApi {
     if (path.endsWith('/payslips/send')) {
       sends++;
       return {'status': 'sent'};
+    }
+    if (path.endsWith('/payslips/estimate')) {
+      return {'tax_note': 'PAYE LSL 180.00', 'summary': 'Net LSL 5820.00'};
     }
     if (path.endsWith('/emp')) {
       return {'id': 'emp', 'revision': 2, 'data': {'category': 'employee', 'number': 'E1',
@@ -768,6 +776,35 @@ void main() {
     expect(mailAttachment(draft.pdf!).containsKey('invoice_ticket'), isFalse);
   });
 
+  testWidgets('Employee settings save recurring items with automatic PAYE', (tester) async {
+    final api = _PayrollApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'owner@example.org')));
+    await tester.pumpAndSettle();
+    Future<void> tapLabel(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    await tapLabel('Payslips');
+    await tapLabel('Employees');
+    await tapLabel('E1 · Employee One');
+    expect(find.text('Automatic Lesotho PAYE'), findsOneWidget);
+    for (final label in ['allowance', 'deduction', 'approved pension']) {
+      await tapLabel('Add $label');
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(fields.evaluate().length - 2), label);
+      await tester.enterText(fields.last, '100');
+      await tester.pumpAndSettle();
+    }
+    await tapLabel('Save employee');
+    expect(api.savedEmployee?['paye_mode'], 'resident');
+    expect((api.savedEmployee?['recurring'] as List).map((r) => r['kind']),
+        ['allowance', 'deduction', 'pension']);
+  });
+
   testWidgets('Monthly payslip loads a versioned employee and saves the chosen month', (tester) async {
     final api = _PayrollApi();
     addTearDown(api.close);
@@ -783,7 +820,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('6000'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first, '2027-01');
+    await tester.ensureVisible(find.text('Generate payslip'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Generate payslip'));
+    await tester.pumpAndSettle();
+    expect(api.generated, isNull);
+    expect(find.textContaining('PAYE LSL 180.00'), findsOneWidget);
+    await tester.tap(find.text('Save payslip'));
     await tester.pumpAndSettle();
     expect(api.generated?['employee_id'], 'emp');
     expect(api.generated?['revision'], 2);

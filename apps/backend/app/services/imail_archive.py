@@ -3,7 +3,7 @@ import calendar
 import re
 import json
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID, uuid4, uuid5
 
@@ -74,6 +74,17 @@ class DirectoryEntry(BaseModel):
         return self
 
 
+class RecurringItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    kind: Literal["allowance", "deduction", "pension"]
+    description: Label
+    price: Money
+
+
+def tax_label(text):
+    return bool(re.search(r"\b(?:p\W*a\W*y\W*e|pay\s+as\s+you\s+earn|(?:income\s+)?tax)\b", text, re.I))
+
+
 class Employee(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     category: Literal["employee"]
@@ -84,11 +95,23 @@ class Employee(BaseModel):
     position: ShortText = ""
     currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"] = "LSL"
     salary: Money
+    paye_mode: Literal["resident", "manual"] | None = None
+    recurring: list[RecurringItem] = Field(default_factory=list, max_length=48)
     active: bool = Field(default=True, strict=True)
 
     @model_validator(mode="after")
     def validate_employee(self):
         self.number = self.number.upper()
+        if self.paye_mode is None:
+            self.paye_mode = "resident" if self.currency == "LSL" else "manual"
+        if self.paye_mode == "resident" and self.currency != "LSL":
+            raise ValueError("Resident PAYE requires LSL")
+        labels = set()
+        for item in self.recurring:
+            label = " ".join(item.description.casefold().split())
+            if Decimal(item.price) <= 0 or label in labels or tax_label(label):
+                raise ValueError("Check recurring amounts, duplicate names and tax entries")
+            labels.add(label)
         if Decimal(self.salary) <= 0:
             raise ValueError("Invalid employee details")
         return self
@@ -266,6 +289,11 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
         # Lock in the same order for edits and track requests.
         prior = db.execute(select(c.category, c.payload).where(
             c.id == entry_id, c.mailbox_id == mailbox).with_for_update()).one_or_none()
+        if prior and prior.category == "employee" and isinstance(data, Employee):
+            old = Employee.model_validate_json(decrypt_secret(prior.payload))
+            if (old.recurring and "recurring" not in data.model_fields_set or
+                    old.paye_mode != data.paye_mode and "paye_mode" not in data.model_fields_set):
+                raise HTTPException(409, "Refresh before changing payroll settings")
         if prior and prior.category == "document" and json.loads(decrypt_secret(prior.payload)).get("employee_id"):
             raise HTTPException(409, "Monthly payslips are locked")
         if db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id, ledger.c.mailbox_id == mailbox)):
@@ -303,7 +331,43 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
     return {"id": entry_id, "revision": values["revision"]}
 
 
-def monthly_payslip(db, mailbox, request):
+def resident_paye(month, gross, pension):
+    """RSL https://www.rsl.org.ls/PAYE%20Tax%20Calculator (2026/27, monthly LSL)."""
+    if not "2026-04" <= month <= "2027-03":
+        raise HTTPException(422, "No verified PAYE schedule for this pay month")
+    lower = Decimal("6480")
+    relief = min(pension, gross * Decimal("0.20"))
+    taxable = gross - relief
+    liability = min(taxable, lower) * Decimal("0.20") + max(taxable - lower, 0) * Decimal("0.30")
+    tax = max(Decimal(0), liability - Decimal("1020")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return taxable, tax
+
+
+def payroll_lines(employee, month, salary, adjustments):
+    if Decimal(salary) <= 0 or any(Decimal(item.price) <= 0 for item in adjustments):
+        raise ValueError("Use positive amounts")
+    items = [Line(description="Basic salary", price=salary)]
+    pension = Decimal(0)
+    for item in employee.recurring:
+        items.append(Line(description=item.description, price=item.price, deduction=item.kind != "allowance"))
+        if item.kind == "pension":
+            pension += Decimal(item.price)
+    items.extend(adjustments)
+    gross = sum(Decimal(i.price) * i.quantity for i in items if not i.deduction)
+    notes = "Manual tax"
+    if employee.paye_mode == "resident":
+        if any(tax_label(i.description) for i in adjustments):
+            raise ValueError("PAYE already calculated")
+        taxable, tax = resident_paye(month, gross, pension)
+        items.append(Line(description="PAYE (Lesotho 2026/27)", price=f"{tax:.2f}", deduction=True))
+        notes = f"PAYE 2026/27 · Taxable LSL {taxable:.2f} · PAYE LSL {tax:.2f}"
+    deductions = sum(Decimal(i.price) * i.quantity for i in items if i.deduction)
+    if deductions > gross or len(items) > 50:
+        raise ValueError("Check deductions and item count")
+    return items, notes, f"Gross {gross:.2f} · Deductions {deductions:.2f} · Net {employee.currency} {gross - deductions:.2f}"
+
+
+def monthly_payslip(db, mailbox, request, *, preview=False):
     c = archive.c
     row = db.execute(select(c.payload, c.revision).where(
         c.mailbox_id == mailbox, c.id == request.employee_id,
@@ -316,15 +380,16 @@ def monthly_payslip(db, mailbox, request):
     key = uuid5(request.employee_id, "payslip:" + request.month)
     if db.scalar(select(c.id).where(c.mailbox_id == mailbox, c.id == key)):
         raise HTTPException(409, "Payslip already exists for this month")
-    if Decimal(request.salary) <= 0 or any(Decimal(item.price) <= 0 for item in request.adjustments):
-        raise ValueError("Use positive amounts")
+    items, tax_note, summary = payroll_lines(employee, request.month, request.salary, request.adjustments)
+    if preview:
+        return {"summary": summary, "tax_note": tax_note}
     notes = f"Employee number {employee.number}"
     if employee.position:
         notes += f" · {employee.position}"
     doc = Document(kind="payslip", employee_id=request.employee_id,
                    party=employee.name, company=employee.company, issued=local_today(),
-                   currency=employee.currency, detail=request.month, notes=notes,
-                   items=[Line(description="Basic salary", price=request.salary), *request.adjustments])
+                   currency=employee.currency, detail=request.month, notes=notes + " · " + tax_note,
+                   items=items)
     doc.reference = next_reference(db, mailbox, doc)
     return save(db, mailbox, Save(data=doc), create_id=key)
 
@@ -753,7 +818,20 @@ def payroll_roster(db, mailbox, month):
                 status = "shared email"
             elif doc and (doc.party != employee.name or doc.company != employee.company):
                 status = "profile mismatch"
-        items.append(dict(employee_id=key, revision=revision, name=employee.name, number=employee.number,
+        estimate = None
+        blocked = None
+        if not doc:
+            if employee.paye_mode == "manual":
+                blocked = "Manual tax · generate individually"
+            else:
+                try:
+                    _, note, summary = payroll_lines(employee, month, employee.salary, [])
+                    estimate = note + "\n" + summary
+                except HTTPException:
+                    blocked = "PAYE rates unavailable for this month"
+                except ValueError:
+                    blocked = "Check recurring amounts"
+        items.append(dict(estimate=estimate, blocked=blocked, employee_id=key, revision=revision, name=employee.name, number=employee.number,
                           email=employee.email, salary=employee.salary, currency=employee.currency,
                           reference=doc.reference if doc else None, status=status))
     return {"items": sorted(items, key=lambda row: row["number"])}
