@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../../core/mail_api.dart';
 import 'compose_screen.dart';
 import '../mailbox/attachment_download.dart';
 
+part 'studio_design.dart';
 part 'business_tools.dart';
 part 'business_reports.dart';
 part 'business_workspace.dart';
@@ -231,6 +233,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
   }
 
   Map<String, dynamic> branding() => {
+    for (final key in _profileExtras) if ((fields[key] ?? '').isNotEmpty) key: fields[key],
     'company': fields['company'] ?? '', 'contact': fields['contact'] ?? '',
     'logo': logo, 'accent': accent, if (layout != 'classic') 'layout': layout, 'currency': currency,
   };
@@ -412,6 +415,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
             fields[key] = data[key] as String;
           }
           if (!asTemplate) {
+            for (final key in ['ship_to', 'purchase_order']) {
+              fields[key] = data[key] as String? ?? '';
+            }
             if (data['customer_id'] != null) fields['customer_id'] = data['customer_id'] as String;
             fields['payment_url'] = data['payment_url'] ?? '';
           } else {
@@ -426,6 +432,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
               'quantity': line['quantity'].toString(), 'price': line['price'] as String,
               'deduction': line['deduction'] == true ? 'yes' : 'no'});
           }
+        }
+        for (final key in _profileExtras) {
+          fields[key] = data[key] as String? ?? '';
         }
         fields['company'] = data['company'] as String;
         fields['contact'] = data['contact'] as String;
@@ -489,10 +498,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
       keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
       decoration: InputDecoration(labelText: label, hintText: date ? 'YYYY-MM-DD' : null,
         counterText: '', border: const OutlineInputBorder()),
-      onChanged: (v) {
+      onChanged: (v) => setState(() {
         target[key] = v.trim();
-        if (key == 'party') setState(() { fields.remove('customer_id'); });
-      },
+        if (key == 'party') fields.remove('customer_id');
+      }),
       validator: (raw) {
         final v = raw?.trim() ?? '';
         if (v.isEmpty) return optional ? null : 'Required';
@@ -529,6 +538,47 @@ class _DocumentStudioState extends State<DocumentStudio> {
       }],
     };
 
+  bool showDraft = false;
+
+  Future<void> selectDesign() async {
+    final id = await _chooseDesign(context, layout);
+    if (mounted && id != null) setState(() => layout = id);
+  }
+
+  Map<String, dynamic>? draftData() {
+    for (final key in ['company', 'party', 'issued', 'detail']) {
+      if ((fields[key] ?? '').isEmpty) return null;
+    }
+    if (DateTime.tryParse(fields['issued']!) == null ||
+        (deadline && DateTime.tryParse(fields['detail']!) == null)) return null;
+    for (final row in rows) {
+      if ((row['description'] ?? '').isEmpty ||
+          !RegExp(r'^[1-9][0-9]{0,4}$').hasMatch(row['quantity'] ?? '') ||
+          (!delivery && (row['price'] ?? '').isEmpty)) return null;
+    }
+    return payload();
+  }
+
+  Widget workspace(DocumentState state) => LayoutBuilder(builder: (context, box) {
+    final wide = box.maxWidth >= 1024;
+    final preview = wide || showDraft;
+    return Column(children: [
+      if (!wide) Row(children: [
+        Expanded(child: TextButton.icon(icon: const Icon(Icons.grid_view),
+          label: const Text('Design'), onPressed: selectDesign)),
+        Expanded(child: TextButton.icon(icon: Icon(showDraft ? Icons.edit : Icons.visibility),
+          label: Text(showDraft ? 'Edit' : 'Preview'),
+          onPressed: () => setState(() => showDraft = !showDraft))),
+      ]),
+      Expanded(child: Row(children: [
+        if (wide || !showDraft) Expanded(child: editor(state))
+        else Offstage(child: SizedBox(width: box.maxWidth, child: editor(state))),
+        if (preview) SizedBox(width: wide ? (box.maxWidth * .32).clamp(340, 570).toDouble() : box.maxWidth,
+          child: _LiveProof(widget.api, layout, draftData())),
+      ])),
+    ]);
+  });
+
   Widget editor(DocumentState state) => AbsorbPointer(absorbing: state.busy,
     child: Form(key: form, child: SingleChildScrollView(padding: const EdgeInsets.all(12),
       child: LayoutBuilder(builder: (context, box) {
@@ -562,6 +612,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
           fields.remove('detail');
           fields.remove('reference');
           fields.remove('payment_url');
+          fields.remove('purchase_order');
+          fields.remove('ship_to');
           fields.remove('customer_id');
           archive.remove('document');
           tracked = false;
@@ -570,9 +622,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
         }),
         field('company', 'Business name'),
         field('contact', 'Contact details (optional)', optional: true, limit: 110),
-        choice('PDF layout', layout, const {
-          'classic': 'Classic', 'banner': 'Colour banner', 'minimal': 'Minimal ink',
-        }, (v) => layout = v),
+        const SizedBox(height: 12),
+        ListTile(contentPadding: EdgeInsets.zero, leading: SizedBox(width: 42, child: _sample(layout)),
+          title: const Text('PDF design'), subtitle: Text(_designs[layout]!),
+          trailing: const Icon(Icons.grid_view), onTap: selectDesign),
         Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
           SizedBox(width: 200, child: choice('Brand colour', accent, const {'jade':'Jade','navy':'Navy','plum':'Plum'}, (v) => accent = v)),
           if (logo.isEmpty) TextButton.icon(onPressed: chooseLogo,
@@ -589,11 +642,23 @@ class _DocumentStudioState extends State<DocumentStudio> {
           TextButton(onPressed: () => directory('customer'), child: const Text('Customers')),
           TextButton(onPressed: () => directory('supplier'), child: const Text('Suppliers')),
         ]),
+        ExpansionTile(tilePadding: EdgeInsets.zero, maintainState: true,
+          title: const Text('Business details and terms'), children: [
+            field('registration', 'Registration number', optional: true, limit: 90),
+            field('vat_number', 'VAT number', optional: true, limit: 90),
+            if (deadline) field('payment_terms', 'Payment terms or bank instructions', optional: true, limit: 90),
+            field('signatory', 'Authorised by (name)', optional: true, limit: 90),
+            field('closing', 'Closing message', optional: true, limit: 90),
+          ]),
         field('party', payroll ? 'Employee' : 'Customer or recipient'),
         if (fields['customer_id'] != null) SelectableText("Customer ID · ${fields['customer_id']}"),
         field('reference', 'Reference (auto if blank)', optional: true, limit: 24),
         field('issued', 'Issue date (YYYY-MM-DD)', date: true, limit: 10),
         field('detail', details[kind]! + (deadline ? ' (YYYY-MM-DD)' : ''), date: deadline),
+        if (deadline) ...[
+          field('ship_to', 'Ship to (optional)', optional: true, limit: 90),
+          field('purchase_order', 'Purchase order (optional)', optional: true, limit: 90),
+        ],
         if (!delivery) choice('Currency', currency, const {'LSL':'LSL', 'ZAR':'ZAR', 'USD':'USD', 'GBP':'GBP', 'EUR':'EUR'}, (v) => currency = v),
           ]),
           panel(payroll ? 'Earnings and deductions' : 'Line items', Icons.list_alt_outlined, [
@@ -631,11 +696,11 @@ class _DocumentStudioState extends State<DocumentStudio> {
         field('notes', 'Notes or terms (optional)', optional: true, limit: 400),
         const SizedBox(height: 16),
         if (kind == 'quotation') OutlinedButton(onPressed: convertQuotation, child: const Text('Convert to invoice')),
-        const Text('A blank reference reserves the next number on preview. Unused previews can leave gaps.'),
+        const Text('Live drafts use no number. Generate PDF reserves the next number if the reference is blank.'),
         const Text('Save the editable form from the PDF preview. Email drafts keep only attached PDFs.'),
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (state.busy) const LinearProgressIndicator()
-        else FilledButton.icon(onPressed: generate, icon: const Icon(Icons.picture_as_pdf), label: const Text('Preview PDF')),
+        else FilledButton.icon(onPressed: generate, icon: const Icon(Icons.picture_as_pdf), label: const Text('Generate PDF')),
           ]),
         ]);
       }))));
@@ -647,7 +712,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
       final file = state.file;
       return Scaffold(appBar: AppBar(title: Text(file == null ? 'Business documents' : 'Review PDF')),
         body: SafeArea(child: Stack(children: [Positioned.fill(child: AbsorbPointer(absorbing: working, child: file == null
-          ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1220), child: editor(state)))
+          ? workspace(state)
           : Column(children: [
               Expanded(child: PdfViewer.data(file.bytes!, sourceName: '${file.name}-${identityHashCode(file)}')),
               Text(state.summary, style: Theme.of(context).textTheme.titleMedium),

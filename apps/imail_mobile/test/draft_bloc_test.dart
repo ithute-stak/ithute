@@ -29,11 +29,14 @@ class _ScheduledApi extends MailApi {
 }
 
 class _DocumentApi extends MailApi {
+  final requests = <String>[];
   bool fail = false;
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
     expect(method, 'POST');
+    requests.add(path);
+    if (path == 'business-documents/draft') throw const MailRequestFailed(503);
     expect(path, 'business-documents/render');
     if (fail) throw const MailRequestFailed(422);
     return {'pdf_base64': base64Encode(utf8.encode('%PDF-test')), 'filename': 'A.pdf', 'summary': 'Net pay  LSL 10.00'};
@@ -396,6 +399,52 @@ void main() {
     expect(cubit.state.file, isNull);
     expect(cubit.state.error, isNotNull);
     await cubit.close();
+    api.close();
+  });
+
+  testWidgets('wide live preview debounces edits and never requests a numbered PDF', (tester) async {
+    final api = _DocumentApi();
+    addTearDown(api.close);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 960);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    for (final entry in {'company':'Example', 'party':'Customer', 'detail-invoice':'2099-01-01',
+        'description':'Service', 'price':'50'}.entries) {
+      await tester.enterText(find.byKey(ValueKey(entry.key)), entry.value);
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.requests, isEmpty);
+    await tester.enterText(find.byKey(const ValueKey('price')), '55');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(api.requests, ['business-documents/draft']);
+    expect(find.text('Check the form and retry preview'), findsOneWidget);
+  });
+
+  testWidgets('mobile design gallery keeps the form when previewing a sample', (tester) async {
+    final api = _DocumentApi();
+    addTearDown(api.close);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.enterText(find.byType(TextFormField).first, 'Example Studio');
+    await tester.tap(find.text('Design'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Colour banner'));
+    await tester.pumpAndSettle();
+    expect(find.text('Colour banner'), findsOneWidget);
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sample invoice'), findsOneWidget);
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Example Studio'), findsOneWidget);
     api.close();
   });
 

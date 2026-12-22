@@ -23,6 +23,10 @@ Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
                                          pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
+Layout = Literal["classic", "banner", "minimal", "executive", "modern", "elegant", "corporate", "emerald", "luxury", "commercial", "legal", "creative"]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=90, pattern=r"^[^\x00-\x1f\x7f]*$")]
+
+
 class Line(BaseModel):
     model_config = ConfigDict(extra="forbid")
     description: Label
@@ -43,7 +47,14 @@ class Document(BaseModel):
     detail: Label
     reference: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,24}$")
     currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"] = "LSL"
-    layout: Literal["classic", "banner", "minimal"] = "classic"
+    layout: Layout = "classic"
+    registration: ShortText = ""
+    vat_number: ShortText = ""
+    signatory: ShortText = ""
+    payment_terms: ShortText = ""
+    closing: ShortText = ""
+    ship_to: ShortText = ""
+    purchase_order: ShortText = ""
     accent: Literal["jade", "navy", "plum"] = "jade"
     logo: str = Field(default="", max_length=350000)
     notes: str = Field(default="", max_length=400)
@@ -95,7 +106,7 @@ def totals(doc):
     return values
 
 
-def render(doc, sender):
+def render(doc, sender, *, draft=False):
     title, prefix, party, detail, label = KINDS[doc.kind]
     if "/pay/chk_" in doc.payment_url:
         label = "Invoice total"
@@ -112,14 +123,48 @@ def render(doc, sender):
     normal, bold = False, True
     box, text, lines = pdf.box, pdf.text, pdf.lines
 
+    style = doc.layout
+    if style == "corporate":
+        accent, tint = "#18447b", "#e9f2fc"
+    elif style == "emerald":
+        accent, tint = "#04644e", "#e2f7ee"
+    elif style == "luxury":
+        accent, ink, tint = "#79581b", "#191e31", "#faf5e9"
+    elif style == "legal":
+        accent, ink, tint = "#27272a", "#202125", "#f8f8f8"
+    dark = style in ("executive", "luxury", "commercial")
+    bar = ink if dark else accent
+
     def page(first=False):
-        banner = doc.layout == "banner"
+        banner = style in ("banner", "executive", "luxury", "corporate")
+        if style in ("modern", "emerald"):
+            box(0, 0, 12, height, accent)
+            box(0, height-16, 175, 16, accent)
+        if style == "creative":
+            for i, color in enumerate((accent, "#f0bc64", "#d96558", ink)):
+                box(i*width/4, height-21, width/4+1, 21, color)
+        if style == "commercial":
+            box(0, height-22, width, 22, ink)
+            box(0, height-22, 160, 22, accent)
+        if style in ("legal", "elegant"):
+            box(left, 814, right-left, 2, accent)
+            box(left, 809, right-left, 0.6, accent)
+        if style == "corporate":
+            box(0, 0, width, 12, accent)
+        if style == "luxury":
+            box(0, 0, width, 14, ink)
+            box(0, 14, width, 3, "#dbba75")
+            box(0, 723, width, 4, "#dbba75")
+        if style == "executive":
+            box(0, 719, width, 8, accent)
+        if draft:
+            text(left, 52, "DRAFT", 9, bold, accent)
         if doc.layout == "classic":
             box(0, height-8, width, 8, accent)
         elif banner:
-            box(0, 727, width, height-727, accent)
+            box(0, 727, width, height-727, bar)
         else:
-            box(left, 730, right-left, 1, accent)
+            box(360, 730, right-360, 1, accent)
         start = left
         if logo:
             if banner:
@@ -128,39 +173,50 @@ def render(doc, sender):
             start += 74
         name = lines(doc.company, 350-start, 13, bold)
         if banner and len(name) > 4:
-            box(0, 727-(len(name)-4)*15, width, (len(name)-4)*15+1, accent)
-        brand = "#ffffff" if banner else accent
+            box(0, 727-(len(name)-4)*15, width, (len(name)-4)*15+1, bar)
+        brand = "#dbba75" if style == "luxury" else "#ffffff" if banner else accent
         for index, part in enumerate(name):
             text(start, 789-index*15, part, 13, bold, brand)
         text(right, 779, title, 24, bold, "#ffffff" if banner else ink, True, 190)
         text(right, 755, number, 11, bold, brand, True, 190)
         text(right, 737, doc.issued.strftime("%d %b %Y"), 10, normal, "#ffffff" if banner else muted, True)
         y = min(710 if banner else 716, 770-len(name)*15)
-        for part in lines(doc.contact, 510, 9):
-            text(left, y, part, 9, normal, muted)
-            y -= 12
+        identifiers = "   /   ".join(f"{k} {v}" for k, v in (("Reg.", doc.registration), ("VAT", doc.vat_number)) if v)
+        for info in (doc.contact, identifiers):
+            if info:
+                for part in lines(info, 510, 9):
+                    text(left, y, part, 9, normal, muted)
+                    y -= 12
         box(left, 48, right-left, 1, tint)
         text(left, 30, sender, 8, normal, muted, limit=330)
         text(right, 30, f"{number}   /   {pdf.page}", 8, normal, muted, True)
         if first:
             y -= 28
-            count = 0
-            for x, heading, value in ((left, party, doc.party), (315, detail, doc.detail)):
-                text(x, y, heading.upper(), 8, bold, accent)
-                parts = lines(value, 230, 11, bold)
-                for i, part in enumerate(parts):
-                    text(x, y-18-i*14, part, 11, bold)
-                count = max(count, len(parts))
-            y -= 32 + 14*count
+            def pair(y, entries):
+                count = 0
+                for x, heading, value in entries:
+                    if not value:
+                        continue
+                    text(x, y, heading.upper(), 8, bold, accent)
+                    parts = lines(value, 230, 11, bold)
+                    for i, part in enumerate(parts):
+                        text(x, y-18-i*14, part, 11, bold)
+                    count = max(count, len(parts))
+                return y - (32 + 14*count)
+            y = pair(y, ((left, party, doc.party), (315, detail, doc.detail)))
+            if doc.kind in ("invoice", "quotation") and (doc.ship_to or doc.purchase_order):
+                y = pair(y, ((left, "Ship to", doc.ship_to), (315, "Purchase order", doc.purchase_order)))
         return y
 
     def header(y):
         label_color = "#ffffff"
-        if doc.layout == "minimal":
+        if style in ("minimal", "legal", "elegant", "modern"):
+            if style == "legal":
+                box(left, y, right-left, 1, ink)
             label_color = ink
             box(left, y-26, right-left, 1, accent)
         else:
-            box(left, y-26, right-left, 26, accent)
+            box(left, y-26, right-left, 26, bar)
         for x, heading in [(left+10, "DESCRIPTION"), (right-10 if delivery else 307, "QTY")]:
             text(x, y-17, heading, 8, bold, label_color, x != left+10)
         if not delivery:
@@ -175,7 +231,7 @@ def render(doc, sender):
         if y-row_height < 68:
             pdf.next_page()
             y = header(page())
-        if doc.layout != "minimal" and idx % 2 == 0:
+        if style not in ("minimal", "elegant", "legal") and idx % 2 == 0:
             box(left, y-row_height, right-left, row_height, tint)
         for i, part in enumerate(parts):
             text(left+10, y-19-i*13, part)
@@ -198,7 +254,7 @@ def render(doc, sender):
             text(318, y, caption, 10, normal, muted)
             text(right-10, y, money(value), end=True)
             y -= 19
-    box(283, y-20, right-283, 34, ink)
+    box(283, y-20, right-283, 34, accent if style in ("emerald", "modern", "corporate", "creative") else ink)
     text(294, y-7, label, 10, bold, "#ffffff")
     result = str(sum(item.quantity for item in doc.items)) if delivery else f"{doc.currency} {money(values['total'])}"
     text(right-10, y-7, result, 12, bold, "#ffffff", True, 150)
@@ -213,15 +269,25 @@ def render(doc, sender):
         box(left, y-11, 143, 29, accent)
         text(left+10, y, "Pay online with iPay", 11, bold, "#ffffff")
         text(left+155, y, doc.payment_url, 8, normal, muted, limit=350)
-        pdf.link(doc.payment_url, left, y-11, right-left, 29)
+        if not draft:
+            pdf.link(doc.payment_url, left, y-11, right-left, 29)
         y -= 37
-    if doc.notes:
-        notes = lines(doc.notes, 505)
-        if y - 15 - len(notes)*13 < 60:
+    for heading, value in [
+        ("PAYMENT TERMS", doc.payment_terms if doc.kind in ("invoice", "quotation") else ""),
+        ("NOTES", doc.notes), ("AUTHORISED BY", doc.signatory), ("", doc.closing),
+    ]:
+        if not value:
+            continue
+        parts = lines(value, 505)
+        if y - 17 - len(parts)*13 < 72:
             pdf.next_page()
             y = page()
-        text(left, y, "NOTES", 8, bold, accent)
-        for index, part in enumerate(notes):
-            text(left, y-17-13*index, part)
+        if heading:
+            text(left, y, heading, 8, bold, accent)
+            y -= 17
+        for part in parts:
+            text(left, y, part)
+            y -= 13
+        y -= 15
     return {"number": number, "filename": f"{prefix}-{number}.pdf" if doc.reference else f"{number}.pdf",
             "summary": f"{label}  {result}", "pdf_base64": base64.b64encode(pdf.finish()).decode()}

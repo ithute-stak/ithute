@@ -17,7 +17,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Tab
 from app.core.security import decrypt_secret, encrypt_secret, hash_token
 from app.db.session import Base
 from app.models.mail import Mailbox, MailboxStatus
-from app.services.ithute_docs import render, Document, KINDS, Label, Money, logo_image, totals
+from app.services.ithute_docs import Layout, ShortText, render, Document, KINDS, Label, Money, logo_image, totals
 
 archive = Table(
     "imail_archive", Base.metadata,
@@ -78,7 +78,12 @@ class Profile(BaseModel):
     company: Label
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
     logo: str = Field(default="", max_length=350000)
-    layout: Literal["classic", "banner", "minimal"] = "classic"
+    layout: Layout = "classic"
+    registration: ShortText = ""
+    vat_number: ShortText = ""
+    signatory: ShortText = ""
+    payment_terms: ShortText = ""
+    closing: ShortText = ""
     accent: Literal["jade", "navy", "plum"]
     currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"]
 
