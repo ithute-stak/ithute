@@ -712,7 +712,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
       final file = state.file;
       return Scaffold(appBar: AppBar(title: Text(file == null ? 'Business documents' : 'Review PDF')),
         body: SafeArea(child: Stack(children: [Positioned.fill(child: AbsorbPointer(absorbing: working, child: file == null
-          ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1220), child: editor(state)))
+          ? workspace(state)
           : Column(children: [
               Expanded(child: PdfViewer.data(file.bytes!, sourceName: '${file.name}-${identityHashCode(file)}')),
               Text(state.summary, style: Theme.of(context).textTheme.titleMedium),
