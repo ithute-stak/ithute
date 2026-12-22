@@ -517,6 +517,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.enabled, isFalse);
     expect(find.text('Paused for this invoice.'), findsOneWidget);
+    await tester.tap(find.text('Automatic email reminders'));
+    await tester.pumpAndSettle();
+    expect(api.enabled, isTrue);
+    expect(find.textContaining('9 AM Lesotho time'), findsOneWidget);
   });
 
   testWidgets('standalone reminder opens a fresh editable message', (tester) async {

@@ -354,7 +354,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
         final payments = (item['payments'] as List).cast<Map<String, dynamic>>();
         final manual = [null, 'failed', 'expired'].contains(item['ipay']?['status']);
         final reversed = payments.map((e) => e['reverses']).whereType<String>().toSet();
-        return Card(child: ExpansionTile(key: ValueKey(item['id']),
+        return Card(child: ExpansionTile(key: PageStorageKey(item['id']),
           title: Text('${item['reference']} · ${item['party']}'),
           subtitle: Text('${item['status']} · Due ${item['due']}\nRemaining ${item['currency']} ${item['balance']}'),
           children: [
