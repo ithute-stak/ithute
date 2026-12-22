@@ -20,6 +20,7 @@ part 'business_workspace.dart';
 part 'invoice_register.dart';
 part 'receipt_register.dart';
 part 'quotation_register.dart';
+part 'payslips.dart';
 part 'business_accounting.dart';
 
 class DocumentState {
@@ -79,6 +80,7 @@ class DocumentCubit extends Cubit<DocumentState> {
       final prefix = switch (payload['kind']) {
         'quotation' => 'QTN',
         'delivery' => 'DLV',
+        'payslip' => 'PAY',
         _ => null,
       };
       final name = prefix != null && number.startsWith('$prefix-') && filename == '$prefix-$number.pdf'

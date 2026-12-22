@@ -42,6 +42,7 @@ class Document(BaseModel):
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
     party: Label
     customer_id: UUID | None = None
+    employee_id: UUID | None = None
     payment_url: str = Field(default="", pattern=r"^$|^https://(portal\.)?pay\.ithute\.co\.ls/p/p_[A-Za-z0-9]{12,22}$")
     issued: date
     detail: Label
@@ -63,6 +64,8 @@ class Document(BaseModel):
 
     @model_validator(mode="after")
     def validate_document(self):
+        if self.employee_id and (self.kind != "payslip" or self.customer_id):
+            raise ValueError("Invalid employee link")
         if self.payment_url and self.kind != "invoice":
             raise ValueError("Payment links are for invoices only")
         if self.kind in ("quotation", "invoice"):

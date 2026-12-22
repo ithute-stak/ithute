@@ -188,6 +188,45 @@ class _DeliveryNotesApi extends _QuotesApi {
   }
 }
 
+class _PayrollApi extends _ReportsApi {
+  Map<String, dynamic>? generated;
+  bool active = true;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/archive') {
+      if (query?['category'] == 'employee') {
+        return {'items': [{'id': 'emp', 'caption': 'E1 · Employee One', 'revision': 2}]};
+      }
+      return {'items': [
+        if (query?['kind'] == 'payslip')
+          {'id': 'pay', 'caption': 'Payslip PAY-1 · Employee One · 2026-12',
+           'revision': 1, 'updated': '2026-12-22'},
+      ]};
+    }
+    if (path.endsWith('/emp')) {
+      return {'id': 'emp', 'revision': 2, 'data': {'category': 'employee', 'number': 'E1',
+        'company': 'Demo', 'name': 'Employee One', 'email': 'staff@example.org',
+        'currency': 'LSL', 'salary': '6000', 'active': active}};
+    }
+    if (path.endsWith('/pay')) {
+      return {'id': 'pay', 'revision': 1, 'data': {'kind': 'payslip', 'reference': 'PAY-1',
+        'employee_id': 'emp', 'party': 'Employee One', 'company': 'Demo', 'issued': '2026-12-22',
+        'detail': '2026-12'}};
+    }
+    if (path.endsWith('/render')) {
+      return {'number': 'PAY-1', 'summary': 'Net pay  LSL 6,000.00', 'filename': 'PAY-PAY-1.pdf',
+          'pdf_base64': base64Encode(utf8.encode('%PDF-pay'))};
+    }
+    if (path.endsWith('/payslips')) {
+      generated = body;
+      return {'id': 'saved'};
+    }
+    if (path.endsWith('/invoices') || path.endsWith('/reviews')) return {'items': [], 'outstanding': {}};
+    throw const MailRequestFailed(404);
+  }
+}
+
 class _QuotesApi extends _ReportsApi {
   static const id = '3708b9d9-e180-432d-bbc4-18562ec30bc9';
   Map<String, dynamic>? converted;
@@ -655,6 +694,56 @@ void main() {
     expect(find.text('Delivery address'), findsOneWidget);
     expect(find.text('Unit price'), findsNothing);
     expect(find.text('Tax added (%)'), findsNothing);
+  });
+
+  testWidgets('Payslips review a confidential draft on a phone', (tester) async {
+    final api = _PayrollApi();
+    addTearDown(api.close);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'owner@example.org')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Payslips'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Payslips'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Convert to invoice'), findsNothing);
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ComposeScreen), findsNothing);
+    expect(find.textContaining('staff@example.org'), findsOneWidget);
+    await tester.tap(find.text('Open email'));
+    await tester.pumpAndSettle();
+    final draft = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(draft.recipient, 'staff@example.org');
+    expect(draft.message, contains('2026-12'));
+    expect(draft.message, isNot(contains('6,000')));
+    expect(draft.pdf!.name, 'PAY-1.pdf');
+    expect(mailAttachment(draft.pdf!).containsKey('invoice_ticket'), isFalse);
+  });
+
+  testWidgets('Monthly payslip loads a versioned employee and saves the chosen month', (tester) async {
+    final api = _PayrollApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'owner@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Payslips'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Monthly payslip'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('E1 · Employee One'));
+    await tester.pumpAndSettle();
+    expect(find.text('6000'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).first, '2027-01');
+    await tester.tap(find.text('Generate payslip'));
+    await tester.pumpAndSettle();
+    expect(api.generated?['employee_id'], 'emp');
+    expect(api.generated?['revision'], 2);
+    expect(api.generated?['month'], '2027-01');
+    expect(api.generated?['salary'], '6000');
+    expect(find.text('Employees'), findsOneWidget);
   });
 
   testWidgets('Quotations search and email a saved quote on a phone', (tester) async {

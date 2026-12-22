@@ -18,7 +18,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Tab
 from app.core.security import decrypt_secret, encrypt_secret, hash_token
 from app.db.session import Base
 from app.models.mail import Mailbox, MailboxStatus
-from app.services.ithute_docs import Layout, ShortText, render, Document, KINDS, Label, Money, logo_image, totals
+from app.services.ithute_docs import Layout, Line, ShortText, render, Document, KINDS, Label, Money, logo_image, totals
 
 archive = Table(
     "imail_archive", Base.metadata,
@@ -51,7 +51,7 @@ activity = Table("imail_activity", Base.metadata,
     Column("recorded", DateTime(timezone=True), nullable=False),
     Column("event", Text, nullable=False),
     Index("ix_imail_activity_owner", "mailbox_id", "recorded"))
-Category = Literal["document", "profile", "customer", "supplier", "product", "service"]
+Category = Literal["employee", "document", "profile", "customer", "supplier", "product", "service"]
 
 
 class DirectoryEntry(BaseModel):
@@ -74,6 +74,35 @@ class DirectoryEntry(BaseModel):
         return self
 
 
+class Employee(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    category: Literal["employee"]
+    number: str = Field(pattern=r"^[A-Za-z0-9_-]{1,32}$")
+    name: Label
+    email: EmailStr
+    company: Label
+    position: ShortText = ""
+    currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"] = "LSL"
+    salary: Money
+    active: bool = Field(default=True, strict=True)
+
+    @model_validator(mode="after")
+    def validate_employee(self):
+        self.number = self.number.upper()
+        if Decimal(self.salary) <= 0:
+            raise ValueError("Invalid employee details")
+        return self
+
+
+class MonthlyPayslip(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    employee_id: UUID
+    revision: int = Field(ge=1)
+    month: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
+    salary: Money
+    adjustments: list[Line] = Field(default_factory=list, max_length=49)
+
+
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     company: Label
@@ -91,7 +120,7 @@ class Profile(BaseModel):
 
 class Save(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    data: Document | Profile | DirectoryEntry
+    data: Document | Profile | DirectoryEntry | Employee
     track: bool = False
     id: UUID | None = None
     revision: int = Field(default=0, ge=0, lt=2147483647)
@@ -158,7 +187,7 @@ def read(db, mailbox, entry_id):
         c.id == entry_id, c.mailbox_id == mailbox)).one_or_none()
     if row is None:
         raise HTTPException(404, "Saved item unavailable")
-    model = Document if row.category == "document" else Profile if row.category == "profile" else DirectoryEntry
+    model = {"document": Document, "profile": Profile, "employee": Employee}.get(row.category, DirectoryEntry)
     tracked = db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id, ledger.c.mailbox_id == mailbox)) if row.category == "document" else None
     return {"id": entry_id, "revision": row.revision, "tracked": tracked is not None,
             "data": model.model_validate_json(decrypt_secret(row.payload))}
@@ -193,9 +222,11 @@ def autosave_invoice(db, mailbox, doc, entry_id, revision, draft_key):
 
 def save(db, mailbox, request, *, commit=True, create_id=None):
     data = request.data
-    if not isinstance(data, DirectoryEntry):
+    if isinstance(data, (Document, Profile)):
         logo_image(data.logo)
     if isinstance(data, Document):
+        if data.employee_id and not create_id:
+            raise HTTPException(409, "Generate linked payslips from Employees")
         if data.customer_id:
             customer = db.scalar(select(archive.c.payload).where(archive.c.mailbox_id == mailbox,
                 archive.c.category == "customer", archive.c.id == data.customer_id))
@@ -204,6 +235,14 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
         amount = totals(data)["total"]
         category = "document"
         caption = f"{KINDS[data.kind][0]} {data.reference} · {data.party}"
+        if data.kind == "payslip":
+            caption += f" · {data.detail}"
+    elif isinstance(data, Employee):
+        category = "employee"
+        create_id = uuid5(mailbox, "employee:" + data.number)
+        if request.id and request.id != create_id:
+            raise HTTPException(409, "Employee number cannot change")
+        caption = f"{data.number} · {data.name}" + ("" if data.active else " · Inactive")
     elif isinstance(data, DirectoryEntry):
         category = data.category
         caption = data.name + (f" · {data.currency} {data.price}" if data.price else
@@ -215,11 +254,20 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
                   caption=encrypt_secret(caption), payload=encrypt_secret(data.model_dump_json()))
     entry_id = request.id or create_id or uuid4()
     if request.id is None:
-        db.execute(archive.insert().values(id=entry_id, mailbox_id=mailbox, category=category, **values))
+        try:
+            db.execute(archive.insert().values(id=entry_id, mailbox_id=mailbox, category=category, **values))
+        except IntegrityError as exc:
+            db.rollback()
+            if category == "employee":
+                raise HTTPException(409, "Employee number already exists") from exc
+            raise
     else:
         c = archive.c
         # Lock in the same order for edits and track requests.
-        db.execute(select(c.id).where(c.id == entry_id, c.mailbox_id == mailbox).with_for_update())
+        prior = db.execute(select(c.category, c.payload).where(
+            c.id == entry_id, c.mailbox_id == mailbox).with_for_update()).one_or_none()
+        if prior and prior.category == "document" and json.loads(decrypt_secret(prior.payload)).get("employee_id"):
+            raise HTTPException(409, "Monthly payslips are locked")
         if db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id, ledger.c.mailbox_id == mailbox)):
             raise HTTPException(409, "Tracked invoices are locked")
         review = db.execute(select(reviews).where(reviews.c.document == entry_id)).one_or_none()
@@ -253,6 +301,32 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
     if commit:
         db.commit()
     return {"id": entry_id, "revision": values["revision"]}
+
+
+def monthly_payslip(db, mailbox, request):
+    c = archive.c
+    row = db.execute(select(c.payload, c.revision).where(
+        c.mailbox_id == mailbox, c.id == request.employee_id,
+        c.category == "employee").with_for_update()).one_or_none()
+    if not row:
+        raise HTTPException(404, "Employee unavailable")
+    employee = Employee.model_validate_json(decrypt_secret(row.payload))
+    if row.revision != request.revision or not employee.active:
+        raise HTTPException(409, "Refresh employee profile")
+    key = uuid5(request.employee_id, "payslip:" + request.month)
+    if db.scalar(select(c.id).where(c.mailbox_id == mailbox, c.id == key)):
+        raise HTTPException(409, "Payslip already exists for this month")
+    if Decimal(request.salary) <= 0 or any(Decimal(item.price) <= 0 for item in request.adjustments):
+        raise ValueError("Use positive amounts")
+    notes = f"Employee number {employee.number}"
+    if employee.position:
+        notes += f" · {employee.position}"
+    doc = Document(kind="payslip", employee_id=request.employee_id,
+                   party=employee.name, company=employee.company, issued=local_today(),
+                   currency=employee.currency, detail=request.month, notes=notes,
+                   items=[Line(description="Basic salary", price=request.salary), *request.adjustments])
+    doc.reference = next_reference(db, mailbox, doc)
+    return save(db, mailbox, Save(data=doc), create_id=key)
 
 
 def next_reference(db, mailbox, doc):
