@@ -109,6 +109,9 @@ class _PayrollReportState extends State<_PayrollReport> {
           Text(month, style: Theme.of(context).textTheme.titleLarge),
           IconButton(onPressed: exporting ? null : () => change(1), tooltip: 'Next month', icon: const Icon(Icons.chevron_right)),
         ]),
+        TextButton.icon(onPressed: exporting ? null : () => Navigator.push<void>(context, MaterialPageRoute(
+          builder: (_) => _PayeSchedule(api: widget.api, month: month))),
+          icon: const Icon(Icons.assignment_outlined), label: const Text('RSL PAYE schedule')),
         Expanded(child: FutureBuilder<Map<String, dynamic>>(future: result, builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
           if (!snapshot.hasData) return Center(child: TextButton(onPressed: () => change(0),
