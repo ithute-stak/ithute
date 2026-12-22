@@ -89,7 +89,7 @@ class _ReportsApi extends MailApi {
       expect(body?['customer'], 'customer:1');
       return {'content':base64Encode(utf8.encode('%PDF-sample'))};
     }
-    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': {'customer:1':'Sample customer'},
+    return {'start': '2026-02-01', 'end': '2026-02-28', 'customers': {'customer:1':'Sample customer · 3ce4ba0d'},
       'totals': {'LSL': {'Closing': body!['customer'] == null ? '100.00' : '75.00'}},
       'activity': [], 'ageing': []};
   }
@@ -133,7 +133,7 @@ void main() {
     expect(find.text('Draft statement email'), findsNothing);
     await tester.tap(find.text('All customers'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sample customer').last);
+    await tester.tap(find.text('Sample customer · 3ce4ba0d').last);
     await tester.pumpAndSettle();
     expect(find.text('Customer statement'), findsOneWidget);
     expect(find.text('75.00'), findsOneWidget);
@@ -144,7 +144,8 @@ void main() {
     await tester.pumpAndSettle();
     final draft = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
     expect(draft.subject, contains('2026-02-01'));
-    expect(draft.message, contains('Sample customer'));
+    expect(draft.message, startsWith('Hello Sample customer,'));
+    expect(draft.message, isNot(contains('3ce4ba0d')));
     expect(draft.pdf!.bytes, utf8.encode('%PDF-sample'));
     api.close();
   });

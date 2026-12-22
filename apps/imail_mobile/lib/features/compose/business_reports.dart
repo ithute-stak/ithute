@@ -43,8 +43,11 @@ class _BusinessReportsState extends State<BusinessReports> {
         throw const FormatException();
       }
       if (!mounted) return;
+      // Selector labels contain an internal customer ID or an unlinked invoice reference.
+      final suffix = customer.lastIndexOf(' · ');
+      final name = suffix > 0 ? customer.substring(0, suffix) : customer;
       final draft = BusinessDraft('Customer statement · $start to $end',
-        'Hello $customer,\n\nPlease find attached your statement for $start to $end. '
+        'Hello $name,\n\nPlease find attached your statement for $start to $end. '
         'Please let us know if you have any questions.\n\nThank you.',
         pdf: PlatformFile(name: 'statement-$start.pdf', bytes: bytes, size: bytes.length));
       await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) =>
