@@ -516,6 +516,21 @@ void main() {
     expect(mailAttachment(email.pdf!)['invoice_ticket'], 'ticket');
   });
 
+  testWidgets('Paid invoices can be emailed without asking for another payment', (tester) async {
+    final api = _ActionsApi()..status = 'Paid';
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record payment'), findsNothing);
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    final email = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(email.message, contains('no outstanding balance'));
+    expect(email.message, isNot(contains('payment reference')));
+  });
+
   testWidgets('Record payment uses ledger revision and refreshes the Invoices tab', (tester) async {
     final api = _ActionsApi();
     addTearDown(api.close);

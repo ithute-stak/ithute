@@ -37,10 +37,12 @@ String _receiptStatus(Object? status) => switch (status) {
   _ => 'Receipt ready',
 };
 
-Future<bool> _recordInvoicePayment(BuildContext context, MailApi api, Map<String, dynamic> item) async {
-  final input = await businessInput(context, 'Record payment for ${item['reference']}',
+Future<List<String>?> _paymentInput(BuildContext context, Map<String, dynamic> item) =>
+    businessInput(context, 'Record payment for ${item['reference']}',
       'Payment reference', 'Amount (${item['currency']})', payment: true);
-  if (input == null || !context.mounted) return false;
+
+Future<void> _recordInvoicePayment(BuildContext context, MailApi api,
+    Map<String, dynamic> item, List<String> input) async {
   var message = 'Payment recorded.';
   try {
     final result = await api.request('POST', 'business-documents/invoices/${item['id']}/payments', body: {
@@ -55,7 +57,6 @@ Future<bool> _recordInvoicePayment(BuildContext context, MailApi api, Map<String
         : 'Could not confirm payment. Check payment history before retrying.';
   }
   if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  return true;
 }
 
 class InvoiceReminder {
@@ -158,9 +159,12 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
 
   Future<void> record(Map<String, dynamic> item) async {
     if (recording) return;
+    final input = await _paymentInput(context, item);
+    if (input == null || !mounted) return;
     setState(() => recording = true);
     try {
-      if (await _recordInvoicePayment(context, widget.api, item) && mounted) refresh();
+      await _recordInvoicePayment(context, widget.api, item, input);
+      if (mounted) refresh();
     } finally {
       if (mounted) setState(() => recording = false);
     }

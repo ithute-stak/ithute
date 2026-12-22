@@ -88,18 +88,25 @@ class _InvoiceRegisterState extends State<_InvoiceRegister> with AutomaticKeepAl
 
   Future<void> act(Map<String, dynamic> item, _InvoiceAction action) async {
     if (opening) return;
-    setState(() => opening = true);
     final api = widget.api;
+    if (action == _InvoiceAction.payment) {
+      final ledger = item['ledger'] as Map<String, dynamic>;
+      final input = await _paymentInput(context, ledger);
+      if (input == null || !mounted || widget.api != api) return;
+      setState(() => opening = true);
+      try {
+        await _recordInvoicePayment(context, api, ledger, input);
+        if (mounted && widget.api == api) widget.refresh();
+      } finally {
+        if (mounted) setState(() => opening = false);
+      }
+      return;
+    }
+    setState(() => opening = true);
     final id = item['id'] as String;
     final renderer = DocumentCubit(api);
     bool current() => mounted && widget.api == api && ModalRoute.isCurrentOf(context) != false;
     try {
-      if (action == _InvoiceAction.payment) {
-        if (await _recordInvoicePayment(context, api, item['ledger'] as Map<String, dynamic>) && current()) {
-          widget.refresh();
-        }
-        return;
-      }
       final entry = await api.request('GET', 'business-documents/archive/${Uri.encodeComponent(id)}')
           .timeout(const Duration(seconds: 20));
       if (!mounted || !current()) return;
