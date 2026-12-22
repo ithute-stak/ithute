@@ -58,6 +58,7 @@ class InboxScreen extends StatefulWidget {
 
 class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Timer? _timer;
+  bool unreadFirst = false;
   late final MailAlerts alerts;
   @override
   void initState() {
@@ -180,9 +181,17 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
           TextButton(onPressed: openLibrary, child: const Text('Open offline library')),
         ]));
         case MailboxStatus.ready:
-          final visible = state.visibleMessages;
+          final filtered = state.visibleMessages;
+          final visible = unreadFirst ? [
+            ...filtered.where((row) => row['seen'] != true),
+            ...filtered.where((row) => row['seen'] == true),
+          ] : filtered;
           return Column(children: [
             SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+              Padding(padding: const EdgeInsets.only(right: 8), child: FilterChip(
+                avatar: const Icon(Icons.mark_email_unread_outlined, size: 18),
+                label: const Text('Unread first'), selected: unreadFirst,
+                onSelected: (value) => setState(() => unreadFirst = value))),
               for (final filter in MailFilter.values) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(switch (filter) { MailFilter.all => 'All', MailFilter.unread => 'Unread', MailFilter.starred => 'Starred', MailFilter.attachments => 'Attachments' }), selected: state.filter == filter, onSelected: (_) => context.read<MailboxCubit>().setFilter(filter))),
             ])),
             if (state.offline)
@@ -199,6 +208,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               physics: const AlwaysScrollableScrollPhysics(),
               itemCount: visible.isEmpty ? 1 : visible.length,
               itemBuilder: (_, index) {
+                if (visible.isEmpty && state.filter != MailFilter.all) {
+                  return Padding(padding: const EdgeInsets.all(24), child: Column(children: [
+                    const Text('No messages match this filter.'),
+                    TextButton(onPressed: () => context.read<MailboxCubit>().setFilter(MailFilter.all),
+                      child: const Text('Show all messages')),
+                  ]));
+                }
                 if (visible.isEmpty) return const Padding(padding: EdgeInsets.all(40), child: Column(children: [Icon(Icons.inbox_outlined, size: 64), SizedBox(height: 16), Text('No messages to display')]));
                 final row = visible[index];
                 return MessageTile(

@@ -13,9 +13,17 @@ import 'draft_bloc.dart';
 import 'document_studio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+class BusinessDraft {
+  const BusinessDraft(this.subject, this.message, {this.pdf});
+  final String subject;
+  final String message;
+  final PlatformFile? pdf;
+}
+
 class ComposeScreen extends StatefulWidget {
-  const ComposeScreen({super.key, required this.api, this.restored, this.original, this.mode = 'new', this.address = ''});
+  const ComposeScreen({super.key, required this.api, this.businessDraft, this.restored, this.original, this.mode = 'new', this.address = ''});
   final MailApi api;
+  final BusinessDraft? businessDraft;
   final EditableDraft? restored;
   final Map<String, dynamic>? original;
   final String mode;
@@ -98,7 +106,13 @@ class _ComposeScreenState extends State<ComposeScreen> {
     super.initState();
     final draft = widget.restored;
     draftBloc = DraftBloc(initial: draft?.revision);
-    if (draft == null) {
+    final business = widget.businessDraft;
+    if (business != null) {
+      subject.text = business.subject;
+      body.text = business.message;
+      if (business.pdf != null) attachments.add(business.pdf!);
+      edits = 1;
+    } else if (draft == null) {
       _initializeReply();
     } else {
       to.text = draft.to;

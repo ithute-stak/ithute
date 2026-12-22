@@ -479,3 +479,16 @@ def test_ipay_failed_checkout_requires_terminal_agreement(monkeypatch):
     assert gateway.examine(attempt, attempt) == "pending"
     row["status"] = "failed"
     assert gateway.examine(attempt, attempt) == "failed"
+
+
+@pytest.mark.parametrize("layout", ["classic", "banner", "minimal"])
+def test_layout_pagination_and_branding(layout):
+    doc = docs.Document(**sample(kind="delivery", layout=layout, detail="Maseru", logo=PNG,
+                                 company="Maseru Studio", items=[dict(description="Package")]*50))
+    result = docs.render(doc, "staff@example.org")
+    pages = read_pdf(result["pdf_base64"]).pages
+    assert len(pages) > 1
+    text = [page.extract_text() for page in pages]
+    assert all("Maseru Studio" in body and "Delivery note" in body for body in text)
+    assert sum(body.count("Package") for body in text) == 50
+    assert result["summary"] == "Units delivered  50"

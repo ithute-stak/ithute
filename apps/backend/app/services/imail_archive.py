@@ -78,6 +78,7 @@ class Profile(BaseModel):
     company: Label
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
     logo: str = Field(default="", max_length=350000)
+    layout: Literal["classic", "banner", "minimal"] = "classic"
     accent: Literal["jade", "navy", "plum"]
     currency: Literal["LSL", "ZAR", "USD", "EUR", "GBP"]
 

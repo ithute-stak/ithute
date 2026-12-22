@@ -1,40 +1,121 @@
 part of 'document_studio.dart';
 
-class BusinessWorkspace extends StatelessWidget {
+class BusinessWorkspace extends StatefulWidget {
   const BusinessWorkspace({super.key, required this.api, required this.address});
   final MailApi api;
   final String address;
 
   @override
+  State<BusinessWorkspace> createState() => _BusinessWorkspaceState();
+}
+
+class _BusinessWorkspaceState extends State<BusinessWorkspace> {
+  MailApi get api => widget.api;
+  late Future<Map<String, dynamic>> invoices;
+  late Future<Map<String, dynamic>> reviews;
+
+  void load() {
+    invoices = api.request('GET', 'business-documents/invoices').timeout(const Duration(seconds: 25));
+    reviews = api.request('GET', 'business-documents/reviews').timeout(const Duration(seconds: 25));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void didUpdateWidget(BusinessWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.api != api || oldWidget.address != widget.address) load();
+  }
+
+  void refresh() => setState(load);
+
+  Future<void> open(Widget page) async {
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
+    if (mounted) refresh();
+  }
+
+  Widget overview(Future<Map<String, dynamic>> request, String name,
+      Widget Function(Map<String, dynamic>) content) {
+    return FutureBuilder<Map<String, dynamic>>(future: request, builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator());
+      }
+      if (!snapshot.hasData) {
+        return ListTile(title: Text('Could not load $name'),
+          trailing: TextButton(onPressed: refresh, child: const Text('Retry')));
+      }
+      return content(snapshot.requireData);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    void open(Widget page) => Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
+    void balances({bool overdue = false}) =>
+        open(InvoiceDashboard(api: api, allowReminder: false, standalone: true, overdueOnly: overdue));
+    void approvals() => open(_Register(api: api));
     void studio([String? start]) => open(DocumentStudio(api: api, standalone: true, start: start));
     Widget tile(IconData icon, String name, VoidCallback action) => ListTile(
       leading: Icon(icon), title: Text(name), trailing: const Icon(Icons.chevron_right), onTap: action);
-    return Scaffold(appBar: AppBar(title: const Text('Business')),
+    final theme = Theme.of(context);
+    return Scaffold(appBar: AppBar(title: const Text('Business'), actions: [
+      IconButton(onPressed: refresh, tooltip: 'Refresh dashboard', icon: const Icon(Icons.refresh)),
+    ]),
       body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760),
-        child: ListView(padding: const EdgeInsets.all(16), children: [
-          Card(color: const Color(0xff105849), child: Padding(padding: const EdgeInsets.all(20),
+        child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Card(color: const Color(0xff105849), child: Padding(padding: const EdgeInsets.all(18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Business workspace', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
-              Text(address, style: const TextStyle(color: Colors.white)),
+              Text(widget.address, style: const TextStyle(color: Colors.white)),
               const SizedBox(height: 14),
-              FilledButton.tonalIcon(onPressed: () => studio(), icon: const Icon(Icons.add), label: const Text('New document')),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                FilledButton.tonalIcon(onPressed: () => studio(), icon: const Icon(Icons.add), label: const Text('New document')),
+                TextButton.icon(style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  onPressed: () => studio('document'), icon: const Icon(Icons.search), label: const Text('Find documents')),
+              ]),
             ]))),
-          tile(Icons.folder_open, 'Find documents', () => studio('document')),
-          tile(Icons.content_copy, 'Use a saved document as a template', () => studio('template')),
-          tile(Icons.palette_outlined, 'Company branding', () => studio('profile')),
-          const Divider(),
-          tile(Icons.account_balance_wallet_outlined, 'Invoice balances', () => open(InvoiceDashboard(api: api, allowReminder: false))),
+          Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            overview(invoices, 'balances', (data) {
+              final totals = data['outstanding'] as Map;
+              final items = data['items'] as List;
+              final overdue = items.where((i) => i['status'] == 'Overdue').length;
+              return Column(children: [
+                ListTile(onTap: () => balances(), title: const Text('Outstanding by currency'),
+                  trailing: const Icon(Icons.chevron_right),
+                  subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (items.isEmpty) const Text('No tracked invoices yet'),
+                    for (final entry in totals.entries)
+                      Text('${entry.key} ${entry.value}', style: theme.textTheme.headlineSmall),
+                  ])),
+                if (overdue > 0) ListTile(onTap: () => balances(overdue: true),
+                  leading: Icon(Icons.schedule, color: theme.colorScheme.error),
+                  title: Text(overdue == 1 ? '1 overdue invoice' : '$overdue overdue invoices'),
+                  trailing: const Icon(Icons.chevron_right)),
+              ]);
+            }),
+            overview(reviews, 'approvals', (data) {
+              final count = (data['items'] as List).where((i) =>
+                  i['assigned'] == true && i['status'] == 'pending').length;
+              return ListTile(onTap: approvals, leading: const Icon(Icons.fact_check_outlined),
+                title: const Text('Approvals'), subtitle: Text(count == 0
+                  ? 'Nothing waiting for your review' : '$count awaiting your review'),
+                trailing: const Icon(Icons.chevron_right));
+            }),
+          ])),
+          tile(Icons.account_balance_wallet_outlined, 'Invoice balances', () => balances()),
           tile(Icons.bar_chart, 'Reports and statements', () => open(BusinessReports(api: api))),
-          tile(Icons.fact_check_outlined, 'Approvals', () => open(_Register(api: api))),
           tile(Icons.history, 'Activity history', () => open(_Register(api: api, history: true))),
           const Divider(),
+          tile(Icons.content_copy, 'Use a saved document as a template', () => studio('template')),
+          tile(Icons.palette_outlined, 'Company branding', () => studio('profile')),
           tile(Icons.people_outline, 'Customers', () => studio('customer')),
           tile(Icons.local_shipping_outlined, 'Suppliers', () => studio('supplier')),
           tile(Icons.inventory_2_outlined, 'Products', () => studio('product')),
           tile(Icons.handyman_outlined, 'Services', () => studio('service')),
-        ])))));
+        ]))))));
   }
 }
 
