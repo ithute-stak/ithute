@@ -17,5 +17,9 @@ done
 curl -fsS "$base/webmail/mobile/flutter_bootstrap.js" >/dev/null
 curl -fsS "$base/webmail/mobile/alerts/index.html" | grep -F 'Background notifications'
 curl -fsS "$base/webmail/mobile/alerts/sw.js" | grep -F 'showNotification'
+for weight in Regular Medium Bold Italic; do
+  curl -fsS "$base/webmail/mobile/assets/fonts/Roboto-$weight.ttf" >/dev/null
+done
+curl -fsS "$base/webmail/mobile/canvaskit/canvaskit.js" >/dev/null
 node --check web/alerts/settings.js
 node test/push_worker.cjs
