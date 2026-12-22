@@ -19,6 +19,7 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
   String term = '';
   int offset = 0;
   String? busy;
+  bool choosingDate = false;
   late Future<Map<String, dynamic>> page = load();
 
   @override
@@ -50,10 +51,12 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
     final api = widget.api;
     final now = DateTime.now().toUtc().add(const Duration(hours: 2));
     final today = DateTime(now.year, now.month, now.day);
+    setState(() => choosingDate = true);
     final due = await showDatePicker(context: context, firstDate: today,
         lastDate: DateTime(9999, 12, 31), initialDate: today, currentDate: today,
         helpText: "Invoice due date · ${source['reference']}", confirmText: 'Create draft');
     if (due == null || !mounted || widget.api != api) return;
+    setState(() => choosingDate = false);
     // Reuse the mailbox-scoped draft key on retries, even after reopening the tab.
     final key = id.replaceAll('-', '').toLowerCase();
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(key)) throw const FormatException();
@@ -123,7 +126,7 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } finally {
       await renderer.close();
-      if (mounted) setState(() => busy = null);
+      if (mounted) setState(() { busy = null; choosingDate = false; });
     }
   }
 
@@ -134,7 +137,7 @@ class _QuotationRegisterState extends State<_QuotationRegister> with AutomaticKe
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(item['caption'] as String, style: Theme.of(context).textTheme.titleMedium),
         Text("Updated ${item['updated'].toString().split('T').first}"),
-        if (busy == item['id']) const LinearProgressIndicator(),
+        if (!choosingDate && busy == item['id']) const LinearProgressIndicator(),
         Wrap(spacing: 6, children: [
           button(_QuoteAction.preview, Icons.picture_as_pdf_outlined, 'Preview'),
           button(_QuoteAction.download, Icons.download_outlined, 'Download'),

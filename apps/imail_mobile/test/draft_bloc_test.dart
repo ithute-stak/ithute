@@ -610,6 +610,7 @@ void main() {
     await tester.tap(find.text('Convert to invoice'));
     await tester.pumpAndSettle();
     expect(api.converted, isNull);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     await tester.tap(find.text('Create draft'));
     await tester.pumpAndSettle();
     expect(api.converted!['kind'], 'invoice');
