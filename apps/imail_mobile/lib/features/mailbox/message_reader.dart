@@ -193,13 +193,13 @@ class _ThreadMessageState extends State<_ThreadMessage> {
             const SizedBox(height: 12),
             if (html.trim().isNotEmpty) ...[
               SafeMailBody(html: html, plain: plain, images: data['inline_images'] as Map? ?? const {}),
-              if (plain.trim().isNotEmpty) ExpansionTile(title: const Text('Plain-text version'), children: [SelectableText(plain)]),
-            ] else SelectableText(canCollapse ? main : plain.trim().isNotEmpty ? plain : 'No readable text in this message.', style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
+              if (plain.trim().isNotEmpty) ExpansionTile(title: const Text('Plain-text version'), children: [SafeMailText(plain)]),
+            ] else SafeMailText(canCollapse ? main : plain.trim().isNotEmpty ? plain : 'No readable text in this message.', style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
             if (canCollapse && html.trim().isEmpty) ...[
-              if (signature.isNotEmpty) SelectableText(signature),
-              if (footer.isNotEmpty) SelectableText(footer),
-              ExpansionTile(title: const Text('Show quoted conversation'), children: [SelectableText(quoted)]),
-              ExpansionTile(title: const Text('Show complete original text'), children: [SelectableText(plain)]),
+              if (signature.isNotEmpty) SafeMailText(signature),
+              if (footer.isNotEmpty) SafeMailText(footer),
+              ExpansionTile(title: const Text('Show quoted conversation'), children: [SafeMailText(quoted)]),
+              ExpansionTile(title: const Text('Show complete original text'), children: [SafeMailText(plain)]),
             ],
             if (data['attachments'] is List && (data['attachments'] as List).isNotEmpty) ...[
               const SizedBox(height: 20),

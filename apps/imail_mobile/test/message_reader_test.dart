@@ -52,7 +52,33 @@ class _ReaderTransport extends MailApi {
   }
 }
 
+class _PlainApi extends MailApi {
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async =>
+      path.endsWith('/conversation') ? {'items': []} : {'body_text': 'https://school.example/login?user=admin#invite=demo-token'};
+}
+
 void main() {
+  testWidgets('safe text invitations show the destination when tapped in the conversation', (tester) async {
+    final api = _PlainApi();
+    addTearDown(api.close);
+    final row = <String, dynamic>{'uid': '1', 'from': 'Demo', 'subject': 'Invitation'};
+    await tester.pumpWidget(MaterialApp(home: MessageReader(
+        api: api, folder: 'INBOX', selected: row, rows: [row])));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Safe text view'), findsOneWidget);
+    final link = find.textContaining('https://school.example/', findRichText: true).first;
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getTopLeft(link) + const Offset(15, 12));
+    await tester.pumpAndSettle();
+    expect(find.text('Open external link?'), findsOneWidget);
+    expect(find.text('Copy link'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('rich reader can reopen cached text during failed conversation lookup', (tester) async {
     final api = _ReaderTransport();
     addTearDown(api.close);

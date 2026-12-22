@@ -4,6 +4,42 @@ import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
 import 'package:imail_mobile/features/mailbox/conversation.dart';
 
 void main() {
+  test('web links preserve queries, fragments, punctuation and balanced parentheses', () {
+    const url = 'https://school.example/login?account=platform&v=1#invite=ABcde1-xyz_22';
+    expect(mailLinks('($url). www.example.org/a(b), <https://example.org/>')
+        .map((link) => link.target), [url, 'https://www.example.org/a(b)', 'https://example.org/']);
+    expect(mailLinks('https://school.example/#invite=abcdef-\r\n0123456789abcdef\n\nNext')
+        .single.target, 'https://school.example/#invite=abcdef-0123456789abcdef');
+    expect(mailLinks('https://school.example/\nNext paragraph').single.target, 'https://school.example/');
+    expect(mailLinks(r'javascript:alert(1) data:text/plain,x https://trusted.example@bad.example/ '
+        r'https://bad.example\path file://test mailto:me@example.org'), isEmpty);
+  });
+
+  test('links bare HTML text once and preserves explicit destinations', () {
+    final doc = MailDocument.parse('<p>https://example.org/?a=1&amp;b=2</p>'
+        '<a href="https://other.example/"><b>https://example.org/</b></a>');
+    expect('<a href='.allMatches(doc.body).length, 2);
+    expect(doc.body, contains('href="https://other.example/"'));
+    expect(doc.body, contains('a=1&amp;b=2'));
+  });
+
+  testWidgets('narrow safe text fallback previews the entire URL before opening', (tester) async {
+    const address = 'https://school.example/login?account=platform&next=1#invite=sample-token_1234567890';
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox(width: 260,
+        child: SafeMailBody(html: '', plain: address)))));
+    await tester.pumpAndSettle();
+    expect(find.text('Open external link?'), findsNothing);
+    await tester.tapAt(tester.getTopLeft(find.byType(SafeMailText)) + const Offset(16, 12));
+    await tester.pumpAndSettle();
+    expect(find.text('Open external link?'), findsOneWidget);
+    expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, address);
+    expect(find.text('Copy link'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open external link?'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('keeps the original and inline replies visible', () {
     final first = MailDocument.parse('<div><blockquote>First email</blockquote></div>');
     expect(first.body, contains('First email'));
