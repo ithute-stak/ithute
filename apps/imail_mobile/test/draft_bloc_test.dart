@@ -114,6 +114,47 @@ class _InvoiceApi extends MailApi {
   }
 }
 
+class _ActionsApi extends _ReportsApi {
+  Map<String, dynamic>? payment;
+  String status = 'Partially paid';
+
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/invoices') {
+      return {'outstanding': <String, dynamic>{}, 'items': [
+        if (status != 'Draft') {'id': 'one', 'revision': 7, 'reference': 'INV-1',
+          'status': status, 'due': '2027-01-01', 'currency': 'LSL', 'total': '80.00',
+          'balance': status == 'Paid' ? '0.00' : '50.00'},
+      ]};
+    }
+    if (path == 'business-documents/archive') {
+      return {'items': [{'id': 'one', 'revision': 2, 'caption': 'Invoice INV-1',
+        'updated': '2026-12-22', 'status': status}], 'more': false};
+    }
+    if (path.endsWith('/one/payments')) {
+      payment = body;
+      status = 'Paid';
+      return {'receipt_number': 'RCT-1', 'receipt_status': 'sent'};
+    }
+    if (path.endsWith('/one')) {
+      return {'id': 'one', 'revision': 2, 'data': {'kind': 'invoice', 'party': 'Customer',
+        'company': 'Test', 'issued': '2026-12-22', 'detail': '2027-01-01', 'customer_id': 'customer'}};
+    }
+    if (path.endsWith('/customer')) {
+      return {'id': 'customer', 'data': {'category': 'customer', 'name': 'Customer', 'contact': 'buyer@example.org'}};
+    }
+    if (path.endsWith('/render')) {
+      expect(query, {'invoice_id': 'one', 'invoice_revision': '2'});
+      return {'invoice_ticket': 'ticket', 'number': 'INV-1', 'filename': 'INV-1.pdf',
+          'pdf_base64': base64Encode(utf8.encode('%PDF-test')), 'summary': 'Amount due  LSL 80.00',
+          'saved_invoice': {'id': 'one', 'revision': 2, 'tracked': status != 'Draft'}};
+    }
+    if (path == 'business-documents/reviews') return {'items': []};
+    throw const MailRequestFailed(404);
+  }
+}
+
 class _RegisterApi extends _ReportsApi {
   final offsets = <String>[];
   @override
@@ -457,6 +498,58 @@ void main() {
     api.close();
   });
 
+  testWidgets('Invoice actions use the original PDF link and current customer balance', (tester) async {
+    final api = _ActionsApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    final email = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(email.recipient, 'buyer@example.org');
+    expect(email.message, contains('remaining balance is LSL 50.00'));
+    expect(mailAttachment(email.pdf!)['invoice_id'], 'one');
+    expect(mailAttachment(email.pdf!)['invoice_ticket'], 'ticket');
+  });
+
+  testWidgets('Paid invoices can be emailed without asking for another payment', (tester) async {
+    final api = _ActionsApi()..status = 'Paid';
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record payment'), findsNothing);
+    await tester.tap(find.text('Send as email'));
+    await tester.pumpAndSettle();
+    final email = tester.widget<ComposeScreen>(find.byType(ComposeScreen)).businessDraft!;
+    expect(email.message, contains('no outstanding balance'));
+    expect(email.message, isNot(contains('payment reference')));
+  });
+
+  testWidgets('Record payment uses ledger revision and refreshes the Invoices tab', (tester) async {
+    final api = _ActionsApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: BusinessWorkspace(api: api, address: 'staff@example.org')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoices'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Record payment'));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextFormField));
+    await tester.enterText(fields.first, 'REF-1');
+    await tester.enterText(fields.last, '50.00');
+    await tester.tap(find.widgetWithText(FilledButton, 'Record payment'));
+    await tester.pumpAndSettle();
+    expect(api.payment, {'amount': '50.00', 'receipt': 'REF-1', 'revision': 7});
+    expect(find.text('Record payment'), findsNothing);
+    expect(find.textContaining('Receipt emailed'), findsOneWidget);
+  });
+
   testWidgets('Invoices filters the full archive on mobile and desktop', (tester) async {
     final api = _RegisterApi();
     addTearDown(api.close);
@@ -473,6 +566,7 @@ void main() {
       await tester.tap(find.widgetWithText(ChoiceChip, labels[i]));
       await tester.pumpAndSettle();
       expect(find.text('1 of 7 invoices'), findsOneWidget);
+      expect(find.text('Record payment'), findsNothing);
       expect(find.text('Invoice INV-$i · Customer $i'), findsOneWidget);
     }
     await tester.binding.setSurfaceSize(const Size(1280, 800));

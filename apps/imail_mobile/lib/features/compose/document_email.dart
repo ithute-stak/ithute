@@ -14,6 +14,7 @@ BusinessDraft documentEmail({
   required String summary,
   required Map<String, String> fields,
   required PlatformFile pdf,
+  Map<String, dynamic>? invoiceBalance,
 }) {
   final party = fields['party']!.trim();
   final company = fields['company']!.trim();
@@ -23,6 +24,13 @@ BusinessDraft documentEmail({
   // Keep the PDF renderer’s verified amount or quantity, including its currency.
   final value = summary.split('  ').last.trim();
   final content = switch (kind) {
+    'invoice' when invoiceBalance != null && invoiceBalance['balance'] == '0.00' =>
+        'Please find attached a copy of invoice $reference, issued on $issued, for $value. '
+        'There is no outstanding balance on this invoice. Thank you.',
+    'invoice' when invoiceBalance != null && invoiceBalance['balance'] != invoiceBalance['total'] =>
+        'Please find attached invoice $reference, issued on $issued, for $value. '
+        "The remaining balance is ${invoiceBalance['currency']} ${invoiceBalance['balance']}. "
+        'The due date is ${_mailDate(detail)}.\n\nPlease use $reference as your payment reference.',
     'invoice' => 'Please find attached invoice $reference, issued on $issued, for $value. '
         'The due date is ${_mailDate(detail)}.\n\n'
         'Please use $reference as your payment reference. If you have already paid, thank you.',
@@ -39,6 +47,26 @@ BusinessDraft documentEmail({
   };
   return BusinessDraft('$title $reference — $company',
       'Dear $party,\n\n$content\n\nKind regards,\n$company', pdf: pdf);
+}
+
+Future<BusinessDraft> _addressDocument(MailApi api, BusinessDraft draft, String id, String party) async {
+  try {
+    final entry = await api.request('GET',
+        '${_DocumentStudioState.endpoint}/${Uri.encodeComponent(id)}')
+        .timeout(const Duration(seconds: 10));
+    final profile = entry['data'];
+    if (entry['id'] == id && profile is Map && profile['category'] == 'customer' &&
+        profile['name'] == party && profile['contact'] is String) {
+      final contact = (profile['contact'] as String).trim();
+      // The directory also accepts phone numbers. Only use one plain address.
+      if (RecipientEditor.address(contact) == contact && RecipientEditor.valid(contact)) {
+        draft = BusinessDraft(draft.subject, draft.message, pdf: draft.pdf, recipient: contact);
+      }
+    }
+  } catch (_) {
+    // Keep the reviewed PDF available for manual addressing when offline.
+  }
+  return draft;
 }
 
 class DocumentEmailButton extends StatefulWidget {
@@ -64,24 +92,8 @@ class _DocumentEmailButtonState extends State<DocumentEmailButton> {
     var draft = widget.draft;
     if (id != null && id.isNotEmpty && party != null) {
       setState(() => loading = true);
-      try {
-        final entry = await widget.api.request('GET',
-            '${_DocumentStudioState.endpoint}/${Uri.encodeComponent(id)}')
-            .timeout(const Duration(seconds: 10));
-        final profile = entry['data'];
-        if (entry['id'] == id && profile is Map && profile['category'] == 'customer' &&
-            profile['name'] == party && profile['contact'] is String) {
-          final contact = (profile['contact'] as String).trim();
-          // The directory also accepts phone numbers. Only use one plain address.
-          if (RecipientEditor.address(contact) == contact && RecipientEditor.valid(contact)) {
-            draft = BusinessDraft(draft.subject, draft.message, pdf: draft.pdf, recipient: contact);
-          }
-        }
-      } catch (_) {
-        // Keep the reviewed PDF available for manual addressing when offline.
-      } finally {
-        if (mounted) setState(() => loading = false);
-      }
+      draft = await _addressDocument(widget.api, draft, id, party);
+      if (mounted) setState(() => loading = false);
       if (!mounted || widget.customerId != id || widget.party != party ||
           widget.draft.pdf != draft.pdf || ModalRoute.isCurrentOf(context) == false) return;
     }

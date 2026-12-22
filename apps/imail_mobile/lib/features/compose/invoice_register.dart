@@ -1,5 +1,7 @@
 part of 'document_studio.dart';
 
+enum _InvoiceAction { preview, download, email, payment }
+
 class _InvoiceRegister extends StatefulWidget {
   const _InvoiceRegister({super.key, required this.api, required this.balances,
       required this.open, required this.refresh});
@@ -84,6 +86,100 @@ class _InvoiceRegisterState extends State<_InvoiceRegister> with AutomaticKeepAl
     }
   }
 
+  Future<void> act(Map<String, dynamic> item, _InvoiceAction action) async {
+    if (opening) return;
+    final api = widget.api;
+    if (action == _InvoiceAction.payment) {
+      final ledger = item['ledger'] as Map<String, dynamic>;
+      final input = await _paymentInput(context, ledger);
+      if (input == null || !mounted || widget.api != api) return;
+      setState(() => opening = true);
+      try {
+        await _recordInvoicePayment(context, api, ledger, input);
+        if (mounted && widget.api == api) widget.refresh();
+      } finally {
+        if (mounted) setState(() => opening = false);
+      }
+      return;
+    }
+    setState(() => opening = true);
+    final id = item['id'] as String;
+    final renderer = DocumentCubit(api);
+    bool current() => mounted && widget.api == api && ModalRoute.isCurrentOf(context) != false;
+    try {
+      final entry = await api.request('GET', 'business-documents/archive/${Uri.encodeComponent(id)}')
+          .timeout(const Duration(seconds: 20));
+      if (!mounted || !current()) return;
+      final source = entry['data'] as Map<String, dynamic>;
+      if (entry['id'] != id || source['kind'] != 'invoice' || entry['revision'] != item['revision']) {
+        widget.refresh();
+        throw const FormatException();
+      }
+      await renderer.preview(source, existing: entry);
+      if (!mounted || !current()) return;
+      final file = renderer.state.file;
+      final saved = renderer.savedInvoice;
+      if (file == null || saved == null || saved['id'] != id || saved['revision'] != entry['revision']) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:
+            Text(renderer.state.error ?? 'Invoice changed. Refresh and try again.')));
+        return;
+      }
+      if (action == _InvoiceAction.preview) {
+        await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => Scaffold(
+          appBar: AppBar(title: Text('Invoice ${renderer.number}')),
+          body: SafeArea(child: PdfViewer.data(file.bytes!, sourceName: '$id-${entry['revision']}.pdf')),
+        )));
+        return;
+      }
+      if (action == _InvoiceAction.download) {
+        await saveBytes(file.bytes!, file.name, type: 'application/pdf');
+        return;
+      }
+      Map<String, dynamic>? balance;
+      if (saved['tracked'] == true) {
+        final ledger = await api.request('GET', 'business-documents/invoices')
+            .timeout(const Duration(seconds: 25));
+        if (!mounted || !current()) return;
+        balance = (ledger['items'] as List).cast<Map<String, dynamic>>()
+            .singleWhere((row) => row['id'] == id);
+      }
+      invoiceLinks[file] = InvoiceLink(renderer.invoiceTicket!, id: id, revision: saved['revision'] as int);
+      var draft = documentEmail(kind: 'invoice', reference: renderer.number, pdf: file,
+          summary: renderer.state.summary, invoiceBalance: balance,
+          fields: {for (final key in ['company', 'party', 'issued', 'detail']) key: source[key] as String});
+      final customer = source['customer_id'] as String?;
+      if (customer != null && customer.isNotEmpty) {
+        draft = await _addressDocument(api, draft, customer, source['party'] as String);
+      }
+      if (!mounted || !current()) return;
+      await Navigator.push<bool>(context, MaterialPageRoute(
+          builder: (_) => ComposeScreen(api: api, businessDraft: draft)));
+      if (current()) widget.refresh();
+    } catch (_) {
+      if (mounted && current()) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not complete this action. Refresh the invoice and try again.')));
+    } finally {
+      await renderer.close();
+      if (mounted) setState(() => opening = false);
+    }
+  }
+
+  Widget actions(Map<String, dynamic> item) {
+    final ledger = item['ledger'] as Map<String, dynamic>?;
+    final payable = ledger != null && !const {'Draft', 'Paid', 'Settled'}.contains(item['status']) &&
+        (double.tryParse(ledger['balance'].toString()) ?? 0) > 0 &&
+        const [null, 'failed', 'expired'].contains(ledger['ipay']?['status']);
+    Widget button(_InvoiceAction action, IconData icon, String label) => TextButton.icon(
+      onPressed: opening ? null : () => act(item, action), icon: Icon(icon, size: 18), label: Text(label));
+    return Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      child: Wrap(spacing: 4, children: [
+        button(_InvoiceAction.preview, Icons.picture_as_pdf_outlined, 'Preview'),
+        button(_InvoiceAction.download, Icons.download_outlined, 'Download'),
+        button(_InvoiceAction.email, Icons.forward_to_inbox_outlined, 'Send as email'),
+        if (payable) button(_InvoiceAction.payment, Icons.payments_outlined, 'Record payment'),
+      ]));
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -143,7 +239,8 @@ class _InvoiceRegisterState extends State<_InvoiceRegister> with AutomaticKeepAl
               'Draft' => theme.colorScheme.onSurfaceVariant,
               _ => theme.colorScheme.primary,
             };
-            return Card(child: ListTile(
+            return Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ListTile(
               onTap: opening ? null : () => view(item),
               title: Text(item['caption'] as String, style: theme.textTheme.titleMedium),
               subtitle: Wrap(spacing: 14, runSpacing: 4, children: [
@@ -156,7 +253,9 @@ class _InvoiceRegisterState extends State<_InvoiceRegister> with AutomaticKeepAl
                 ],
               ]),
               trailing: const Icon(Icons.chevron_right),
-            ));
+              ),
+              actions(item),
+            ]));
           },
         ));
       }),
