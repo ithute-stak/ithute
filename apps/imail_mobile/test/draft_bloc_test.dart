@@ -8,6 +8,7 @@ import 'package:imail_mobile/main.dart' show InboxScreen, MailFolderNavigation, 
 import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
 import 'package:imail_mobile/features/compose/compose_screen.dart';
 import 'package:imail_mobile/features/mailbox/message_tile.dart';
+import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
 import 'dart:convert';
 import 'package:imail_mobile/features/compose/document_studio.dart';
 import 'package:imail_mobile/core/mail_api.dart';
@@ -128,6 +129,53 @@ class _AccountsApi extends MailApi {
 }
 
 void main() {
+  test('theme colours preserve emphasis and remove sender backgrounds', () {
+    final body = MailDocument.parse('<p style="color:#777;background-color:#fff;font-weight:bold">Visible</p>',
+      themeColors: true).body;
+    expect(body, contains('font-weight:bold'));
+    expect(body, isNot(contains('color:')));
+    expect(body, contains('Visible'));
+  });
+
+  testWidgets('supplier navigation does not open an empty invoice', (tester) async {
+    final api = _AccountsApi();
+    addTearDown(api.close);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.view.physicalSize = const Size(320, 640);
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api, standalone: true, start: 'supplier')));
+    await tester.pumpAndSettle();
+    expect(find.text('No saved suppliers yet'), findsOneWidget);
+    expect(find.text('Add supplier'), findsOneWidget);
+    expect(find.text('Invoice'), findsNothing);
+    expect(find.byType(SimpleDialog), findsNothing);
+    await tester.tap(find.text('Add supplier'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save supplier'), findsOneWidget);
+  });
+
+  testWidgets('document sections stack on phones and preserve input across resizes', (tester) async {
+    final api = _AccountsApi();
+    addTearDown(api.close);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.view.physicalSize = const Size(1440, 900);
+    await tester.pumpWidget(MaterialApp(theme: imailTheme(Brightness.dark), home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
+    final details = find.text('Document details');
+    final lines = find.text('Line items');
+    expect(tester.getTopLeft(lines).dx, greaterThan(tester.getTopLeft(details).dx));
+    await tester.enterText(find.byType(TextFormField).first, 'Maseru Example');
+    for (final w in [768.0, 375.0, 320.0]) {
+      tester.view.physicalSize = Size(w, 740);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(lines).dy, greaterThan(tester.getTopLeft(details).dy));
+      expect(find.text('Maseru Example'), findsOneWidget);
+    }
+  });
+
   testWidgets('accounting requires review before recording direct expenses', (tester) async {
     final api = _AccountsApi();
     await tester.pumpWidget(MaterialApp(home: BusinessAccounting(api: api)));

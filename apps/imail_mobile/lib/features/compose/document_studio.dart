@@ -76,12 +76,88 @@ class _DocumentStudioState extends State<DocumentStudio> {
   final archive = <String, Map<String, dynamic>>{};
   bool working = false;
   bool savedPreview = false;
+  String? directoryPage;
+  int offsetPage = 0;
+  String directorySearch = '';
+  Future<Map<String, dynamic>>? listing;
+
+  Future<Map<String, dynamic>> loadDirectory() =>
+      widget.api.request('GET', endpoint, query: {
+        'category': directoryPage!, 'offset': offsetPage.toString(), 'search': directorySearch,
+      }).timeout(const Duration(seconds: 20));
+
+  void reloadDirectory(int offset) => setState(() {
+    offsetPage = offset;
+    listing = loadDirectory();
+  });
+
+  Widget directoryScreen(String category) {
+    final theme = Theme.of(context);
+    final title = '${category[0].toUpperCase()}${category.substring(1)}s';
+    return Scaffold(
+      appBar: AppBar(title: Text(title), actions: [
+        IconButton(tooltip: 'Refresh', onPressed: working ? null : () => reloadDirectory(0),
+          icon: const Icon(Icons.refresh)),
+      ]),
+      body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 880),
+        child: AbsorbPointer(absorbing: working, child: ListView(padding: const EdgeInsets.all(16), children: [
+          if (working) const LinearProgressIndicator(),
+          Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 12, spacing: 16, children: [
+              SizedBox(width: 440, child: TextField(
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(hintText: 'Search saved $title',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: IconButton(tooltip: 'Search', onPressed: () => reloadDirectory(0),
+                    icon: const Icon(Icons.arrow_forward))),
+                onChanged: (v) => directorySearch = v.trim(),
+                onSubmitted: (_) => reloadDirectory(0))),
+              FilledButton.icon(onPressed: () => directory(category, action: 'new'),
+                icon: const Icon(Icons.add), label: Text('Add $category')),
+            ]),
+          const SizedBox(height: 20),
+          FutureBuilder<Map<String, dynamic>>(future: listing, builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
+            if (!snapshot.hasData) return TextButton(onPressed: () => reloadDirectory(0),
+              child: Text('Could not load $title. Retry'));
+            final data = snapshot.requireData;
+            final items = data['items'] as List;
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (items.isEmpty) Card(child: Padding(padding: const EdgeInsets.all(28),
+                child: Column(children: [
+                  Icon(Icons.folder_open_outlined, size: 40, color: theme.colorScheme.primary),
+                  const SizedBox(height: 12),
+                  Text(directorySearch.isEmpty ? 'No saved ${category}s yet' : 'No matches found',
+                    style: theme.textTheme.titleMedium),
+                ]))),
+              if (items.isNotEmpty) const Padding(padding: EdgeInsets.only(bottom: 10),
+                child: Text('Select an entry to use it in a new document.')),
+              for (final item in items) Card(child: ListTile(
+                title: Text(item['caption'] as String),
+                onTap: () => directory(category, action: item['id'] as String),
+                trailing: IconButton(tooltip: 'Edit $category', icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => directory(category, action: "edit/${item['id']}")))),
+              Wrap(alignment: WrapAlignment.end, children: [
+                if (offsetPage > 0) TextButton(onPressed: () => reloadDirectory(offsetPage - 25), child: const Text('Previous')),
+                if (data['more'] == true) TextButton(onPressed: () => reloadDirectory(offsetPage + 25), child: const Text('Next')),
+              ]),
+            ]);
+          }),
+        ]))))),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     final start = widget.start;
     if (start == null) return;
+    if (widget.standalone && const {'customer','supplier','product','service'}.contains(start)) {
+      directoryPage = start;
+      listing = loadDirectory();
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (start == 'profile' || start == 'document' || start == 'template') {
@@ -184,27 +260,30 @@ class _DocumentStudioState extends State<DocumentStudio> {
     notice(track ? 'Invoice added to balances.' : profile ? 'Business profile saved.' : 'Editable document saved.');
   });
 
-  Future<void> directory(String category) => runArchive(() async {
+  Future<void> directory(String category, {String? action}) => runArchive(() async {
     final catalogue = category == 'product' || category == 'service';
     var offset = 0;
     while (mounted) {
-      final page = await widget.api.request('GET', endpoint, query: {
-        'category': category, 'offset': offset.toString(),
-      }).timeout(const Duration(seconds: 20));
-      if (!mounted) return;
-      final selection = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
-        title: Text('Choose $category'),
-        children: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'new'), child: Text('Add $category')),
-          for (final item in page['items'] as List) ListTile(
-            title: Text(item['caption'] as String),
-            trailing: IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Edit $category',
-              onPressed: () => Navigator.pop(ctx, 'edit/${item['id']}')),
-            onTap: () => Navigator.pop(ctx, item['id'] as String)),
-          if (offset > 0) TextButton(onPressed: () => Navigator.pop(ctx, 'prev'), child: const Text('Previous')),
-          if (page['more'] == true) TextButton(onPressed: () => Navigator.pop(ctx, 'next'), child: const Text('Next')),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        ]));
+      String? selection = action;
+      if (selection == null) {
+        final page = await widget.api.request('GET', endpoint, query: {
+          'category': category, 'offset': offset.toString(),
+        }).timeout(const Duration(seconds: 20));
+        if (!mounted) return;
+        selection = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
+          title: Text('Choose $category'),
+          children: [
+            TextButton(onPressed: () => Navigator.pop(ctx, 'new'), child: Text('Add $category')),
+            for (final item in page['items'] as List) ListTile(
+              title: Text(item['caption'] as String),
+              trailing: IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Edit $category',
+                onPressed: () => Navigator.pop(ctx, 'edit/${item['id']}')),
+              onTap: () => Navigator.pop(ctx, item['id'] as String)),
+            if (offset > 0) TextButton(onPressed: () => Navigator.pop(ctx, 'prev'), child: const Text('Previous')),
+            if (page['more'] == true) TextButton(onPressed: () => Navigator.pop(ctx, 'next'), child: const Text('Next')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ]));
+      }
       if (!mounted || selection == null) return;
       if (selection == 'prev' || selection == 'next') {
         offset += selection == 'prev' ? -25 : 25;
@@ -235,6 +314,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
         }).timeout(const Duration(seconds: 20));
         if (!mounted) return;
         notice('Saved $category. Select it to use it.');
+        if (action != null) {
+          reloadDirectory(0);
+          return;
+        }
         offset = 0;
         continue;
       }
@@ -248,13 +331,14 @@ class _DocumentStudioState extends State<DocumentStudio> {
         return;
       }
       refreshForm(() {
+        directoryPage = null;
         if (catalogue) {
           if (empty) rows.clear();
           rows.add({'description': data['name'] as String, 'quantity': '1', 'price': delivery ? '' : data['price'] as String});
         } else {
           fields['party'] = data['name'] as String;
           fields.remove('customer_id');
-          if (category == 'customer') fields['customer_id'] = selection;
+          if (category == 'customer') fields['customer_id'] = entry['id'] as String;
         }
       });
       return;
@@ -390,16 +474,16 @@ class _DocumentStudioState extends State<DocumentStudio> {
   }
 
   Widget choice(String label, String value, Map<String, String> options, ValueChanged<String> change) =>
-    InputDecorator(decoration: InputDecoration(labelText: label), child: DropdownButtonHideUnderline(
+    Padding(padding: const EdgeInsets.only(top: 16), child: InputDecorator(decoration: InputDecoration(labelText: label), child: DropdownButtonHideUnderline(
       child: DropdownButton<String>(value: value, isExpanded: true, isDense: true,
         items: [for (final entry in options.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))],
-        onChanged: (v) { if (v != null) setState(() => change(v)); })));
+        onChanged: (v) { if (v != null) setState(() => change(v)); }))));
 
   Widget field(String key, String label, {Map<String, String>? row, bool optional = false,
       bool date = false, int limit = 100}) {
     final target = row ?? fields;
     final numeric = ['quantity', 'price', 'tax'].contains(key);
-    return Padding(padding: const EdgeInsets.only(top: 12), child: TextFormField(
+    return Padding(padding: const EdgeInsets.only(top: 16), child: TextFormField(
       key: ValueKey(key == 'detail' ? 'detail-$kind' : key),
       initialValue: target[key] ?? '', maxLength: limit, maxLines: key == 'notes' ? 3 : 1,
       keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
@@ -446,8 +530,24 @@ class _DocumentStudioState extends State<DocumentStudio> {
     };
 
   Widget editor(DocumentState state) => AbsorbPointer(absorbing: state.busy,
-    child: Form(key: form, child: SingleChildScrollView(padding: const EdgeInsets.all(18),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    child: Form(key: form, child: SingleChildScrollView(padding: const EdgeInsets.all(12),
+      child: LayoutBuilder(builder: (context, box) {
+        final wide = box.maxWidth >= 880;
+        final panelWidth = wide ? (box.maxWidth - 20) / 2 : box.maxWidth;
+        Widget panel(String heading, IconData icon, List<Widget> children) => SizedBox(
+          width: panelWidth, child: Card(margin: EdgeInsets.zero, child: Padding(
+            padding: EdgeInsets.all(box.maxWidth < 420 ? 12 : 20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Icon(icon, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 10),
+                Expanded(child: Text(heading, style: Theme.of(context).textTheme.titleMedium)),
+              ]),
+              const SizedBox(height: 8),
+              ...children,
+            ]))));
+        return Wrap(spacing: 20, runSpacing: 16, children: [
+          panel('Document details', Icons.description_outlined, [
         Wrap(children: [
           TextButton.icon(onPressed: () => browse('document'), icon: const Icon(Icons.folder_open), label: const Text('Saved documents')),
           TextButton(onPressed: () => browse('profile'), child: const Text('Business profiles')),
@@ -473,9 +573,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
         choice('PDF layout', layout, const {
           'classic': 'Classic', 'banner': 'Colour banner', 'minimal': 'Minimal ink',
         }, (v) => layout = v),
-        Row(children: [
-          Expanded(child: choice('Brand colour', accent, const {'jade':'Jade','navy':'Navy','plum':'Plum'}, (v) => accent = v)),
-          const SizedBox(width: 12),
+        Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SizedBox(width: 200, child: choice('Brand colour', accent, const {'jade':'Jade','navy':'Navy','plum':'Plum'}, (v) => accent = v)),
           if (logo.isEmpty) TextButton.icon(onPressed: chooseLogo,
             icon: const Icon(Icons.image_outlined), label: const Text('Add logo'))
           else ...[Image.memory(base64Decode(logo), width: 48, height: 48,
@@ -496,8 +595,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
         field('issued', 'Issue date (YYYY-MM-DD)', date: true, limit: 10),
         field('detail', details[kind]! + (deadline ? ' (YYYY-MM-DD)' : ''), date: deadline),
         if (!delivery) choice('Currency', currency, const {'LSL':'LSL', 'ZAR':'ZAR', 'USD':'USD', 'GBP':'GBP', 'EUR':'EUR'}, (v) => currency = v),
-        const SizedBox(height: 20),
-        Text(payroll ? 'Earnings and deductions' : 'Line items', style: Theme.of(context).textTheme.titleMedium),
+          ]),
+          panel(payroll ? 'Earnings and deductions' : 'Line items', Icons.list_alt_outlined, [
         if (!payroll) Wrap(children: [
           TextButton(onPressed: () => directory('product'), child: const Text('Products')),
           TextButton(onPressed: () => directory('service'), child: const Text('Services')),
@@ -505,12 +604,20 @@ class _DocumentStudioState extends State<DocumentStudio> {
         for (final row in rows) Card(key: ObjectKey(row), child: Padding(padding: const EdgeInsets.all(10),
           child: Column(children: [
             field('description', 'Description', row: row),
-            Row(children: [
-              Expanded(child: field('quantity', 'Quantity', row: row)),
-              if (!delivery) ...[const SizedBox(width: 8), Expanded(flex: 2, child: field('price', payroll ? 'Rate' : 'Unit price', row: row))],
-              if (rows.length > 1) IconButton(tooltip: 'Remove line', icon: const Icon(Icons.remove_circle_outline),
-                onPressed: () => setState(() => rows.remove(row))),
-            ]),
+            LayoutBuilder(builder: (context, bounds) {
+              final fields = [
+                field('quantity', 'Quantity', row: row),
+                if (!delivery) field('price', payroll ? 'Rate' : 'Unit price', row: row),
+              ];
+              final remove = IconButton(tooltip: 'Remove line', icon: const Icon(Icons.remove_circle_outline),
+                onPressed: () => setState(() => rows.remove(row)));
+              if (bounds.maxWidth < 300) return Column(children: [...fields, if (rows.length > 1) remove]);
+              return Row(children: [
+                Expanded(child: fields.first),
+                if (!delivery) ...[const SizedBox(width: 10), Expanded(child: fields.last)],
+                if (rows.length > 1) remove,
+              ]);
+            }),
             if (payroll) CheckboxListTile(title: const Text('Deduction'), value: row['deduction'] == 'yes',
               onChanged: (v) => setState(() => row['deduction'] = v == true ? 'yes' : 'no')),
           ]))),
@@ -529,15 +636,18 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (state.error != null) Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (state.busy) const LinearProgressIndicator()
         else FilledButton.icon(onPressed: generate, icon: const Icon(Icons.picture_as_pdf), label: const Text('Preview PDF')),
-      ]))));
+          ]),
+        ]);
+      }))));
 
   @override
   Widget build(BuildContext context) => BlocBuilder<DocumentCubit, DocumentState>(
     bloc: cubit, builder: (context, state) {
+      if (directoryPage != null) return directoryScreen(directoryPage!);
       final file = state.file;
       return Scaffold(appBar: AppBar(title: Text(file == null ? 'Business documents' : 'Review PDF')),
         body: SafeArea(child: Stack(children: [Positioned.fill(child: AbsorbPointer(absorbing: working, child: file == null
-          ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: editor(state)))
+          ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1220), child: editor(state)))
           : Column(children: [
               Expanded(child: PdfViewer.data(file.bytes!, sourceName: '${file.name}-${identityHashCode(file)}')),
               Text(state.summary, style: Theme.of(context).textTheme.titleMedium),

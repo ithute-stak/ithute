@@ -83,13 +83,17 @@ class AccountsScreen extends StatelessWidget {
       body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Image.network('/brand/imail-logo.webp', height: 72,
-            errorBuilder: (_, __, ___) => const Center(child: Text('iMail'))),
-          const SizedBox(height: 24),
-          Text('${state.accounts.length} of 5 connected', style: Theme.of(context).textTheme.titleMedium),
+          Card(color: Theme.of(context).colorScheme.primaryContainer, child: Padding(
+            padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.switch_account_outlined, size: 30),
+              const SizedBox(height: 12),
+              Text('${state.accounts.length} of 5 connected', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: state.accounts.length / 5, minHeight: 6),
+            ]))),
           const SizedBox(height: 12),
           if (primary != null) ...[
-            ListTile(leading: const Icon(Icons.inbox_outlined), title: Text(primary!),
+            ListTile(leading: const Icon(Icons.inbox_outlined), title: Text(primary!, maxLines: 3, overflow: TextOverflow.ellipsis),
               subtitle: const Text('Primary mailbox'), onTap: () => Navigator.pop(context)),
             if (state.accounts.isNotEmpty)
               ListTile(leading: const Icon(Icons.all_inbox), title: const Text('All inboxes'),
@@ -111,7 +115,7 @@ class AccountsScreen extends StatelessWidget {
                   foregroundColor: Colors.white,
                   child: const Icon(Icons.mail_outline),
                 ),
-                title: Text(account.address),
+                title: Text(account.address, maxLines: 3, overflow: TextOverflow.ellipsis),
                 subtitle: const Text('Tap to open mailbox'),
                 selected: account.id == state.activeId,
                 onTap: state.busy ? null : () {

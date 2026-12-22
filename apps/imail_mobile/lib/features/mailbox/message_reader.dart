@@ -78,7 +78,7 @@ class _MessageReaderState extends State<MessageReader> {
       appBar: AppBar(
         leading: widget.onClose == null ? null : IconButton(tooltip: 'Close conversation',
           icon: const Icon(Icons.close), onPressed: widget.onClose),
-        title: const Text('Conversation', overflow: TextOverflow.ellipsis), actions: [
+        title: const Text('Conversation', maxLines: 1, overflow: TextOverflow.ellipsis), actions: [
         if (discovery.supported)
           IconButton(tooltip: 'Refresh conversation', onPressed: loading ? null : discovery.refresh,
             icon: const Icon(Icons.refresh)),
@@ -86,11 +86,11 @@ class _MessageReaderState extends State<MessageReader> {
         child: LinearProgressIndicator(minHeight: 2)) : null),
       body: SingleChildScrollView(
         controller: scroll,
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 500 ? 5 : 16),
         child: Center(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(widget.selected['subject']?.toString() ?? '(No subject)', style: theme.textTheme.headlineSmall),
+            Text(widget.selected['subject']?.toString() ?? '(No subject)', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.25)),
             if (failed || state.status == Discovery.partial)
               TextButton.icon(onPressed: discovery.refresh, icon: const Icon(Icons.refresh),
                 label: Text(failed ? 'Could not load related mail. Retry' : 'Some replies may be missing. Retry')),
@@ -148,6 +148,9 @@ class _ThreadMessageState extends State<_ThreadMessage> {
         side: BorderSide(color: theme.colorScheme.outlineVariant)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          horizontalTitleGap: 8,
+          minLeadingWidth: 24,
           onTap: () => setState(() {
             open = !open;
             if (open) message ??= fetch();
