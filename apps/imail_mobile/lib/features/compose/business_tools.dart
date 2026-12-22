@@ -50,6 +50,7 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
   static const path = 'business-documents/invoices';
   late Future<Map<String, dynamic>> overview = load();
   bool recording = false;
+  final expandedInvoices = <String>{};
   Future<Map<String, dynamic>> load() => widget.api.request('GET', path).timeout(const Duration(seconds: 25));
   void refresh() => setState(() { overview = load(); });
 
@@ -354,7 +355,16 @@ class _InvoiceDashboardState extends State<InvoiceDashboard> {
         final payments = (item['payments'] as List).cast<Map<String, dynamic>>();
         final manual = [null, 'failed', 'expired'].contains(item['ipay']?['status']);
         final reversed = payments.map((e) => e['reverses']).whereType<String>().toSet();
-        return Card(child: ExpansionTile(key: PageStorageKey(item['id']),
+        final invoiceId = item['id'] as String;
+        return Card(child: ExpansionTile(key: ValueKey(invoiceId),
+          initiallyExpanded: expandedInvoices.contains(invoiceId),
+          onExpansionChanged: (expanded) {
+            if (expanded) {
+              expandedInvoices.add(invoiceId);
+            } else {
+              expandedInvoices.remove(invoiceId);
+            }
+          },
           title: Text('${item['reference']} · ${item['party']}'),
           subtitle: Text('${item['status']} · Due ${item['due']}\nRemaining ${item['currency']} ${item['balance']}'),
           children: [
