@@ -45,16 +45,15 @@ class _LoginScreenState extends State<LoginScreen> {
               constraints: BoxConstraints(minHeight: (constraints.maxHeight - 48).clamp(0.0, double.infinity).toDouble()),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
+                  constraints: const BoxConstraints(maxWidth: constraints.maxWidth >= 940 ? 960 : 460),
+                  child: Builder(builder: (context) {
+                    final brand = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                          child: Image.network('/brand/imail-logo.webp', width: 188, height: 68, fit: BoxFit.contain, semanticLabel: 'iMail — ithute mail', errorBuilder: (_, __, ___) => const Text('iMail')),
+                          child: Image.network('/brand/imail-logo.webp', width: 188, height: 68, fit: BoxFit.contain, semanticLabel: 'iMail — ithute mail', errorBuilder: (_, __, ___) => const Text('iMail', style: TextStyle(color: Color(0xff105849), fontWeight: FontWeight.bold, fontSize: 24))),
                         ),
                       ),
                       const SizedBox(height: 32),
@@ -72,7 +71,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           Text('Stay connected, wherever work takes you.', style: TextStyle(color: Color(0xffeff5f2), height: 1.5)),
                         ]),
                       ),
-                      const SizedBox(height: 28),
+                    ]);
+                    final login = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Text('Welcome back', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
                       const SizedBox(height: 6),
                       Text('Sign in with your mailbox credentials.', style: TextStyle(color: colors.onSurfaceVariant)),
@@ -141,8 +141,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(height: 28),
                       Text('iMail · Powered by Ithute', textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                    ],
-                  ),
+                    ]);
+                    if (constraints.maxWidth < 940) {
+                      return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [brand, const SizedBox(height: 28), login]);
+                    }
+                    return Row(children: [
+                      Expanded(child: brand), const SizedBox(width: 64), Expanded(child: login),
+                    ]);
+                  }),
                 ),
               ),
             ),

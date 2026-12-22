@@ -115,14 +115,43 @@ class _ResponsiveApi extends MailApi {
 }
 
 void main() {
-  testWidgets('inbox adapts between desktop reading, tablet and phone', (tester) async {
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+  testWidgets('small landscape inbox keeps filters and actions accessible', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final api = _ResponsiveApi();
     addTearDown(api.close);
-    await tester.binding.setSurfaceSize(const Size(1920, 1080));
-    await tester.pumpWidget(BlocProvider(create: (_) => MailboxCubit(api)..load(),
+    tester.view.physicalSize = const Size(568, 320);
+    final mailbox = MailboxCubit(api);
+    await mailbox.load();
+    expect(mailbox.state.status, MailboxStatus.ready);
+    await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+      child: MaterialApp(theme: imailTheme(Brightness.light), home: const InboxScreen())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Filter messages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Attachments'));
+    await tester.pumpAndSettle();
+    expect(find.text('Attachments'), findsOneWidget);
+    expect(find.byTooltip('Message actions'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('inbox adapts between desktop reading, tablet and phone', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = _ResponsiveApi();
+    addTearDown(api.close);
+    tester.view.physicalSize = const Size(1920, 1080);
+    final mailbox = MailboxCubit(api);
+    await mailbox.load();
+    expect(mailbox.state.status, MailboxStatus.ready);
+    await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
       child: MaterialApp(theme: imailTheme(Brightness.dark), home: const InboxScreen())));
     await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(InboxScreen)).width, 1920);
     expect(find.byType(MailFolderNavigation), findsOneWidget);
     await tester.tap(find.byTooltip('Hide sidebar'));
     await tester.pumpAndSettle();
@@ -137,7 +166,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Reading messages/2'), findsOneWidget);
     for (final width in [1366.0, 1024.0, 768.0, 320.0]) {
-      await tester.binding.setSurfaceSize(Size(width, 640));
+      tester.view.physicalSize = Size(width, 640);
+      await tester.pump();
       await tester.pumpAndSettle();
       expect(find.text('Reading messages/2'), findsOneWidget);
       expect(tester.takeException(), isNull);
