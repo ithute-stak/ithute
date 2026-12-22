@@ -399,6 +399,29 @@ void main() {
     api.close();
   });
 
+  testWidgets('mobile design gallery keeps the form when previewing a sample', (tester) async {
+    final api = _DocumentApi();
+    addTearDown(api.close);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.enterText(find.byType(TextFormField).first, 'Example Studio');
+    await tester.tap(find.text('Design'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Colour banner'));
+    await tester.pumpAndSettle();
+    expect(find.text('Colour banner'), findsOneWidget);
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sample invoice'), findsOneWidget);
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Example Studio'), findsOneWidget);
+    api.close();
+  });
+
   testWidgets('delivery notes show quantity without monetary fields', (tester) async {
     final api = _DocumentApi();
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));

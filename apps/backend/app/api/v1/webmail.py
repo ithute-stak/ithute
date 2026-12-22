@@ -1580,6 +1580,22 @@ def compose_rich(request: Request,
         raise _failure(exc) from exc
 
 
+@router.post("/business-documents/draft")
+def draft_business_document(
+    request: Request, payload: ithute_docs.Document, response: Response,
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+):
+    address, _ = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
+    payload.reference = payload.reference or "DRAFT"
+    try:
+        return ithute_docs.render(payload, address, draft=True)
+    except ValueError as exc:
+        raise HTTPException(422, detail="Check logo, payment and deductions") from exc
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(503, detail="Cannot verify document totals") from exc
+
+
 @router.post("/business-documents/render")
 def render_business_document(
     request: Request, payload: ithute_docs.Document, response: Response, db: Session = Depends(get_db),

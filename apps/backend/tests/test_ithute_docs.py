@@ -2,6 +2,7 @@ import base64
 import io
 import os
 
+from typing import get_args
 from unittest.mock import Mock
 
 import pytest
@@ -87,6 +88,13 @@ def test_delivery_access_and_pagination(monkeypatch):
                   items=[dict(description="W"*100, quantity=2)]*50)
     assert client.post(url, json=body).status_code == 401
     monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("test@example.org", ""))
+    with monkeypatch.context() as guard:
+        guard.setattr(webmail.imail_archive, "next_reference", Mock(side_effect=AssertionError))
+        proof = client.post("/webmail/business-documents/draft", json={**body, "reference": ""})
+        assert proof.status_code == 200
+        assert "no-store" in proof.headers["cache-control"]
+        assert proof.json()["number"] == "DRAFT"
+        assert all("DRAFT" in p.extract_text() for p in read_pdf(proof.json()["pdf_base64"]).pages)
     response = client.post(url, json=body)
     assert response.status_code == 200
     assert "no-store" in response.headers["cache-control"]
@@ -481,7 +489,7 @@ def test_ipay_failed_checkout_requires_terminal_agreement(monkeypatch):
     assert gateway.examine(attempt, attempt) == "failed"
 
 
-@pytest.mark.parametrize("layout", ["classic", "banner", "minimal"])
+@pytest.mark.parametrize("layout", get_args(docs.Layout))
 def test_layout_pagination_and_branding(layout):
     doc = docs.Document(**sample(kind="delivery", layout=layout, detail="Maseru", logo=PNG,
                                  company="Maseru Studio", items=[dict(description="Package")]*50))
@@ -492,3 +500,17 @@ def test_layout_pagination_and_branding(layout):
     assert all("Maseru Studio" in body and "Delivery note" in body for body in text)
     assert sum(body.count("Package") for body in text) == 50
     assert result["summary"] == "Units delivered  50"
+
+
+def test_invoice_branding_and_order(monkeypatch):
+    worker = Mock()
+    worker.json.return_value = dict(gross="12000.00", deductions="0.00", tax="0.00", total="12000.00")
+    monkeypatch.setattr(docs.httpx, "post", Mock(return_value=worker))
+    doc = docs.Document(**sample(layout="luxury", registration="REG-12", vat_number="VAT-27",
+                                ship_to="Maseru", purchase_order="PO-14", payment_terms="Within 30 days",
+                                signatory="Sales office", closing="Thank you"))
+    result = docs.render(doc, "staff@example.org")
+    page = read_pdf(result["pdf_base64"]).pages[0].extract_text()
+    assert "DRAFT" not in page
+    for value in ("REG-12", "VAT-27", "Maseru", "PO-14", "Within 30 days", "Sales office", "Thank you"):
+        assert value in page
