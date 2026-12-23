@@ -546,3 +546,57 @@ def test_theme_sync_across_sessions_and_scoped_mailboxes(accounts, monkeypatch):
             assert pc.get("/webmail/external/appearance").json()["theme"] is None
     finally:
         store.delete(*(f"webmail:appearance:v1:hosted:{email}" for email in (address, other)))
+
+
+def test_sidebar_restored_after_login_with_mailbox_isolation(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import external_webmail_preferences as external, webmail
+
+    store, browser, session = accounts
+    app = FastAPI()
+    app.include_router(webmail.router)
+    app.include_router(external.router)
+    address = f"{secrets.token_hex(8)}@example.test"
+    other = f"other-{address}"
+    url = "/webmail/appearance/sidebar"
+    ext = "/webmail/external/appearance/sidebar"
+    cookie = webmail.settings.webmail_session_cookie_name
+    compact = {"address": address, "collapsed": True}
+    try:
+        with TestClient(app) as client:
+            assert client.get(url).status_code == 401
+            assert client.put(url, json=compact).status_code == 401
+            client.cookies.set(cookie, session(address))
+            assert client.get(url).json()["collapsed"] is None
+            assert client.put(url, json={**compact, "collapsed": "false"}).status_code == 422
+            assert client.put(url, json=compact).json() == compact
+            assert client.put("/webmail/appearance", json={"address": address, "theme": "dark"}).is_success
+            client.cookies.clear()
+            assert client.get(url).status_code == 401
+            client.cookies.set(cookie, session(address))
+            restored = client.get(url)
+            assert restored.json() == compact
+            assert "no-store" in restored.headers["cache-control"]
+            token = browser()
+            selector = registry.register_authenticated_session(token, session(other))
+            client.cookies.set(webmail.ACCOUNT_COOKIE, token)
+            headers = {"x-imail-account-id": selector, "x-imail-account-request": "1"}
+            assert client.get(url, headers=headers).json() == {"address": other, "collapsed": None}
+            assert client.put(url, headers=headers, json=compact).status_code == 409
+            second = {"address": other, "collapsed": False}
+            assert client.put(url, headers=headers, json=second).json() == second
+            assert client.get(url, headers=headers).json() == second
+            monkeypatch.setattr(external, "_address", lambda token: address)
+            assert client.get(ext).json()["collapsed"] is None
+            expanded = {**compact, "collapsed": False}
+            assert client.put(ext, json=expanded).json() == expanded
+            assert client.get(ext).json() == expanded
+            assert client.get(url).json() == compact
+            assert client.put(url, json=expanded).is_success
+            client.cookies.set(cookie, session(address))
+            assert client.get(url).json() == expanded
+            assert client.get("/webmail/appearance").json()["theme"] == "dark"
+    finally:
+        store.delete(f"webmail:sidebar:v1:hosted:{address}", f"webmail:sidebar:v1:hosted:{other}",
+                     f"webmail:sidebar:v1:external:{address}", f"webmail:appearance:v1:hosted:{address}")

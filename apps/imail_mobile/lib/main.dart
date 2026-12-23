@@ -81,6 +81,56 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   MailThemeCubit? _themes;
   MailApi? _themeApi;
   bool collapsed = false;
+  String _sidebarAddress = '';
+  int _sidebarRevision = 0;
+  Future<void> _sidebarWrites = Future.value();
+
+  void _bindSidebar(MailApi api, String mailbox) {
+    final address = mailbox.trim().toLowerCase();
+    if (address == _sidebarAddress) return;
+    final first = _sidebarAddress.isEmpty;
+    _sidebarAddress = address;
+    final id = ++_sidebarRevision;
+    collapsed = first && widget.openBusiness;
+    if (address.isNotEmpty) unawaited(_restoreSidebar(api, address, id));
+  }
+
+  Future<void> _restoreSidebar(MailApi api, String address, int id) async {
+    try {
+      await _sidebarWrites;
+      if (!mounted || id != _sidebarRevision) return;
+      final data = await api.get('appearance/sidebar').timeout(const Duration(seconds: 8));
+      if (!mounted || id != _sidebarRevision || data['address'] != address) return;
+      final value = data['collapsed'];
+      if (value is bool && value != collapsed) setState(() => collapsed = value);
+    } catch (_) {
+      if (mounted && id == _sidebarRevision) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not restore your sidebar preference.')));
+      }
+    }
+  }
+
+  void _toggleSidebar() {
+    final api = context.read<MailboxCubit>().api;
+    final address = _sidebarAddress;
+    final id = ++_sidebarRevision;
+    final value = !collapsed;
+    setState(() => collapsed = value);
+    if (address.isEmpty) return;
+    _sidebarWrites = _sidebarWrites.then((_) async {
+      try {
+        final saved = await api.request('PUT', 'appearance/sidebar',
+          body: {'address': address, 'collapsed': value}).timeout(const Duration(seconds: 8));
+        if (saved['address'] != address || saved['collapsed'] != value) throw const FormatException();
+      } catch (_) {
+        if (mounted && id == _sidebarRevision) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Sidebar changed here, but could not be saved to your account.')));
+        }
+      }
+    });
+  }
   String? selected, selectionFolder, selectionAddress;
   void closeReader() {
     setState(() => selected = null);
@@ -106,6 +156,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     if (pendingBusiness) collapsed = true;
     void bindMailbox(MailboxState state) {
       if (state.status == MailboxStatus.ready && !state.offline) {
+        _bindSidebar(mailbox.api, state.address);
         _themes?.bind(mailbox.api, state.address);
         if (pendingBusiness && state.address.isNotEmpty) {
           pendingBusiness = false;
@@ -117,6 +168,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
           });
         }
       } else if (state.status == MailboxStatus.signedOut) {
+        _bindSidebar(mailbox.api, '');
         _themes?.bind(mailbox.api, '');
       }
     }
@@ -236,7 +288,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       automaticallyImplyLeading: !desktop,
       leading: desktop && ready ? IconButton(
         tooltip: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
-        icon: Icon(collapsed ? Icons.menu_open : Icons.menu), onPressed: () => setState(() => collapsed = !collapsed)) : null,
+        icon: Icon(collapsed ? Icons.menu_open : Icons.menu), onPressed: _toggleSidebar) : null,
       titleSpacing: 8,
       title: Row(children: [
         if (desktop)
@@ -292,12 +344,15 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         }),
         if (!compact || !ready) IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
         if (ready) PopupMenuButton<String>(tooltip: 'Mailbox options',
-          onSelected: (action) {
+          onSelected: (action) async {
             final cubit = context.read<MailboxCubit>();
             if (action == 'settings') openMailSettings(context);
             if (action == 'refresh') cubit.load();
                 if (action == 'alerts') showModalBottomSheet<void>(context: context, builder: alerts.settings);
-            if (action == 'logout') cubit.logout();
+            if (action == 'logout') {
+                  await _sidebarWrites;
+                  if (mounted && !cubit.isClosed) await cubit.logout();
+                }
           },
           itemBuilder: (_) => [
             PopupMenuItem(enabled: false, child: Text(state.address)),

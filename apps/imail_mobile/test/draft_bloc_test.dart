@@ -405,11 +405,18 @@ class _ThemeApi extends MailApi {
 }
 
 class _ResponsiveApi extends MailApi {
-  _ResponsiveApi({this.address = ''});
+  _ResponsiveApi({this.address = '', Map<String, bool>? sidebar}) : sidebar = sidebar ?? {};
+  final Map<String, bool> sidebar;
+  int sidebarWrites = 0;
   final String address;
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'appearance/sidebar' && method == 'PUT') {
+      sidebarWrites++;
+      sidebar[body!['address'] as String] = body['collapsed'] as bool;
+      return {'address': address, 'collapsed': sidebar[address]};
+    }
     if (path == 'business-documents/invoices') return {'items': [], 'outstanding': {}};
     return {'items': []};
   }
@@ -417,6 +424,7 @@ class _ResponsiveApi extends MailApi {
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
     if (path == 'session') return {'address': address};
+    if (path == 'appearance/sidebar') return {'address': address, 'collapsed': sidebar[address]};
     if (path == 'folders') return {'items': [{'name': 'INBOX'}, {'name': 'Sent'}]};
     if (path == 'messages') {
       return {'items': [for (int i = 1; i <= 2; i++) {
@@ -747,6 +755,50 @@ void main() {
     expect(find.text('Attachments'), findsOneWidget);
     expect(find.byTooltip('Message actions'), findsWidgets);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sidebar restores per mailbox after sign-in and phone drawer never writes', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final values = <String, bool>{};
+    Future<_ResponsiveApi> signIn(String address) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      tester.view.physicalSize = const Size(1440, 900);
+      final api = _ResponsiveApi(address: address, sidebar: values);
+      addTearDown(api.close);
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+        child: const MaterialApp(home: InboxScreen())));
+      await tester.pumpAndSettle();
+      return api;
+    }
+    const first = 'one@example.org';
+    await signIn(first);
+    await tester.tap(find.byTooltip('Collapse sidebar'));
+    await tester.pumpAndSettle();
+    expect(values[first], isTrue);
+    await signIn('two@example.org');
+    expect(find.byTooltip('Collapse sidebar'), findsOneWidget);
+    final restored = await signIn(first);
+    expect(find.byTooltip('Expand sidebar'), findsOneWidget);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
+    scaffold.openDrawer();
+    await tester.pumpAndSettle();
+    scaffold.closeDrawer();
+    await tester.pumpAndSettle();
+    expect(restored.sidebarWrites, 0);
+    tester.view.physicalSize = const Size(1440, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Expand sidebar'));
+    await tester.pumpAndSettle();
+    expect(values[first], isFalse);
+    await signIn(first);
+    expect(find.byTooltip('Collapse sidebar'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

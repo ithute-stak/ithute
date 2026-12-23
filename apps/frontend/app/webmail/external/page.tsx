@@ -1,5 +1,6 @@
 "use client";
 
+import { useMailSidebar } from "../use-mail-sidebar";
 import { MailIconRail } from "../mail-icon-rail";
 import Link from "next/link";
 import {
@@ -175,7 +176,7 @@ export default function ExternalWebmailPage() {
   const [notice, setNotice] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [advanced, setAdvanced] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const { sidebarCollapsed, toggleSidebar, flushSidebar } = useMailSidebar(session?.address || "", setNotice, true);
   const [mobileFolders, setMobileFolders] = useState(false);
 
   const [email, setEmail] = useState("");
@@ -317,6 +318,7 @@ export default function ExternalWebmailPage() {
   }
 
   async function logout() {
+    await flushSidebar();
     await external("/session", { method: "DELETE" });
     setSession(null); setMessages([]); setFolders([]); setCounts([]); setSelected(null); setNotice("External mailbox disconnected");
   }
@@ -610,7 +612,7 @@ export default function ExternalWebmailPage() {
         <button className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 lg:hidden" onClick={() => setMobileFolders(true)} aria-label="Open folders"><Menu size={20} /></button>
         <button type="button" className="hidden h-10 w-10 shrink-0 place-items-center rounded-full border border-current/10 hover:bg-black/5 lg:grid"
           aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}
-          onClick={() => setSidebarCollapsed(value => !value)}><Menu size={18} /></button>
+          onClick={toggleSidebar}><Menu size={18} /></button>
         <Link href="/webmail" className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" aria-label="Back to Ithute Mail"><ArrowLeft size={20} /></Link>
         <div className="imail-ithute-banner" role="img" aria-label="iMail" />
         <div className="min-w-0"><p className="truncate text-sm font-black text-emerald-950 dark:text-white">{session.display_name || session.address}</p><p className="truncate text-[10px] font-semibold text-slate-500">External • {session.imap_host}</p></div>
