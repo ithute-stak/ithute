@@ -1,3 +1,4 @@
+import 'dart:convert' show HtmlEscape;
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../core/mail_api.dart';
@@ -161,6 +162,12 @@ class _ComposeScreenState extends State<ComposeScreen> {
     }
     showRecipients = cc.text.isNotEmpty;
     body.text = '\n\n--- Original message ---\nFrom: ${row['from'] ?? ''}\nSubject: $originalSubject\n\n${row['body_text'] ?? ''}';
+    final quote = row['quote_html'];
+    if (quote is String && quote.trim().isNotEmpty) {
+      const escape = HtmlEscape();
+      final header = escape.convert('From: ${row['from'] ?? ''}\nSubject: $originalSubject').replaceAll('\n', '<br>');
+      richHtml = '<br><br><div>--- Original message ---<br>$header</div><br><blockquote>$quote</blockquote>';
+    }
   }
   @override
   void dispose() { draftBloc.close(); for (final c in [to, cc, bcc, subject, body]) { c.dispose(); } super.dispose(); }
