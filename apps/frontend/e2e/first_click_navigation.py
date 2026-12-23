@@ -168,7 +168,12 @@ def main():
                 assert actual == background, (theme, actual)
                 print("Unread colours verified", viewport, theme)
             appearance = page.get_by_role("combobox", name="Appearance")
-            assert appearance.is_visible()
+            appearance.wait_for(state="visible")
+            assert appearance.evaluate("""el => {
+                const r = el.getBoundingClientRect();
+                return r.left >= 0 && r.right <= innerWidth &&
+                    document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+            }""")
             with page.expect_response(lambda r: r.url.endswith("/appearance") and r.request.method == "PUT"):
                 appearance.select_option("system")
             assert account["theme"] == "system"

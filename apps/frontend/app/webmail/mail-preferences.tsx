@@ -94,7 +94,7 @@ export function MailAppearanceSwitch() {
   const { preferences, setPreferences } = useMailPreferences();
   const Icon = preferences.theme === "system" ? Monitor : preferences.theme === "dark" ? Moon : Sun;
   return (
-    <label title="Appearance" className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full border border-current/20 text-[color:var(--imail-brand)] hover:bg-black/5 focus-within:ring-2 focus-within:ring-[#cdab50] dark:text-white">
+    <label title="Appearance" className="relative ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-full border border-current/20 text-[color:var(--imail-brand)] hover:bg-black/5 focus-within:ring-2 focus-within:ring-[#cdab50] dark:text-white">
       <Icon size={18} aria-hidden="true" />
       <select aria-label="Appearance" value={preferences.theme}
         className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

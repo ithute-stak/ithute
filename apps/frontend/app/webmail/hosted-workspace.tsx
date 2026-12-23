@@ -1633,10 +1633,11 @@ export function HostedMailWorkspace() {
           onClick={() => setSidebarHidden(value => !value)}><Menu size={18} /></button>
         <div className="imail-ithute-banner" role="img" aria-label="iMail" />
         <div className="min-w-0"><p className="truncate text-sm font-black text-slate-950 dark:text-white">{displayName || address}</p><p className="truncate text-[10px] font-semibold text-slate-500">Ithute hosted mailbox</p></div>
-        <div className="ml-auto flex items-center gap-0.5">
+        <MailAppearanceSwitch />
+        <div className="flex items-center gap-0.5">
           <button type="button" onClick={() => void refresh()} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Refresh"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /></button>
           {sidebarHidden && <button type="button" className="hidden h-10 items-center gap-2 rounded-full bg-[color:var(--imail-folder)] px-4 text-sm font-bold lg:flex" onClick={() => startNew()}><PenLine size={16} /> Compose</button>}
-          <MailAppearanceSwitch />
+          
           <button type="button" onClick={() => setSettingsOpen(true)} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Settings"><Settings2 size={17} /></button>
           <button type="button" onClick={() => void logout()} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10" title="Sign out"><LogOut size={17} /></button>
         </div>
