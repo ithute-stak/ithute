@@ -1,5 +1,6 @@
 "use client";
 
+import { MailIconRail } from "./mail-icon-rail";
 import Link from "next/link";
 import {
   Archive,
@@ -389,7 +390,7 @@ export function HostedMailWorkspace() {
   const [verdictSaving, setVerdictSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileFolders, setMobileFolders] = useState(false);
   const [contactsExpanded, setContactsExpanded] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -1624,19 +1625,20 @@ export function HostedMailWorkspace() {
     </section>
   );
 
+  const orderedFolders = [...folders].sort((a, b) => Number(b.name.toUpperCase() === "INBOX") - Number(a.name.toUpperCase() === "INBOX"));
   return (
     <main className={`imail-hosted-workspace min-h-screen ${theme === "dark" ? "bg-[#0b1110] text-slate-100" : theme === "ithute" ? "bg-[#eef4f1] text-slate-900" : "bg-[#f4f6f8] text-slate-900"}`}>
       <header className="sticky top-0 z-40 flex h-16 items-center gap-2 border-b border-slate-200 bg-white/95 px-2 backdrop-blur dark:border-white/10 dark:bg-slate-950/95 sm:px-4">
         <button className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 lg:hidden" onClick={() => setMobileFolders(true)} aria-label="Open folders"><Menu size={20} /></button>
         <button type="button" className="hidden h-10 w-10 shrink-0 place-items-center rounded-full border border-current/10 hover:bg-black/5 lg:grid"
-          aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!sidebarHidden}
-          onClick={() => setSidebarHidden(value => !value)}><Menu size={18} /></button>
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}
+          onClick={() => setSidebarCollapsed(value => !value)}><Menu size={18} /></button>
         <div className="imail-ithute-banner" role="img" aria-label="iMail" />
         <div className="min-w-0"><p className="truncate text-sm font-black text-slate-950 dark:text-white">{displayName || address}</p><p className="truncate text-[10px] font-semibold text-slate-500">Ithute hosted mailbox</p></div>
         <MailAppearanceSwitch />
         <div className="flex items-center gap-0.5">
           <button type="button" onClick={() => void refresh()} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Refresh"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /></button>
-          {sidebarHidden && <button type="button" className="hidden h-10 items-center gap-2 rounded-full bg-[color:var(--imail-folder)] px-4 text-sm font-bold lg:flex" onClick={() => startNew()}><PenLine size={16} /> Compose</button>}
+          {sidebarCollapsed && <button type="button" className="hidden h-10 items-center gap-2 rounded-full bg-[color:var(--imail-folder)] px-4 text-sm font-bold lg:flex" onClick={() => startNew()}><PenLine size={16} /> Compose</button>}
           
           <button type="button" onClick={() => setSettingsOpen(true)} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Settings"><Settings2 size={17} /></button>
           <button type="button" onClick={() => void logout()} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10" title="Sign out"><LogOut size={17} /></button>
@@ -1644,14 +1646,14 @@ export function HostedMailWorkspace() {
       </header>
 
       <div className="flex h-[calc(100vh-4rem)] min-h-0">
-        <aside className={`${mobileFolders ? "fixed inset-0 z-50 flex" : "hidden"} w-full bg-black/30 lg:static ${sidebarHidden ? "lg:hidden" : "lg:flex"} lg:w-[244px] lg:shrink-0 lg:bg-transparent`}>
+        <aside className={`${mobileFolders ? "fixed inset-0 z-50 flex" : "hidden"} w-full bg-black/30 lg:static ${sidebarCollapsed ? "lg:hidden" : "lg:flex"} lg:w-[244px] lg:shrink-0 lg:bg-transparent`}>
           <button aria-label="Close folders" className="absolute inset-0 lg:hidden" onClick={() => setMobileFolders(false)} />
           <div className="relative flex h-full w-[84%] max-w-[286px] flex-col border-r border-slate-200 bg-white p-3 dark:border-white/10 dark:bg-[color:var(--imail-night)] lg:w-[214px] lg:max-w-none xl:w-[224px]">
             <div className="mb-1 flex items-center justify-between px-2 lg:hidden"><span className="text-sm font-black">Folders</span><button type="button" onClick={() => setMobileFolders(false)} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100"><X size={18} /></button></div>
             <button type="button" onClick={() => { startNew(); setMobileFolders(false); }} className="mb-3 flex h-12 w-full items-center gap-3 rounded-2xl bg-[color:var(--imail-folder)] px-4 text-sm font-black text-[color:var(--imail-brand)] shadow-sm transition hover:bg-[color:var(--imail-selected)]" title="Compose"><PenLine size={18} /> Compose</button>
             <nav aria-label="Mailbox folders" className="min-h-0 flex-1 space-y-1 overflow-y-auto">
               <p className="px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-300">Mailboxes</p>
-              {[...folders].sort((a, b) => Number(b.name.toUpperCase() === "INBOX") - Number(a.name.toUpperCase() === "INBOX")).map((item) => {
+              {orderedFolders.map((item) => {
                 const active = folder === item.name && inboxView === "primary";
                 const count = countFor(item.name);
                 return <button aria-current={active ? "page" : undefined} key={item.name} type="button" onClick={() => openFolder(item.name)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm ${active ? "bg-[color:var(--imail-folder)] font-black text-[color:var(--imail-brand)]" : "font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5"}`} title={item.name}>{folderIcon(item.name)}<span className="min-w-0 flex-1 truncate">{item.name}</span>{count ? <span className={`text-[10px] ${active ? "font-black text-[color:var(--imail-brand)]" : "font-bold text-slate-400"}`}>{count}</span> : null}</button>;
@@ -1664,6 +1666,18 @@ export function HostedMailWorkspace() {
             <div className="mt-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-white/10 dark:bg-white/[.035]"><p className="truncate text-xs font-black text-slate-800 dark:text-white">{displayName || address}</p>{displayName ? <p className="mt-0.5 truncate text-[10px] font-medium text-slate-500">{address}</p> : null}<Link href="/webmail/settings" className="mt-2 inline-flex text-[10px] font-black text-[color:var(--imail-brand)] hover:underline">Full mailbox settings</Link></div>
           </div>
         </aside>
+        {sidebarCollapsed && <MailIconRail
+          folders={orderedFolders.map(({ name }) => ({
+            label: name, icon: folderIcon(name),
+            active: folder === name && inboxView === "primary",
+            open: () => openFolder(name),
+          }))}
+          shortcuts={[
+            { label: "Starred", icon: <Star size={17} />, active: inboxView === "starred", open: () => openVirtualView("starred") },
+            { label: "Attachments", icon: <Paperclip size={17} />, active: inboxView === "attachments", open: () => openVirtualView("attachments") },
+          ]}
+          settings={() => setSettingsOpen(true)}
+        />}
 
         <div className="min-w-0 flex-1 overflow-hidden">
           {noPane ? (
