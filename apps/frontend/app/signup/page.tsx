@@ -60,6 +60,7 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
 }
 
 export default function SignupPage() {
+  const [mailSetup, setMailSetup] = useState(false);
   const [plan, setPlan] = useState("");
   const [plans, setPlans] = useState<PricingPlan[]>([]);
   const [plansLoading, setPlansLoading] = useState(true);
@@ -69,6 +70,7 @@ export default function SignupPage() {
   const [platform, setPlatform] = useState<PlatformMode | null>(null);
 
   useEffect(() => {
+    setMailSetup(new URLSearchParams(window.location.search).get("from") === "imail");
     const requestedPlan = new URLSearchParams(window.location.search).get("plan");
     void Promise.all([
       fetch(`${API}/public/platform-mode`, { credentials: "include" })
@@ -148,7 +150,7 @@ export default function SignupPage() {
             <div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0 text-[#8a7632]" size={18} /><span>Your password is never sent by email. Use only the verification link sent by Ithute, then return to the secure sign-in page. Your selected package starts only after Ithute approves the company application.</span></div>
           </div>
           <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <Link href="/login" className="inline-flex items-center gap-2 rounded-xl bg-[#123a38] px-6 py-3 text-sm font-black text-white shadow-lg shadow-[#123a38]/10">Continue to sign in <ArrowRight size={15} /></Link>
+            <Link href={mailSetup ? "/login?from=imail" : "/login"} className="inline-flex items-center gap-2 rounded-xl bg-[#123a38] px-6 py-3 text-sm font-black text-white shadow-lg shadow-[#123a38]/10">Continue to sign in <ArrowRight size={15} /></Link>
             <Link href="/" className="inline-flex items-center gap-2 rounded-xl border border-[#dce4df] px-5 py-3 text-sm font-black text-[#456057]"><ArrowLeft size={15} /> Home</Link>
           </div>
         </div>
@@ -175,7 +177,7 @@ export default function SignupPage() {
               <div className="rounded-2xl border border-[#e2e8e4] bg-[#f8faf9] p-4"><Globe2 size={18} className="text-[#285b55]" /><p className="mt-3 text-xs font-black">Verified platform domain</p><p className="mt-1 text-[10px] leading-5 text-[#718078]">Registration never opens from a raw bootstrap address.</p></div>
               <div className="rounded-2xl border border-[#e2e8e4] bg-[#f8faf9] p-4"><Mail size={18} className="text-[#285b55]" /><p className="mt-3 text-xs font-black">Secure email delivery</p><p className="mt-1 text-[10px] leading-5 text-[#718078]">Verification mail must be available before public signup opens.</p></div>
             </div>
-            <div className="mt-7 flex flex-wrap gap-3"><Link href="/login" className="inline-flex items-center gap-2 rounded-xl bg-[#123a38] px-5 py-3 text-sm font-black text-white">Platform owner sign in <ArrowRight size={15} /></Link><Link href="/" className="inline-flex items-center gap-2 rounded-xl border border-[#dce4df] px-5 py-3 text-sm font-black text-[#456057]"><ArrowLeft size={15} /> Back home</Link></div>
+            <div className="mt-7 flex flex-wrap gap-3"><Link href={mailSetup ? "/login?from=imail" : "/login"} className="inline-flex items-center gap-2 rounded-xl bg-[#123a38] px-5 py-3 text-sm font-black text-white">Platform owner sign in <ArrowRight size={15} /></Link><Link href="/" className="inline-flex items-center gap-2 rounded-xl border border-[#dce4df] px-5 py-3 text-sm font-black text-[#456057]"><ArrowLeft size={15} /> Back home</Link></div>
           </section>
         </div>
       </main>
@@ -187,7 +189,7 @@ export default function SignupPage() {
       <header className="border-b border-[#dbe4df] bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1220px] items-center justify-between gap-4 px-5 py-4 sm:px-8">
           <Link href="/" className="text-[#123a38]"><BrandMark compact /></Link>
-          <div className="flex items-center gap-2"><Link href="/pricing" className="hidden rounded-lg px-3 py-2 text-xs font-black text-[#537068] sm:inline">View packages</Link><Link href="/login" className="rounded-xl border border-[#d5e1db] px-4 py-2.5 text-xs font-black text-[#123a38]">Sign in</Link></div>
+          <div className="flex items-center gap-2"><Link href="/pricing" className="hidden rounded-lg px-3 py-2 text-xs font-black text-[#537068] sm:inline">View packages</Link><Link href={mailSetup ? "/login?from=imail" : "/login"} className="rounded-xl border border-[#d5e1db] px-4 py-2.5 text-xs font-black text-[#123a38]">Sign in</Link></div>
         </div>
       </header>
 
@@ -254,7 +256,7 @@ export default function SignupPage() {
             <button disabled={busy || plansLoading || !plan} className="sm:col-span-2 flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#123a38] px-5 text-sm font-black text-white shadow-[0_14px_30px_rgba(18,58,56,.16)] transition hover:-translate-y-0.5 hover:bg-[#285b55] disabled:cursor-wait disabled:translate-y-0 disabled:opacity-60">{busy ? "Creating your secure workspace…" : "Submit company application"}{!busy ? <ArrowRight size={16} /> : null}</button>
           </form>
 
-          <div className="mt-6 flex flex-col gap-3 border-t border-[#e8eeea] pt-5 text-xs text-[#718078] sm:flex-row sm:items-center sm:justify-between"><span>Already registered? <Link href="/login" className="font-black text-[#285b55]">Sign in securely</Link></span><Link href="/pricing" className="inline-flex items-center gap-1 font-black text-[#45655b]">Compare packages <ArrowRight size={13} /></Link></div>
+          <div className="mt-6 flex flex-col gap-3 border-t border-[#e8eeea] pt-5 text-xs text-[#718078] sm:flex-row sm:items-center sm:justify-between"><span>Already registered? <Link href={mailSetup ? "/login?from=imail" : "/login"} className="font-black text-[#285b55]">Sign in securely</Link></span><Link href="/pricing" className="inline-flex items-center gap-1 font-black text-[#45655b]">Compare packages <ArrowRight size={13} /></Link></div>
         </section>
       </div>
     </main>

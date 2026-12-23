@@ -237,6 +237,7 @@ export function WebmailEntry() {
                   {loading ? "Signing in…" : "Sign in"}
                   {!loading ? <ArrowRight size={17} /> : null}
                 </button>
+                <Link href="/imail/setup" className="imail-login-secondary">Create email account</Link>
               </form>
             ) : (
               <div className="imail-login-form">

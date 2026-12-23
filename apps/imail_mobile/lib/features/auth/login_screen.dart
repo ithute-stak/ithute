@@ -1,3 +1,4 @@
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/imail_brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -119,6 +120,19 @@ class _LoginScreenState extends State<LoginScreen> {
                                 SizedBox(width: 10),
                                 Icon(Icons.arrow_forward_rounded, size: 20),
                               ]),
+                            ),
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final uri = Uri.base.scheme == 'https' || Uri.base.scheme == 'http'
+                                    ? Uri.base.resolve('/imail/setup')
+                                    : Uri.https('ithute.co.ls', '/imail/setup');
+                                if (!await launchUrl(uri, webOnlyWindowName: '_self') && context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Open $uri to create email accounts.')));
+                                }
+                              },
+                              icon: const Icon(Icons.alternate_email),
+                              label: const Text('Create email account'),
                             ),
                           ]),
                         ),

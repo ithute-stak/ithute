@@ -30,6 +30,9 @@ const capabilities = [
 
 export default function Login() {
   const router = useRouter();
+  const [mailSetup, setMailSetup] = useState(false);
+  const destination = mailSetup ? "/imail/setup" : "/dashboard";
+  const centralLogin = API + "/auth/ithute/login" + (mailSetup ? "?next=%2Fimail%2Fsetup" : "");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [mfaRequired, setMfaRequired] = useState(false);
@@ -45,6 +48,7 @@ export default function Login() {
   const [stepUpRisk, setStepUpRisk] = useState<{ level: string; score: number } | null>(null);
 
   useEffect(() => {
+    setMailSetup(new URLSearchParams(window.location.search).get("from") === "imail");
     void fetch(`${API}/auth/capabilities`, { cache: "no-store" })
       .then((response) => response.ok ? response.json() : null)
       .then((data) => {
@@ -91,12 +95,12 @@ export default function Login() {
         const body = await response.json().catch(() => ({}));
         const structured = typeof body.detail === "object" && body.detail ? body.detail : null;
         if (structured?.code === "CENTRAL_AUTH_REQUIRED") {
-          window.location.assign(`${API}/auth/ithute/login`);
+          window.location.assign(centralLogin);
           return;
         }
         throw new Error(String(structured?.message || body.detail || "Passkey sign-in could not be verified."));
       }
-      router.replace("/dashboard");
+      router.replace(destination);
       router.refresh();
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "NotAllowedError") {
@@ -140,7 +144,7 @@ export default function Login() {
           ? String(structured.message)
           : String(body.detail || "We could not sign you in with those credentials.");
         if (code === "CENTRAL_AUTH_REQUIRED") {
-          window.location.assign(`${API}/auth/ithute/login`);
+          window.location.assign(centralLogin);
           return;
         }
         if (code === "AUTH_STEP_UP_REQUIRED") {
@@ -176,7 +180,7 @@ export default function Login() {
         return;
       }
 
-      router.replace("/dashboard");
+      router.replace(destination);
       router.refresh();
     } catch {
       setError("The secure control plane could not be reached. Please try again shortly.");
@@ -371,7 +375,7 @@ export default function Login() {
                       Optional account hardening. If you permanently enable it in Security, every device will be required to use Central Authentication.
                     </p>
                     <a
-                      href={`${API}/auth/ithute/login`}
+                      href={centralLogin}
                       className="mt-3 inline-flex items-center gap-2 text-[11px] font-extrabold text-[#285b55] hover:text-[#123a38]"
                     >
                       Sign in with Central Authentication <ArrowRight size={13} />
