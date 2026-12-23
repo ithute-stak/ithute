@@ -1,4 +1,3 @@
-import html
 import re
 from email import policy
 from email.parser import BytesParser
@@ -19,6 +18,7 @@ from app.services.external_webmail import (
 )
 from app.services.webmail import (
     WebmailError,
+    _mail_images,
     _fetch_raw,
     _imap,
     _select,
@@ -54,8 +54,6 @@ CSS_SANITIZER = CSSSanitizer(
         "text-transform", "vertical-align", "white-space", "width", "word-break",
     ],
 )
-REMOTE_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
-IMG_ALT_RE = re.compile(r"""\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
 EMPTY_SAFE_LINK_RE = re.compile(
     r'(<a\b[^>]*\bhref=["\'](?:https?://|mailto:)[^"\']+["\'][^>]*>)\s*(</a\s*>)',
     re.IGNORECASE,
@@ -89,34 +87,52 @@ def _html_body(raw: bytes, *, show_images: bool = False) -> tuple[str, bool, int
         return "", False, 0, 0
 
     html_value = SCRIPT_STYLE_RE.sub("", html_value)
-    image_count = len(REMOTE_IMAGE_RE.findall(html_value))
-    # Remote images stay blocked by default. If the user explicitly chooses to
-    # show them, the sanitizer may retain only http/https image sources. Otherwise
-    # preserve the human-readable alt text so image-backed action buttons remain usable.
-    def _blocked_image_label(match: re.Match[str]) -> str:
-        alt = IMG_ALT_RE.search(match.group(0))
-        if alt is None:
-            return ""
-        value = next((part for part in alt.groups() if part is not None), "")
-        return html.escape(value.strip())
+    image_count = 0
 
-    if not show_images:
-        html_value = REMOTE_IMAGE_RE.sub(_blocked_image_label, html_value)
+    # Resolve only sanitized img tokens against bounded raster parts in this
+    # message. Never enable the data protocol for sender-supplied markup.
+    def images(source):
+        nonlocal image_count
+        tokens = list(source)
+        refs = [
+            token["data"].get((None, "src"), "")
+            for token in tokens if token.get("name") == "img" and token["type"] == "EmptyTag"
+        ]
+        wanted = "".join(f'<img src="{ref}">' for ref in refs
+                         if re.fullmatch(r"cid:[a-zA-Z0-9._@+-]{1,180}", ref))
+        parts = _mail_images(parsed, wanted)
+        budget = 2_000_000
+        for token in tokens:
+            if token.get("name") == "img" and token["type"] == "EmptyTag":
+                attrs = token["data"]
+                src = attrs.get((None, "src"), "")
+                data = parts.get(src[4:]) if src.startswith("cid:") else None
+                if data and len(data) <= budget:
+                    kind = "png" if data.startswith("iVBOR") else "jpeg"
+                    attrs[None, "src"] = f"data:image/{kind};base64,{data}"
+                    budget -= len(data)
+                else:
+                    remote = bool(re.match(r"https?://", src, re.I))
+                    image_count += int(remote)
+                    if not (remote and show_images):
+                        yield {"type": "Characters", "data": attrs.get((None, "alt"), "")}
+                        continue
+            yield token
 
-    safe = bleach.clean(
-        html_value,
+    safe = bleach.Cleaner(
+        filters=[images],
         tags=ALLOWED_TAGS,
         attributes=ALLOWED_ATTRIBUTES,
-        protocols=["http", "https", "mailto"],
+        protocols=["http", "https", "mailto", "cid"],
         css_sanitizer=CSS_SANITIZER,
         strip=True,
-    )
+    ).clean(html_value)
     # A legitimate action anchor can still be empty when the sender used a
     # decorative/background-only button. Keep the safe URL clickable with a
     # neutral label instead of silently hiding the action from the user.
     safe = EMPTY_SAFE_LINK_RE.sub(r"\1Open secure link\2", safe)
     blocked = 0 if show_images else image_count
-    return safe[:2_000_000], True, blocked, image_count
+    return safe[:4_000_000], True, blocked, image_count
 
 
 def _uid(value: str) -> str:

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as parser;
+import 'inline_picture.dart' if (dart.library.js_interop) 'inline_picture_web.dart';
 import 'mail_link.dart' if (dart.library.js_interop) 'mail_link_web.dart';
 
 /// Match web addresses without interpreting the message as markup.
@@ -199,7 +200,7 @@ class MailDocument {
         final data = id == null ? null : images[id];
         if (data is! String || data.isEmpty || data.length > 683000 || imageCount >= 8) return alt;
         imageCount++;
-        return '<span data-mail-image="$id">${alt.isEmpty ? "[Image]" : alt}</span>';
+        return '<div data-mail-image="$id">${alt.isEmpty ? "[Image]" : alt}</div>';
       }
       if (blocked.contains(node.localName)) return '';
       final tag = node.localName;
@@ -338,12 +339,7 @@ class SafeMailBody extends StatelessWidget {
         final data = images[id];
         if (data is! String) return Text(element.text);
         try {
-          return ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 360),
-            child: Image.memory(base64Decode(data), fit: BoxFit.contain,
-              semanticLabel: element.text,
-              errorBuilder: (_, error, stack) => Text(element.text)),
-          );
+          return inlinePicture(base64Decode(data), element.text);
         } on FormatException {
           return Text(element.text);
         }

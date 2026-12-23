@@ -87,3 +87,24 @@ def test_javascript_links_remain_blocked() -> None:
 
     assert "javascript:" not in safe
     assert "Bad link" in safe
+
+
+
+def test_related_image_and_external_pixel_are_independent():
+    import base64
+    msg = EmailMessage()
+    msg.set_content("Plain")
+    msg.add_alternative(
+        '<b>Before</b><img src="cid:logo@local" width="115"><i>After</i>'
+        '<img src="https://tracker.invalid/pixel"><img src="cid:missing">'
+        '<img src="data:image/svg+xml;base64,AAAA" onerror="alert(1)">',
+        subtype="html",
+    )
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    msg.get_payload()[1].add_related(base64.b64decode(png), maintype="image", subtype="png", cid="<logo@local>")
+    for show in (False, True):
+        safe, _, blocked, total = _html_body(msg.as_bytes(), show_images=show)
+        assert total == 1 and blocked == int(not show)
+        assert safe.index("<b>Before") < safe.index("data:image/png;base64," + png) < safe.index("<i>After")
+        assert ("tracker.invalid" in safe) == show
+        assert "svg" not in safe and "onerror" not in safe and "cid:" not in safe
