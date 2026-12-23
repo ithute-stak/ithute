@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/core/imail_brand.dart';
 import 'package:file_picker/file_picker.dart' show PlatformFile;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:imail_mobile/main.dart' show InboxScreen, MailFolderNavigation, imailTheme;
@@ -1091,6 +1092,36 @@ void main() {
     expect(draft.message, isNot(contains('3ce4ba0d')));
     expect(draft.pdf!.bytes, utf8.encode('%PDF-sample'));
     api.close();
+  });
+
+  testWidgets('unread remains distinct when selected and clears on read', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    for (final brightness in Brightness.values) {
+      final theme = imailTheme(brightness);
+      for (final width in [320.0, 420.0, 1024.0]) {
+        tester.view.physicalSize = Size(width, 640);
+        for (final selected in [false, true]) {
+          for (final seen in [false, true]) {
+            await tester.pumpWidget(MaterialApp(theme: theme, home: Scaffold(body: MessageTile(
+              selected: selected, row: {'from': 'Ithute', 'subject': 'Test message',
+                'date': '2026-12-02', 'seen': seen, 'flagged': true, 'attachments': [1]},
+              onOpen: () {}, onAction: (_) {},
+            ))));
+            await tester.pumpAndSettle();
+            expect(find.byType(UnreadMarker), seen ? findsNothing : findsOneWidget);
+            expect(tester.widget<Text>(find.text('Test message')).style!.fontWeight,
+              seen ? FontWeight.w400 : FontWeight.w700);
+            final surface = tester.widget<Material>(find.descendant(
+              of: find.byType(MessageTile), matching: find.byType(Material)).first).color;
+            expect(surface, selected ? theme.colorScheme.primaryContainer :
+              seen ? theme.colorScheme.surfaceContainerLowest : Ithute.unreadSurface(theme.colorScheme));
+            expect(tester.takeException(), isNull);
+          }
+        }
+      }
+    }
   });
 
   testWidgets('empty subjects and address-only senders remain readable', (tester) async {

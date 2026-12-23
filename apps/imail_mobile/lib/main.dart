@@ -1,3 +1,4 @@
+import 'core/imail_brand.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -16,7 +17,7 @@ import 'features/mailbox/message_reader.dart';
 import 'features/mailbox/message_tile.dart';
 
 ThemeData imailTheme(Brightness brightness) {
-  final colors = ColorScheme.fromSeed(seedColor: const Color(0xff08765a), brightness: brightness);
+  final colors = Ithute.scheme(brightness);
   return ThemeData(
     colorScheme: colors,
     useMaterial3: true,
@@ -162,7 +163,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     }
     if (state.status == MailboxStatus.loading) {
       return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Image.network('/brand/imail-logo.webp', width: 220, height: 96, errorBuilder: (_, __, ___) => const Text('iMail')),
+        const SizedBox(width: 280, child: MailBanner(height: 106)),
         const SizedBox(height: 20),
         const CircularProgressIndicator(),
         const SizedBox(height: 16),
@@ -188,11 +189,11 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         icon: const Icon(Icons.menu), onPressed: () => setState(() => collapsed = !collapsed)) : null,
       titleSpacing: 8,
       title: Row(children: [
-        if (desktop) SizedBox(width: 192, child: Row(children: [
-          Icon(Icons.mark_email_read_rounded, color: colors.primary, size: 29),
-          const SizedBox(width: 10),
-          Text('iMail', style: TextStyle(fontWeight: FontWeight.w800, color: colors.onSurface)),
-        ])),
+        if (desktop)
+          const Padding(padding: EdgeInsets.only(right: 24),
+            child: SizedBox(width: 168, child: MailBanner(height: 46)))
+        else if (width >= 320)
+          const Padding(padding: EdgeInsets.only(right: 8), child: MailLogo(height: 32, mark: true)),
         Expanded(child: Text(state.folder, maxLines: 1, overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600))),
         if (canCompose && !compact) Flexible(flex: 2, child: Align(alignment: Alignment.centerRight,
@@ -254,6 +255,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         ]));
         case MailboxStatus.ready:
           final filtered = state.visibleMessages;
+          final unreadCount = state.messages.where((row) => row['seen'] != true).length;
           final visible = unreadFirst ? [
             ...filtered.where((row) => row['seen'] != true),
             ...filtered.where((row) => row['seen'] == true),
@@ -303,7 +305,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                 title: const Text('Offline · Recently opened mail only'),
                 subtitle: Text('Last synced ${TimeOfDay.fromDateTime(state.synced!).format(context)}'),
                 trailing: TextButton(onPressed: context.read<MailboxCubit>().sync, child: const Text('Retry'))),
-            Padding(padding: const EdgeInsets.fromLTRB(16, 2, 12, 8), child: Text('${visible.length} of ${state.messages.length} loaded messages', style: Theme.of(context).textTheme.labelSmall)),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 2, 12, 8), child: Text('${visible.length} of ${state.messages.length} loaded messages · $unreadCount unread', style: Theme.of(context).textTheme.labelMedium?.copyWith(color: unreadCount > 0 ? colors.primary : colors.onSurfaceVariant, fontWeight: unreadCount > 0 ? FontWeight.bold : FontWeight.normal))),
             if (!state.offline && context.read<MailboxCubit>().query.isNotEmpty) ListTile(title: Text('Search: $query', maxLines: 1, overflow: TextOverflow.ellipsis), trailing: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => context.read<MailboxCubit>().load(search: ''))),
             Expanded(child: RefreshIndicator(
             onRefresh: () => context.read<MailboxCubit>().load(),
@@ -390,8 +392,7 @@ class MailFolderNavigation extends StatelessWidget {
     child: ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        if (closeDrawer) const ListTile(leading: Icon(Icons.mark_email_read_rounded),
-          title: Text('iMail', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+        if (closeDrawer) const MailBanner(),
         ListTile(
           leading: const Icon(Icons.account_circle_outlined),
           title: Text(state.address.isEmpty ? 'Current mailbox' : state.address, maxLines: 2, overflow: TextOverflow.ellipsis),

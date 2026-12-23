@@ -1,3 +1,4 @@
+import '../../core/imail_brand.dart';
 import 'package:flutter/material.dart';
 
 class MessageTile extends StatelessWidget {
@@ -44,11 +45,14 @@ class MessageTile extends StatelessWidget {
             const PopupMenuItem(value: 'move', child: Text('Move to folder')),
             const PopupMenuItem(value: 'delete', child: Text('Delete')),
           ]);
-    final senderLabel = Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.titleSmall?.copyWith(fontWeight: unread ? FontWeight.w800 : FontWeight.w600));
+    final senderLabel = Row(children: [
+      if (unread) const UnreadMarker(),
+      Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: unread ? FontWeight.w700 : FontWeight.w400))),
+    ]);
     final date = Tooltip(message: row['date']?.toString() ?? '', child: Text(displayDate(context),
       maxLines: 1, overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.labelSmall?.copyWith(color: unread ? colors.primary : colors.onSurfaceVariant)));
+      style: theme.textTheme.labelSmall?.copyWith(fontWeight: unread ? FontWeight.bold : FontWeight.normal, color: unread ? colors.primary : colors.onSurfaceVariant)));
     final avatar = CircleAvatar(radius: 18,
       backgroundColor: unread ? colors.primary : colors.secondaryContainer,
       foregroundColor: unread ? colors.onPrimary : colors.onSecondaryContainer,
@@ -59,17 +63,17 @@ class MessageTile extends StatelessWidget {
         child: const Icon(Icons.attach_file, size: 17)),
     ]);
     return Material(
-      color: selected ? colors.primaryContainer.withValues(alpha: .55) : unread ? colors.surface : colors.surfaceContainerLowest,
+      color: selected ? colors.primaryContainer : unread ? Ithute.unreadSurface(colors) : colors.surfaceContainerLowest,
       child: InkWell(onTap: onOpen, child: Container(
         decoration: BoxDecoration(border: Border(
-          left: BorderSide(color: selected || unread ? colors.primary : Colors.transparent, width: 3),
+          left: BorderSide(color: selected ? colors.primary : unread ? Ithute.gold : Colors.transparent, width: 4),
           bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: .6)))),
         child: LayoutBuilder(builder: (context, box) {
           final wide = box.maxWidth >= 760;
           final roomy = box.maxWidth > 365;
           final title = Text(subject.isEmpty ? '(No subject)' : subject, maxLines: wide ? 1 : 2,
             overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: unread ? FontWeight.w700 : FontWeight.w500));
+              fontWeight: unread ? FontWeight.w700 : FontWeight.w400));
           final preview = Text(snippet, maxLines: 1, overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant));
           return Padding(padding: EdgeInsets.fromLTRB(roomy ? 14 : 8, 9, 4, 9),
