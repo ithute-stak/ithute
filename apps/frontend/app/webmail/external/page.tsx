@@ -1,7 +1,7 @@
 "use client";
 
 import { useMailSidebar } from "../use-mail-sidebar";
-import { watchMailCounts } from "../mail-live-counts";
+import { useMailboxRows, useLiveMailbox } from "../mail-live-counts";
 import { MailIconRail } from "../mail-icon-rail";
 import Link from "next/link";
 import {
@@ -34,7 +34,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import { ExternalMailCompose } from "../external-compose";
 import { MailContent, MailPrivacyNote } from "../mail-content";
@@ -57,7 +57,6 @@ import {
 const PAGE_SIZE = 50;
 
 type Folder = { name: string; raw?: string };
-type FolderCount = { name: string; messages: number; unseen: number };
 type Attachment = { index: number; filename: string; content_type: string; size: number };
 type MessageRow = {
   uid: string;
@@ -192,9 +191,9 @@ export default function ExternalWebmailPage() {
   const [smtpSecurity, setSmtpSecurity] = useState("ssl");
 
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [counts, setCounts] = useState<FolderCount[]>([]);
+  const mailbox = useMailboxRows<MessageRow>();
+  const { messages, counts, setCounts, setMessages, countsRevision, confirmFlags } = mailbox;
   const [folder, setFolder] = useState("INBOX");
-  const [messages, setMessages] = useState<MessageRow[]>([]);
   const [selected, setSelected] = useState<MessageRow | null>(null);
   const [messageContent, setMessageContent] = useState<MessageContent | null>(null);
   const [query, setQuery] = useState("");
@@ -219,7 +218,6 @@ export default function ExternalWebmailPage() {
     return row.unseen;
   }, [counts]);
 
-  const countsRevision = useRef(0);
   const loadFolders = useCallback(async () => {
     const revision = ++countsRevision.current;
     const [foldersResponse, countsResponse] = await Promise.all([external("/folders", { signal: AbortSignal.timeout(15000) }), external("/folder-counts", { cache: "no-store", signal: AbortSignal.timeout(15000) })]);
@@ -230,12 +228,10 @@ export default function ExternalWebmailPage() {
       const data = await countsResponse.json();
       if (revision !== countsRevision.current) return;
       setCounts(data.items || []);
-      return (data.items as FolderCount[] | undefined)?.find(row => row.name.toUpperCase() === "INBOX")?.messages;
     }
   }, []);
 
   const [submitted, setSubmitted] = useState("");
-  const refreshInbox = useRef<(() => void) | null>(null);
   const loadMessages = useCallback(async (target: string, search = "") => {
     setSubmitted(search.trim());
     setLoading(true); setError("");
@@ -288,45 +284,8 @@ export default function ExternalWebmailPage() {
     return () => { active = false; };
   }, [loadFolders, loadMessages, loadPreferences]);
 
-  useEffect(() => {
-    if (!session) return;
-    const stop = watchMailCounts(loadFolders, true, () => refreshInbox.current?.());
-    return () => { countsRevision.current++; stop(); };
-  }, [loadFolders, session]);
-
-  useEffect(() => {
-    if (!session || loading || folder.toUpperCase() !== "INBOX") return;
-    const controller = new AbortController();
-    let pending = false;
-    let again = false;
-    async function reconcile() {
-      if (document.hidden || controller.signal.aborted) return;
-      if (pending) { again = true; return; }
-      pending = true;
-      try {
-        const params = new URLSearchParams({ folder, limit: String(PAGE_SIZE), offset: "0" });
-        if (submitted) params.set("q", submitted);
-        const response = await external(`/messages?${params}`, {
-          cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]),
-        });
-        if (!response.ok) return;
-        const data = await response.json();
-        if (!controller.signal.aborted && Array.isArray(data.items)) setMessages(data.items);
-      } catch {
-        // Keep the open message and retry on the next signal.
-      } finally {
-        pending = false;
-        if (again) { again = false; void reconcile(); }
-      }
-    }
-    refreshInbox.current = () => void reconcile();
-    const timer = window.setInterval(refreshInbox.current, 30000);
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-      refreshInbox.current = null;
-    };
-  }, [session, folder, submitted, loading]);
+  useLiveMailbox(mailbox, external, session?.address || "", folder, submitted,
+    PAGE_SIZE, 0, loading, setSelected);
 
   useEffect(() => {
     if (!notice) return;
@@ -386,10 +345,9 @@ export default function ExternalWebmailPage() {
       const response = await external(`/messages/${row.uid}?folder=${encodeURIComponent(folder)}`);
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to open message");
       const full = await response.json();
-      setSelected(full);
+      setSelected({ ...full, seen: true });
       void loadMessageContent(full, false);
-      setMessages((current) => current.map((item) => item.uid === row.uid ? { ...item, seen: true } : item));
-      void loadFolders();
+      confirmFlags(folder, new Set([row.uid]), { seen: true });
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to open message"); }
     finally { setMessageLoading(false); }
   }
@@ -406,9 +364,8 @@ export default function ExternalWebmailPage() {
   async function toggleSeen(row: MessageRow) {
     const response = await external(`/messages/${row.uid}/flags?folder=${encodeURIComponent(folder)}`, { method: "PATCH", body: JSON.stringify({ seen: !row.seen }) });
     if (response.ok) {
-      setMessages((current) => current.map((item) => item.uid === row.uid ? { ...item, seen: !row.seen } : item));
+      confirmFlags(folder, new Set([row.uid]), { seen: !row.seen });
       if (selected?.uid === row.uid) setSelected((current) => current ? { ...current, seen: !row.seen } : current);
-      void loadFolders();
     }
   }
 

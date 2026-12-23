@@ -153,12 +153,41 @@ void main() {
   });
 
   group('Inbox alerts', () {
+    testWidgets('confirmed flags update the row and full count before verification returns', (tester) async {
+      final api = SyncApi(accountId: 'scoped');
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      final alerts = MailAlerts(mailbox, () {});
+      try {
+        await tester.pump();
+        expect(alerts.counts?.unread, 4);
+        api.countsGate = Completer<void>();
+        alerts.confirmedRead('INBOX', '1');
+        alerts.confirmedRead('INBOX', '1');
+        expect(mailbox.state.messages.single['seen'], true);
+        expect(alerts.unreadFor(api.address)['INBOX'], 3);
+        expect(alerts.counts?.unread, 3);
+        await tester.pump();
+        alerts.confirmedSeen('INBOX', '1', false);
+        expect(mailbox.state.messages.single['seen'], false);
+        expect(alerts.unreadFor(api.address)['INBOX'], 4);
+        expect(alerts.counts?.unread, 4);
+        api.countsGate!.complete();
+        await tester.pump();
+        expect(alerts.counts?.unread, 4);
+      } finally {
+        alerts.dispose();
+        await mailbox.close();
+        api.close();
+      }
+    });
+
     testWidgets('scoped fallback updates and discards late results on sign out', (tester) async {
       final api = SyncApi(accountId: 'scoped');
       final mailbox = MailboxCubit(api);
       await mailbox.load();
       var arrivals = 0;
-      final alerts = MailAlerts(mailbox, () => arrivals++, () {});
+      final alerts = MailAlerts(mailbox, () => arrivals++);
       try {
         await tester.pump();
         expect(alerts.counts?.unread, 4);

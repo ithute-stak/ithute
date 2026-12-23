@@ -29,6 +29,22 @@ class MailboxCubit extends Cubit<MailboxState> {
   int _generation = 0;
   String query = '';
   bool _mutating = false;
+  // Commit inside the same event turn as MailAlerts publishes folder totals.
+  bool publishRows(MailboxState previous, List<Map<String, dynamic>> rows) {
+    if (isClosed || _refreshing || _mutating || !identical(previous, state) ||
+        previous.status != MailboxStatus.ready) return false;
+    emit(MailboxState(MailboxStatus.ready, messages: rows, folders: previous.folders,
+        folder: previous.folder, filter: previous.filter, address: previous.address,
+        synced: DateTime.now()));
+    return true;
+  }
+
+  Future<List<Map<String, dynamic>>> fetchRows(String folder) async {
+    final result = await api.get('messages', {'folder': folder, 'limit': '50',
+      'offset': '0', if (query.isNotEmpty) 'q': query});
+    return (result['items'] as List).map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  }
+
   void setFilter(MailFilter filter) {
     if (state.status != MailboxStatus.ready) return;
     emit(MailboxState(state.status, messages: state.messages, folders: state.folders, folder: state.folder, filter: filter, address: state.address, offline: state.offline, synced: state.synced, error: state.error));
@@ -111,6 +127,8 @@ class MailboxCubit extends Cubit<MailboxState> {
         await api.request('PATCH', '$path/flags', query: {'folder': folder}, body: {action: row[action] != true});
       } else { return false; }
       api.clearRecent();
+      // The caller applies the confirmed flag and badge together.
+      if (action == 'seen') return true;
       if (!isClosed && state.folder == folder && state.status == MailboxStatus.ready) await load();
       return true;
     } on MailSessionExpired {

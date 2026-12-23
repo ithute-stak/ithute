@@ -12,7 +12,7 @@ import 'attachment_tile.dart';
 
 class MessageReader extends StatefulWidget {
   const MessageReader({super.key, required this.api, required this.folder, required this.selected, required this.rows, this.onClose, this.onRead});
-  final VoidCallback? onRead;
+  final void Function(String folder, String uid)? onRead;
   final VoidCallback? onClose;
   final MailApi api;
   final String folder;
@@ -116,7 +116,7 @@ class _MessageReaderState extends State<MessageReader> {
 class _ThreadMessage extends StatefulWidget {
   const _ThreadMessage({super.key, required this.api, required this.folder,
     required this.row, required this.initiallyOpen, this.onRead});
-  final VoidCallback? onRead;
+  final void Function(String folder, String uid)? onRead;
   final MailApi api;
   final String folder;
   final Map<String, dynamic> row;
@@ -138,7 +138,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
   Future<Map<String, dynamic>> fetch() async {
     final result = await widget.api.get('messages/${Uri.encodeComponent(uid)}', {'folder': widget.folder, 'rich_mobile': 'true'});
     if (mounted && widget.row['seen'] != true && result['offline_copy'] != true) {
-      widget.onRead?.call();
+      widget.onRead?.call(widget.folder, uid);
     }
     return result;
   }

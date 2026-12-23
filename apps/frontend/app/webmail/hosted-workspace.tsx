@@ -1,7 +1,7 @@
 "use client";
 
 import { useMailSidebar } from "./use-mail-sidebar";
-import { watchMailCounts } from "./mail-live-counts";
+import { useMailboxRows, useLiveMailbox } from "./mail-live-counts";
 import { MailIconRail } from "./mail-icon-rail";
 import Link from "next/link";
 import {
@@ -59,7 +59,6 @@ import {
   webmail,
   type ComposeState,
   type Folder,
-  type FolderCount,
   type InboxView,
   type MessageRow,
 } from "./mail-types";
@@ -409,9 +408,9 @@ export function HostedMailWorkspace() {
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [counts, setCounts] = useState<FolderCount[]>([]);
+  const mailbox = useMailboxRows<MessageRow>();
+  const { messages, counts, setCounts, setMessages, countsRevision, confirmFlags } = mailbox;
   const [folder, setFolder] = useState("INBOX");
-  const [messages, setMessages] = useState<MessageRow[]>([]);
   const [selected, setSelected] = useState<MessageRow | null>(null);
   const [receiptEvidence, setReceiptEvidence] = useState<{recipient: string; disposition: string; evidence_status: string; received_at: string}[] | null>(null);
   const [receiptError, setReceiptError] = useState(false);
@@ -456,7 +455,6 @@ export function HostedMailWorkspace() {
     if (response.ok) setFolders((await response.json()).items || []);
   }, []);
 
-  const countsRevision = useRef(0);
   const loadCounts = useCallback(async () => {
     const revision = ++countsRevision.current;
     const response = await webmail("/folder-counts");
@@ -540,9 +538,8 @@ export function HostedMailWorkspace() {
       if (response.status === 401) { window.location.assign("/webmail"); return; }
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to open message");
       const full = (await response.json()) as IntelligentMessage;
-      setSelected(full);
-      setMessages((items) => items.map((item) => item.uid === uid ? { ...item, seen: true } : item));
-      void loadCounts();
+      setSelected({ ...full, seen: true });
+      confirmFlags(targetFolder, new Set([uid]), { seen: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to open message");
     } finally {
@@ -667,70 +664,8 @@ export function HostedMailWorkspace() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const refreshPage = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    if (!session?.authenticated || !address) return;
-    const stop = watchMailCounts(async () => {
-      const revision = ++countsRevision.current;
-      const response = await webmail("/folder-counts?live=true", {
-        cache: "no-store", signal: AbortSignal.timeout(12000),
-      });
-      if (revision !== countsRevision.current) return;
-      if (response.status === 401) { window.location.assign("/webmail"); return; }
-      if (!response.ok) throw Error("Counts unavailable");
-      const data = await response.json();
-      if (revision !== countsRevision.current || data.address !== address || !Array.isArray(data.items)) return;
-      setCounts(data.items);
-      return (data.items as FolderCount[]).find(row => row.name.toUpperCase() === "INBOX")?.messages;
-    }, false, () => refreshPage.current?.());
-    return () => { countsRevision.current++; stop(); };
-  }, [session?.authenticated, address]);
-
-  // Reconcile the currently visible page without clearing selection or interrupting a reader.
-  useEffect(() => {
-    if (!session?.authenticated || activeBusinessContact || loading) return;
-    let cancelled = false;
-    let busy = false;
-    let again = false;
-    const reconcile = async () => {
-      if (cancelled || document.visibilityState !== "visible") return;
-      if (busy) { again = true; return; }
-      busy = true;
-      try {
-        const params = new URLSearchParams({ folder, limit: String(PAGE_SIZE), offset: String(offset) });
-        if (submitted) params.set("q", submitted);
-        const response = await webmail(`/messages?${params}`, { cache: "no-store", signal: AbortSignal.timeout(25000) });
-        if (!response.ok || cancelled) return;
-        const payload = await response.json();
-        if (cancelled) return;
-        const incoming = (payload.items || []) as MessageRow[];
-        setMessages((previous) => {
-          if (previous.length === incoming.length && previous.every((row, index) =>
-            row.uid === incoming[index]?.uid &&
-            row.seen === incoming[index]?.seen &&
-            row.flagged === incoming[index]?.flagged &&
-            row.subject === incoming[index]?.subject &&
-            row.snippet === incoming[index]?.snippet &&
-            row.date === incoming[index]?.date
-          )) return previous;
-          return incoming;
-        });
-        setTotal(Number(payload.total || 0));
-      } catch {
-        // A transient sync failure must never block reading or editing mail.
-      } finally {
-        busy = false;
-        if (!cancelled && again) { again = false; void reconcile(); }
-      }
-    };
-    refreshPage.current = () => void reconcile();
-    const interval = window.setInterval(() => void reconcile(), 30000);
-    return () => {
-      cancelled = true;
-      refreshPage.current = null;
-      window.clearInterval(interval);
-    };
-  }, [session?.authenticated, address, folder, submitted, offset, activeBusinessContact, loading]);
+  useLiveMailbox(mailbox, webmail, session?.authenticated ? address : "", folder, submitted,
+    PAGE_SIZE, offset, Boolean(activeBusinessContact) || loading || checking, setSelected, setTotal);
 
   useEffect(() => {
     const refreshContacts = () => void loadBusinessContacts();
@@ -818,9 +753,8 @@ export function HostedMailWorkspace() {
   async function setRowFlags(row: MessageRow, payload: { seen?: boolean; flagged?: boolean }) {
     const response = await webmail(`/messages/${row.uid}/flags?folder=${encodeURIComponent(folder)}`, { method: "PATCH", body: JSON.stringify(payload) });
     if (!response.ok) return;
-    setMessages((items) => items.map((item) => item.uid === row.uid ? { ...item, ...payload } : item));
+    confirmFlags(folder, new Set([row.uid]), payload);
     if (selected?.uid === row.uid) setSelected((current) => current ? { ...current, ...payload } : current);
-    if (payload.seen !== undefined) void loadCounts();
   }
 
   async function moveRow(row: MessageRow, destination: string) {
@@ -853,9 +787,8 @@ export function HostedMailWorkspace() {
 
   async function bulkFlags(payload: { seen?: boolean; flagged?: boolean }) {
     if (!selectedUids.size) return;
-    await Promise.all(Array.from(selectedUids).map((uid) => webmail(`/messages/${uid}/flags?folder=${encodeURIComponent(folder)}`, { method: "PATCH", body: JSON.stringify(payload) })));
+    await updateFlags([...selectedUids], payload);
     setSelectedUids(new Set());
-    await Promise.all([loadCounts(), loadMessages(folder, query, offset)]);
   }
 
   async function bulkMove(destination: string) {
@@ -880,20 +813,21 @@ export function HostedMailWorkspace() {
   }
 
   async function setThreadFlags(thread: ThreadGroup, payload: { seen?: boolean; flagged?: boolean }) {
-    await Promise.all(
-      thread.messages.map((row) =>
-        webmail(`/messages/${row.uid}/flags?folder=${encodeURIComponent(folder)}`, {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        }),
-      ),
-    );
-    setMessages((items) =>
-      items.map((item) =>
-        thread.messages.some((row) => row.uid === item.uid) ? { ...item, ...payload } : item,
-      ),
-    );
-    if (payload.seen !== undefined) void loadCounts();
+    await updateFlags(thread.messages.map(row => row.uid), payload);
+  }
+
+  async function updateFlags(ids: string[], payload: { seen?: boolean; flagged?: boolean }) {
+    const results = await Promise.allSettled(ids.map(uid =>
+      webmail(`/messages/${uid}/flags?folder=${encodeURIComponent(folder)}`, {
+        method: "PATCH", body: JSON.stringify(payload),
+      })));
+    const saved = new Set(ids.filter((_, i) => {
+      const result = results[i];
+      return result.status === "fulfilled" && result.value.ok;
+    }));
+    confirmFlags(folder, saved, payload);
+    setSelected(current => current && saved.has(current.uid) ? { ...current, ...payload } : current);
+    if (saved.size !== ids.length) setError("Some messages could not be updated.");
   }
 
   function toggleThreadExpanded(key: string) {

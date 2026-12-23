@@ -132,6 +132,8 @@ def main():
             account = {"address": "test@example.invalid", "theme": None}
 
             unseen = {"INBOX": 7, "Sent": 0, "Archive": 123}
+            held = []
+            delay_path = None
             sidebar_values = []
             logouts = []
 
@@ -163,13 +165,16 @@ def main():
                 elif path.endswith("/messages"):
                     payload = {"total": 1, "items": [{
                         "uid": "1", "from": "Sender <sender@example.invalid>",
-                        "subject": "Unread example", "seen": False, "snippet": "Preview",
+                        "subject": "Unread example", "seen": unseen["INBOX"] == 6, "snippet": "Preview",
                         "date": "2026-01-01T08:00:00Z", "attachments": [],
                     }]}
                     if unseen["INBOX"] in (8, 9, 10):
                         payload["items"].insert(0, {**payload["items"][0],
                             "uid": str(unseen["INBOX"]), "subject": f"Live letter {unseen['INBOX']}"})
                         payload["total"] = 2
+                if delay_path and path.endswith(delay_path):
+                    held.append((route, payload))
+                    return
                 route.fulfill(status=200, json=payload)
 
             page.add_init_script("""window.EventSource = class extends EventTarget {
@@ -226,6 +231,26 @@ def main():
                 assert archive.inner_text().strip() == "99+"
                 assert archive.get_attribute("title") == "Archive, 123 unread"
                 assert rail.get_by_role("button", name="Sent", exact=True).locator("[data-imail-unread-count]").count() == 0
+                # Hold one half of each update. Neither the badge nor the row
+                # may change independently, even if the other request finishes.
+                example = live_rows.filter(has_text="Unread example")
+                for delay_path, fast, old, new in [
+                    ("/messages", "/folder-counts", 7, 6),
+                    ("/folder-counts", "/messages", 6, 7),
+                ]:
+                    unseen.update(INBOX=new)
+                    with page.expect_response(lambda r: urlparse(r.url).path.endswith(fast), timeout=5000):
+                        page.evaluate("window.mailStream.dispatchEvent(new Event('flags_changed'))")
+                    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                    assert held and inbox.inner_text().strip() == str(old)
+                    assert example.count() == int(old == 7)
+                    delay_path = None
+                    while held:
+                        pending, response_body = held.pop()
+                        pending.fulfill(status=200, json=response_body)
+                    inbox.locator(f'[data-imail-unread-count="{new}"]').wait_for(timeout=4000)
+                    assert example.count() == int(new == 7)
+                print("Read and unread stayed paired with the mailbox count in both response orders")
                 unseen.update(INBOX=8)
                 page.evaluate("window.mailStream.dispatchEvent(new Event('mailbox.changed'))")
                 inbox.locator('[data-imail-unread-count="8"]').wait_for(timeout=4000)
