@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 type Shortcut = {
   label: string;
   icon: ReactNode;
+  unread?: number;
   active: boolean;
   open: () => void;
 };
@@ -20,11 +21,20 @@ export function MailIconRail({ folders, shortcuts = [], settings, external = fal
 }) {
   const business = external ? "Business (hosted iMail account)" : "Business";
   function action(item: Shortcut) {
+    const count = item.unread ?? 0;
+    const description = count > 0 ? `${item.label}, ${count} unread` : item.label;
     return (
-      <button type="button" key={item.label} title={item.label} aria-label={item.label}
+      <button type="button" key={item.label} title={description} aria-label={item.label}
+        aria-description={count > 0 ? `${count} unread` : undefined}
         aria-current={item.active ? "page" : undefined} onClick={item.open}
         className={button + (item.active ? " bg-[color:var(--imail-folder)] text-[color:var(--imail-brand)] ring-1 ring-inset ring-[#cdab50]" : "")}>
         {item.icon}
+        {count > 0 && (
+          <span aria-hidden="true" data-imail-unread-count={count}
+            className="pointer-events-none absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[#cdab50] px-1 text-[10px] font-black leading-none tabular-nums text-[#052e20] ring-1 ring-[#0b4e31]">
+            {count > 99 ? "99+" : count}
+          </span>
+        )}
       </button>
     );
   }

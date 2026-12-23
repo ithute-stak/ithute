@@ -33,7 +33,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ExternalMailCompose } from "../external-compose";
 import { MailContent, MailPrivacyNote } from "../mail-content";
@@ -215,14 +215,20 @@ export default function ExternalWebmailPage() {
   const countFor = useCallback((name: string) => {
     const row = counts.find((item) => item.name.toLowerCase() === name.toLowerCase());
     if (!row) return 0;
-    return folderKind(name) === "inbox" ? row.unseen : row.messages;
+    return row.unseen;
   }, [counts]);
 
+  const countsRevision = useRef(0);
   const loadFolders = useCallback(async () => {
+    const revision = ++countsRevision.current;
     const [foldersResponse, countsResponse] = await Promise.all([external("/folders"), external("/folder-counts")]);
+    if (revision !== countsRevision.current) return;
     if (foldersResponse.status === 401 || countsResponse.status === 401) { setSession(null); return; }
     if (foldersResponse.ok) setFolders((await foldersResponse.json()).items || []);
-    if (countsResponse.ok) setCounts((await countsResponse.json()).items || []);
+    if (countsResponse.ok) {
+      const data = await countsResponse.json();
+      if (revision === countsRevision.current) setCounts(data.items || []);
+    }
   }, []);
 
   const loadMessages = useCallback(async (target: string, search = "") => {
@@ -320,6 +326,7 @@ export default function ExternalWebmailPage() {
   async function logout() {
     await flushSidebar();
     await external("/session", { method: "DELETE" });
+    countsRevision.current++;
     setSession(null); setMessages([]); setFolders([]); setCounts([]); setSelected(null); setNotice("External mailbox disconnected");
   }
 
@@ -636,7 +643,7 @@ export default function ExternalWebmailPage() {
         </aside>
         {sidebarCollapsed && <MailIconRail
           folders={orderedFolders.map(({ name }) => ({
-            label: name, icon: folderIcon(name),
+            label: name, icon: folderIcon(name), unread: countFor(name),
             active: folder.toLowerCase() === name.toLowerCase(),
             open: () => openMailbox(name),
           }))}

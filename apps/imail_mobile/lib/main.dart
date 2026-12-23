@@ -235,6 +235,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     }
     if (!context.mounted) return;
     final ok = await cubit.action(row, state.folder, action, destination: destination);
+    if (mounted && ok && action != 'flagged') alerts.refreshCounts();
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok ? 'Mailbox updated' : 'Action could not be confirmed. Refresh before retrying.')));
   }
   @override
@@ -244,6 +245,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     final ready = state.status == MailboxStatus.ready;
     final desktop = width >= 960;
     final sidebar = desktop && ready;
+    Widget navigation({bool drawer = false}) => ListenableBuilder(
+      listenable: alerts,
+      builder: (context, _) => MailFolderNavigation(
+        state: state, compact: !drawer && collapsed, closeDrawer: drawer,
+        unread: alerts.unreadFor(state.address),
+      ),
+    );
     final canCompose = ready && !state.offline;
     final compact = width < 560;
     final colors = Theme.of(context).colorScheme;
@@ -342,12 +350,12 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               child: const Icon(Icons.notifications_outlined)),
           );
         }),
-        if (!compact || !ready) IconButton(tooltip: 'Refresh', onPressed: () => context.read<MailboxCubit>().load(), icon: const Icon(Icons.refresh)),
+        if (!compact || !ready) IconButton(tooltip: 'Refresh', onPressed: () { alerts.refreshCounts(); context.read<MailboxCubit>().load(); }, icon: const Icon(Icons.refresh)),
         if (ready) PopupMenuButton<String>(tooltip: 'Mailbox options',
           onSelected: (action) async {
             final cubit = context.read<MailboxCubit>();
             if (action == 'settings') openMailSettings(context);
-            if (action == 'refresh') cubit.load();
+            if (action == 'refresh') { alerts.refreshCounts(); cubit.load(); }
                 if (action == 'alerts') showModalBottomSheet<void>(context: context, builder: alerts.settings);
             if (action == 'logout') {
                   await _sidebarWrites;
@@ -368,14 +376,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     floatingActionButton: !desktop && canCompose && !readerOnly
       ? FloatingActionButton.extended(onPressed: compose, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
     drawer: ready && !desktop && !readerOnly
-        ? Drawer(child: MailFolderNavigation(state: state, closeDrawer: true)) : null,
+        ? Drawer(child: navigation(drawer: true)) : null,
     body: SafeArea(child: Row(children: [
       if (sidebar && !readerOnly) ...[
         Material(color: colors.surfaceContainerLow, child: SizedBox(width: collapsed ? 72 : 256, child: Column(children: [
           if (canCompose && !collapsed) Padding(padding: const EdgeInsets.fromLTRB(16,16,16,4),
             child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
               onPressed: compose, icon: const Icon(Icons.edit_outlined), label: const Text('Compose'))),
-          Expanded(child: MailFolderNavigation(state: state, compact: collapsed)),
+          Expanded(child: navigation()),
         ]))),
         const VerticalDivider(width: 1),
       ],
@@ -488,7 +496,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                       });
                       return;
                     } else {
-                      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages)));
+                      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages, onRead: alerts.refreshCounts)));
                     }
                     if (context.mounted) await cubit.load();
                   },
@@ -502,14 +510,15 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       if (split) const VerticalDivider(width: 1),
       if (current != null) Expanded(key: const ValueKey('reading-pane'), flex: 6,
         child: MessageReader(key: ValueKey((state.address, state.folder, selected)),
-          api: api, folder: state.folder, selected: current, rows: state.messages, onClose: closeReader)),
+          api: api, folder: state.folder, selected: current, rows: state.messages, onClose: closeReader, onRead: alerts.refreshCounts)),
     ])),
   )));
   }
 }
 
 class MailFolderNavigation extends StatelessWidget {
-  const MailFolderNavigation({super.key, required this.state, this.closeDrawer = false, this.compact = false});
+  const MailFolderNavigation({super.key, required this.state, this.closeDrawer = false, this.compact = false, this.unread = const {}});
+  final Map<String, int> unread;
   final MailboxState state;
   final bool closeDrawer;
   final bool compact;
@@ -519,15 +528,25 @@ class MailFolderNavigation extends StatelessWidget {
     String? subtitle,
     bool enabled = true,
     bool selected = false,
+    int count = 0,
   }) {
     final colors = Theme.of(context).colorScheme;
+    final description = count > 0 ? '$label, $count unread' : label;
+    final iconWidget = count <= 0 ? Icon(icon) : Badge(
+      backgroundColor: Ithute.gold,
+      textColor: Ithute.ink,
+      offset: const Offset(7, -5),
+      label: ExcludeSemantics(child: Text(count > 99 ? '99+' : '$count',
+        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800))),
+      child: Icon(icon),
+    );
     if (compact) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Semantics(selected: selected, child: IconButton(
-          tooltip: label,
+          tooltip: description,
           onPressed: enabled ? onTap : null,
-          icon: Icon(icon),
+          icon: iconWidget,
           style: IconButton.styleFrom(
             minimumSize: const Size(48, 48),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -539,8 +558,8 @@ class MailFolderNavigation extends StatelessWidget {
       );
     }
     return ListTile(
-      leading: Icon(icon),
-      title: Text(label, overflow: TextOverflow.ellipsis),
+      leading: iconWidget,
+      title: Text(label, semanticsLabel: description, overflow: TextOverflow.ellipsis),
       subtitle: subtitle == null ? null : Text(subtitle),
       enabled: enabled,
       selected: selected,
@@ -570,6 +589,7 @@ class MailFolderNavigation extends StatelessWidget {
             ...state.folders.where((name) => name.toUpperCase() != 'INBOX'),
           ])
           destination(context, folderIcon(folder), folder,
+            count: unread[folder.toUpperCase() == 'INBOX' ? 'INBOX' : folder] ?? 0,
             enabled: !state.offline,
             selected: folder == state.folder,
             onTap: () {
