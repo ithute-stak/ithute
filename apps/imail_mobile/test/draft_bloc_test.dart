@@ -424,6 +424,11 @@ class _UnreadApi extends _ResponsiveApi {
         {'name': 'Archive', 'messages': 300, 'unseen': currentAddress == address ? 123 : 1},
       ]};
     }
+    if (path == 'messages' && inbox == 6) {
+      final data = await super.get(path, query);
+      (data['items'] as List).first['seen'] = true;
+      return data;
+    }
     if (path == 'messages/1') {
       inbox = 6;
       return {'body_text': 'Opened first message'};
@@ -815,6 +820,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('INBOX, 8 unread'), findsOneWidget);
     expect(find.byTooltip('Expand sidebar'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('badge and read marker wait for the same snapshot across both flag changes', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = _UnreadApi();
+    addTearDown(api.close);
+    final mailbox = MailboxCubit(api);
+    await mailbox.load();
+    await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+      child: const MaterialApp(home: InboxScreen())));
+    await tester.pumpAndSettle();
+    void check(int total) {
+      expect(find.byTooltip('INBOX, $total unread'), findsOneWidget);
+      expect(mailbox.state.messages.first['seen'] == true, total == 6);
+      expect(find.textContaining('2 loaded messages · ${total - 5} unread'), findsOneWidget);
+    }
+    check(7);
+    for (final next in [6, 7]) {
+      api.gate = Completer<void>();
+      api.inbox = next;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      check(13 - next);
+      api.gate!.complete();
+      await tester.pumpAndSettle();
+      check(next);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

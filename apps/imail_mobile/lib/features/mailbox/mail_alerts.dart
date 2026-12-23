@@ -29,14 +29,13 @@ class InboxCounts {
 }
 
 class MailAlerts extends ChangeNotifier {
-  MailAlerts(this.mailbox, this.onArrival, this.onChange) {
+  MailAlerts(this.mailbox, this.onArrival) {
     _subscription = mailbox.stream.listen(_observe);
     _observe(mailbox.state);
   }
 
   final MailboxCubit mailbox;
   final VoidCallback onArrival;
-  final VoidCallback onChange;
   late final StreamSubscription<MailboxState> _subscription;
   web.EventSource? _source;
   Timer? _debounce;
@@ -52,7 +51,40 @@ class MailAlerts extends ChangeNotifier {
   Map<String, int> unreadFor(String address) =>
       badge && address == _address ? _unread : const {};
 
-  void refreshCounts() {
+  void confirmedRead(String folder, String uid) => confirmedSeen(folder, uid, true);
+
+  void confirmedSeen(String folder, String uid, bool seen) {
+    final current = mailbox.state;
+    if (_address.isEmpty || current.address != _address) return;
+    if (current.folder == folder) {
+      final row = current.messages.where((m) => m['uid'].toString() == uid).firstOrNull;
+      if (row != null && (row['seen'] == true) != seen) {
+        final rows = [for (final item in current.messages)
+          if (identical(item, row)) {...item, 'seen': seen} else item];
+        if (mailbox.publishRows(current, rows)) {
+          final key = folder.toUpperCase() == 'INBOX' ? 'INBOX' : folder;
+          final updated = {..._unread};
+          final value = (updated[key] ?? 0) + (seen ? -1 : 1);
+          if (value > 0) {
+            updated[key] = value;
+          } else {
+            updated.remove(key);
+          }
+          if (key == 'INBOX' && counts != null) {
+            counts = InboxCounts(counts!.total, updated[key] ?? 0);
+          }
+          _unread = Map.unmodifiable(updated);
+          notifyListeners();
+        } else {
+          _signalled = true;
+        }
+      }
+    }
+    refreshCounts();
+  }
+
+  void refreshCounts({bool includeRows = false}) {
+    if (includeRows) _signalled = true;
     if (_address.isNotEmpty) unawaited(_check());
   }
 
@@ -82,11 +114,7 @@ class MailAlerts extends ChangeNotifier {
           if (_debounce?.isActive == true) return;
           _debounce = Timer(const Duration(milliseconds: 200), () {
             if (_generation != generation) return;
-            if (_streamReady && !web.document.hidden) {
-              _signalled = true;
-              onChange();
-            }
-            refreshCounts();
+            refreshCounts(includeRows: _streamReady && !web.document.hidden);
           });
         }
         final listener = signal.toJS;
@@ -116,6 +144,7 @@ class MailAlerts extends ChangeNotifier {
       return;
     }
     final generation = _generation;
+    final previous = mailbox.state;
     final signalled = _signalled;
     _signalled = false;
     _busy = true;
@@ -126,8 +155,12 @@ class MailAlerts extends ChangeNotifier {
         _reset();
         return;
       }
-      final data = await mailbox.api.get('folder-counts', {'live': 'true'});
-      if (generation != _generation) return;
+      final results = await Future.wait<Object>([
+        mailbox.api.get('folder-counts', {'live': 'true'}),
+        if (signalled) mailbox.fetchRows(previous.folder),
+      ]);
+      if (generation != _generation || !identical(previous, mailbox.state)) return;
+      final data = results.first as Map<String, dynamic>;
       if (data['address'] != null && data['address'] != _address) {
         _reset();
         return;
@@ -144,16 +177,17 @@ class MailAlerts extends ChangeNotifier {
           unread[name.toUpperCase() == 'INBOX' ? 'INBOX' : name] = value;
         }
       }
-      _unread = Map.unmodifiable(unread);
       final next = InboxCounts.parse(items);
-      if (next == null) {
-        notifyListeners();
-        return;
+      if (next == null) return;
+      final folder = previous.folder.toUpperCase() == 'INBOX' ? 'INBOX' : previous.folder;
+      final changed = counts != null && (unread[folder] != _unread[folder] ||
+          (folder == 'INBOX' && counts!.total != next.total));
+      if (signalled || (changed && !web.document.hidden)) {
+        final rows = signalled ? results.last as List<Map<String, dynamic>>
+            : await mailbox.fetchRows(previous.folder);
+        if (generation != _generation || !mailbox.publishRows(previous, rows)) return;
       }
-      // Delivery can coincide with a read on another device. The stricter
-      // notification policy must never prevent refreshing the list.
-      final changed = counts != null &&
-          (counts!.total != next.total || counts!.unread != next.unread);
+      _unread = Map.unmodifiable(unread);
       final arrived = next.arrivedSince(counts);
       counts = next;
       if (arrived && web.document.hidden && browser) {
@@ -168,7 +202,6 @@ class MailAlerts extends ChangeNotifier {
         onArrival();
       }
       notifyListeners();
-      if (changed && !web.document.hidden && !signalled) onChange();
     } on MailSessionExpired {
       if (generation == _generation) _reset();
     } catch (_) {

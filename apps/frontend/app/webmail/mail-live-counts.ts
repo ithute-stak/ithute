@@ -1,10 +1,11 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { API } from "./mail-types";
 
 // Events are hints. Always fetch authenticated counts instead of trusting an
 // event payload that may predate a read, a folder move or an account switch.
-export function watchMailCounts(refresh: () => Promise<void | number>, external = false, changed?: () => void) {
+export function watchMailCounts(refresh: (signalled: boolean) => Promise<void>, external = false) {
   let active = true;
   let pending = false;
   let dirty = false;
@@ -14,28 +15,20 @@ export function watchMailCounts(refresh: () => Promise<void | number>, external 
   let retry: number | undefined;
   let stream: EventSource | undefined;
   let socket: WebSocket | undefined;
-  let inboxTotal: number | undefined;
   let last = Date.now();
 
   async function run() {
     queued = undefined;
-    if (!active) return;
-    const signalled = messagesDirty && !document.hidden;
-    if (signalled) {
-      messagesDirty = false;
-      changed?.();
-    }
+    if (!active || document.hidden) return;
     if (pending) { dirty = true; return; }
     pending = true;
+    const signalled = messagesDirty;
+    messagesDirty = false;
     try {
-      const total = await refresh();
-      // A delivery can precede the first stream snapshot or happen during an outage.
-      if (active && typeof total === "number") {
-        if (!signalled && inboxTotal !== total && !document.hidden) changed?.();
-        inboxTotal = total;
-      }
+      await refresh(signalled);
       last = Date.now();
     } catch {
+      messagesDirty = true;
       connected = false;
     } finally {
       pending = false;
@@ -115,4 +108,87 @@ export function watchMailCounts(refresh: () => Promise<void | number>, external 
     window.removeEventListener("focus", resume);
     document.removeEventListener("visibilitychange", resume);
   };
+}
+
+type Count = { name: string; unseen: number; messages: number };
+type Row = { uid: string; seen: boolean };
+type MailFetch = (path: string, init?: RequestInit) => Promise<Response>;
+
+// A single state transition covers both the visible page and the mailbox-wide
+// totals. Never derive a mailbox total from a filtered or paginated list.
+export function useMailboxRows<T extends Row>() {
+  const [view, setView] = useState<{ messages: T[]; counts: Count[] }>({ messages: [], counts: [] });
+  const countsRevision = useRef(0);
+  const setMessages: Dispatch<SetStateAction<T[]>> = useCallback((value: SetStateAction<T[]>) => {
+    setView(old => ({ ...old, messages: typeof value === "function" ? value(old.messages) : value }));
+  }, []);
+  const setCounts = useCallback((counts: Count[]) => setView(old => ({ ...old, counts })), []);
+  const confirmFlags = useCallback((folder: string, ids: Set<string>, patch: { seen?: boolean; flagged?: boolean }) => {
+    ++countsRevision.current;
+    setView(old => {
+      let delta = 0;
+      const messages = old.messages.map(row => {
+        if (!ids.has(row.uid)) return row;
+        if (patch.seen !== undefined && Boolean(row.seen) !== patch.seen) delta += patch.seen ? -1 : 1;
+        return { ...row, ...patch };
+      });
+      const counts = delta ? old.counts.map(row => row.name === folder
+        ? { ...row, unseen: Math.max(0, Math.min(row.messages, row.unseen + delta)) } : row) : old.counts;
+      return { messages, counts };
+    });
+  }, []);
+  return { ...view, setView, countsRevision, setMessages, setCounts, confirmFlags };
+}
+
+export function useLiveMailbox<T extends Row>(
+  view: ReturnType<typeof useMailboxRows<T>>, fetchMail: MailFetch, address: string,
+  folder: string, submitted: string, limit: number, offset: number, paused: boolean,
+  setSelected: Dispatch<SetStateAction<T | null>>, setTotal?: (total: number) => void,
+) {
+  const { counts, countsRevision, setView } = view;
+  const latest = useRef(counts);
+  useEffect(() => { latest.current = counts; }, [counts]);
+  const external = !setTotal;
+  useEffect(() => {
+    if (!address || paused) return;
+    let stopped = false;
+    let lastPage = Date.now();
+    const stop = watchMailCounts(async signalled => {
+      const revision = ++countsRevision.current;
+      const stale = () => stopped || revision !== countsRevision.current;
+      const params = new URLSearchParams({ folder, limit: String(limit), offset: String(offset) });
+      if (submitted) params.set("q", submitted);
+      const get = async (path: string) => {
+        const response = await fetchMail(path, { cache: "no-store", signal: AbortSignal.timeout(25000) });
+        if (response.status === 401 && !stale()) window.location.assign(external ? "/webmail/external" : "/webmail");
+        if (!response.ok) throw Error("Mailbox unavailable");
+        return response.json();
+      };
+      const page = () => get(`/messages?${params}`);
+      const [data, parallelPage] = await Promise.all([
+        get(external ? "/folder-counts" : "/folder-counts?live=true"),
+        signalled || Date.now() - lastPage >= 30000 ? page() : undefined,
+      ]);
+      if (stale() || (!external && data.address !== address) || !Array.isArray(data.items)) return;
+      const next: Count[] = data.items;
+      const before = latest.current.find(row => row.name === folder);
+      const after = next.find(row => row.name === folder);
+      const changed = before?.messages !== after?.messages || before?.unseen !== after?.unseen;
+      if (!parallelPage && !changed) {
+        setView(old => ({ ...old, counts: next }));
+        return;
+      }
+      const payload = parallelPage ?? await page();
+      if (stale() || !Array.isArray(payload.items)) return;
+      const messages: T[] = payload.items;
+      lastPage = Date.now();
+      setView({ messages, counts: next });
+      setTotal?.(Number(payload.total || 0));
+      setSelected(current => {
+        const row = current && messages.find(item => item.uid === current.uid);
+        return current && row && row.seen !== current.seen ? { ...current, seen: row.seen } : current;
+      });
+    }, external);
+    return () => { stopped = true; stop(); };
+  }, [address, countsRevision, external, fetchMail, folder, limit, offset, paused, setSelected, setTotal, setView, submitted]);
 }

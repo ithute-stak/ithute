@@ -177,7 +177,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     alerts = MailAlerts(context.read<MailboxCubit>(), () {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New mail in Inbox')));
-    }, _sync);
+    });
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _sync());
   }
@@ -185,7 +185,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   void _sync() {
     if (mounted && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
         ModalRoute.of(context)?.isCurrent == true) {
-      context.read<MailboxCubit>().sync();
+      alerts.refreshCounts(includeRows: true);
     }
   }
 
@@ -193,7 +193,6 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_themes?.refresh());
-      alerts.refreshCounts();
       _sync();
     }
   }
@@ -236,7 +235,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     }
     if (!context.mounted) return;
     final ok = await cubit.action(row, state.folder, action, destination: destination);
-    if (mounted && ok && action != 'flagged') alerts.refreshCounts();
+    if (mounted && ok && state.address == cubit.state.address) {
+      if (action == 'seen') {
+        alerts.confirmedSeen(state.folder, row['uid'].toString(), row['seen'] != true);
+      } else if (action != 'flagged') {
+        alerts.refreshCounts();
+      }
+    }
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok ? 'Mailbox updated' : 'Action could not be confirmed. Refresh before retrying.')));
   }
   @override
@@ -497,7 +502,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                       });
                       return;
                     } else {
-                      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages, onRead: alerts.refreshCounts)));
+                      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MessageReader(api: cubit.api, folder: state.folder, selected: row, rows: state.messages, onRead: alerts.confirmedRead)));
                     }
                     if (context.mounted) await cubit.load();
                   },
@@ -511,7 +516,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       if (split) const VerticalDivider(width: 1),
       if (current != null) Expanded(key: const ValueKey('reading-pane'), flex: 6,
         child: MessageReader(key: ValueKey((state.address, state.folder, selected)),
-          api: api, folder: state.folder, selected: current, rows: state.messages, onClose: closeReader, onRead: alerts.refreshCounts)),
+          api: api, folder: state.folder, selected: current, rows: state.messages, onClose: closeReader, onRead: alerts.confirmedRead)),
     ])),
   )));
   }
