@@ -13,14 +13,14 @@
 @media (max-width: 767px) {
   .sourceGmailSkin {
     --imail-phone-bg: #ffffff;
-    --imail-phone-soft: #eef4fb;
+    --imail-phone-soft: var(--imail-mist);
     --imail-phone-green: #0b6b52;
     --imail-phone-green-dark: #07533f;
     --imail-phone-green-soft: #dcefe7;
-    --imail-phone-blue: #1a73e8;
-    --imail-phone-blue-soft: #e8f1ff;
+    --imail-phone-blue: var(--imail-action);
+    --imail-phone-blue-soft: var(--imail-soft);
     --imail-phone-line: #edf0f3;
-    --imail-phone-ink: #15191f;
+    --imail-phone-ink: var(--imail-forest);
     --imail-phone-muted: #727d8a;
     min-height: 100dvh;
     background: var(--imail-phone-bg) !important;
@@ -166,8 +166,8 @@
     gap: 12px !important;
     border: 0 !important;
     border-radius: 17px !important;
-    background: linear-gradient(110deg, #edf5ff, #f3f7fb) !important;
-    box-shadow: inset 0 0 0 1px rgba(26, 115, 232, .025) !important;
+    background: linear-gradient(110deg, var(--imail-soft), var(--imail-mist)) !important;
+    box-shadow: inset 0 0 0 1px rgba(7, 99, 62, .025) !important;
   }
 
   .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:first-child form > svg {
@@ -248,7 +248,7 @@
 
   .imail-mobile-quick-folders > button[data-active="true"] {
     background: var(--imail-phone-blue-soft);
-    color: #246ac8;
+    color: var(--imail-action);
   }
 
   .imail-mobile-quick-folders > button strong {
@@ -258,8 +258,8 @@
     place-items: center;
     padding: 0 6px;
     border-radius: 999px;
-    background: #d9e9ff;
-    color: #2567bf;
+    background: var(--imail-selected);
+    color: var(--imail-action);
     font-size: 11px;
     font-weight: 850;
   }
@@ -346,8 +346,8 @@
     flex: 0 0 54px !important;
     place-items: center !important;
     border-radius: 50% !important;
-    background: #dfeaff !important;
-    color: #24589a !important;
+    background: var(--imail-selected) !important;
+    color: var(--imail-brand) !important;
     font-size: 13px !important;
     font-weight: 800 !important;
   }
@@ -358,8 +358,8 @@
   }
 
   .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:last-child > .group:nth-child(5n+3) > span {
-    background: #e8ecff !important;
-    color: #4d5aa5 !important;
+    background: var(--imail-soft) !important;
+    color: var(--imail-brand) !important;
   }
 
   .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:last-child > .group:nth-child(5n+4) > span {
@@ -385,7 +385,7 @@
     align-items: center !important;
     min-height: 22px !important;
     padding-right: 74px !important;
-    color: #1e242b !important;
+    color: var(--imail-night-card) !important;
     font-size: 14px !important;
     font-weight: 760 !important;
     line-height: 1.25 !important;
@@ -407,7 +407,7 @@
   }
 
   .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:last-child > .group > div.min-w-0.flex-1 > div:nth-child(2) > div {
-    color: #1d232a !important;
+    color: var(--imail-night-card) !important;
     font-size: 14px !important;
     font-weight: 700 !important;
     line-height: 1.28 !important;
@@ -562,20 +562,20 @@
   html[data-imail-theme="dark"] .imail-mobile-home-actions,
   html[data-imail-theme="dark"] .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:first-child,
   html[data-imail-theme="dark"] .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:last-child {
-    background: #0f1518 !important;
+    background: var(--imail-night) !important;
   }
 
   html[data-imail-theme="dark"] .imail-hosted-workspace > header > div:nth-of-type(2) p:first-child::before {
-    color: #f8fafc !important;
+    color: var(--imail-mist) !important;
   }
 
   html[data-imail-theme="dark"] .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:first-child form {
-    background: #182229 !important;
+    background: var(--imail-night-card) !important;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05) !important;
   }
 
   html[data-imail-theme="dark"] .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:first-child form input {
-    color: #f8fafc !important;
+    color: var(--imail-mist) !important;
   }
 
   html[data-imail-theme="dark"] .imail-mobile-quick-folders > button {
@@ -583,13 +583,13 @@
   }
 
   html[data-imail-theme="dark"] .imail-mobile-quick-folders > button[data-active="true"] {
-    background: rgba(59, 130, 246, .14);
-    color: #bfdbfe;
+    background: rgba(7, 99, 62, .14);
+    color: var(--imail-selected);
   }
 
   html[data-imail-theme="dark"] .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:last-child > .group {
     border-bottom-color: rgba(255, 255, 255, .07) !important;
-    background: #11191d !important;
+    background: var(--imail-night) !important;
   }
 
   html[data-imail-theme="dark"] .imail-hosted-workspace section:has(input[placeholder="Search mail"]) > div:last-child > .group > div.min-w-0.flex-1 > div:first-child,

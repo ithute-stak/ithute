@@ -47,10 +47,10 @@
 }
 
 .imail-approved-ui .imail-detected-link {
-  color: #0869d7;
+  color: var(--imail-action);
   font-weight: 650;
   text-decoration: underline;
-  text-decoration-color: rgba(8, 105, 215, .38);
+  text-decoration-color: rgba(7, 99, 62, .38);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
@@ -59,9 +59,9 @@
 }
 
 .imail-approved-ui .imail-detected-link:hover {
-  color: #064ca4;
+  color: var(--imail-brand);
   text-decoration-color: currentColor;
-  background: rgba(8, 105, 215, .05);
+  background: rgba(7, 99, 62, .05);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -214,22 +214,22 @@
 .imail-route-webmail aside > div { border-right: 1px solid #e6ece9; background: #fbfdfc !important; }
 .imail-route-webmail aside button[title="Compose"] { color: #fff !important; background: linear-gradient(135deg,#087357,#056048) !important; box-shadow: 0 10px 24px rgba(7,107,80,.16) !important; }
 .imail-route-webmail aside button[title="Compose"]:hover { background: #055d47 !important; }
-.imail-route-webmail aside button[class*="bg-[#d3e3fd]"] { color: #084f3e !important; background: #def2e9 !important; }
+.imail-route-webmail aside button[class*="bg-[color:var(--imail-selected)]"] { color: #084f3e !important; background: #def2e9 !important; }
 .imail-route-webmail aside button:hover { background: #edf4f1 !important; }
 .imail-route-webmail aside a:hover { background: #edf4f1 !important; }
 
 .imail-route-webmail main { overflow: hidden; border: 1px solid #e5ebe8; border-bottom: 0; border-right: 0; border-radius: 18px 0 0 0 !important; background: #fff !important; box-shadow: 0 8px 36px rgba(21,62,50,.055) !important; }
 .imail-route-webmail main > div > div:first-child { border-color: #e9eeec !important; }
-.imail-route-webmail main button[class*="text-[#0b57d0]"],
-.imail-route-webmail main button[class*="font-semibold text-[#0b57d0]"] { color: #087357 !important; }
-.imail-route-webmail main span[class*="bg-[#0b57d0]"] { background: #087357 !important; }
-.imail-route-webmail main span[class*="bg-[#d3e3fd]"] { color: #075840 !important; background: #dff3ea !important; }
+.imail-route-webmail main button[class*="text-[color:var(--imail-action)]"],
+.imail-route-webmail main button[class*="font-semibold text-[color:var(--imail-action)]"] { color: #087357 !important; }
+.imail-route-webmail main span[class*="bg-[color:var(--imail-action)]"] { background: #087357 !important; }
+.imail-route-webmail main span[class*="bg-[color:var(--imail-selected)]"] { color: #075840 !important; background: #dff3ea !important; }
 .imail-route-webmail main input[type="checkbox"] { accent-color: #087357 !important; }
 
 .imail-route-webmail main .group.relative.border-b { border-color: #edf1ef !important; transition: background .14s ease, box-shadow .14s ease; }
-.imail-route-webmail main .group.relative.border-b[class*="bg-[#f7faff]"] { background: #f4faf7 !important; }
+.imail-route-webmail main .group.relative.border-b[class*="bg-[color:var(--imail-mist)]"] { background: #f4faf7 !important; }
 .imail-route-webmail main .group.relative.border-b:hover { background: #eef7f3 !important; box-shadow: inset 3px 0 0 #77bba4, 0 1px 4px rgba(21,63,50,.08) !important; }
-.imail-route-webmail main .group.relative.border-b button[class*="bg-[#d3e3fd]"] { color: #075f49 !important; background: linear-gradient(135deg,#dcf3e9,#cbeadd) !important; }
+.imail-route-webmail main .group.relative.border-b button[class*="bg-[color:var(--imail-selected)]"] { color: #075f49 !important; background: linear-gradient(135deg,#dcf3e9,#cbeadd) !important; }
 .imail-route-webmail .row-actions { background: #eef7f3 !important; }
 
 .imail-route-webmail article { max-width: 1020px !important; padding-top: 30px !important; padding-bottom: 80px !important; }
@@ -252,7 +252,7 @@
 .imail-route-external main[class*="min-h-screen"] form select:focus { border-color: #178065 !important; box-shadow: 0 0 0 4px rgba(23,128,101,.09) !important; }
 .imail-route-external main[class*="min-h-screen"] form button[class*="bg-emerald-800"] { min-height: 54px !important; border-radius: 13px !important; background: linear-gradient(135deg,#087357,#055f49) !important; box-shadow: 0 12px 26px rgba(7,104,78,.16); }
 .imail-route-external .dark .imail-detected-link,
-.imail-route-external[data-theme="dark"] .imail-detected-link { color: #64a8ff; }
+.imail-route-external[data-theme="dark"] .imail-detected-link { color: var(--imail-mint); }
 
 .imail-route-external [class*="bg-[#0e1514]"] { background: #0b1714 !important; }
 .imail-route-external .dark [class*="bg-slate-900"] { background: #0c1715 !important; }
@@ -263,8 +263,8 @@
    feel like the approved brand-forward mockup. */
 .imail-route-external aside[class*="max-w-[430px]"] { max-width: 460px !important; background: #0b1714 !important; border-color: rgba(174,218,200,.13) !important; }
 .imail-route-external aside[class*="max-w-[430px]"] > div:first-child { background: rgba(11,23,20,.97) !important; border-color: rgba(174,218,200,.13) !important; }
-.imail-route-external aside[class*="max-w-[430px]"] button[class*="border-[#0b57d0]"] { color: #bdf3de !important; border-color: #35d2a2 !important; background: rgba(20,132,99,.16) !important; }
-.imail-route-external aside[class*="max-w-[430px]"] button[class*="border-[#0b57d0]"] svg { color: #59e0b6 !important; }
+.imail-route-external aside[class*="max-w-[430px]"] button[class*="border-[color:var(--imail-action)]"] { color: #bdf3de !important; border-color: #35d2a2 !important; background: rgba(20,132,99,.16) !important; }
+.imail-route-external aside[class*="max-w-[430px]"] button[class*="border-[color:var(--imail-action)]"] svg { color: #59e0b6 !important; }
 .imail-route-external aside[class*="max-w-[430px]"] input[type="checkbox"] { width: 38px !important; height: 22px !important; appearance: none; border-radius: 999px; cursor: pointer; background: #354540; transition: background .16s ease; position: relative; }
 .imail-route-external aside[class*="max-w-[430px]"] input[type="checkbox"]::after { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #dfe8e4; transition: transform .16s ease, background .16s ease; }
 .imail-route-external aside[class*="max-w-[430px]"] input[type="checkbox"]:checked { background: #16a77d; }

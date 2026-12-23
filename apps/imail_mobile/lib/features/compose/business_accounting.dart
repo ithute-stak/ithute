@@ -135,7 +135,7 @@ class _BusinessAccountingState extends State<BusinessAccounting> {
             itemCount: items.length+1, itemBuilder: (context, index) {
             if (index > 0) return row(items[index-1]);
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Card(color: const Color(0xff105849), child: Padding(padding: const EdgeInsets.all(16),
+              Card(color: Ithute.brand, child: Padding(padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text("${data['start']} to ${data['end']}", style: const TextStyle(fontSize: 18, color: Colors.white)),
                   const SizedBox(height: 10),

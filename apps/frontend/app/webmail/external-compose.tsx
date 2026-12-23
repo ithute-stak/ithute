@@ -85,7 +85,7 @@ function ToolButton({ title, children, onClick }: { title: string; children: Rea
       aria-label={title}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClick}
-      className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#5f6368] transition hover:bg-[#e9eef6] hover:text-[#202124] dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
+      className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#5f6368] transition hover:bg-[color:var(--imail-soft)] hover:text-[color:var(--imail-forest)] dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
     >
       {children}
     </button>
@@ -146,7 +146,7 @@ function RecipientField({ label, value, onChange, searchContacts, placeholder = 
       <span className="w-10 shrink-0 pt-2 text-xs font-medium text-[#5f6368] dark:text-slate-400">{label}</span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-1">
         {tokens.map((token, index) => (
-          <span key={`${token}-${index}`} className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#eaf1fb] py-1 pl-2.5 pr-1 text-xs font-medium text-[#244a7c] dark:bg-white/10 dark:text-slate-100">
+          <span key={`${token}-${index}`} className="inline-flex max-w-full items-center gap-1 rounded-full bg-[color:var(--imail-folder)] py-1 pl-2.5 pr-1 text-xs font-medium text-[color:var(--imail-brand)] dark:bg-white/10 dark:text-slate-100">
             <span className="max-w-[240px] truncate">{token}</span>
             <button
               type="button"
@@ -155,7 +155,7 @@ function RecipientField({ label, value, onChange, searchContacts, placeholder = 
                 setTokens(next);
                 emit(next, draft);
               }}
-              className="grid h-5 w-5 place-items-center rounded-full hover:bg-[#d7e4f6] dark:hover:bg-white/10"
+              className="grid h-5 w-5 place-items-center rounded-full hover:bg-[color:var(--imail-selected)] dark:hover:bg-white/10"
               aria-label={`Remove ${token}`}
             >
               <X size={12} />
@@ -187,7 +187,7 @@ function RecipientField({ label, value, onChange, searchContacts, placeholder = 
             event.preventDefault();
             add(recipientList(pasted));
           }}
-          className="min-w-[135px] flex-1 bg-transparent py-1.5 text-sm text-[#202124] outline-none placeholder:text-[#9aa0a6] dark:text-white"
+          className="min-w-[135px] flex-1 bg-transparent py-1.5 text-sm text-[color:var(--imail-forest)] outline-none placeholder:text-[#9aa0a6] dark:text-white"
           placeholder={tokens.length ? "" : placeholder}
           required={required && tokens.length === 0}
           autoComplete="off"
@@ -197,9 +197,9 @@ function RecipientField({ label, value, onChange, searchContacts, placeholder = 
       {open ? (
         <div className="absolute left-10 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-[#dadce0] bg-white py-1 shadow-[0_8px_26px_rgba(60,64,67,.22)] dark:border-white/10 dark:bg-slate-900">
           {contacts.map((contact) => (
-            <button key={contact.email} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => add([contact.email])} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-[#f2f6fc] dark:hover:bg-white/5">
-              <span className="grid h-8 w-8 place-items-center rounded-full bg-[#d3e3fd] text-xs font-bold text-[#174ea6] dark:bg-white/10 dark:text-slate-100">{(contact.name || contact.email)[0]?.toUpperCase()}</span>
-              <span className="min-w-0"><span className="block truncate text-sm font-medium text-[#202124] dark:text-slate-100">{contact.name || contact.email}</span><span className="block truncate text-xs text-[#5f6368] dark:text-slate-400">{contact.email}</span></span>
+            <button key={contact.email} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => add([contact.email])} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-[color:var(--imail-mist)] dark:hover:bg-white/5">
+              <span className="grid h-8 w-8 place-items-center rounded-full bg-[color:var(--imail-selected)] text-xs font-bold text-[color:var(--imail-brand)] dark:bg-white/10 dark:text-slate-100">{(contact.name || contact.email)[0]?.toUpperCase()}</span>
+              <span className="min-w-0"><span className="block truncate text-sm font-medium text-[color:var(--imail-forest)] dark:text-slate-100">{contact.name || contact.email}</span><span className="block truncate text-xs text-[#5f6368] dark:text-slate-400">{contact.email}</span></span>
             </button>
           ))}
         </div>
@@ -279,7 +279,7 @@ export function ExternalMailCompose({
   }
 
   const ccBcc = (
-    <button type="button" onClick={() => onShowCcBcc(!showCcBcc)} className="rounded-full px-2 py-1 text-xs font-medium text-[#5f6368] transition hover:bg-[#e9eef6] dark:text-slate-400 dark:hover:bg-white/10">
+    <button type="button" onClick={() => onShowCcBcc(!showCcBcc)} className="rounded-full px-2 py-1 text-xs font-medium text-[#5f6368] transition hover:bg-[color:var(--imail-soft)] dark:text-slate-400 dark:hover:bg-white/10">
       {showCcBcc ? "Hide Cc/Bcc" : "Cc Bcc"}
     </button>
   );
@@ -325,7 +325,7 @@ export function ExternalMailCompose({
         }`}
       >
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[#dfe3e7] bg-[#f2f6fc] px-3 text-[#202124] dark:border-white/10 dark:bg-slate-800 dark:text-white sm:px-4">
+          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[#dfe3e7] bg-[color:var(--imail-mist)] px-3 text-[color:var(--imail-forest)] dark:border-white/10 dark:bg-slate-800 dark:text-white sm:px-4">
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{title}</span>
             <span className="hidden max-w-[260px] truncate text-[11px] font-normal text-[#5f6368] dark:text-slate-400 sm:block">From {address}</span>
             <ToolButton title={minimized ? "Restore" : "Minimize"} onClick={() => onMinimized(!minimized)}>{minimized ? <Maximize2 size={14} /> : <Minimize2 size={14} />}</ToolButton>
@@ -344,7 +344,7 @@ export function ExternalMailCompose({
                   </>
                 ) : null}
                 {!threadMode ? (
-                  <label className="flex min-h-10 items-center border-b border-[#e0e3e7] dark:border-white/10"><span className="w-10 shrink-0 text-xs font-medium text-[#5f6368] dark:text-slate-400">Subject</span><input value={compose.subject} onChange={(event) => setCompose((current) => ({ ...current, subject: event.target.value }))} className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-[#202124] outline-none dark:text-white" placeholder="Subject" /></label>
+                  <label className="flex min-h-10 items-center border-b border-[#e0e3e7] dark:border-white/10"><span className="w-10 shrink-0 text-xs font-medium text-[#5f6368] dark:text-slate-400">Subject</span><input value={compose.subject} onChange={(event) => setCompose((current) => ({ ...current, subject: event.target.value }))} className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-[color:var(--imail-forest)] outline-none dark:text-white" placeholder="Subject" /></label>
                 ) : null}
               </div>
 
@@ -357,7 +357,7 @@ export function ExternalMailCompose({
                   onBlur={syncEditor}
                   onKeyUp={rememberSelection}
                   onMouseUp={rememberSelection}
-                  className={`mail-rich-editor min-h-full px-4 text-[14px] leading-7 text-[#202124] outline-none dark:text-slate-100 sm:px-5 ${threadMode ? "py-4" : "py-5"}`}
+                  className={`mail-rich-editor min-h-full px-4 text-[14px] leading-7 text-[color:var(--imail-forest)] outline-none dark:text-slate-100 sm:px-5 ${threadMode ? "py-4" : "py-5"}`}
                   data-placeholder={threadMode ? "Write your reply…" : "Write your message…"}
                 />
               </div>
@@ -367,7 +367,7 @@ export function ExternalMailCompose({
                   {compose.attachments.map((item, index) => (
                     <span key={`${item.filename}-${index}`} className="inline-flex max-w-[260px] items-center gap-2 rounded-full border border-[#dadce0] bg-[#f8fafd] py-1.5 pl-3 pr-1.5 text-xs font-medium text-[#3c4043] dark:border-white/10 dark:bg-white/5 dark:text-slate-200">
                       <Paperclip size={13} /><span className="truncate">{item.filename}</span>
-                      <button type="button" onClick={() => setCompose((current) => ({ ...current, attachments: current.attachments.filter((_, i) => i !== index) }))} className="grid h-5 w-5 place-items-center rounded-full hover:bg-[#e9eef6] dark:hover:bg-white/10"><X size={12} /></button>
+                      <button type="button" onClick={() => setCompose((current) => ({ ...current, attachments: current.attachments.filter((_, i) => i !== index) }))} className="grid h-5 w-5 place-items-center rounded-full hover:bg-[color:var(--imail-soft)] dark:hover:bg-white/10"><X size={12} /></button>
                     </span>
                   ))}
                 </div>
@@ -376,10 +376,10 @@ export function ExternalMailCompose({
               {formatBar}
 
               <div className="flex min-h-14 shrink-0 items-center gap-1.5 border-t border-[#e0e3e7] bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900 sm:px-4">
-                <button disabled={loading} type="submit" className="inline-flex h-10 items-center gap-2 rounded-full bg-[#0b57d0] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0842a0] disabled:opacity-60"><Send size={16} /> {loading ? "Sending…" : "Send"}</button>
-                <button type="button" onClick={() => setFormatOpen((value) => !value)} className={`grid h-9 w-9 place-items-center rounded-full transition ${formatOpen ? "bg-[#eaf1fb] text-[#0b57d0]" : "text-[#5f6368] hover:bg-[#e9eef6] dark:text-slate-300 dark:hover:bg-white/10"}`} title="Formatting options" aria-label="Formatting options"><Type size={18} /></button>
-                <label className="grid h-9 w-9 cursor-pointer place-items-center rounded-full text-[#5f6368] hover:bg-[#e9eef6] dark:text-slate-300 dark:hover:bg-white/10" title="Attach files"><Paperclip size={18} /><input type="file" multiple className="hidden" onChange={(event) => { void onAttach(event.target.files); event.currentTarget.value = ""; }} /></label>
-                <button type="button" disabled={loading} onClick={onSaveDraft} className="ml-auto h-9 rounded-full px-3 text-xs font-medium text-[#5f6368] hover:bg-[#e9eef6] disabled:opacity-60 dark:text-slate-400 dark:hover:bg-white/10">Save draft</button>
+                <button disabled={loading} type="submit" className="inline-flex h-10 items-center gap-2 rounded-full bg-[color:var(--imail-action)] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[color:var(--imail-brand)] disabled:opacity-60"><Send size={16} /> {loading ? "Sending…" : "Send"}</button>
+                <button type="button" onClick={() => setFormatOpen((value) => !value)} className={`grid h-9 w-9 place-items-center rounded-full transition ${formatOpen ? "bg-[color:var(--imail-folder)] text-[color:var(--imail-action)]" : "text-[#5f6368] hover:bg-[color:var(--imail-soft)] dark:text-slate-300 dark:hover:bg-white/10"}`} title="Formatting options" aria-label="Formatting options"><Type size={18} /></button>
+                <label className="grid h-9 w-9 cursor-pointer place-items-center rounded-full text-[#5f6368] hover:bg-[color:var(--imail-soft)] dark:text-slate-300 dark:hover:bg-white/10" title="Attach files"><Paperclip size={18} /><input type="file" multiple className="hidden" onChange={(event) => { void onAttach(event.target.files); event.currentTarget.value = ""; }} /></label>
+                <button type="button" disabled={loading} onClick={onSaveDraft} className="ml-auto h-9 rounded-full px-3 text-xs font-medium text-[#5f6368] hover:bg-[color:var(--imail-soft)] disabled:opacity-60 dark:text-slate-400 dark:hover:bg-white/10">Save draft</button>
                 <ToolButton title="Discard" onClick={onDiscard}><Trash2 size={17} /></ToolButton>
               </div>
             </>

@@ -1,15 +1,15 @@
 .sourceGmailSkin {
-  --gmail-shell: #f6f8fc;
+  --gmail-shell: var(--imail-mist);
   --gmail-surface: #ffffff;
-  --gmail-search: #eaf1fb;
-  --gmail-compose: #c2e7ff;
-  --gmail-active: #d3e3fd;
-  --gmail-hover: #e9eef6;
-  --gmail-read: #f2f6fc;
-  --gmail-text: #202124;
+  --gmail-search: var(--imail-soft);
+  --gmail-compose: var(--imail-selected);
+  --gmail-active: var(--imail-selected);
+  --gmail-hover: var(--imail-soft);
+  --gmail-read: var(--imail-mist);
+  --gmail-text: var(--imail-forest);
   --gmail-muted: #5f6368;
   --gmail-border: #e7eaed;
-  --gmail-blue: #0b57d0;
+  --gmail-blue: var(--imail-action);
   --gmail-star: #f4b400;
   min-height: 100%;
   background: var(--gmail-shell);
@@ -25,7 +25,7 @@
   min-height: 100vh !important;
   place-items: center !important;
   padding: 40px 24px !important;
-  background: #f0f4f9 !important;
+  background: var(--imail-mist) !important;
 }
 
 .sourceGmailSkin > div.min-h-screen:not(.h-screen) > div.mx-auto.grid {
@@ -42,7 +42,7 @@
 .sourceGmailSkin > div.min-h-screen:not(.h-screen) > div.mx-auto.grid > section:first-child {
   padding: 48px !important;
   border-right: 1px solid #e4e8ee !important;
-  background: #f3f7ff !important;
+  background: var(--imail-mist) !important;
   color: #1f1f1f !important;
 }
 
@@ -80,7 +80,7 @@
 
 .sourceGmailSkin > div.min-h-screen:not(.h-screen) > div.mx-auto.grid > section:first-child > div:last-child span {
   padding: 10px 12px !important;
-  border: 1px solid #dce4ef !important;
+  border: 1px solid var(--imail-line) !important;
   border-radius: 12px !important;
   background: rgba(255, 255, 255, .72) !important;
   font-size: 12px !important;
@@ -134,7 +134,7 @@
   border: 1px solid #c5c9ce !important;
   border-radius: 12px !important;
   background: #fff !important;
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
   font-size: 14px !important;
   box-shadow: none !important;
 }
@@ -160,7 +160,7 @@
 
 .sourceGmailSkin > div.min-h-screen:not(.h-screen) form button[type="submit"]:hover,
 .sourceGmailSkin > div.min-h-screen:not(.h-screen) form > div:last-child > button:hover {
-  background: #0842a0 !important;
+  background: var(--imail-brand) !important;
   box-shadow: 0 2px 5px rgba(60, 64, 67, .20) !important;
 }
 
@@ -287,7 +287,7 @@
   gap: 12px !important;
   border-radius: 16px !important;
   background: var(--gmail-compose) !important;
-  color: #001d35 !important;
+  color: var(--imail-forest) !important;
   font-size: 14px !important;
   font-weight: 500 !important;
   box-shadow: 0 1px 2px rgba(60,64,67,.16) !important;
@@ -315,7 +315,7 @@
 .sourceGmailSkin > div.h-screen aside a {
   min-height: 32px !important;
   border-radius: 0 16px 16px 0 !important;
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
   font-size: 14px !important;
 }
 
@@ -324,14 +324,14 @@
   background: #e7eaed !important;
 }
 
-.sourceGmailSkin > div.h-screen aside .bg-\[\#d3e3fd\] {
+.sourceGmailSkin > div.h-screen aside .bg-\[\var(--imail-selected)\] {
   background: var(--gmail-active) !important;
-  color: #001d35 !important;
+  color: var(--imail-forest) !important;
   font-weight: 600 !important;
 }
 
-.sourceGmailSkin > div.h-screen aside .bg-\[\#d3e3fd\] svg {
-  color: #001d35 !important;
+.sourceGmailSkin > div.h-screen aside .bg-\[\var(--imail-selected)\] svg {
+  color: var(--imail-forest) !important;
 }
 
 .sourceGmailSkin > div.h-screen aside > div > div:last-child {
@@ -377,7 +377,7 @@
   background: var(--gmail-read) !important;
 }
 
-.sourceGmailSkin > div.h-screen main .group.bg-\[\#f7faff\] {
+.sourceGmailSkin > div.h-screen main .group.bg-\[\var(--imail-mist)\] {
   background: #fff !important;
 }
 
@@ -449,7 +449,7 @@
   height: 40px !important;
   min-height: 40px !important;
   padding: 0 12px !important;
-  background: #f2f6fc !important;
+  background: var(--imail-mist) !important;
   color: #1f1f1f !important;
 }
 
@@ -493,7 +493,7 @@
 
 .sourceGmailSkin > div.h-screen > div.fixed.bottom-5 {
   border-radius: 4px !important;
-  background: #202124 !important;
+  background: var(--imail-forest) !important;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -503,7 +503,7 @@
   min-height: 100vh !important;
   margin: 0 !important;
   border-radius: 0 !important;
-  background: #f6f8fc !important;
+  background: var(--imail-mist) !important;
   box-shadow: none !important;
   overflow: visible !important;
 }
@@ -512,7 +512,7 @@
   height: 64px !important;
   min-height: 64px !important;
   padding: 0 20px !important;
-  border-bottom: 1px solid #e3e7eb !important;
+  border-bottom: 1px solid var(--imail-line) !important;
   background: rgba(255,255,255,.96) !important;
   box-shadow: 0 1px 2px rgba(60,64,67,.05) !important;
 }
@@ -589,7 +589,7 @@
 }
 
 .sourceGmailSkin > main.min-h-screen > div.mx-auto.max-w-4xl > div:first-child a {
-  color: #0b57d0 !important;
+  color: var(--imail-action) !important;
   font-size: 13px !important;
   font-weight: 600 !important;
 }
@@ -627,7 +627,7 @@
   border: 1px solid #c9cdd2 !important;
   border-radius: 10px !important;
   background: #fff !important;
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
   outline: none !important;
 }
 
@@ -648,7 +648,7 @@
 }
 
 .sourceGmailSkin > main.min-h-screen > div.mx-auto.max-w-4xl form > div:last-child button:hover {
-  background: #0842a0 !important;
+  background: var(--imail-brand) !important;
 }
 
 @media (max-width: 1023px) {

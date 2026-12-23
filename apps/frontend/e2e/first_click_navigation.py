@@ -122,6 +122,11 @@ def main():
               await image.decode();
               return image.naturalWidth === 2048 && image.naturalHeight === 682;
             }""")
+            action = page.locator(".imail-login-primary:visible").first
+            assert action.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(11, 78, 49)"
+            assert action.evaluate("el => getComputedStyle(el).color") == "rgb(255, 255, 255)"
+            assert action.evaluate("el => getComputedStyle(el).boxShadow.includes('rgb(205, 171, 80)')")
+            print("iMail theme verified", viewport)
             print("iMail banner verified", viewport, box)
             context.close()
         browser.close()

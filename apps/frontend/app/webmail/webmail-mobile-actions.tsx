@@ -100,7 +100,7 @@ export function WebmailMobileActions() {
       const attachments = buttonsInMail().find((button) => (button.textContent?.trim().toLowerCase() || "").startsWith("attachments"));
       const drafts = folderButton("drafts");
       const sent = folderButton("sent");
-      const isActive = (button?: HTMLButtonElement) => Boolean(button?.className.includes("bg-[#eaf1fb]") || button?.className.includes("font-black text-[#174ea6]"));
+      const isActive = (button?: HTMLButtonElement) => Boolean(button?.className.includes("bg-[color:var(--imail-folder)]") || button?.className.includes("font-black text-[color:var(--imail-brand)]"));
       if (isActive(starred)) setActiveView("starred");
       else if (isActive(attachments)) setActiveView("attachments");
       else if (isActive(drafts)) setActiveView("drafts");

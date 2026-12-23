@@ -28,7 +28,7 @@
 
 .imail-hosted-workspace :focus-visible,
 .mail-compose-window :focus-visible {
-  outline: 3px solid color-mix(in srgb, #0b57d0 42%, transparent);
+  outline: 3px solid color-mix(in srgb, var(--imail-action) 42%, transparent);
   outline-offset: 2px;
 }
 
@@ -105,7 +105,7 @@
     align-items: center !important;
     justify-content: center !important;
     padding: 24px !important;
-    background: rgba(15, 23, 42, .28) !important;
+    background: rgba(8, 50, 32, .28) !important;
   }
 
   .mail-compose-window button,
@@ -191,7 +191,7 @@
   /* Drawer */
   .imail-hosted-workspace > div.flex > aside.fixed {
     padding-top: env(safe-area-inset-top) !important;
-    background: rgba(15, 23, 42, .42) !important;
+    background: rgba(8, 50, 32, .42) !important;
     backdrop-filter: blur(2px);
   }
 
@@ -200,7 +200,7 @@
     max-width: min(88vw, 330px) !important;
     padding: 12px 12px calc(14px + env(safe-area-inset-bottom)) !important;
     border-radius: 0 24px 24px 0 !important;
-    box-shadow: 18px 0 46px rgba(15, 23, 42, .22) !important;
+    box-shadow: 18px 0 46px rgba(8, 50, 32, .22) !important;
   }
 
   .imail-hosted-workspace > div.flex > aside.fixed button,
@@ -339,7 +339,7 @@
     height: calc(52px + env(safe-area-inset-top)) !important;
     min-height: calc(52px + env(safe-area-inset-top)) !important;
     padding: env(safe-area-inset-top) 8px 0 14px !important;
-    background: #f8fafc !important;
+    background: var(--imail-mist) !important;
   }
 
   .mail-compose-window > div > div:first-child p {
@@ -527,7 +527,7 @@
     overflow-y: auto !important;
     border-radius: 22px !important;
     padding: 10px !important;
-    box-shadow: 0 -80vh 0 80vh rgba(15, 23, 42, .28), 0 18px 54px rgba(15, 23, 42, .28) !important;
+    box-shadow: 0 -80vh 0 80vh rgba(8, 50, 32, .28), 0 18px 54px rgba(8, 50, 32, .28) !important;
   }
 
   .mail-compose-window .w-72 button,

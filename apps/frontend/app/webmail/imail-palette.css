@@ -1,0 +1,81 @@
+/* The public site keeps its own colours. Use iMail tokens for mail UI only. */
+:root {
+  --imail-forest: #083220;
+  --imail-brand: #0b4e31;
+  --imail-action: #07633e;
+  --imail-emerald: #058a51;
+  --imail-gold: #cdab50;
+  --imail-line: #d5e4db;
+  --imail-mist: #f5faf7;
+  --imail-soft: #e5f6ed;
+  --imail-folder: #def2e6;
+  --imail-selected: #ceebdc;
+  --imail-night: #0b1711;
+  --imail-night-card: #101e18;
+  --imail-night-hover: #193b2b;
+  --imail-night-line: #385545;
+  --imail-mint: #91e3b9;
+}
+.sourceGmailSkin {
+  --brand: var(--imail-brand);
+  --brand2: var(--imail-action);
+  --gold: var(--imail-gold);
+  --ink: var(--imail-forest);
+  --line: var(--imail-line);
+  --bg: var(--imail-mist);
+  --imail-phone-blue: var(--brand);
+  --imail-phone-blue-soft: var(--imail-soft);
+  --imail-phone-green: var(--brand);
+  --imail-phone-green-dark: var(--ink);
+  --imail-phone-green-soft: var(--imail-soft);
+  /* Semantic colours for Tailwind utilities in compose, folders and dialogs. */
+  --color-blue-50: var(--imail-mist);
+  --color-blue-100: var(--imail-soft);
+  --color-blue-200: var(--imail-selected);
+  --color-blue-300: var(--imail-mint);
+  --color-blue-400: #49b387;
+  --color-blue-500: var(--imail-emerald);
+  --color-blue-600: var(--imail-action);
+  --color-blue-700: var(--imail-brand);
+  --color-blue-800: var(--imail-forest);
+  --color-blue-900: #092b1c;
+  --color-blue-950: var(--imail-night);
+  --color-slate-50: var(--imail-mist);
+  --color-slate-100: #eff7f2;
+  --color-slate-200: var(--imail-line);
+  --color-slate-300: #bed4c6;
+  --color-slate-400: #849e90;
+  --color-slate-500: #546f61;
+  --color-slate-600: #486255;
+  --color-slate-700: #334e40;
+  --color-slate-800: #213b30;
+  --color-slate-900: var(--imail-night-card);
+  --color-slate-950: var(--imail-night);
+  --color-amber-400: var(--imail-gold);
+  --color-amber-500: #ac8019;
+}
+.imail-approved-ui .imail-login-hero {
+  background: radial-gradient(circle at 88% 15%, #058a5159, transparent 45%),
+    linear-gradient(135deg, var(--imail-brand), var(--imail-forest));
+}
+.imail-approved-ui .imail-login-primary {
+  background: var(--imail-brand);
+  color: white;
+  box-shadow: inset 0 -3px var(--imail-gold), 0 8px 18px #08322022;
+}
+.imail-approved-ui .imail-login-primary:hover { background: var(--imail-action); }
+.imail-approved-ui .imail-hosted-workspace > header,
+.imail-route-external main > header {
+  box-shadow: inset 0 -2px var(--imail-gold) !important;
+}
+.imail-approved-ui .imail-mail-loader-ring { border-top-color: var(--imail-gold); }
+.imail-approved-ui :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--imail-action);
+}
+.imail-approved-ui :is(button, a, input, textarea, select):focus-visible {
+  outline: 2px solid var(--imail-action);
+  outline-offset: 2px;
+}
+html[data-imail-theme="dark"] .imail-approved-ui :is(button, a, input, textarea, select):focus-visible {
+  outline-color: var(--imail-gold);
+}

@@ -1,12 +1,12 @@
 .surface {
-  --mail-bg: #f6f8fc;
+  --mail-bg: var(--imail-mist);
   --mail-surface: #ffffff;
-  --mail-text: #202124;
+  --mail-text: var(--imail-forest);
   --mail-muted: #5f6368;
-  --mail-border: #e3e7eb;
-  --mail-blue: #0b57d0;
-  --mail-blue-soft: #d3e3fd;
-  --mail-focus: #1a73e8;
+  --mail-border: var(--imail-line);
+  --mail-blue: var(--imail-action);
+  --mail-blue-soft: var(--imail-selected);
+  --mail-focus: var(--imail-action);
   min-height: 100%;
   background: var(--mail-bg);
   color: var(--mail-text);
@@ -65,7 +65,7 @@
 .surface :global(input:focus-visible),
 .surface :global(textarea:focus-visible),
 .surface :global([contenteditable="true"]:focus-visible) {
-  outline: 3px solid rgba(26, 115, 232, 0.22);
+  outline: 3px solid rgba(7, 99, 62, 0.22);
   outline-offset: 2px;
 }
 
@@ -170,7 +170,7 @@
 }
 
 .surface :global(.mail-rich-editor a) {
-  color: #0b57d0;
+  color: var(--imail-action);
   text-decoration: underline;
 }
 

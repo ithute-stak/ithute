@@ -46,7 +46,7 @@ function contactSource(contact: Contact) {
 function contactSourceTone(contact: Contact) {
   const sources = new Set(contact.sources || []);
   if (sources.has("incoming") && sources.has("outgoing")) return "bg-[#e8f3ee] text-[#174c3f]";
-  if (sources.has("incoming")) return "bg-[#eef3fb] text-[#315b8a]";
+  if (sources.has("incoming")) return "bg-[color:var(--imail-mist)] text-[color:var(--imail-brand)]";
   if (sources.has("outgoing")) return "bg-[#f7f0da] text-[#75601f]";
   return "bg-[#f1f3f4] text-[#5f6368]";
 }

@@ -178,13 +178,13 @@
   transform: translateX(2px);
 }
 
-.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > aside > div > div.space-y-0\.5 button[class*="bg-[#d3e3fd]"] {
+.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > aside > div > div.space-y-0\.5 button[class*="bg-[color:var(--imail-selected)]"] {
   color: #ffffff !important;
   background: linear-gradient(90deg, rgba(41, 177, 133, 0.26), rgba(32, 141, 108, 0.18)) !important;
   box-shadow: inset 3px 0 0 #54d3aa;
 }
 
-.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > aside > div > div.space-y-0\.5 button[class*="bg-[#d3e3fd]"] svg {
+.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > aside > div > div.space-y-0\.5 button[class*="bg-[color:var(--imail-selected)]"] svg {
   color: #72e1bd !important;
 }
 
@@ -263,17 +263,17 @@
   background: #f0f8f4 !important;
 }
 
-.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] > button[class*="text-[#0b57d0]"] {
+.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] > button[class*="text-[color:var(--imail-action)]"] {
   color: #076b52 !important;
   background: linear-gradient(180deg, #eef9f4, #e7f5ef) !important;
   box-shadow: inset 0 0 0 1px #d2e9df;
 }
 
-.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] > button[class*="text-[#0b57d0]"] > span:last-child {
+.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] > button[class*="text-[color:var(--imail-action)]"] > span:last-child {
   background: #0b7b5d !important;
 }
 
-.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] span[class*="bg-[#d3e3fd]"] {
+.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] span[class*="bg-[color:var(--imail-selected)]"] {
   background: #d8f1e7 !important;
   color: #087055 !important;
 }
@@ -289,7 +289,7 @@
   transition: border-color 150ms ease, background 150ms ease, box-shadow 150ms ease, transform 150ms ease;
 }
 
-.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[#f7faff]"] {
+.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[color:var(--imail-mist)]"] {
   border-color: #cfe7dc !important;
   background: linear-gradient(90deg, #f1fbf6 0%, #fbfefc 72%) !important;
   box-shadow: inset 3px 0 0 #2faf82;
@@ -385,7 +385,7 @@
   letter-spacing: -0.035em;
 }
 
-.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main > div.h-full.overflow-y-auto > article div[class*="bg-[#d3e3fd]"] {
+.imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main > div.h-full.overflow-y-auto > article div[class*="bg-[color:var(--imail-selected)]"] {
   width: 46px !important;
   height: 46px !important;
   border: 1px solid #cae7dc;
@@ -417,7 +417,7 @@
 }
 
 .imail-route-webmail > div.h-screen.overflow-hidden > div.flex > main > div.h-full.overflow-y-auto > article .imail-detected-link {
-  color: #0869d7 !important;
+  color: var(--imail-action) !important;
   font-weight: 700;
 }
 
