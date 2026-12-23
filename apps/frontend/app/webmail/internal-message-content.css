@@ -48,8 +48,8 @@
 
 .imail-route-webmail article .imail-rich-message a,
 .imail-route-webmail article .imail-rich-message .imail-detected-link {
-  color: #0869d7;
-  text-decoration-color: rgba(8, 105, 215, 0.32);
+  color: var(--imail-action);
+  text-decoration-color: rgba(7, 99, 62, 0.32);
   text-underline-offset: 2px;
 }
 

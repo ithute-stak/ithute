@@ -58,7 +58,7 @@ class MessageTile extends StatelessWidget {
       foregroundColor: unread ? colors.onPrimary : colors.onSecondaryContainer,
       child: Text(name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold)));
     final flags = Row(mainAxisSize: MainAxisSize.min, children: [
-      if (starred) const Icon(Icons.star_rounded, size: 18, color: Color(0xffd3ad37)),
+      if (starred) const Icon(Icons.star_rounded, size: 18, color: Ithute.gold),
       if (hasFiles) Tooltip(message: attachments.length == 1 ? '1 attachment' : '${attachments.length} attachments',
         child: const Icon(Icons.attach_file, size: 17)),
     ]);

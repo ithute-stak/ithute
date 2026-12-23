@@ -21,6 +21,16 @@ ThemeData imailTheme(Brightness brightness) {
   return ThemeData(
     colorScheme: colors,
     useMaterial3: true,
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: Ithute.gold, foregroundColor: Ithute.ink,
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: colors.primary),
+    tabBarTheme: TabBarThemeData(
+      indicatorColor: Ithute.gold,
+      labelColor: colors.primary,
+      unselectedLabelColor: colors.onSurfaceVariant,
+    ),
+    badgeTheme: const BadgeThemeData(backgroundColor: Ithute.gold, textColor: Ithute.ink),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colors.surfaceContainerLow,
@@ -182,7 +192,8 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         onPopInvokedWithResult: (popped, _) { if (!popped && current != null) closeReader(); },
         child: Scaffold(
     appBar: readerOnly ? null : AppBar(
-      backgroundColor: colors.surfaceContainerLow,
+      backgroundColor: colors.surface,
+      shape: const Border(bottom: BorderSide(color: Ithute.gold, width: 2)),
       automaticallyImplyLeading: !desktop,
       leading: desktop && ready ? IconButton(
         tooltip: collapsed ? 'Show sidebar' : 'Hide sidebar',

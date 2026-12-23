@@ -1094,6 +1094,27 @@ void main() {
     api.close();
   });
 
+  test('green palette keeps labels legible on controls and unread rows', () {
+    void readable(Color ink, Color background) {
+      final a = ink.computeLuminance() + .05;
+      final b = background.computeLuminance() + .05;
+      expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5));
+    }
+    for (final brightness in Brightness.values) {
+      final theme = imailTheme(brightness);
+      final colors = theme.colorScheme;
+      expect(theme.floatingActionButtonTheme.backgroundColor, Ithute.gold);
+      readable(Ithute.ink, Ithute.gold);
+      readable(colors.onPrimary, colors.primary);
+      readable(colors.onSurface, colors.surface);
+      for (final background in [Ithute.unreadSurface(colors), colors.primaryContainer]) {
+        readable(colors.onSurface, background);
+        readable(colors.primary, background);
+        readable(colors.onSurfaceVariant, background);
+      }
+    }
+  });
+
   testWidgets('supplied artwork fits compact, drawer and desktop widths', (tester) async {
     for (final width in [240.0, 320.0, 480.0]) {
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(

@@ -40,7 +40,7 @@ export function linkifyText(value: string, openLinksNewTab = true): ReactNode[] 
           href={href}
           target={external && openLinksNewTab ? "_blank" : undefined}
           rel={external ? "noopener noreferrer nofollow" : undefined}
-          className="break-words font-semibold text-[#0869d7] underline decoration-[#0869d7]/35 underline-offset-2 transition hover:text-[#064ca4] hover:decoration-current dark:text-[#68aaff] dark:hover:text-[#9ac7ff]"
+          className="break-words font-semibold text-[color:var(--imail-action)] underline decoration-[color:var(--imail-action)]/35 underline-offset-2 transition hover:text-[color:var(--imail-brand)] hover:decoration-current dark:text-[color:var(--imail-mint)] dark:hover:text-[color:var(--imail-mint)]"
         >
           {token}
         </a>,

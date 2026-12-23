@@ -1,3 +1,4 @@
+import '../../core/imail_brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'accounts_cubit.dart';
@@ -111,8 +112,8 @@ class AccountsScreen extends StatelessWidget {
             Card(
               child: ListTile(
                 leading: CircleAvatar(
-                  backgroundColor: account.id == state.activeId ? const Color(0xff08765a) : const Color(0xffd3ad37),
-                  foregroundColor: Colors.white,
+                  backgroundColor: account.id == state.activeId ? Ithute.brand : Ithute.gold,
+                  foregroundColor: account.id == state.activeId ? Colors.white : Ithute.ink,
                   child: const Icon(Icons.mail_outline),
                 ),
                 title: Text(account.address, maxLines: 3, overflow: TextOverflow.ellipsis),

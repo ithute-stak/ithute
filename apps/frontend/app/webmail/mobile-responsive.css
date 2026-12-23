@@ -8,13 +8,13 @@
 
 @media (max-width: 767px) {
   .sourceGmailSkin {
-    --imail-mobile-bg: #f3f6fc;
+    --imail-mobile-bg: var(--imail-mist);
     --imail-mobile-surface: #ffffff;
     --imail-mobile-green: #075c43;
     --imail-mobile-green-dark: #064735;
     --imail-mobile-green-soft: #dcefe7;
     --imail-mobile-gold: #d8b241;
-    --imail-mobile-text: #202124;
+    --imail-mobile-text: var(--imail-forest);
     --imail-mobile-muted: #667085;
     min-height: 100dvh;
     background: var(--imail-mobile-bg) !important;
@@ -191,7 +191,7 @@
   .sourceGmailSkin > div.h-screen main .group > div:last-child > button:first-child {
     width: 48px !important;
     height: 48px !important;
-    background: #5f88bc !important;
+    background: var(--imail-emerald) !important;
     color: #fff !important;
     font-size: 15px !important;
   }
@@ -330,7 +330,7 @@
     font-size: 15px !important;
   }
 
-  .sourceGmailSkin > div.h-screen aside.fixed .bg-\[\#d3e3fd\] {
+  .sourceGmailSkin > div.h-screen aside.fixed [class~="bg-[color:var(--imail-selected)]"] {
     background: #dcefe7 !important;
     color: var(--imail-mobile-green-dark) !important;
   }
@@ -598,7 +598,7 @@
     display: grid !important;
     width: 48px !important;
     height: 48px !important;
-    background: #5f88bc !important;
+    background: var(--imail-emerald) !important;
     color: #fff !important;
     font-size: 14px !important;
   }

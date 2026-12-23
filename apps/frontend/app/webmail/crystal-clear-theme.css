@@ -2,22 +2,22 @@
    Loaded after legacy theme skins so light/dark are unambiguous. */
 html[data-imail-theme="light"] .imail-hosted-workspace,
 html[data-imail-theme="ithute"] .imail-hosted-workspace {
-  --imail-clear-text: #172536;
+  --imail-clear-text: var(--imail-forest);
   --imail-clear-muted: #536579;
-  --imail-clear-border: #d7e0e9;
+  --imail-clear-border: var(--imail-line);
   --imail-clear-surface: #ffffff;
-  --imail-clear-accent: #174ea6;
+  --imail-clear-accent: var(--imail-brand);
   color: var(--imail-clear-text) !important;
   background: #f4f7fa !important;
 }
 html[data-imail-theme="dark"] .imail-hosted-workspace {
   --imail-clear-text: #ecf2f8;
   --imail-clear-muted: #bac8d8;
-  --imail-clear-border: #334457;
-  --imail-clear-surface: #172332;
-  --imail-clear-accent: #93bcff;
+  --imail-clear-border: var(--imail-night-line);
+  --imail-clear-surface: var(--imail-night-card);
+  --imail-clear-accent: var(--imail-mint);
   color: var(--imail-clear-text) !important;
-  background: #0e1722 !important;
+  background: var(--imail-night) !important;
 }
 .imail-route-webmail .imail-hosted-workspace > header {
   background: var(--imail-clear-surface) !important;
@@ -31,7 +31,7 @@ html[data-imail-theme="dark"] .imail-hosted-workspace {
 .imail-route-webmail .imail-hosted-workspace nav button {
   min-height: 38px;
 }
-.imail-route-webmail .imail-hosted-workspace nav button:not([class*="bg-[#eaf1fb]"]) {
+.imail-route-webmail .imail-hosted-workspace nav button:not([class*="bg-[color:var(--imail-folder)]"]) {
   color: var(--imail-clear-text) !important;
 }
 .imail-route-webmail .imail-hosted-workspace .imail-message-reader {
@@ -84,12 +84,12 @@ html[data-imail-theme="dark"] .imail-hosted-workspace {
 }
 
 /* State colors must stay legible even when utility classes set pale backgrounds. */
-html[data-imail-theme="dark"] .imail-hosted-workspace nav button[class*="bg-[#eaf1fb]"] {
-  background: #203c57 !important;
-  color: #dceaff !important;
+html[data-imail-theme="dark"] .imail-hosted-workspace nav button[class*="bg-[color:var(--imail-folder)]"] {
+  background: var(--imail-night-hover) !important;
+  color: var(--imail-selected) !important;
 }
-html[data-imail-theme="dark"] .imail-hosted-workspace nav button[class*="bg-[#eaf1fb]"] svg {
-  color: #c6dfff !important;
+html[data-imail-theme="dark"] .imail-hosted-workspace nav button[class*="bg-[color:var(--imail-folder)]"] svg {
+  color: var(--imail-selected) !important;
 }
 html[data-imail-theme="dark"] .imail-hosted-workspace input::placeholder {
   color: #b8c7d6 !important;
@@ -106,14 +106,14 @@ html[data-imail-theme="dark"] .imail-hosted-workspace .imail-message-reader time
 
 /* Professional hosted inbox: decisive hierarchy and legible controls. */
 .imail-route-webmail .imail-hosted-workspace {
-  --imail-clear-text: #142338;
+  --imail-clear-text: var(--imail-forest);
   --imail-clear-muted: #52647b;
   --imail-clear-border: #d6dee8;
 }
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace {
   --imail-clear-text: #f0f5fb;
   --imail-clear-muted: #b5c4d7;
-  --imail-clear-border: #39485c;
+  --imail-clear-border: var(--imail-night-line);
 }
 .imail-route-webmail .imail-hosted-workspace > header { min-height: 64px; }
 .imail-route-webmail .imail-hosted-workspace > div.flex > aside > div nav { scrollbar-width: thin; }
@@ -132,10 +132,10 @@ html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace {
   border-bottom-color: var(--imail-clear-border) !important;
 }
 .imail-route-webmail .imail-hosted-workspace section:has(input[placeholder="Search mail"]) div.group.cursor-pointer:hover {
-  background: #edf4ff !important;
+  background: var(--imail-soft) !important;
 }
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace section:has(input[placeholder="Search mail"]) div.group.cursor-pointer:hover {
-  background: #26384e !important;
+  background: var(--imail-night-hover) !important;
 }
 .imail-route-webmail .imail-hosted-workspace .imail-message-reader > div {
   scrollbar-width: thin;
@@ -214,11 +214,11 @@ html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > di
 }
 .imail-route-external .imail-unread-dot { margin-inline-end: 6px; }
 html[data-imail-theme] .imail-approved-ui:is(.imail-route-webmail, .imail-route-external) :is(div.group.flex.cursor-pointer, article.group, button.group)[data-imail-unread="true"] {
-  background-color: #e6f0ff !important;
+  background-color: var(--imail-soft) !important;
   box-shadow: inset 4px 0 var(--gold) !important;
 }
 html[data-imail-theme="dark"] .imail-approved-ui:is(.imail-route-webmail, .imail-route-external) :is(div.group.flex.cursor-pointer, article.group, button.group)[data-imail-unread="true"] {
-  background-color: #1b3556 !important;
+  background-color: var(--imail-night-hover) !important;
 }
 
 @media (max-width: 959px) {
@@ -234,7 +234,7 @@ html[data-imail-theme="dark"] .imail-approved-ui:is(.imail-route-webmail, .imail
   html[data-imail-theme="light"] .sourceGmailSkin {
     --imail-phone-green: var(--brand);
     --imail-phone-green-dark: var(--ink);
-    --imail-phone-green-soft: #e6f0ff;
+    --imail-phone-green-soft: var(--imail-soft);
     --imail-phone-blue: var(--brand2);
   }
 }

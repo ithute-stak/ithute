@@ -1,33 +1,44 @@
 import 'package:flutter/material.dart';
 
-// Mirror the public Ithute palette in apps/frontend/app/globals.css.
-// Flutter renders on its own canvas and cannot inherit DOM variables.
+// Shared with the webmail palette in imail-palette.css. Gold is an accent,
+// with dark ink for labels. White text uses the deeper action green.
 abstract final class Ithute {
-  static const brand = Color(0xff0b3b88);
-  static const blue = Color(0xff144f9f);
-  static const gold = Color(0xffffb733);
-  static const ink = Color(0xff102a52);
-  static const paper = Color(0xfff7f9fc);
-  static const line = Color(0xffdce4ef);
+  static const brand = Color(0xff0b4e31);
+  static const action = Color(0xff07633e);
+  static const gold = Color(0xffcdab50);
+  static const ink = Color(0xff083220);
+  static const paper = Colors.white;
+  static const line = Color(0xffd5e4db);
 
   static ColorScheme scheme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     return ColorScheme.fromSeed(seedColor: brand, brightness: brightness).copyWith(
-      primary: dark ? const Color(0xffaccfff) : brand,
-      onPrimary: dark ? ink : Colors.white,
-      secondary: dark ? const Color(0xffbbd6ff) : blue,
-      surface: dark ? const Color(0xff101a2c) : paper,
-      surfaceContainerLowest: dark ? const Color(0xff0c1525) : Colors.white,
-      surfaceContainerLow: dark ? const Color(0xff162339) : const Color(0xffeef3fa),
-      onSurface: dark ? const Color(0xffeef5ff) : ink,
-      outlineVariant: dark ? const Color(0xff354661) : line,
-      primaryContainer: dark ? brand : const Color(0xffd3e5ff),
-      onPrimaryContainer: dark ? Colors.white : ink,
+      primary: dark ? const Color(0xff91e3b9) : brand,
+      onPrimary: dark ? ink : paper,
+      secondary: dark ? const Color(0xffafe9cd) : action,
+      onSecondary: dark ? ink : paper,
+      secondaryContainer: dark ? const Color(0xff214633) : const Color(0xffe2f3e9),
+      onSecondaryContainer: dark ? paper : ink,
+      tertiary: dark ? gold : const Color(0xff715309),
+      onTertiary: dark ? ink : paper,
+      tertiaryContainer: dark ? const Color(0xff493a16) : const Color(0xfffff5d7),
+      onTertiaryContainer: dark ? const Color(0xffffedb3) : ink,
+      surface: dark ? const Color(0xff101e18) : paper,
+      surfaceContainerLowest: dark ? const Color(0xff0b1711) : paper,
+      surfaceContainerLow: dark ? const Color(0xff13281f) : const Color(0xfff5faf7),
+      surfaceContainer: dark ? const Color(0xff183025) : const Color(0xffeff7f2),
+      surfaceContainerHigh: dark ? const Color(0xff1d372c) : const Color(0xffe8f3ec),
+      surfaceContainerHighest: dark ? const Color(0xff244233) : const Color(0xffe2f0e7),
+      onSurface: dark ? const Color(0xffeffaf3) : ink,
+      onSurfaceVariant: dark ? const Color(0xffbed4c6) : const Color(0xff486255),
+      outlineVariant: dark ? const Color(0xff385545) : line,
+      primaryContainer: dark ? const Color(0xff21543c) : const Color(0xffceebdc),
+      onPrimaryContainer: dark ? paper : ink,
     );
   }
 
   static Color unreadSurface(ColorScheme colors) =>
-      colors.brightness == Brightness.dark ? const Color(0xff1b3556) : const Color(0xffe6f0ff);
+      colors.brightness == Brightness.dark ? const Color(0xff193b2b) : const Color(0xffe5f6ed);
 }
 
 class MailBanner extends StatelessWidget {

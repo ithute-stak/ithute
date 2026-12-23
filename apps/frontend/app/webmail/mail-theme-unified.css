@@ -1,28 +1,28 @@
 /* Shared iMail theme contract.
-   Universal Gmail is the default. Ithute Green, Dark and System are explicit choices.
+   iMail Light is the default. Ithute Green, Dark and System are explicit choices.
    Loaded after the older hosted-mail skins so theme-specific rules win cleanly. */
 
 /* -------------------------------------------------------------------------- */
-/* Hosted Webmail: Universal Gmail (light)                                     */
+/* Hosted Webmail: iMail Light (light)                                     */
 /* -------------------------------------------------------------------------- */
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden {
-  background: #f6f8fc !important;
-  color: #202124 !important;
+  background: var(--imail-mist) !important;
+  color: var(--imail-forest) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex {
-  background: #f6f8fc !important;
+  background: var(--imail-mist) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside,
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div {
-  background: #f6f8fc !important;
+  background: var(--imail-mist) !important;
   color: #3c4043 !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside {
-  border-right-color: #e3e7eb !important;
+  border-right-color: var(--imail-line) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div > button[title="Compose"] {
@@ -44,21 +44,21 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button:hover,
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside a:hover {
   background: #e8eaed !important;
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[#d3e3fd]"] {
-  background: #d3e3fd !important;
-  color: #001d35 !important;
-  box-shadow: inset 3px 0 0 #0b57d0 !important;
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[color:var(--imail-selected)]"] {
+  background: var(--imail-selected) !important;
+  color: var(--imail-forest) !important;
+  box-shadow: inset 3px 0 0 var(--imail-action) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside svg {
   color: #5f6368 !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[#d3e3fd]"] svg {
-  color: #0b57d0 !important;
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[color:var(--imail-selected)]"] svg {
+  color: var(--imail-action) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div > div.mt-auto {
@@ -66,7 +66,7 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div > div.mt-auto p:first-child {
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div > div.mt-auto p:last-child {
@@ -75,7 +75,7 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main {
   background: #ffffff !important;
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
 }
 
 @media (min-width: 1024px) {
@@ -86,8 +86,8 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
   html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex:has(> main > div.flex.h-full.flex-col)::after {
     color: #76817c !important;
     background:
-      radial-gradient(circle at 50% 43%, rgba(11, 87, 208, .05), transparent 16%),
-      linear-gradient(145deg, #fbfcff, #f4f7fb) !important;
+      radial-gradient(circle at 50% 43%, rgba(7, 99, 62, .05), transparent 16%),
+      linear-gradient(145deg, #fbfcff, var(--imail-mist)) !important;
   }
 }
 
@@ -103,7 +103,7 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main button[class*="hover:bg-[#f1f3f4]"]:hover {
-  color: #0b57d0 !important;
+  color: var(--imail-action) !important;
   background: #f1f3f4 !important;
 }
 
@@ -116,25 +116,25 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
   color: #5f6368 !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] > button[class*="text-[#0b57d0]"] {
-  color: #0b57d0 !important;
-  background: #eef4ff !important;
-  box-shadow: inset 0 -2px 0 #0b57d0 !important;
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main div[class*="h-14"][class*="items-end"] > button[class*="text-[color:var(--imail-action)]"] {
+  color: var(--imail-action) !important;
+  background: var(--imail-soft) !important;
+  box-shadow: inset 0 -2px 0 var(--imail-action) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b {
   border-bottom-color: #edf0f2 !important;
   background: #ffffff !important;
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[#f7faff]"] {
-  background: #f7faff !important;
-  box-shadow: inset 3px 0 0 #0b57d0 !important;
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[color:var(--imail-mist)]"] {
+  background: var(--imail-mist) !important;
+  box-shadow: inset 3px 0 0 var(--imail-action) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b:hover {
-  background: #f3f6fb !important;
+  background: var(--imail-mist) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b p[class*="text-[#6f777b]"],
@@ -142,21 +142,21 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
   color: #6f777b !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b div[class*="bg-[#d3e3fd]"] {
-  background: #d3e3fd !important;
-  color: #0b57d0 !important;
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b div[class*="bg-[color:var(--imail-selected)]"] {
+  background: var(--imail-selected) !important;
+  color: var(--imail-action) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main > div.h-full.overflow-y-auto {
   background: #ffffff !important;
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main article,
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main article h1,
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main article p,
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main article div[class*="whitespace-pre-wrap"] {
-  color: #202124 !important;
+  color: var(--imail-forest) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main article p[class*="text-[#6f777b]"] {
@@ -189,13 +189,13 @@ html[data-imail-theme="dark"] .imail-route-webmail div.h-screen.overflow-hidden 
   background: #15181d !important;
 }
 
-html[data-imail-theme="dark"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[#d3e3fd]"] {
+html[data-imail-theme="dark"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[color:var(--imail-selected)]"] {
   background: #293241 !important;
-  box-shadow: inset 3px 0 0 #7ba7f7 !important;
+  box-shadow: inset 3px 0 0 var(--imail-mint) !important;
 }
 
 html[data-imail-theme="dark"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b:hover {
-  background: #1d2128 !important;
+  background: var(--imail-night-card) !important;
 }
 
 /* -------------------------------------------------------------------------- */

@@ -1,7 +1,7 @@
-/* White 600 iMail theme.
+/* iMail Light iMail theme.
    The stored theme value remains `light` for backwards compatibility, but the
-   user-facing default is White 600: white surfaces, neutral gray-600 support
-   text, strong dark copy and a restrained Gmail-blue interaction accent. */
+   user-facing default is iMail Light: white surfaces, neutral gray-600 support
+   text, strong dark copy and a restrained green interaction accent. */
 
 html[data-imail-theme="light"] {
   --imail-white600-bg: #ffffff;
@@ -13,8 +13,8 @@ html[data-imail-theme="light"] {
   --imail-white600-text: #374151;
   --imail-white600-muted: #4b5563;
   --imail-white600-subtle: #6b7280;
-  --imail-white600-accent: #0b57d0;
-  --imail-white600-accent-soft: #eaf1fb;
+  --imail-white600-accent: var(--imail-action);
+  --imail-white600-accent-soft: var(--imail-soft);
   color-scheme: light;
 }
 
@@ -51,9 +51,9 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > header form:focus-within {
-  border-color: #93b4ec !important;
+  border-color: var(--imail-mint) !important;
   background: #ffffff !important;
-  box-shadow: 0 0 0 4px rgba(11,87,208,.08) !important;
+  box-shadow: 0 0 0 4px rgba(7, 99, 62,.08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside,
@@ -64,14 +64,14 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div > button[title="Compose"] {
-  border-color: #c6dafb !important;
+  border-color: var(--imail-selected) !important;
   background: var(--imail-white600-accent-soft) !important;
-  color: #174ea6 !important;
-  box-shadow: 0 2px 8px rgba(11,87,208,.08) !important;
+  color: var(--imail-brand) !important;
+  box-shadow: 0 2px 8px rgba(7, 99, 62,.08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div > button[title="Compose"]:hover {
-  background: #dce8fb !important;
+  background: var(--imail-selected) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button,
@@ -86,9 +86,9 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
   color: var(--imail-white600-ink) !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[#d3e3fd]"] {
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside button[class*="bg-[color:var(--imail-selected)]"] {
   background: var(--imail-white600-accent-soft) !important;
-  color: #174ea6 !important;
+  color: var(--imail-brand) !important;
   box-shadow: inset 3px 0 0 var(--imail-white600-accent) !important;
 }
 
@@ -116,8 +116,8 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
   background: var(--imail-white600-soft) !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[#f7faff]"] {
-  background: #f8fbff !important;
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[color:var(--imail-mist)]"] {
+  background: var(--imail-mist) !important;
   box-shadow: inset 3px 0 0 var(--imail-white600-accent) !important;
 }
 
@@ -187,12 +187,12 @@ html[data-imail-theme="light"] .imail-route-external main > div.flex > aside but
 
 html[data-imail-theme="light"] .imail-route-external main > div.flex > aside > button:first-of-type {
   background: var(--imail-white600-accent-soft) !important;
-  color: #174ea6 !important;
+  color: var(--imail-brand) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-external main > div.flex > aside nav button[class*="bg-emerald-100"] {
   background: var(--imail-white600-accent-soft) !important;
-  color: #174ea6 !important;
+  color: var(--imail-brand) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-external main > div.flex > aside > div:last-child {
@@ -216,7 +216,7 @@ html[data-imail-theme="light"] .imail-route-external article:hover {
 }
 
 html[data-imail-theme="light"] .imail-route-external article[class*="bg-emerald-50"] {
-  background: #f8fbff !important;
+  background: var(--imail-mist) !important;
   border-left-color: var(--imail-white600-accent) !important;
 }
 
@@ -292,7 +292,7 @@ html[data-imail-theme="light"] .imail-settings-reset {
   background: #ffffff !important;
 }
 
-html[data-imail-theme="light"] .imail-settings-option:not([class*="border-[#0b57d0]"]):hover,
+html[data-imail-theme="light"] .imail-settings-option:not([class*="border-[color:var(--imail-action)]"]):hover,
 html[data-imail-theme="light"] .imail-settings-reset:hover {
   background: var(--imail-white600-soft) !important;
 }
@@ -322,9 +322,9 @@ html[data-imail-theme="light"] .imail-internal-theme-option {
 }
 
 html[data-imail-theme="light"] .imail-internal-theme-option[data-active="true"] {
-  border-color: #93b4ec !important;
+  border-color: var(--imail-mint) !important;
   background: var(--imail-white600-accent-soft) !important;
-  color: #174ea6 !important;
+  color: var(--imail-brand) !important;
 }
 
 html[data-imail-theme="light"] .imail-internal-theme-icon {
@@ -338,6 +338,6 @@ html[data-imail-theme="light"] .imail-internal-theme-copy {
 }
 
 html[data-imail-theme="light"] .imail-internal-theme-default {
-  color: #174ea6 !important;
+  color: var(--imail-brand) !important;
   background: var(--imail-white600-accent-soft) !important;
 }

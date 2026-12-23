@@ -1,12 +1,12 @@
 /* Final shared iMail workspace layer.
    This file is intentionally loaded last. It gives hosted and external Webmail
    one visual contract and prevents older route-specific skins from weakening
-   White 600 contrast. */
+   iMail Light contrast. */
 
 html[data-imail-theme="light"] .imail-route-webmail,
 html[data-imail-theme="light"] .imail-route-external {
   --imail-workspace-bg: #ffffff;
-  --imail-workspace-soft: #f8fafc;
+  --imail-workspace-soft: var(--imail-mist);
   --imail-workspace-soft-2: #f3f4f6;
   --imail-workspace-line: #e5e7eb;
   --imail-workspace-line-strong: #d1d5db;
@@ -14,10 +14,10 @@ html[data-imail-theme="light"] .imail-route-external {
   --imail-workspace-text: #374151;
   --imail-workspace-muted: #4b5563;
   --imail-workspace-subtle: #6b7280;
-  --imail-workspace-blue: #0b57d0;
-  --imail-workspace-blue-dark: #174ea6;
-  --imail-workspace-blue-soft: #eaf1fb;
-  --imail-workspace-blue-softer: #f5f8ff;
+  --imail-workspace-blue: var(--imail-action);
+  --imail-workspace-blue-dark: var(--imail-brand);
+  --imail-workspace-blue-soft: var(--imail-soft);
+  --imail-workspace-blue-softer: var(--imail-mist);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -55,7 +55,7 @@ html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]
 }
 
 /* -------------------------------------------------------------------------- */
-/* External authenticated workspace: force readable White 600 contrast         */
+/* External authenticated workspace: force readable iMail Light contrast         */
 /* -------------------------------------------------------------------------- */
 
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) > div.flex,
@@ -73,10 +73,10 @@ html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]
 }
 
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) > div.flex > aside > button:first-of-type {
-  border: 1px solid #c7d8f7 !important;
+  border: 1px solid var(--imail-selected) !important;
   background: var(--imail-workspace-blue-soft) !important;
   color: var(--imail-workspace-blue-dark) !important;
-  box-shadow: 0 2px 8px rgba(11, 87, 208, .08) !important;
+  box-shadow: 0 2px 8px rgba(7, 99, 62, .08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) > div.flex > aside nav button {
@@ -111,9 +111,9 @@ html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]
 }
 
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) section[class*="bg-[#f6f8f7]"] form:focus-within {
-  border-color: #93b4ec !important;
+  border-color: var(--imail-mint) !important;
   background: #ffffff !important;
-  box-shadow: 0 0 0 4px rgba(11, 87, 208, .08) !important;
+  box-shadow: 0 0 0 4px rgba(7, 99, 62, .08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) section[class*="bg-[#f6f8f7]"] > div:nth-child(2) {
@@ -201,7 +201,7 @@ html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]
 }
 
 /* MailContent has an explicit text-slate-800 root. Keep message prose highly
-   readable and links Gmail-blue on White 600. */
+   readable and links green on iMail Light. */
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) section.flex.min-h-0.flex-1.flex-col.bg-white div[class*="text-slate-800"] {
   color: #1f2937 !important;
   opacity: 1 !important;
@@ -221,7 +221,7 @@ html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]
 }
 
 /* External avatars and active accents use the same blue family as hosted mail
-   in White 600. Other explicit themes keep their own brand treatment. */
+   in iMail Light. Other explicit themes keep their own brand treatment. */
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) span[class*="bg-emerald-100"],
 html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]:has(> header) span[class*="from-emerald-100"] {
   background: var(--imail-workspace-blue-soft) !important;
@@ -229,7 +229,7 @@ html[data-imail-theme="light"] .imail-route-external main[class*="min-h-screen"]
 }
 
 /* -------------------------------------------------------------------------- */
-/* Hosted/internal White 600: match the same visual vocabulary                 */
+/* Hosted/internal iMail Light: match the same visual vocabulary                 */
 /* -------------------------------------------------------------------------- */
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside,
@@ -240,10 +240,10 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > aside > div > button[title="Compose"] {
-  border: 1px solid #c7d8f7 !important;
+  border: 1px solid var(--imail-selected) !important;
   background: var(--imail-workspace-blue-soft) !important;
   color: var(--imail-workspace-blue-dark) !important;
-  box-shadow: 0 2px 8px rgba(11, 87, 208, .08) !important;
+  box-shadow: 0 2px 8px rgba(7, 99, 62, .08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main {
@@ -258,7 +258,7 @@ html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden
   color: var(--imail-workspace-ink) !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[#f7faff]"] {
+html[data-imail-theme="light"] .imail-route-webmail div.h-screen.overflow-hidden > div.flex > main .group.relative.border-b[class*="bg-[color:var(--imail-mist)]"] {
   background: var(--imail-workspace-blue-softer) !important;
   box-shadow: inset 3px 0 0 var(--imail-workspace-blue) !important;
 }

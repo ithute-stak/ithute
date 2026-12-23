@@ -30,7 +30,7 @@
   background: #ffffff;
   box-shadow:
     0 38px 100px rgba(20, 55, 45, 0.14),
-    0 2px 8px rgba(15, 23, 42, 0.04) !important;
+    0 2px 8px rgba(8, 50, 32, 0.04) !important;
 }
 
 /* Brand panel */
@@ -139,8 +139,8 @@
   border-color: #d9e3df !important;
   border-radius: 14px !important;
   background-color: #ffffff !important;
-  color: #0f172a;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+  color: var(--imail-night);
+  box-shadow: 0 1px 2px rgba(8, 50, 32, 0.025);
   transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 

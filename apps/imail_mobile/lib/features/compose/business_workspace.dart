@@ -84,7 +84,7 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
               ...links,
             ])));
           final overviewCards = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Card(color: const Color(0xff105849), child: Padding(padding: const EdgeInsets.all(18),
+          Card(color: Ithute.brand, child: Padding(padding: const EdgeInsets.all(18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Business overview', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
               const SizedBox(height: 6),

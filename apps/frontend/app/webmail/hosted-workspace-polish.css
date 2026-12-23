@@ -42,7 +42,7 @@
 }
 
 /* -------------------------------------------------------------------------- */
-/* White 600 — default                                                         */
+/* iMail Light — default                                                         */
 /* -------------------------------------------------------------------------- */
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace {
@@ -62,12 +62,12 @@ html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > he
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > header button:hover {
   background: #f3f4f6 !important;
-  color: #0b57d0 !important;
+  color: var(--imail-action) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside > div {
   border-color: #e5e7eb !important;
-  background: #f8fafc !important;
+  background: var(--imail-mist) !important;
   color: #374151 !important;
 }
 
@@ -80,21 +80,21 @@ html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > di
   color: #111827 !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside nav button[class*="bg-[#eaf1fb]"] {
-  background: #eaf1fb !important;
-  color: #174ea6 !important;
-  box-shadow: inset 3px 0 0 #0b57d0 !important;
+html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside nav button[class*="bg-[color:var(--imail-folder)]"] {
+  background: var(--imail-soft) !important;
+  color: var(--imail-brand) !important;
+  box-shadow: inset 3px 0 0 var(--imail-action) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside button[title="Compose"] {
-  border: 1px solid #c7d8f7 !important;
-  background: #eaf1fb !important;
-  color: #174ea6 !important;
-  box-shadow: 0 2px 8px rgba(11, 87, 208, .08) !important;
+  border: 1px solid var(--imail-selected) !important;
+  background: var(--imail-soft) !important;
+  color: var(--imail-brand) !important;
+  box-shadow: 0 2px 8px rgba(7, 99, 62, .08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside button[title="Compose"]:hover {
-  background: #dce8fb !important;
+  background: var(--imail-selected) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > div.min-w-0.flex-1.overflow-hidden,
@@ -104,16 +104,16 @@ html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > di
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace section form:has(input[placeholder="Search mail"]) {
-  border-color: #dfe3e8 !important;
-  background: #f8fafc !important;
+  border-color: var(--imail-line) !important;
+  background: var(--imail-mist) !important;
   color: #111827 !important;
   box-shadow: none !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace section form:has(input[placeholder="Search mail"]):focus-within {
-  border-color: #93b4ec !important;
+  border-color: var(--imail-mint) !important;
   background: #ffffff !important;
-  box-shadow: 0 0 0 4px rgba(11, 87, 208, .08) !important;
+  box-shadow: 0 0 0 4px rgba(7, 99, 62, .08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace section input[placeholder="Search mail"] {
@@ -138,17 +138,17 @@ html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace div.
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="bg-[#f7f9f8]"] {
-  background: #f8fafc !important;
+  background: var(--imail-mist) !important;
 }
 
-html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="border-l-[#0b57d0]"] {
-  border-left-color: #0b57d0 !important;
-  background: #eef4ff !important;
+html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="border-l-[color:var(--imail-action)]"] {
+  border-left-color: var(--imail-action) !important;
+  background: var(--imail-soft) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer:hover {
-  background: #f3f6fb !important;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, .08) !important;
+  background: var(--imail-mist) !important;
+  box-shadow: 0 1px 3px rgba(8, 50, 32, .08) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer .text-slate-950,
@@ -209,14 +209,14 @@ html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace .ima
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace .imail-rich-message a,
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace .imail-rich-message .imail-detected-link {
-  color: #0b57d0 !important;
-  text-decoration-color: rgba(11, 87, 208, .35) !important;
+  color: var(--imail-action) !important;
+  text-decoration-color: rgba(7, 99, 62, .35) !important;
 }
 
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace .imail-rich-message blockquote,
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace .imail-mail-quote {
   border-left-color: #d1d5db !important;
-  background: #f8fafc !important;
+  background: var(--imail-mist) !important;
   color: #4b5563 !important;
 }
 
@@ -250,7 +250,7 @@ html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace > d
   color: #21483c !important;
 }
 
-html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside nav button[class*="bg-[#eaf1fb]"],
+html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside nav button[class*="bg-[color:var(--imail-folder)]"],
 html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside button[title="Compose"] {
   background: #dff3ea !important;
   color: #0b6b51 !important;
@@ -273,7 +273,7 @@ html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace div
   background: #f7faf8 !important;
 }
 
-html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="border-l-[#0b57d0]"] {
+html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="border-l-[color:var(--imail-action)]"] {
   border-left-color: #15956f !important;
   background: #edf8f3 !important;
 }
@@ -296,19 +296,19 @@ html[data-imail-theme="ithute"] .imail-route-webmail .imail-hosted-workspace .im
 /* -------------------------------------------------------------------------- */
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace {
-  background: #0f1418 !important;
+  background: var(--imail-night) !important;
   color: #e5e7eb !important;
 }
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > header {
   border-color: rgba(255,255,255,.09) !important;
-  background: #111820 !important;
-  color: #f8fafc !important;
+  background: var(--imail-night) !important;
+  color: var(--imail-mist) !important;
 }
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside > div {
   border-color: rgba(255,255,255,.08) !important;
-  background: #111820 !important;
+  background: var(--imail-night) !important;
   color: #d1d5db !important;
 }
 
@@ -317,32 +317,32 @@ html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > hea
   color: #cbd5e1 !important;
 }
 
-html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside nav button[class*="bg-[#eaf1fb]"],
+html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside nav button[class*="bg-[color:var(--imail-folder)]"],
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside button[title="Compose"] {
-  background: #1e3a5f !important;
-  color: #dbeafe !important;
-  box-shadow: inset 3px 0 0 #60a5fa !important;
+  background: var(--imail-night-hover) !important;
+  color: var(--imail-selected) !important;
+  box-shadow: inset 3px 0 0 var(--imail-mint) !important;
 }
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > div.flex > div.min-w-0.flex-1.overflow-hidden,
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > div.flex > div.min-w-0.flex-1.overflow-hidden section {
-  background: #111820 !important;
+  background: var(--imail-night) !important;
   color: #e5e7eb !important;
 }
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer {
   border-bottom-color: rgba(255,255,255,.07) !important;
-  background: #111820 !important;
+  background: var(--imail-night) !important;
   color: #e5e7eb !important;
 }
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="bg-[#f7f9f8]"] {
-  background: #141d26 !important;
+  background: var(--imail-night-card) !important;
 }
 
-html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="border-l-[#0b57d0]"] {
-  border-left-color: #60a5fa !important;
-  background: #17243a !important;
+html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace div.group.flex.cursor-pointer[class*="border-l-[color:var(--imail-action)]"] {
+  border-left-color: var(--imail-mint) !important;
+  background: var(--imail-night-card) !important;
 }
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace .imail-message-reader,
@@ -358,7 +358,7 @@ html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace .imai
 
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace .imail-rich-message a,
 html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace .imail-rich-message .imail-detected-link {
-  color: #7db2ff !important;
+  color: var(--imail-mint) !important;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -391,7 +391,7 @@ html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace .imai
   }
 
   html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside > div {
-    background: #111820 !important;
+    background: var(--imail-night) !important;
   }
 
   .imail-route-webmail .imail-hosted-workspace section:has(.imail-message-reader) > div:last-child {
