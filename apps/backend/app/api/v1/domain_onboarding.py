@@ -13,6 +13,10 @@ from app.models.domains import Domain, DomainDnsMode, DomainVerificationMethod
 from app.services.billing import billing_summary, entitlement_decision
 from app.services.domain_discovery import inspect_existing_records, inspect_nameservers
 from app.services.domains import normalize_domain
+from app.api.v1.domains import _domain_or_404
+from app.api.v1.mailboxes import MailboxCreate, create_mailbox
+from app.models.domains import DomainStatus
+from app.services.domain_mail_health import domain_mail_health
 
 router = APIRouter(tags=["domain-onboarding"])
 
@@ -147,3 +151,47 @@ def inspect_domain_onboarding(
             "remaining": remaining,
         },
     }
+
+
+_MAIL_CHECKS = ("ownership", "delegation", "mx", "spf", "dkim", "dmarc")
+
+
+def _setup_progress(db: Session, domain: Domain) -> dict:
+    if domain.dns_mode != DomainDnsMode.platform or not domain.mail_enabled:
+        raise HTTPException(409, "Enable Ithute DNS and email for this domain in Domains first.")
+    if domain.status not in (DomainStatus.verified, DomainStatus.pending_verification):
+        raise HTTPException(409, "This domain is inactive.")
+    verified = domain.status == DomainStatus.verified and domain.ownership_verified_at is not None
+    health = domain_mail_health(db, domain) if verified else {}
+    checks = {item["id"]: item["status"] == "healthy" for item in health.get("checks", [])}
+    delegation = next((item for item in health.get("checks", []) if item["id"] == "delegation"), {})
+    expected = [settings.nameserver_1, settings.nameserver_2]
+    def normalize(values):
+        return {str(value).lower().rstrip(".") for value in values}
+    exact = len(normalize(expected)) == 2 and normalize(delegation.get("observed") or []) == normalize(expected)
+    checks["ownership"] = verified and checks.get("ownership", False)
+    checks["delegation"] = checks.get("delegation", False) and exact
+    return {
+        "nameservers": expected,
+        "published": bool(health.get("dkim_selector")),
+        "ready": verified and all(checks.get(key) for key in _MAIL_CHECKS),
+        "checks": {key: bool(checks.get(key)) for key in _MAIL_CHECKS},
+    }
+
+
+@router.get("/tenants/{tenant_id}/domain-onboarding/{domain_id}/imail")
+def imail_progress(tenant_id: UUID, domain_id: UUID, db: Session = Depends(get_db),
+                   current: User = Depends(get_current_user)):
+    require_tenant_permission(tenant_id, "dns.read", db, current)
+    return _setup_progress(db, _domain_or_404(db, tenant_id, domain_id))
+
+
+@router.post("/tenants/{tenant_id}/domain-onboarding/{domain_id}/imail", status_code=201)
+def imail_create(tenant_id: UUID, domain_id: UUID, payload: MailboxCreate,
+                 db: Session = Depends(get_db), current: User = Depends(get_current_user)):
+    require_tenant_permission(tenant_id, "mail.manage", db, current)
+    if payload.domain_id != domain_id:
+        raise HTTPException(422, "Mailbox domain does not match the selected domain.")
+    if not imail_progress(tenant_id, domain_id, db, current)["ready"]:
+        raise HTTPException(409, "Ownership and public mail DNS must be verified first.")
+    return create_mailbox(tenant_id, payload, db, current)

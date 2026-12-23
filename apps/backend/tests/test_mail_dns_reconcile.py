@@ -68,12 +68,16 @@ def test_reconcile_mail_dns_generates_dkim_and_preserves_unrelated_txt(db, tenan
     db.refresh(domain)
 
     fake = FakePowerDNS()
+    routes = []
+    monkeypatch.setattr(mail_dns_reconcile.settings, "mail_mta_sts_enabled", True)
+    monkeypatch.setattr(mail_dns_reconcile, "activate_mta_sts_route", lambda *args: routes.append(args))
     monkeypatch.setattr(mail_dns_reconcile.settings, "mail_hostname", "mail.ithute.co.ls")
     monkeypatch.setattr(mail_dns_reconcile.settings, "powerdns_default_ttl", 3600)
     monkeypatch.setattr(mail_dns_reconcile, "sync_active_dkim_keys", lambda _db: 1)
 
     try:
         first = mail_dns_reconcile.reconcile_mail_dns(db, domain, user.id, client=fake)
+        assert routes == [(domain.id, domain.ascii_name)]
         assert first.selector == "s1"
         assert first.dkim_created is True
         assert first.rspamd_synced_domains == 1

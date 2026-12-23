@@ -195,7 +195,7 @@ def test_new_reseller_domain_without_existing_records_uses_nameserver_verificati
     assert body["has_existing_dns_records"] is False
     assert body["verification_method"] == "nameserver"
     assert body["txt_required"] is False
-    assert "no TXT record is required" in body["next_step"].lower()
+    assert "no txt record is required" in body["next_step"].lower()
 
 
 def test_platform_onboarding_with_placeholder_targets_does_not_fall_back_to_txt(client, tenant_admin, platform_owner, monkeypatch):
