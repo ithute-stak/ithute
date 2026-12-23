@@ -179,7 +179,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New mail in Inbox')));
     }, _sync);
     WidgetsBinding.instance.addObserver(this);
-    _timer = Timer.periodic(const Duration(minutes: 2), (_) => _sync());
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _sync());
   }
 
   void _sync() {

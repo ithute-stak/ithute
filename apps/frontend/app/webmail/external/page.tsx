@@ -228,11 +228,16 @@ export default function ExternalWebmailPage() {
     if (foldersResponse.ok) setFolders((await foldersResponse.json()).items || []);
     if (countsResponse.ok) {
       const data = await countsResponse.json();
-      if (revision === countsRevision.current) setCounts(data.items || []);
+      if (revision !== countsRevision.current) return;
+      setCounts(data.items || []);
+      return (data.items as FolderCount[] | undefined)?.find(row => row.name.toUpperCase() === "INBOX")?.messages;
     }
   }, []);
 
+  const [submitted, setSubmitted] = useState("");
+  const refreshInbox = useRef<(() => void) | null>(null);
   const loadMessages = useCallback(async (target: string, search = "") => {
+    setSubmitted(search.trim());
     setLoading(true); setError("");
     try {
       const params = new URLSearchParams({ folder: target, limit: String(PAGE_SIZE), offset: "0" });
@@ -285,11 +290,43 @@ export default function ExternalWebmailPage() {
 
   useEffect(() => {
     if (!session) return;
-    const stop = watchMailCounts(async () => {
-      await loadFolders();
-    }, true);
+    const stop = watchMailCounts(loadFolders, true, () => refreshInbox.current?.());
     return () => { countsRevision.current++; stop(); };
   }, [loadFolders, session]);
+
+  useEffect(() => {
+    if (!session || loading || folder.toUpperCase() !== "INBOX") return;
+    const controller = new AbortController();
+    let pending = false;
+    let again = false;
+    async function reconcile() {
+      if (document.hidden || controller.signal.aborted) return;
+      if (pending) { again = true; return; }
+      pending = true;
+      try {
+        const params = new URLSearchParams({ folder, limit: String(PAGE_SIZE), offset: "0" });
+        if (submitted) params.set("q", submitted);
+        const response = await external(`/messages?${params}`, {
+          cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]),
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!controller.signal.aborted && Array.isArray(data.items)) setMessages(data.items);
+      } catch {
+        // Keep the open message and retry on the next signal.
+      } finally {
+        pending = false;
+        if (again) { again = false; void reconcile(); }
+      }
+    }
+    refreshInbox.current = () => void reconcile();
+    const timer = window.setInterval(refreshInbox.current, 30000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      refreshInbox.current = null;
+    };
+  }, [session, folder, submitted, loading]);
 
   useEffect(() => {
     if (!notice) return;

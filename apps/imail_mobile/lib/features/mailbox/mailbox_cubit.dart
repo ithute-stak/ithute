@@ -35,13 +35,26 @@ class MailboxCubit extends Cubit<MailboxState> {
   }
   MailboxCubit(this.api) : super(const MailboxState(MailboxStatus.loading));
   bool _refreshing = false;
+  bool _syncQueued = false;
 
   Future<void> sync() async {
-    if (isClosed || _refreshing || _mutating || state.status != MailboxStatus.ready) return;
-    await load();
+    if (isClosed) return;
+    if (_refreshing || _mutating || state.status == MailboxStatus.loading) {
+      _syncQueued = true;
+      return;
+    }
+    if (state.status != MailboxStatus.ready) return;
+    await load(background: true);
   }
 
-  Future<void> load({String? folder, String? search}) async {
+  void _drainSync() {
+    if (!_syncQueued || _mutating || _refreshing || isClosed) return;
+    _syncQueued = false;
+    if (state.status == MailboxStatus.ready) unawaited(sync());
+  }
+
+  Future<void> load({String? folder, String? search, bool background = false}) async {
+    _syncQueued = false;
     final previousQuery = query;
     if (search != null) query = search.trim();
     else if (folder != null && folder != state.folder) query = '';
@@ -69,6 +82,7 @@ class MailboxCubit extends Cubit<MailboxState> {
       if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut));
     } catch (error) {
       if (isClosed || generation != _generation) return;
+      if (background && retain && sameAccount && error is MailRequestFailed) return;
       if (retain && sameAccount && state.synced != null &&
           DateTime.now().difference(state.synced!) < const Duration(minutes: 15) &&
           (error is ClientException || error is TimeoutException)) {
@@ -78,7 +92,10 @@ class MailboxCubit extends Cubit<MailboxState> {
         emit(MailboxState(MailboxStatus.failed, folder: target));
       }
     } finally {
-      if (generation == _generation) _refreshing = false;
+      if (generation == _generation) {
+        _refreshing = false;
+        _drainSync();
+      }
     }
   }
   Future<bool> action(Map<String, dynamic> row, String folder, String action, {String? destination}) async {
@@ -101,7 +118,7 @@ class MailboxCubit extends Cubit<MailboxState> {
       if (!isClosed) emit(const MailboxState(MailboxStatus.signedOut));
       return false;
     } catch (_) { return false; }
-    finally { _mutating = false; }
+    finally { _mutating = false; _drainSync(); }
   }
   Future<void> login(String address, String password, {bool rememberMe = false}) async {
     final generation = ++_generation;

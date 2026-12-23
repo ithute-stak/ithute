@@ -436,6 +436,8 @@ class _ResponsiveApi extends MailApi {
   _ResponsiveApi({this.address = '', Map<String, bool>? sidebar}) : sidebar = sidebar ?? {};
   final Map<String, bool> sidebar;
   int sidebarWrites = 0;
+  int letterCount = 2;
+  Completer<void>? gate;
   final String address;
   @override
   Future<Map<String, dynamic>> request(String method, String path,
@@ -454,8 +456,15 @@ class _ResponsiveApi extends MailApi {
     if (path == 'session') return {'address': address};
     if (path == 'appearance/sidebar') return {'address': address, 'collapsed': sidebar[address]};
     if (path == 'folders') return {'items': [{'name': 'INBOX'}, {'name': 'Sent'}]};
+    if (path == 'folder-counts') {
+      return {'address': address, 'items': [
+        {'name': 'INBOX', 'messages': letterCount, 'unseen': 1},
+      ]};
+    }
     if (path == 'messages') {
-      return {'items': [for (int i = 1; i <= 2; i++) {
+      final count = letterCount;
+      if (gate != null) await gate!.future;
+      return {'items': [for (int i = 1; i <= count; i++) {
         'from': 'Long sender name <test@example.org>', 'uid': '$i', 'subject': 'Letter $i',
         'date': 'Mon, 21 Dec 2026 07:28:52 +0200', 'snippet': 'Long text ' * 30,
         'attachments': [{}], 'flagged': true,
@@ -911,6 +920,58 @@ void main() {
     expect(find.byType(BusinessWorkspace), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test('an arrival during a sync is reconciled once after the older response', () async {
+    final api = _ResponsiveApi(address: 'test@example.org');
+    addTearDown(api.close);
+    final mailbox = MailboxCubit(api);
+    addTearDown(mailbox.close);
+    await mailbox.load();
+    mailbox.setFilter(MailFilter.unread);
+    api.gate = Completer<void>();
+    final initial = mailbox.sync();
+    await Future<void>.delayed(Duration.zero);
+    api.letterCount = 3;
+    await mailbox.sync();
+    await mailbox.sync();
+    final updated = mailbox.stream.firstWhere((state) => state.messages.length == 3);
+    api.gate!.complete();
+    await initial;
+    final result = await updated.timeout(const Duration(seconds: 3));
+    expect(result.filter, MailFilter.unread);
+    expect(result.messages.map((row) => row['uid']), ['1', '2', '3']);
+  });
+
+  for (final width in [390.0, 1440.0]) {
+    testWidgets('live delivery with unchanged unread total at width $width', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final api = _ResponsiveApi(address: 'test@example.org');
+      addTearDown(api.close);
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+        child: const MaterialApp(home: InboxScreen())));
+      await tester.pumpAndSettle();
+      expect(find.text('Letter 3'), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      if (width >= 1024) {
+        await tester.tap(find.text('Letter 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('Reading messages/1'), findsOneWidget);
+      }
+      api.letterCount = 3;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Letter 3'), findsOneWidget);
+      if (width >= 1024) expect(find.text('Reading messages/1'), findsOneWidget);
+      expect(find.text('New mail in Inbox'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('inbox adapts between desktop reading, tablet and phone', (tester) async {
     tester.view.devicePixelRatio = 1;

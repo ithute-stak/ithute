@@ -494,7 +494,9 @@ export function HostedMailWorkspace() {
     }
   }, []);
 
+  const [submitted, setSubmitted] = useState("");
   const loadMessages = useCallback(async (target: string, search = "", nextOffset = 0) => {
+    setSubmitted(search.trim());
     setLoading(true);
     setError("");
     try {
@@ -679,13 +681,14 @@ export function HostedMailWorkspace() {
       const data = await response.json();
       if (revision !== countsRevision.current || data.address !== address || !Array.isArray(data.items)) return;
       setCounts(data.items);
+      return (data.items as FolderCount[]).find(row => row.name.toUpperCase() === "INBOX")?.messages;
     }, false, () => refreshPage.current?.());
     return () => { countsRevision.current++; stop(); };
   }, [session?.authenticated, address]);
 
   // Reconcile the currently visible page without clearing selection or interrupting a reader.
   useEffect(() => {
-    if (!session?.authenticated) return;
+    if (!session?.authenticated || activeBusinessContact || loading) return;
     let cancelled = false;
     let busy = false;
     let again = false;
@@ -695,8 +698,8 @@ export function HostedMailWorkspace() {
       busy = true;
       try {
         const params = new URLSearchParams({ folder, limit: String(PAGE_SIZE), offset: String(offset) });
-        if (query.trim()) params.set("q", query.trim());
-        const response = await webmail(`/messages?${params}`);
+        if (submitted) params.set("q", submitted);
+        const response = await webmail(`/messages?${params}`, { cache: "no-store", signal: AbortSignal.timeout(25000) });
         if (!response.ok || cancelled) return;
         const payload = await response.json();
         if (cancelled) return;
@@ -722,17 +725,12 @@ export function HostedMailWorkspace() {
     };
     refreshPage.current = () => void reconcile();
     const interval = window.setInterval(() => void reconcile(), 30000);
-    const onVisible = () => { if (document.visibilityState === "visible") void reconcile(); };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
     return () => {
       cancelled = true;
       refreshPage.current = null;
       window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onVisible);
     };
-  }, [session?.authenticated, folder, query, offset]);
+  }, [session?.authenticated, address, folder, submitted, offset, activeBusinessContact, loading]);
 
   useEffect(() => {
     const refreshContacts = () => void loadBusinessContacts();
