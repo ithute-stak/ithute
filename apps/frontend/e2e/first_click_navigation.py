@@ -131,10 +131,19 @@ def main():
             print("iMail banner verified", viewport, box)
             account = {"address": "test@example.invalid", "theme": None}
 
+            sidebar_values = []
+            logouts = []
+
             def mailbox(route):
                 path = urlparse(route.request.url).path
                 payload = {"items": []}
-                if path.endswith("/appearance"):
+                if path.endswith("/appearance/sidebar"):
+                    if route.request.method == "PUT":
+                        change = route.request.post_data_json
+                        assert change["address"] == account["address"]
+                        sidebar_values.append(change["collapsed"])
+                    payload = {"address": account["address"], "collapsed": sidebar_values[-1] if sidebar_values else None}
+                elif path.endswith("/appearance"):
                     if route.request.method == "PUT":
                         change = route.request.post_data_json
                         assert change["address"] == account["address"]
@@ -142,6 +151,8 @@ def main():
                             account["theme"] = change["theme"]
                     payload = account
                 elif path.endswith("/session"):
+                    if route.request.method == "DELETE":
+                        logouts.append(list(sidebar_values))
                     payload = {"address": "test@example.invalid", "authenticated": True}
                 elif path.endswith("/folders"):
                     payload = {"items": [{"name": "Sent"}, {"name": "INBOX"}]}
@@ -199,8 +210,25 @@ def main():
                 page.get_by_role("button", name="Close settings").click()
                 assert rail.is_visible()
                 print("Compact mailbox navigation verified")
-                page.get_by_role("button", name="Expand sidebar").click()
-                assert folders.is_visible()
+                assert sidebar_values == [True]
+                # A second browser starts with no local storage.
+                fresh = browser.new_context(viewport=viewport, service_workers="block")
+                second = fresh.new_page()
+                second.route("**/api/v1/**", mailbox)
+                second.goto(f"{BASE_URL}/webmail")
+                second.get_by_role("button", name="Expand sidebar").wait_for()
+                second.get_by_role("button", name="Expand sidebar").click()
+                with second.expect_response(lambda r: r.url.endswith("/session") and r.request.method == "DELETE"):
+                    second.get_by_title("Sign out", exact=True).click()
+                assert logouts == [[True, False]]
+                fresh.close()
+                page.reload()
+                folders.wait_for()
+                page.get_by_role("button", name="Collapse sidebar").wait_for()
+                assert sidebar_values == [True, False]
+                print("Sidebar preference restored across sessions")
+            else:
+                assert sidebar_values == []
             print("Appearance switch and mailbox-first navigation verified", viewport)
             page.goto(f"{BASE_URL}/webmail/settings#appearance")
             for theme in ("light", "dark", "system"):

@@ -5,7 +5,7 @@ import redis
 from fastapi import APIRouter, Cookie, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field
 
-from app.services.mail_appearance import ThemeChange, appearance
+from app.services.mail_appearance import SidebarChange, ThemeChange, appearance, sidebar
 from app.api.v1.external_webmail import EXTERNAL_COOKIE
 from app.services.external_webmail import (
     ExternalWebmailError,
@@ -109,6 +109,25 @@ def put_appearance(
 ):
     address = _address(token)
     return appearance(response, address, "external", payload)
+
+
+@router.get("/appearance/sidebar")
+def get_sidebar(
+    response: Response,
+    token: Annotated[str | None, Cookie(alias=EXTERNAL_COOKIE)] = None,
+):
+    address = _address(token)
+    return sidebar(response, address, "external")
+
+
+@router.put("/appearance/sidebar")
+def put_sidebar(
+    response: Response,
+    payload: SidebarChange,
+    token: Annotated[str | None, Cookie(alias=EXTERNAL_COOKIE)] = None,
+):
+    address = _address(token)
+    return sidebar(response, address, "external", payload)
 
 
 @router.get("/signature")

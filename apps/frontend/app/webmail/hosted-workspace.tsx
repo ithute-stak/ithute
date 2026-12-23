@@ -1,5 +1,6 @@
 "use client";
 
+import { useMailSidebar } from "./use-mail-sidebar";
 import { MailIconRail } from "./mail-icon-rail";
 import Link from "next/link";
 import {
@@ -390,7 +391,7 @@ export function HostedMailWorkspace() {
   const [verdictSaving, setVerdictSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const { sidebarCollapsed, toggleSidebar, flushSidebar } = useMailSidebar(session?.address || "", setNotice);
   const [mobileFolders, setMobileFolders] = useState(false);
   const [contactsExpanded, setContactsExpanded] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -1095,6 +1096,7 @@ export function HostedMailWorkspace() {
   }
 
   async function logout() {
+    await flushSidebar();
     await webmail("/session", { method: "DELETE" });
     window.location.assign("/webmail");
   }
@@ -1632,7 +1634,7 @@ export function HostedMailWorkspace() {
         <button className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 lg:hidden" onClick={() => setMobileFolders(true)} aria-label="Open folders"><Menu size={20} /></button>
         <button type="button" className="hidden h-10 w-10 shrink-0 place-items-center rounded-full border border-current/10 hover:bg-black/5 lg:grid"
           aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}
-          onClick={() => setSidebarCollapsed(value => !value)}><Menu size={18} /></button>
+          onClick={toggleSidebar}><Menu size={18} /></button>
         <div className="imail-ithute-banner" role="img" aria-label="iMail" />
         <div className="min-w-0"><p className="truncate text-sm font-black text-slate-950 dark:text-white">{displayName || address}</p><p className="truncate text-[10px] font-semibold text-slate-500">Ithute hosted mailbox</p></div>
         <MailAppearanceSwitch />
