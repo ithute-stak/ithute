@@ -50,6 +50,7 @@ class EditableDraft {
   final DraftRevision revision;
   final String to, cc, bcc, subject, source;
   final bool formatted;
+  final String html, plain;
   final List<PlatformFile> files;
 
   EditableDraft.fromJson(Map<String, dynamic> data)
@@ -58,6 +59,8 @@ class EditableDraft {
         cc = (data['cc'] as List).cast<String>().join(', '),
         bcc = (data['bcc'] as List).cast<String>().join(', '),
         subject = data['subject'] as String,
+        html = data['body_html'] as String,
+        plain = data['body_text'] as String,
         formatted = (data['body_html'] as String).isNotEmpty,
         source = _source(data['body_text'] as String, data['body_html'] as String),
         files = (data['attachments'] as List).map((file) {
@@ -81,7 +84,12 @@ class EditableDraft {
         .replaceAll('&quot;', '"').replaceAll('&#39;', "'")
         .replaceAll('&#x2F;', '/').replaceAll('&amp;', '&');
     if (MailFormatting.html(source) != html || MailFormatting.plain(source) != plain) {
-      throw const FormatException('Unsupported formatting');
+      // New drafts retain HTML separately. Do not convert rich content to
+      // Markdown or silently flatten unknown layouts when saving it again.
+      if (RegExp(r'<(?!/?(?:div|p|br|span|strong|b|em|i|u|s|strike|ul|ol|li|blockquote|a|code|pre|h[123]|hr|sub|sup)\b)', caseSensitive: false).hasMatch(html)) {
+        throw const FormatException('Unsupported formatting');
+      }
+      return plain;
     }
     return source;
   }

@@ -15,7 +15,7 @@ import bleach
 import redis
 
 from app.core.config import settings
-from app.services.webmail import WebmailError, _ensure_folder, _imap, _tls_context, sender_header
+from app.services.webmail import WebmailError, _visible_markup, _ensure_folder, _imap, _tls_context, sender_header
 
 ALLOWED_TAGS = ["p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "blockquote", "a", "code", "pre"]
 ALLOWED_ATTRS = {"a": ["href", "title"]}
@@ -36,8 +36,47 @@ def _redis():
     return redis.Redis.from_url(settings.redis_url, decode_responses=True)
 
 
+class ComposeStyles:
+    """Literal mail typography only. Never allow external resources or layout CSS."""
+    choices = {
+        "font-family": {"arial", "georgia", "calibri", "verdana", "times new roman", "courier new", "tahoma"},
+        "font-size": {"small", "medium", "large", "x-large", "xx-large", "13px", "16px", "18px", "24px", "32px"},
+        "font-weight": {"normal", "bold", "600", "700"},
+        "font-style": {"normal", "italic"},
+        "text-align": {"left", "center", "right", "justify"},
+        "text-decoration": {"underline", "line-through", "underline line-through", "none"},
+    }
+
+    @classmethod
+    def sanitize_css(cls, style: str) -> str:
+        safe = {}
+        for rule in style[:2048].lower().split(";"):
+            key, _, raw = rule.partition(":")
+            key, raw = key.strip(), raw.strip()
+            if key == "text-decoration-line":
+                key = "text-decoration"
+            if key == "font-family":
+                raw = raw.strip("\"'")
+            if raw in cls.choices.get(key, ()):
+                safe[key] = raw
+            elif key in ("color", "background-color"):
+                rgb = re.fullmatch(r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)", raw)
+                if rgb and all(int(channel) <= 255 for channel in rgb.groups()):
+                    raw = "#" + "".join(f"{int(channel):02x}" for channel in rgb.groups())
+                if re.fullmatch(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?", raw):
+                    safe[key] = raw
+        return ";".join(f"{key}:{value}" for key, value in safe.items())
+
+
 def sanitize_html(value: str) -> str:
-    return bleach.clean(value or "", tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRS, protocols=["http", "https", "mailto"], strip=True)
+    return bleach.clean(
+        _visible_markup(value or ""),
+        tags=[*ALLOWED_TAGS, "div", "span", "h1", "h2", "h3", "s", "strike", "hr", "sub", "sup"],
+        attributes={**ALLOWED_ATTRS, "*": ["style"]},
+        css_sanitizer=ComposeStyles(),
+        protocols=["http", "https", "mailto"],
+        strip=True,
+    )
 
 
 def _valid_image_data_url(value: str) -> bool:

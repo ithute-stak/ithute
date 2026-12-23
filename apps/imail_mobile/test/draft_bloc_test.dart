@@ -1894,6 +1894,17 @@ void main() {
     expect(writes, 0);
   });
 
+  test('rich draft retains both message alternatives', () {
+    const html = '<h2 style="text-align:center">Update</h2><p>Hello</p>';
+    final draft = EditableDraft.fromJson({
+      'uid': 42, 'uidvalidity': 71, 'subject': 'Notes',
+      'to': ['a@example.org'], 'cc': [], 'bcc': [],
+      'body_text': 'Update\nHello', 'body_html': html, 'attachments': [],
+    });
+    expect(draft.html, html);
+    expect(draft.plain, 'Update\nHello');
+  });
+
   test('restore preserves formatting, hidden recipients, files and revision', () async {
     final data = <String, dynamic>{
       'uid': 42, 'uidvalidity': 71, 'subject': 'Notes',

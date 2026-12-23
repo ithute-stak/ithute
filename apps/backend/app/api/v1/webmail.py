@@ -68,6 +68,7 @@ from app.services.webmail_polish import (
     relationship_tasks,
     save_contact,
     save_signature,
+    sanitize_html,
     send_internal_chat,
     send_rich_message,
     set_contact_pinned,
@@ -1190,7 +1191,7 @@ def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, 
     revision = payload.previous_version
     options = {} if revision is None else {"previous_version": (revision.uidvalidity, revision.uid)}
     try:
-        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=payload.body_html, attachments=[item.model_dump(mode="json", exclude_defaults=True) | {"content_type": item.content_type} for item in payload.attachments], **options)
+        return save_draft(address, password, [str(value).lower() for value in payload.to], [str(value).lower() for value in payload.cc], payload.subject, payload.body_text, bcc=[str(value).lower() for value in payload.bcc], body_html=sanitize_html(payload.body_html), attachments=[item.model_dump(mode="json", exclude_defaults=True) | {"content_type": item.content_type} for item in payload.attachments], **options)
     except WebmailError as exc:
         if revision is not None and str(exc) in {
             "Draft mailbox version changed", "Draft replacement target unavailable",

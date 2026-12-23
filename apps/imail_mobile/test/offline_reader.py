@@ -11,8 +11,41 @@ def unlock(page, password):
     page.click("#go")
 
 
+def verify_editor(browser, width):
+    page = browser.new_page(viewport={"width": width, "height": 600})
+    page.route("**/flutter_bootstrap.js", lambda route: route.abort())
+    page.goto(BASE)
+    page.evaluate("""() => {
+        const e = document.createElement('imail-editor');
+        e.style.cssText = 'width:100%;height:520px';
+        document.body.replaceChildren(e);
+        e.setBody('', '');
+    }""")
+    editor = page.locator('imail-editor')
+    field = page.get_by_role('textbox', name='Message body')
+    field.click()
+    page.keyboard.type('Hello Ithute')
+    page.keyboard.press('Control+a')
+    page.get_by_title('Bold', exact=True).click()
+    page.get_by_title('Font family').select_option('Georgia')
+    page.get_by_title('Color', exact=True).click()
+    page.get_by_title('Text #087044').click()
+    plain, html = editor.evaluate('e => [e.plain, e.rich]')
+    assert plain == 'Hello Ithute' and 'georgia' in html.lower(), html
+    assert 'bold' in html or '<b>' in html, html
+    assert 'color:' in html, html
+    page.get_by_title('Preview', exact=True).click()
+    assert field.get_attribute('contenteditable') == 'false'
+    assert editor.evaluate('e => e.scrollWidth <= e.clientWidth')
+    editor.evaluate('(e, args) => e.setBody(...args)', [plain, html])
+    assert field.inner_text() == plain
+    page.close()
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel="chrome")
+    for width in (360, 1240):
+        verify_editor(browser, width)
     context = browser.new_context()
     context.set_default_timeout(10000)
     source = context.new_page()
