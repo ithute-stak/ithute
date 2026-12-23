@@ -324,13 +324,13 @@
   background: #e7eaed !important;
 }
 
-.sourceGmailSkin > div.h-screen aside .bg-\[\var(--imail-selected)\] {
+.sourceGmailSkin > div.h-screen aside [class~="bg-[color:var(--imail-selected)]"] {
   background: var(--gmail-active) !important;
   color: var(--imail-forest) !important;
   font-weight: 600 !important;
 }
 
-.sourceGmailSkin > div.h-screen aside .bg-\[\var(--imail-selected)\] svg {
+.sourceGmailSkin > div.h-screen aside [class~="bg-[color:var(--imail-selected)]"] svg {
   color: var(--imail-forest) !important;
 }
 
@@ -377,7 +377,7 @@
   background: var(--gmail-read) !important;
 }
 
-.sourceGmailSkin > div.h-screen main .group.bg-\[\var(--imail-mist)\] {
+.sourceGmailSkin > div.h-screen main .group[class~="bg-[color:var(--imail-mist)]"] {
   background: #fff !important;
 }
 

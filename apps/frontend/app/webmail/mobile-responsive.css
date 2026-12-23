@@ -330,7 +330,7 @@
     font-size: 15px !important;
   }
 
-  .sourceGmailSkin > div.h-screen aside.fixed .bg-\[\var(--imail-selected)\] {
+  .sourceGmailSkin > div.h-screen aside.fixed [class~="bg-[color:var(--imail-selected)]"] {
     background: #dcefe7 !important;
     color: var(--imail-mobile-green-dark) !important;
   }

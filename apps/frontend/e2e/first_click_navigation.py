@@ -128,6 +128,32 @@ def main():
             assert action.evaluate("el => getComputedStyle(el).boxShadow.includes('rgb(205, 171, 80)')")
             print("iMail theme verified", viewport)
             print("iMail banner verified", viewport, box)
+            def mailbox(route):
+                path = urlparse(route.request.url).path
+                payload = {"items": []}
+                if path.endswith("/session"):
+                    payload = {"address": "test@example.invalid", "authenticated": True}
+                elif path.endswith("/messages"):
+                    payload = {"total": 1, "items": [{
+                        "uid": "1", "from": "Sender <sender@example.invalid>",
+                        "subject": "Unread example", "seen": False, "snippet": "Preview",
+                        "date": "2026-01-01T08:00:00Z", "attachments": [],
+                    }]}
+                route.fulfill(status=200, json=payload)
+
+            page.route("**/api/v1/**", mailbox)
+            for theme, background in (("light", "rgb(229, 246, 237)"), ("dark", "rgb(25, 59, 43)")):
+                page.evaluate("""theme => localStorage.setItem(
+                    'ithute-imail-preferences-v4', JSON.stringify({theme}))""", theme)
+                page.reload()
+                row = page.locator('[data-imail-unread="true"]').first
+                row.wait_for(state="visible")
+                dot = row.locator(".imail-unread-dot")
+                assert dot.is_visible()
+                assert dot.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(205, 171, 80)"
+                actual = row.evaluate("el => getComputedStyle(el).backgroundColor")
+                assert actual == background, (theme, actual)
+                print("Unread colours verified", viewport, theme)
             context.close()
         browser.close()
 
