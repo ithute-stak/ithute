@@ -255,7 +255,7 @@ function quoteForReply(row: MessageRow) {
   const header = `On ${row.date || "an earlier date"}, ${row.from} wrote:`;
   return {
     text: `\n\n${header}\n${source.split("\n").map((line) => `> ${line}`).join("\n")}`,
-    html: `<br><br><div style="color:#64748b;font-size:12px">${textToHtml(header)}</div><blockquote style="margin:8px 0 0 0;border-left:3px solid #cbd5e1;padding-left:12px;color:#64748b">${textToHtml(source)}</blockquote>`,
+    html: `<br><br><div style="color:#64748b;font-size:12px">${textToHtml(header)}</div><blockquote style="margin:8px 0 0 0;border-left:3px solid #cbd5e1;padding-left:12px;color:#64748b">${row.quote_html || textToHtml(source)}</blockquote>`,
   };
 }
 
@@ -264,7 +264,7 @@ function quoteForForward(row: MessageRow) {
   const header = `---------- Forwarded message ----------\nFrom: ${row.from}\nDate: ${row.date}\nSubject: ${row.subject}\nTo: ${row.to}${row.cc ? `\nCc: ${row.cc}` : ""}`;
   return {
     text: `\n\n${header}\n\n${source}`,
-    html: `<br><br><div style="border-top:1px solid #d7dee8;padding-top:14px;color:#64748b;font-size:12px;line-height:1.65">${textToHtml(header)}</div><div style="margin-top:14px">${textToHtml(source)}</div>`,
+    html: `<br><br><div style="border-top:1px solid #d7dee8;padding-top:14px;color:#64748b;font-size:12px;line-height:1.65">${textToHtml(header)}</div><div style="margin-top:14px">${row.quote_html || textToHtml(source)}</div>`,
   };
 }
 

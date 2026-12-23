@@ -25,6 +25,7 @@ export type MessageRow = {
   attachments: Attachment[];
   body_text?: string;
   body_html?: string;
+  quote_html?: string;
   thread?: {
     message_id_tokens: string[];
     in_reply_to_tokens: string[];

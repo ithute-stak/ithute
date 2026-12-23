@@ -379,7 +379,7 @@ def _mobile_attribute(tag, name, value):
     import re
 
     if tag == "img":
-        return (name == "alt" and len(value) <= 240) or (
+        return (name == "width" and bool(re.fullmatch(r"[1-9][0-9]{0,2}", value))) or (name == "alt" and len(value) <= 240) or (
             name == "src" and bool(re.fullmatch(r"cid:[a-zA-Z0-9._@+-]{1,180}", value))
         )
     return name == "style" or name in INCOMING_HTML_ATTRS.get(tag, ())
@@ -681,8 +681,16 @@ def _message_json(uid: str, raw: bytes, meta: bytes | str = b"", include_body: b
     if include_body:
         row["body_text"] = body
         row["body_html"] = safe_html
-        if rich_mobile:
-            row["inline_images"] = _mail_images(parsed, safe_html)
+        if safe_html or (not rich_mobile and parsed.get_body(preferencelist=("html",)) is not None):
+            from app.services.mail_quote import compose_quote
+
+            markup = safe_html if rich_mobile else _html_body(parsed, rich_mobile=True)
+            pictures = _mail_images(parsed, markup)
+            row["quote_html"] = compose_quote(markup, pictures)
+            if rich_mobile:
+                row["inline_images"] = pictures
+        elif rich_mobile:
+            row["inline_images"] = {}
         row["render_contract"] = _render_contract(body, safe_html, attachments, scan, scan_engine, raw)
     return row
 

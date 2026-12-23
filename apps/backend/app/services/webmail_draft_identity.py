@@ -29,7 +29,15 @@ def verify_replacement_target(client, version: DraftVersion) -> None:
     """Require UIDPLUS, matching folder generation and an existing draft."""
     if b"UIDPLUS" not in {str(c).upper().encode() if isinstance(c, str) else c.upper()
                           for c in client.capabilities}:
-        raise ValueError("Draft replacement requires UIDPLUS")
+        # imaplib caches the pre-login greeting. Some servers advertise
+        # UIDPLUS only after authentication. Still require a positive reply.
+        capability = getattr(client, "capability", None)
+        status, rows = capability() if callable(capability) else ("NO", [])
+        if status != "OK" or not any(
+            isinstance(row, bytes) and b"UIDPLUS" in row.upper().split()
+            for row in rows or []
+        ):
+            raise ValueError("Draft replacement requires UIDPLUS")
     _, values = client.response("UIDVALIDITY")
     if not values or not isinstance(values[0], bytes) or not values[0].isdigit():
         raise ValueError("Draft mailbox version unavailable")
