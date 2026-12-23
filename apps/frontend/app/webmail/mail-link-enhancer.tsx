@@ -201,6 +201,11 @@ function hardenRichContent(root: HTMLElement, showImages: boolean) {
   root.querySelectorAll("img").forEach((node) => {
     if (!(node instanceof HTMLImageElement)) return;
     const src = node.getAttribute("src") || "";
+    if (/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(src) && src.length <= 683000) {
+      node.style.maxWidth = "100%";
+      node.style.height = "auto";
+      return;
+    }
     if (!showImages || !/^https?:\/\//i.test(src)) {
       node.remove();
       return;
