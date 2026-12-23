@@ -78,7 +78,7 @@ class _PlainApi extends MailApi {
 }
 
 void main() {
-  testWidgets('safe text invitations show the destination when tapped in the conversation', (tester) async {
+  testWidgets('one tap opens a plain invitation in a new tab without confirmation', (tester) async {
     final tabs = captureTabs();
     final api = _PlainApi();
     addTearDown(api.close);
@@ -90,13 +90,10 @@ void main() {
     final link = find.textContaining('https://school.example/', findRichText: true).first;
     await tester.ensureVisible(link);
     await tester.pumpAndSettle();
+    expect(tabs, isEmpty);
     await tester.tapAt(tester.getTopLeft(link) + const Offset(15, 12));
     await tester.pumpAndSettle();
-    expect(find.text('Open external link?'), findsOneWidget);
-    expect(find.text('Copy link'), findsOneWidget);
-    expect(tabs, isEmpty);
-    await tester.tap(find.text('Open in new tab'));
-    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(tabs.single, ['https://school.example/login?user=admin#invite=demo-token', '_blank', 'noopener,noreferrer']);
     expect(find.text('Open external link?'), findsNothing);
     expect(find.textContaining('Safe text view'), findsOneWidget);
@@ -104,22 +101,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('formatted links open separately and cancel leaves mail untouched', (tester) async {
+  testWidgets('one tap opens formatted links separately without confirmation', (tester) async {
     final tabs = captureTabs();
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SafeMailBody(
         html: '<a href="https://example.org/a?b=2&amp;c=3#section">Read online</a>'))));
     await tester.pumpAndSettle();
-    for (final action in ['Cancel', 'Open in new tab']) {
-      final link = find.textContaining('Read online', findRichText: true).first;
-      await tester.tapAt(tester.getTopLeft(link) + const Offset(14, 12));
-      await tester.pumpAndSettle();
-      expect(tabs, isEmpty);
-      await tester.tap(find.text(action));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Read online', findRichText: true), findsWidgets);
-    }
+    expect(tabs, isEmpty);
+    final link = find.textContaining('Read online', findRichText: true).first;
+    await tester.tapAt(tester.getTopLeft(link) + const Offset(14, 12));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.textContaining('Read online', findRichText: true), findsWidgets);
     expect(tabs.single, ['https://example.org/a?b=2&c=3#section', '_blank', 'noopener,noreferrer']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unsafe targets never reach the browser and mailto remains separate', (tester) async {
+    final tabs = captureTabs();
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('Inbox'))));
+    for (final target in ['javascript:alert(1)', 'data:text/html,bad', 'https://trusted.example@other.example/']) {
+      await SafeMailBody.openLink(tester.element(find.text('Inbox')), target);
+    }
+    expect(tabs, isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
+    final pending = SafeMailBody.openLink(tester.element(find.text('Inbox')), 'mailto:reader@example.org');
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(tabs, isEmpty);
   });
 
   testWidgets('rich reader can reopen cached text during failed conversation lookup', (tester) async {
