@@ -2,9 +2,10 @@ import json
 from typing import Annotated
 
 import redis
-from fastapi import APIRouter, Cookie, HTTPException, Query
+from fastapi import APIRouter, Cookie, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field
 
+from app.services.mail_appearance import ThemeChange, appearance
 from app.api.v1.external_webmail import EXTERNAL_COOKIE
 from app.services.external_webmail import (
     ExternalWebmailError,
@@ -89,6 +90,25 @@ def put_identity(
         return {"address": address, **result}
     except WebmailError as exc:
         raise _failure(exc) from exc
+
+
+@router.get("/appearance")
+def get_appearance(
+    response: Response,
+    token: Annotated[str | None, Cookie(alias=EXTERNAL_COOKIE)] = None,
+):
+    address = _address(token)
+    return appearance(response, address, "external")
+
+
+@router.put("/appearance")
+def put_appearance(
+    response: Response,
+    payload: ThemeChange,
+    token: Annotated[str | None, Cookie(alias=EXTERNAL_COOKIE)] = None,
+):
+    address = _address(token)
+    return appearance(response, address, "external", payload)
 
 
 @router.get("/signature")

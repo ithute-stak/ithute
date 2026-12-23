@@ -129,10 +129,19 @@ def main():
             assert "rgb(205, 171, 80)" in shadow, shadow
             print("iMail theme verified", viewport)
             print("iMail banner verified", viewport, box)
+            account = {"address": "test@example.invalid", "theme": None}
+
             def mailbox(route):
                 path = urlparse(route.request.url).path
                 payload = {"items": []}
-                if path.endswith("/session"):
+                if path.endswith("/appearance"):
+                    if route.request.method == "PUT":
+                        change = route.request.post_data_json
+                        assert change["address"] == account["address"]
+                        if not change["initialize"] or account["theme"] is None:
+                            account["theme"] = change["theme"]
+                    payload = account
+                elif path.endswith("/session"):
                     payload = {"address": "test@example.invalid", "authenticated": True}
                 elif path.endswith("/messages"):
                     payload = {"total": 1, "items": [{
@@ -144,6 +153,7 @@ def main():
 
             page.route("**/api/v1/**", mailbox)
             for theme, background in (("light", "rgb(229, 246, 237)"), ("dark", "rgb(25, 59, 43)")):
+                account["theme"] = theme
                 page.evaluate("""theme => localStorage.setItem(
                     'ithute-imail-preferences-v4', JSON.stringify({theme}))""", theme)
                 page.reload()
@@ -160,7 +170,9 @@ def main():
                 page.emulate_media(color_scheme="dark" if theme == "light" else "light")
                 option = page.locator("#appearance .imail-internal-theme-option").filter(
                     has=page.get_by_text(theme.title(), exact=True))
-                option.click()
+                with page.expect_response(lambda r: r.url.endswith("/appearance") and r.request.method == "PUT"):
+                    option.click()
+                assert account["theme"] == theme
                 page.wait_for_function("""theme => JSON.parse(localStorage.getItem(
                     'ithute-imail-preferences-v4')).theme === theme""", arg=theme)
                 page.reload()
@@ -171,6 +183,19 @@ def main():
                     expected = system if theme == "system" else theme
                     page.wait_for_function("value => document.documentElement.dataset.imailTheme === value", arg=expected)
                 print("Saved appearance verified", viewport, theme)
+            other = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+            phone = other.new_page()
+            phone.route("**/api/v1/**", mailbox)
+            phone.goto(f"{BASE_URL}/webmail/settings#appearance")
+            phone.wait_for_function("document.documentElement.dataset.imailThemePreference === 'system'")
+            with phone.expect_response(lambda r: r.url.endswith("/appearance") and r.request.method == "PUT"):
+                phone.locator("#appearance .imail-internal-theme-option").filter(
+                    has=phone.get_by_text("Dark", exact=True)).click()
+            page.bring_to_front()
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+            page.wait_for_function("document.documentElement.dataset.imailThemePreference === 'dark'")
+            print("Cross-device appearance verified", viewport)
+            other.close()
             context.close()
         browser.close()
 

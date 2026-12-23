@@ -1,5 +1,6 @@
 "use client";
 
+import { API } from "./mail-types";
 import { Check, LayoutPanelLeft, Monitor, Moon, RotateCcw, Settings2, Sun, X } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
@@ -9,6 +10,7 @@ export type ReadingPane = "right" | "bottom" | "none";
 
 export type MailPreferences = {
   theme: MailTheme;
+  themeOwner?: string;
   density: MailDensity;
   readingPane: ReadingPane;
   showPreview: boolean;
@@ -65,7 +67,6 @@ function readPreferences(): MailPreferences {
   const oldDensity = window.localStorage.getItem(LEGACY_DENSITY_KEY);
   const initial = { ...defaultMailPreferences };
   if (oldDensity === "compact" || oldDensity === "comfortable") initial.density = oldDensity;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
   return initial;
 }
 
@@ -78,6 +79,125 @@ function persistPreferences(next: MailPreferences) {
   } finally {
     window.dispatchEvent(new CustomEvent(PREFERENCES_EVENT, { detail: { next, saved } }));
   }
+}
+
+const THEME_CHOICE = "imail-theme-choice";
+const THEME_STATUS = "imail-theme-status";
+let activeOwner = "";
+let pending = Promise.resolve();
+
+export function chooseTheme(theme: MailTheme) {
+  window.dispatchEvent(new CustomEvent(THEME_CHOICE, { detail: theme }));
+}
+
+export function ThemeStatus() {
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    const status = (event: Event) => setMessage((event as CustomEvent<string>).detail);
+    window.addEventListener(THEME_STATUS, status);
+    return () => window.removeEventListener(THEME_STATUS, status);
+  }, []);
+  return <span role="status">{message || "Theme follows your mailbox across devices. Other display settings stay on this device."}</span>;
+}
+
+// One coordinator per authenticated workspace. Only user actions and the
+// one-time import write to the API, never storage events or system changes.
+export function useAccountTheme(mailbox: string, external = false) {
+  const address = mailbox.trim().toLowerCase();
+  useEffect(() => {
+    if (!address) return;
+    const owner = (external ? "external:" : "hosted:") + address;
+    activeOwner = owner;
+    const url = API + "/webmail/" + (external ? "external/" : "") + "appearance";
+    let live = true;
+    let version = 0;
+    let reading = false;
+    const status = (detail: string) => window.dispatchEvent(new CustomEvent(THEME_STATUS, { detail }));
+    const apply = (theme: MailTheme) => {
+      let current = defaultMailPreferences;
+      try { current = readPreferences(); } catch { /* memory only */ }
+      if (current.themeOwner === owner && current.theme === theme) return;
+      try { persistPreferences({ ...current, themeOwner: owner, theme }); }
+      catch { /* persistPreferences still updates this tab */ }
+    };
+    async function request(theme?: MailTheme, initialize = false) {
+      const response = await fetch(url, {
+        credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000),
+        ...(theme ? {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address, theme, initialize }), keepalive: true,
+        } : {}),
+      });
+      if (!response.ok) throw Error("Theme sync unavailable");
+      const data = await response.json();
+      if (data.address !== address || (data.theme !== null && !THEMES.includes(data.theme))) {
+        throw Error("Unexpected mailbox appearance");
+      }
+      return data.theme as MailTheme | null;
+    }
+    const save = (theme: MailTheme, initialize = false) => {
+      const id = ++version;
+      status("Saving mailbox theme…");
+      pending = pending.then(async () => {
+        try {
+          const result = await request(theme, initialize);
+          if (live && version === id && result) {
+            apply(result);
+            status("Theme saved to this mailbox.");
+          }
+        } catch {
+          if (live && version === id) status("Theme not synced. Select it again to retry.");
+        }
+      });
+    };
+    const refresh = async () => {
+      if (reading || document.hidden) return;
+      reading = true;
+      const id = version;
+      try {
+        await pending;
+        if (!live || version !== id) return;
+        const theme = await request();
+        if (!live || version !== id) return;
+        if (theme) {
+          apply(theme);
+          status("");
+        } else {
+          const raw = window.localStorage.getItem(STORAGE_KEY);
+          const legacy = raw && JSON.parse(raw);
+          if (legacy && !legacy.themeOwner && THEMES.includes(legacy.theme)) {
+            apply(legacy.theme);
+            save(legacy.theme, true);
+          } else if (legacy?.themeOwner !== owner) {
+            apply(defaultMailPreferences.theme);
+          }
+        }
+      } catch {
+        if (live && version === id) status("Theme sync unavailable. Showing device settings.");
+      } finally {
+        reading = false;
+      }
+    };
+    const choose = (event: Event) => {
+      const theme = (event as CustomEvent<MailTheme>).detail;
+      if (THEMES.includes(theme)) save(theme);
+    };
+    window.addEventListener(THEME_CHOICE, choose);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(refresh, 30000);
+    void refresh();
+    return () => {
+      live = false;
+      activeOwner = "";
+      window.clearInterval(timer);
+      window.removeEventListener(THEME_CHOICE, choose);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [address, external]);
 }
 
 export function useMailPreferences() {
@@ -93,7 +213,9 @@ export function useMailPreferences() {
         return;
       }
       try {
-        setPreferencesState(readPreferences());
+        const local = readPreferences();
+        setPreferencesState(current => activeOwner && local.themeOwner && local.themeOwner !== activeOwner
+          ? { ...local, theme: current.theme, themeOwner: activeOwner } : local);
         setSaved(true);
       } catch {
         setPreferencesState(defaultMailPreferences);
@@ -120,7 +242,7 @@ export function useMailPreferences() {
       const next = typeof value === "function" ? value(current) : value;
       queueMicrotask(() => {
         try {
-          persistPreferences(next);
+          persistPreferences(activeOwner ? { ...next, themeOwner: activeOwner } : next);
         } catch {
           // Browser storage can be blocked; the current mounted instance still updates.
         }
@@ -130,6 +252,7 @@ export function useMailPreferences() {
   }, []);
 
   const resetPreferences = useCallback(() => {
+    chooseTheme(defaultMailPreferences.theme);
     setPreferences(defaultMailPreferences);
   }, [setPreferences]);
 
@@ -204,6 +327,7 @@ export function MailSettingsPanel({
   if (!open) return null;
 
   const update = <K extends keyof MailPreferences>(key: K, value: MailPreferences[K]) => {
+    if (key === "theme") chooseTheme(value as MailTheme);
     setPreferences((current) => ({ ...current, [key]: value }));
   };
 
@@ -219,7 +343,7 @@ export function MailSettingsPanel({
         <div className="imail-settings-body space-y-7 p-5">
           <section className="imail-settings-section">
             <h2 className="imail-settings-section-title text-xs font-black uppercase tracking-[.15em] text-slate-500 dark:text-slate-400">Appearance</h2>
-            <p className="mt-2 text-sm" role="status">{saved ? "Saved in this browser for all iMail accounts." : "Browser storage unavailable. Changes apply to this tab only."}</p>
+            <p className="mt-2 text-sm" role="status">{saved ? <ThemeStatus /> : "Browser storage unavailable."}</p>
             <div className="imail-settings-grid imail-settings-grid-appearance mt-3 grid grid-cols-2 gap-2">
               <OptionButton active={preferences.theme === "light"} title="Light" subtitle="White with forest green and gold" onClick={() => update("theme", "light")} icon={<Sun size={16} />} />
               <OptionButton active={preferences.theme === "ithute"} title="Ithute Green" subtitle="Brand-forward workspace" onClick={() => update("theme", "ithute")} icon={<span className="text-xs font-black text-emerald-800">!T</span>} />

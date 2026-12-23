@@ -36,7 +36,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ExternalMailCompose } from "../external-compose";
 import { MailContent, MailPrivacyNote } from "../mail-content";
 import { MailLoading } from "../mail-loading";
-import { MailSettingsPanel, useResolvedTheme, useMailPreferences } from "../mail-preferences";
+import { MailSettingsPanel, useResolvedTheme, useAccountTheme, useMailPreferences } from "../mail-preferences";
 import {
   API,
   addressOnly,
@@ -166,6 +166,7 @@ export default function ExternalWebmailPage() {
   const { preferences, setPreferences, resetPreferences, saved, ready: preferencesReady } = useMailPreferences();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [session, setSession] = useState<SessionInfo | null>(null);
+  useAccountTheme(session?.address || "", true);
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [messageLoading, setMessageLoading] = useState(false);

@@ -501,3 +501,48 @@ def test_push_checks_only_unseen_new_uids_without_reading_bodies(monkeypatch, fo
     current = push.inbox("primary@example.test", "test-only", previous)
     assert push.arrived(previous, current) is expected
     assert calls == [("search", None, "UNSEEN", "UID", "104:106"), "closed"]
+
+
+def test_theme_sync_across_sessions_and_scoped_mailboxes(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import external_webmail_preferences as external, webmail
+
+    store, browser, session = accounts
+    app = FastAPI()
+    app.include_router(webmail.router)
+    app.include_router(external.router)
+    address = f"{secrets.token_hex(8)}@example.test"
+    other = f"other-{address}"
+    registry_token = browser()
+    selector = registry.register_authenticated_session(registry_token, session(other))
+    headers = {"x-imail-account-request": "1", "x-imail-account-id": selector}
+    url = "/webmail/appearance"
+    change = {"address": address, "theme": "system"}
+    try:
+        with TestClient(app) as pc, TestClient(app) as phone:
+            assert pc.get(url).status_code == 401
+            assert phone.put(url, json=change).status_code == 401
+            for device in (pc, phone):
+                device.cookies.set(webmail.settings.webmail_session_cookie_name, session(address))
+            assert phone.get(url).json()["theme"] is None
+            assert pc.put(url, json={**change, "theme": "invalid"}).status_code == 422
+            assert pc.put(url, json=change).json() == change
+            result = phone.get(url)
+            assert result.json() == change
+            assert "no-store" in result.headers["cache-control"]
+            dark = {**change, "theme": "dark"}
+            assert phone.put(url, json={**dark, "initialize": True}).json() == change
+            assert phone.put(url, json=dark).json() == dark
+            assert pc.get(url).json() == dark
+            pc.cookies.set(webmail.ACCOUNT_COOKIE, registry_token)
+            assert pc.put(url, headers=headers, json=change).status_code == 409
+            assert pc.get(url, headers=headers).json() == {"address": other, "theme": None}
+            initial = {**change, "address": other}
+            assert pc.put(url, headers=headers, json={**initial, "initialize": True}).json() == initial
+            assert pc.get(url, headers=headers).json() == initial
+            assert phone.get(url).json() == dark
+            monkeypatch.setattr(external, "_address", lambda token: address)
+            assert pc.get("/webmail/external/appearance").json()["theme"] is None
+    finally:
+        store.delete(*(f"webmail:appearance:v1:hosted:{email}" for email in (address, other)))

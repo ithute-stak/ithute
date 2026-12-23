@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Leaf, Monitor, Moon, Sun } from "lucide-react";
-import { type MailTheme, useMailPreferences } from "./mail-preferences";
+import { chooseTheme, ThemeStatus, type MailTheme, useMailPreferences } from "./mail-preferences";
 
 const options: Array<{ value: MailTheme; title: string; subtitle: string; icon: React.ReactNode }> = [
   { value: "light", title: "Light", subtitle: "White with forest green and gold", icon: <Sun size={17} /> },
@@ -19,7 +19,7 @@ export function MailSettingsThemeEnhancer() {
       <div className="imail-internal-theme-heading">
         <div>
           <p className="imail-internal-theme-title">Mailbox theme</p>
-          <p className="imail-internal-theme-copy">{saved ? "Saved in this browser for all iMail accounts." : "Browser storage unavailable. Changes apply to this tab only."}</p>
+          <p className="imail-internal-theme-copy">{saved ? <ThemeStatus /> : "Browser storage unavailable."}</p>
         </div>
         <span className="imail-internal-theme-default">iMail Light default</span>
       </div>
@@ -32,7 +32,7 @@ export function MailSettingsThemeEnhancer() {
               type="button"
               aria-pressed={active}
               data-active={active ? "true" : "false"}
-              onClick={() => setPreferences((current) => ({ ...current, theme: option.value }))}
+              onClick={() => { chooseTheme(option.value); setPreferences((current) => ({ ...current, theme: option.value })); }}
               className="imail-internal-theme-option"
             >
               <span className="imail-internal-theme-icon">{option.icon}</span>
