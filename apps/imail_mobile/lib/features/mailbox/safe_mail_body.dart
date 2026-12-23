@@ -5,7 +5,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as parser;
-import 'package:url_launcher/url_launcher.dart';
+import 'mail_link.dart' if (dart.library.js_interop) 'mail_link_web.dart';
 
 /// Match web addresses without interpreting the message as markup.
 final _webAddress = RegExp(
@@ -259,31 +259,42 @@ class SafeMailBody extends StatelessWidget {
   static Future<bool> openLink(BuildContext context, String url) async {
     final uri = MailDocument.link(url);
     if (uri == null) return true;
-    final approved = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+    final newTab = opensInTab && uri.scheme != 'mailto';
+    await showDialog<void>(context: context, builder: (dialog) => AlertDialog(
       title: const Text('Open external link?'),
       content: SingleChildScrollView(child: SelectableText(uri.toString())),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
         TextButton(onPressed: () async {
           try {
             await Clipboard.setData(ClipboardData(text: url));
             if (!dialog.mounted) return;
-            Navigator.pop(dialog, false);
+            Navigator.pop(dialog);
             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied')));
           } catch (_) {
             if (dialog.mounted) ScaffoldMessenger.of(dialog).showSnackBar(const SnackBar(content: Text('Select the address to copy it.')));
           }
         }, child: const Text('Copy link')),
-        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Open')),
+        FilledButton.icon(
+          icon: Icon(newTab ? Icons.open_in_new : Icons.launch),
+          label: Text(newTab ? 'Open in new tab' : 'Open'),
+          onPressed: () async {
+            var opened = false;
+            try {
+              opened = await openMailLink(uri);
+            } catch (_) {
+              opened = false;
+            }
+            if (!dialog.mounted) return;
+            if (opened) {
+              Navigator.pop(dialog);
+            } else {
+              ScaffoldMessenger.of(dialog).showSnackBar(const SnackBar(content: Text('Could not open link. Try Copy link.')));
+            }
+          },
+        ),
       ],
     ));
-    if (approved == true && context.mounted) {
-      var opened = false;
-      try { opened = await launchUrl(uri, mode: LaunchMode.externalApplication); } catch (_) {}
-      if (!opened && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open link.')));
-      }
-    }
     return true;
   }
 

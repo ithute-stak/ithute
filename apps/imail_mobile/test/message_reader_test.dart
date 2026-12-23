@@ -2,11 +2,30 @@
 @Tags(['browser'])
 library;
 
+import 'dart:js_interop';
+import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/core/mail_api.dart';
 import 'package:imail_mobile/features/mailbox/message_reader.dart';
+
+@JS('window.open')
+external JSFunction get _browserOpen;
+@JS('window.open')
+external set _browserOpen(JSFunction value);
+
+List<List<String>> captureTabs() {
+  final original = _browserOpen;
+  final calls = <List<String>>[];
+  JSObject? capture(String url, String target, String features) {
+    calls.add([url, target, features]);
+    return null;
+  }
+  _browserOpen = capture.toJS;
+  addTearDown(() => _browserOpen = original);
+  return calls;
+}
 
 class _ThreadApi extends MailApi {
   bool failSearch = false;
@@ -60,6 +79,7 @@ class _PlainApi extends MailApi {
 
 void main() {
   testWidgets('safe text invitations show the destination when tapped in the conversation', (tester) async {
+    final tabs = captureTabs();
     final api = _PlainApi();
     addTearDown(api.close);
     final row = <String, dynamic>{'uid': '1', 'from': 'Demo', 'subject': 'Invitation'};
@@ -74,8 +94,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Open external link?'), findsOneWidget);
     expect(find.text('Copy link'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    expect(tabs, isEmpty);
+    await tester.tap(find.text('Open in new tab'));
     await tester.pumpAndSettle();
+    expect(tabs.single, ['https://school.example/login?user=admin#invite=demo-token', '_blank', 'noopener,noreferrer']);
+    expect(find.text('Open external link?'), findsNothing);
+    expect(find.textContaining('Safe text view'), findsOneWidget);
+    expect(find.byType(MessageReader), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('formatted links open separately and cancel leaves mail untouched', (tester) async {
+    final tabs = captureTabs();
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SafeMailBody(
+        html: '<a href="https://example.org/a?b=2&amp;c=3#section">Read online</a>'))));
+    await tester.pumpAndSettle();
+    for (final action in ['Cancel', 'Open in new tab']) {
+      final link = find.textContaining('Read online', findRichText: true).first;
+      await tester.tapAt(tester.getTopLeft(link) + const Offset(14, 12));
+      await tester.pumpAndSettle();
+      expect(tabs, isEmpty);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Read online', findRichText: true), findsWidgets);
+    }
+    expect(tabs.single, ['https://example.org/a?b=2&c=3#section', '_blank', 'noopener,noreferrer']);
     expect(tester.takeException(), isNull);
   });
 
