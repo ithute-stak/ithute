@@ -1,6 +1,6 @@
 "use client";
 
-import { BriefcaseBusiness, Settings2 } from "lucide-react";
+import { BriefcaseBusiness, MailPlus, Settings2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 type Shortcut = {
@@ -30,7 +30,7 @@ export function MailIconRail({ folders, shortcuts = [], settings, external = fal
   }
   return (
     <nav aria-label="Compact mailbox navigation"
-      className="hidden min-h-0 w-[72px] shrink-0 flex-col items-center gap-2 border-r border-current/10 py-3 text-[color:var(--imail-forest)] dark:text-white lg:flex">
+      className="imail-icon-rail hidden min-h-0 w-[72px] shrink-0 flex-col items-center gap-2 border-r border-current/10 pt-3 pb-16 text-[color:var(--imail-forest)] dark:text-white lg:flex">
       <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto py-1">
         {folders.map(action)}
         {shortcuts.length > 0 && <hr className="my-1 w-9 border-current/15" />}
@@ -40,6 +40,9 @@ export function MailIconRail({ folders, shortcuts = [], settings, external = fal
       <a href="/webmail/mobile/?workspace=business" aria-label={business} title={business} className={button}>
         <BriefcaseBusiness size={19} />
       </a>
+      {!external && <a href="/webmail/external" title="Other email account" aria-label="Other email account" className={button}>
+        <MailPlus size={19} />
+      </a>}
       <button type="button" onClick={settings} title="Settings" aria-label="Settings" className={button}>
         <Settings2 size={19} />
       </button>
