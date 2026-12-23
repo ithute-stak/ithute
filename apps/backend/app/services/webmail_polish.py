@@ -523,7 +523,7 @@ def _embedded_signature_images(value: str) -> tuple[str, list[tuple[bytes, str, 
     return IMAGE_SRC_RE.sub(replace, value or ""), embedded
 
 
-def add_picture_body(msg: EmailMessage, markup: str, signature_html: str = "") -> None:
+def add_picture_body(msg: EmailMessage, markup: str, signature_html: str = "") -> int:
     # Leave data URLs in editable drafts. Only SMTP copies use related MIME parts.
     content, pictures = _embedded_signature_images(markup)
     signature, logos = _embedded_signature_images(signature_html)
@@ -532,6 +532,7 @@ def add_picture_body(msg: EmailMessage, markup: str, signature_html: str = "") -
     part = msg.get_payload()[-1]
     for payload, subtype, cid in pictures + logos:
         part.add_related(payload, maintype="image", subtype=subtype, cid=cid, disposition="inline")
+    return len(logos)
 
 
 def _attachment_payloads(attachments: list[dict] | None) -> list[tuple[bytes, str, str, str]]:
@@ -600,8 +601,9 @@ def send_rich_message(
         plain = f"{plain.rstrip()}\n\n{plain_sig}" if plain.strip() else plain_sig
     msg.set_content(plain)
 
+    logo_count = 0
     if safe_html or safe_signature:
-        add_picture_body(msg, safe_html or f"<p>{html.escape(body_text)}</p>", safe_signature)
+        logo_count = add_picture_body(msg, safe_html or f"<p>{html.escape(body_text)}</p>", safe_signature)
 
     attachment_rows = _attachment_payloads(attachments)
     for payload, maintype, subtype, filename in attachment_rows:
@@ -641,5 +643,5 @@ def send_rich_message(
         "recipients": len(recipients),
         "attachments": len(attachment_rows),
         "html": bool(safe_html or safe_signature),
-        "signature_images": len(embedded_images),
+        "signature_images": logo_count,
     }

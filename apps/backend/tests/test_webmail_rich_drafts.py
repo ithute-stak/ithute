@@ -210,8 +210,9 @@ def test_inline_picture_draft_and_delivery(mailbox, monkeypatch):
     monkeypatch.setattr(mail, "_ensure_folder", lambda *args: None)
     monkeypatch.setattr(mail, "learn_contacts_from_headers", lambda *args: None)
     with patch.object(mail.smtplib, "SMTP") as smtp:
-        mail.send_rich_message("owner@example.com", "test-password", ["to@example.com"], [], [],
+        sent = mail.send_rich_message("owner@example.com", "test-password", ["to@example.com"], [], [],
                                "Picture", restored["body_text"], restored["body_html"])
+        assert sent["attachments"] == sent["signature_images"] == 0
         message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
     parsed = BytesParser(policy=policy.default).parsebytes(message.as_bytes())
     html = parsed.get_body(("html",)).get_content()
