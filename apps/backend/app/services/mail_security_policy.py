@@ -20,18 +20,21 @@ def mta_sts_policy(domain: str) -> str:
 
 def render_mta_sts_route(domain: str) -> str:
     hostname = f"mta-sts.{domain.strip().lower().rstrip('.')}"
-    policy = mta_sts_policy(domain).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    policy = mta_sts_policy(domain)
+    if "`" in policy or "`" in hostname:
+        raise CaddyRouteError("Invalid policy delimiter")
     return f'''{hostname} {{
     header {{
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         Referrer-Policy "no-referrer"
+        Content-Type "text/plain; charset=utf-8"
         Cache-Control "public, max-age=300"
         -Server
     }}
     @mta_sts_policy path /.well-known/mta-sts.txt
-    respond @mta_sts_policy "{policy}" 200
+    respond @mta_sts_policy `{policy}` 200
     respond 404
 }}
 '''

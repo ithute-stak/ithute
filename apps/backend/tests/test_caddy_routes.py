@@ -33,3 +33,30 @@ def test_propagation_requires_expected_edge_ip(monkeypatch):
     ready = caddy_routes.propagation_state("app.example.com")
     assert ready["propagated"] is True
     assert ready["expected_ips"] == ["203.0.113.20"]
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_load_only_native_caddy_config(monkeypatch, wrapped):
+    config = {"apps": {"http": {"servers": {"srv0": {"listen": [":443"]}}}}}
+    submitted = []
+    def post(url, **kwargs):
+        if "/adapt?" in url:
+            body = {"result": config, "warnings": [{"message": "format"}]} if wrapped else config
+            return caddy_routes.httpx.Response(200, json=body, request=caddy_routes.httpx.Request("POST", url))
+        assert url.endswith("/load")
+        submitted.append(kwargs["json"])
+        return caddy_routes.httpx.Response(200, request=caddy_routes.httpx.Request("POST", url))
+    monkeypatch.setattr(caddy_routes, "_base_caddyfile", lambda: "example.org {}")
+    monkeypatch.setattr(caddy_routes.httpx, "post", post)
+    caddy_routes.reload_caddy()
+    assert submitted == [config]
+
+
+def test_reject_empty_adaptation_before_load(monkeypatch):
+    def post(url, **kwargs):
+        assert "/adapt?" in url
+        return caddy_routes.httpx.Response(200, json={"result": {}}, request=caddy_routes.httpx.Request("POST", url))
+    monkeypatch.setattr(caddy_routes, "_base_caddyfile", lambda: "example.org {}")
+    monkeypatch.setattr(caddy_routes.httpx, "post", post)
+    with pytest.raises(CaddyRouteError):
+        caddy_routes.reload_caddy()
