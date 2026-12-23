@@ -957,10 +957,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Letter 3'), findsNothing);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      if (width >= 1024) {
+        await tester.tap(find.text('Letter 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('Reading messages/1'), findsOneWidget);
+      }
       api.letterCount = 3;
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('Letter 3'), findsOneWidget);
+      if (width >= 1024) expect(find.text('Reading messages/1'), findsOneWidget);
       expect(find.text('New mail in Inbox'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });

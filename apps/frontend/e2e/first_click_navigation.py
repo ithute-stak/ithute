@@ -203,7 +203,12 @@ def main():
             with page.expect_response(lambda r: r.url.endswith("/appearance") and r.request.method == "PUT"):
                 appearance.select_option("system")
             assert account["theme"] == "system"
+            live_rows = page.locator('[data-imail-unread="true"]:visible')
             if mobile:
+                unseen.update(INBOX=8)
+                page.evaluate("window.mailStream.dispatchEvent(new Event('mailbox.changed'))")
+                live_rows.filter(has_text="Live letter 8").first.wait_for(timeout=4000)
+                assert live_rows.filter(has_text="Live letter 8").count() == 1
                 page.get_by_role("button", name="Open folders", exact=True).click()
             folders = page.get_by_role("navigation", name="Mailbox folders")
             folders.get_by_role("button", name="INBOX").first.wait_for()
@@ -232,7 +237,7 @@ def main():
                 unseen.update(INBOX=10)
                 page.evaluate("window.dispatchEvent(new Event('online'))")
                 page.get_by_text("Live letter 10", exact=True).first.wait_for(timeout=4000)
-                assert page.get_by_text("Live letter 10", exact=True).count() == 1
+                assert live_rows.filter(has_text="Live letter 10").count() == 1
                 print("Arrival, stream recovery and online updated the inbox without refresh")
                 unseen.update(INBOX=0, Sent=3)
                 page.locator('header button[title="Refresh"]:visible').first.click()
