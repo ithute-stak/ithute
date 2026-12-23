@@ -163,7 +163,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     }
     if (state.status == MailboxStatus.loading) {
       return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const SizedBox(width: 280, child: MailBanner(height: 106)),
+        const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: MailBanner(height: 144)),
         const SizedBox(height: 20),
         const CircularProgressIndicator(),
         const SizedBox(height: 16),
@@ -191,7 +191,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       title: Row(children: [
         if (desktop)
           const Padding(padding: EdgeInsets.only(right: 24),
-            child: SizedBox(width: 168, child: MailBanner(height: 46)))
+            child: SizedBox(width: 168, child: Align(alignment: Alignment.centerLeft, child: MailLogo(height: 46))))
         else if (width >= 320)
           const Padding(padding: EdgeInsets.only(right: 8), child: MailLogo(height: 32, mark: true)),
         Expanded(child: Text(state.folder, maxLines: 1, overflow: TextOverflow.ellipsis,

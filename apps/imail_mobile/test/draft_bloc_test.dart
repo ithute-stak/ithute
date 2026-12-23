@@ -1094,6 +1094,24 @@ void main() {
     api.close();
   });
 
+  testWidgets('supplied artwork fits compact, drawer and desktop widths', (tester) async {
+    for (final width in [240.0, 320.0, 480.0]) {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(
+        width: width, child: const Column(children: [
+          MailBanner(height: 148),
+          MailLogo(height: 46),
+          MailLogo(height: 32, mark: true),
+        ]),
+      ))));
+      await tester.pumpAndSettle();
+      final banner = tester.getSize(find.byType(AspectRatio).first);
+      expect(banner.width, lessThanOrEqualTo(width));
+      expect(banner.aspectRatio, closeTo(2048 / 682, .001));
+      expect(tester.getSize(find.byType(MailLogo).last), const Size.square(32));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('unread remains distinct when selected and clears on read', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);

@@ -158,28 +158,35 @@ html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace secti
   cursor: pointer;
 }
 
-/* Keep the approved artwork legible in every saved colour scheme. */
-.imail-approved-ui .imail-ithute-banner {
-  display: grid;
-  place-items: center;
+/* Display the complete 2048 x 682 banner, including both outer arcs. */
+.imail-partner-banner {
+  width: min(100%, 480px);
+  aspect-ratio: 2048 / 682;
+  flex: none;
+  border-radius: 12px;
+  background: white url("/brand/ithute-imail-banner.webp") center / contain no-repeat;
+}
+.imail-login-mobile-brand .imail-partner-banner,
+.imail-mail-loader-card .imail-partner-banner {
+  margin-inline: auto;
+  max-width: 360px;
+}
+.imail-mail-loader-card .imail-partner-banner { margin-bottom: 20px; }
+/* Same source rectangles as MailLogo in the Flutter mailbox. */
+.imail-approved-ui .imail-ithute-banner,
+.imail-compact-logo {
+  display: block;
   flex: 0 0 40px;
+  width: 40px;
   height: 40px;
-  border-radius: 10px;
-  background: white var(--imail-mark-image) center / auto 86% no-repeat;
+  border-radius: 7px;
+  background: white url("/brand/imail-wordmark.webp") 13.79% 44.96% / auto 298.57% no-repeat;
 }
 @media (min-width: 960px) {
   .imail-approved-ui .imail-ithute-banner {
-    flex-basis: 168px;
+    flex-basis: 112px;
     height: 46px;
-    border-inline-start: 5px solid var(--gold);
-    background: linear-gradient(115deg, var(--ink), var(--brand), var(--brand2));
-  }
-  .imail-ithute-banner::before {
-    content: "";
-    width: 94px;
-    height: 40px;
-    border-radius: 8px;
-    background: white var(--imail-logo-image) center / contain no-repeat;
+    background-position: center 44.96%;
   }
 }
 html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace {
@@ -217,7 +224,7 @@ html[data-imail-theme="dark"] .imail-approved-ui:is(.imail-route-webmail, .imail
 @media (max-width: 959px) {
   .imail-approved-ui .imail-hosted-workspace > header > div.imail-ithute-banner:nth-of-type(1) {
     display: grid !important;
-    background: white var(--imail-mark-image) center / auto 86% no-repeat !important;
+    background: white url("/brand/imail-wordmark.webp") 13.79% 44.96% / auto 298.57% no-repeat !important;
   }
   .imail-approved-ui .imail-hosted-workspace > header > div.imail-ithute-banner::after {
     content: none !important;

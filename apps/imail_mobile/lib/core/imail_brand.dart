@@ -35,23 +35,16 @@ class MailBanner extends StatelessWidget {
   final double height;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => SizedBox(
     height: height,
-    clipBehavior: Clip.antiAlias,
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(height < 60 ? 10 : 18),
-      gradient: const LinearGradient(colors: [Ithute.ink, Ithute.brand, Ithute.blue]),
-    ),
-    child: Stack(alignment: Alignment.center, children: [
-      for (final right in [-.8, -.4])
-        Positioned(right: height * right, top: -height * .3, child: Container(
-          width: height * 1.6, height: height * 1.6,
-          decoration: BoxDecoration(shape: BoxShape.circle,
-            border: Border.all(color: Colors.white24, width: 1.5)))),
-      const Positioned(left: 0, top: 0, bottom: 0, width: 5,
-        child: ColoredBox(color: Ithute.gold)),
-      Center(child: MailLogo(height: height * .86)),
-    ]),
+    child: Center(child: AspectRatio(
+      aspectRatio: 2048 / 682,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.asset('assets/brand/ithute-imail-banner.webp',
+          fit: BoxFit.contain, semanticLabel: 'Ithute Solutions and iMail'),
+      ),
+    )),
   );
 }
 
@@ -61,13 +54,26 @@ class MailLogo extends StatelessWidget {
   final bool mark;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: height, width: height * (mark ? 1 : 2.35),
-    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-    padding: EdgeInsets.all(mark ? 3 : 1),
-    child: Image.asset(mark ? 'assets/brand/imail-mark.webp' : 'assets/brand/imail-logo.webp',
-      fit: BoxFit.contain, semanticLabel: 'iMail'),
-  );
+  Widget build(BuildContext context) {
+    // Frame the artwork within the original 1254 x 1254 white canvas.
+    // The compact frame ends before the first letter of the wordmark.
+    final width = mark ? 420.0 : 1024.0;
+    return SizedBox(
+      height: height,
+      width: height * width / 420,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(7),
+        child: FittedBox(
+          fit: BoxFit.contain,
+          child: SizedBox(width: width, height: 420, child: Stack(children: [
+            Positioned(left: -115, top: -375, width: 1254, height: 1254,
+              child: Image.asset('assets/brand/imail-wordmark.webp',
+                semanticLabel: 'iMail', filterQuality: FilterQuality.medium)),
+          ])),
+        ),
+      ),
+    );
+  }
 }
 
 class UnreadMarker extends StatelessWidget {
