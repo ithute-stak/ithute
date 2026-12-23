@@ -1040,6 +1040,15 @@ def _read_draft_invoice(part):
     return metadata
 
 
+def _draft_pdf(filename: str, payload: bytes, declared: str) -> bool:
+    """Recognize PDF drafts, including older generic parts, without trusting a suffix alone."""
+    kind = declared.partition(";")[0].strip().lower()
+    candidate = kind == "application/pdf" or (
+        kind in ("", "application/octet-stream") and filename.lower().endswith(".pdf")
+    )
+    return candidate and payload.startswith(b"%PDF-") and b"%%EOF" in payload[-1024:]
+
+
 def _editable_draft(raw: bytes, message_id: str) -> dict:
     """Accept only MIME parts the composer can reproduce without dropping content."""
     msg = BytesParser(policy=policy.default).parsebytes(raw)
@@ -1071,6 +1080,7 @@ def _editable_draft(raw: bytes, message_id: str) -> dict:
                 raise ValueError("Unsupported attachment")
             result["attachments"].append({
                 **_read_draft_invoice(part),
+                **({"content_type": "application/pdf"} if _draft_pdf(name, data, kind) else {}),
                 "filename": name, "content_b64": base64.b64encode(data).decode("ascii"),
             })
             continue
@@ -1158,8 +1168,10 @@ def _save_draft(address: str, password: str, to: list[str], cc: list[str], subje
         total += len(payload)
         if total > 15 * 1024 * 1024:
             raise WebmailError("Total attachment size exceeds 15 MB")
-        msg.add_attachment(payload, maintype="application", subtype="octet-stream",
-                           filename=str(item.get("filename") or "attachment")[:255])
+        filename = str(item.get("filename") or "attachment")[:255]
+        is_pdf = _draft_pdf(filename, payload, str(item.get("content_type") or ""))
+        msg.add_attachment(payload, maintype="application", subtype="pdf" if is_pdf else "octet-stream",
+                           filename=filename)
         _draft_invoice_metadata(msg.get_payload()[-1], item)
     client = _imap(address, password)
     try:

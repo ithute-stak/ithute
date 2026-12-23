@@ -226,3 +226,28 @@ def test_inline_picture_draft_and_delivery(mailbox, monkeypatch):
     assert "href" not in mail.sanitize_html('<a href="data:text/html,bad">link</a>')
     with pytest.raises(webmail.WebmailError):
         mail.sanitize_html('<img src="data:image/png;base64,AAAA">')
+
+
+@pytest.mark.parametrize("declared,filename,content,pdf", [
+    ("application/pdf", "report.pdf", b"%PDF-1.7\n%%EOF\n", True),
+    ("application/octet-stream", "REPORT.PDF", b"%PDF-1.4\n%%EOF", True),
+    ("application/octet-stream", "wrong.pdf", b"not a PDF", False),
+    ("application/pdf", "broken.pdf", b"%PDF-1.4\n", False),
+    ("application/octet-stream", "data.bin", b"binary", False),
+])
+def test_draft_pdf_round_trip(mailbox, declared, filename, content, pdf):
+    from app.services.webmail_polish import _attachment_payloads
+
+    item = dict(filename=filename, content_type=declared, content_b64=base64.b64encode(content).decode())
+    result = webmail.save_draft("owner@example.com", "test-password", ["to@example.com"], [],
+                                "PDF", "Body", attachments=[item])
+    raw = mailbox.messages[0][2]
+    part, = BytesParser(policy=policy.default).parsebytes(raw).iter_attachments()
+    subtype = "pdf" if pdf else "octet-stream"
+    assert part.get_content_type() == "application/" + subtype
+    assert part.get_content_disposition() == "attachment"
+    for saved in (raw, raw.replace(b"Content-Type: application/pdf", b"Content-Type: application/octet-stream")):
+        restored = webmail._editable_draft(saved, result["message_id"])
+        attachment, = restored["attachments"]
+        assert attachment.get("content_type", "application/octet-stream") == "application/" + subtype
+        assert _attachment_payloads([attachment]) == [(content, "application", subtype, filename)]
