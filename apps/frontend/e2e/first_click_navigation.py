@@ -147,7 +147,7 @@ def main():
                 page.evaluate("""theme => localStorage.setItem(
                     'ithute-imail-preferences-v4', JSON.stringify({theme}))""", theme)
                 page.reload()
-                row = page.locator('[data-imail-unread="true"]').first
+                row = page.locator('[data-imail-unread="true"]:visible').first
                 row.wait_for(state="visible")
                 dot = row.locator(".imail-unread-dot")
                 assert dot.is_visible()
