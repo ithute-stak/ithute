@@ -394,6 +394,8 @@ export function HostedMailWorkspace() {
   const [notice, setNotice] = useState("");
   const { sidebarCollapsed, toggleSidebar, flushSidebar } = useMailSidebar(session?.address || "", setNotice);
   const [mobileFolders, setMobileFolders] = useState(false);
+  const [contactFilter, setContactFilter] = useState("");
+  const [contactsFailed, setContactsFailed] = useState(false);
   const [contactsExpanded, setContactsExpanded] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [threadedView, setThreadedView] = useState(true);
@@ -486,12 +488,13 @@ export function HostedMailWorkspace() {
 
   const loadBusinessContacts = useCallback(async () => {
     try {
-      const response = await webmail("/business-contacts?limit=10");
-      if (!response.ok) return;
+      const response = await webmail("/business-contacts?limit=50");
+      if (!response.ok) throw new Error("Contacts unavailable");
       const payload = await response.json();
+      setContactsFailed(false);
       setBusinessContacts((payload.items || []) as BusinessContact[]);
     } catch {
-      // Presence/contact enrichment is helpful but must never block mailbox use.
+      setContactsFailed(true);
     }
   }, []);
 
@@ -593,33 +596,12 @@ export function HostedMailWorkspace() {
     }
   }
 
-  async function openBusinessContact(contact: BusinessContact) {
-    setLoading(true);
-    setError("");
+  function openBusinessContact(contact: BusinessContact) {
     setSelected(null);
+    setSelectedUids(new Set());
     setActiveBusinessContact(contact.email);
     setMobileFolders(false);
-    try {
-      const response = await webmail(`/business-conversation?email=${encodeURIComponent(contact.email)}&limit=40`);
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to load conversation history");
-      const payload = await response.json();
-      const items = (payload.items || []) as ConversationMessage[];
-      setMessages(items);
-      setTotal(items.length);
-      setOffset(0);
-      setFolder("INBOX");
-      setQuery(contact.email);
-      setInboxView("primary");
-      const url = new URL(window.location.href);
-      url.search = "";
-      url.searchParams.set("folder", "INBOX");
-      url.searchParams.set("q", contact.email);
-      window.history.pushState({ folder: "INBOX", q: contact.email }, "", `${url.pathname}?${url.searchParams}`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load conversation history");
-    } finally {
-      setLoading(false);
-    }
+    setError("");
   }
 
   useEffect(() => {
@@ -756,6 +738,7 @@ export function HostedMailWorkspace() {
   }
 
   function openVirtualView(view: InboxView) {
+    setActiveBusinessContact("");
     if (folder !== "INBOX") {
       setFolder("INBOX");
       void loadMessages("INBOX", "", 0);
@@ -1117,14 +1100,16 @@ export function HostedMailWorkspace() {
 
   const contactGroups = useMemo(() => {
     const grouped = new Map<string, BusinessContact[]>();
+    const term = contactFilter.trim().toLowerCase();
     for (const contact of businessContacts) {
+      if (term && ![contact.name, contact.email, contact.company].some(value => value?.toLowerCase().includes(term))) continue;
       const domain = contact.company || contact.domain || contact.email.split("@")[1] || "Other";
       const rows = grouped.get(domain) || [];
       rows.push(contact);
       grouped.set(domain, rows);
     }
     return Array.from(grouped.entries());
-  }, [businessContacts]);
+  }, [businessContacts, contactFilter]);
 
   const allVisibleSelected = visibleMessages.length > 0 && visibleMessages.every((row) => selectedUids.has(row.uid));
   const pageStart = total === 0 ? 0 : offset + 1;
@@ -1147,9 +1132,10 @@ export function HostedMailWorkspace() {
 
   const relationshipWorkspace = activeBusinessContact ? (
     <BusinessContactWorkspace
+      key={activeBusinessContact}
       email={activeBusinessContact}
       mailboxAddress={address}
-      onClose={() => { setActiveBusinessContact(""); setQuery(""); void loadMessages(folder, "", 0); }}
+      onClose={() => setActiveBusinessContact("")}
       onCompose={composeTo}
       onOpenMessage={(row) => void openMessage(row)}
       onChanged={() => void loadBusinessContacts()}
@@ -1645,6 +1631,29 @@ export function HostedMailWorkspace() {
               <button type="button" onClick={() => openVirtualView("starred")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm ${inboxView === "starred" ? "bg-[color:var(--imail-folder)] font-black text-[color:var(--imail-brand)]" : "font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5"}`} title="Starred"><Star size={17} /><span className="min-w-0 flex-1 truncate">Starred</span></button>
               <button type="button" onClick={() => openVirtualView("attachments")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm ${inboxView === "attachments" ? "bg-[color:var(--imail-folder)] font-black text-[color:var(--imail-brand)]" : "font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5"}`} title="Attachments"><Paperclip size={17} /><span className="min-w-0 flex-1 truncate">Attachments</span></button>
 
+              <button type="button" aria-expanded={contactsExpanded} onClick={() => setContactsExpanded(!contactsExpanded)}
+                className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-semibold hover:bg-[color:var(--imail-folder)]">
+                <UsersRound size={17} /><span className="flex-1">Business contacts</span>
+                <span aria-hidden="true">{contactsExpanded ? "−" : "+"}</span>
+              </button>
+              {contactsExpanded && <section aria-label="Business contacts" className="space-y-2 px-1 pb-4">
+                <input type="search" aria-label="Find a business contact" placeholder="Name or email" value={contactFilter}
+                  onChange={event => setContactFilter(event.target.value)}
+                  className="w-full rounded-xl border border-current/15 bg-transparent px-3 py-2 text-sm" />
+                {contactsFailed ? <button type="button" className="p-2 text-xs underline" onClick={() => void loadBusinessContacts()}>Reload business contacts</button>
+                  : !contactGroups.length && <p className="p-2 text-xs">{contactFilter ? "No matching contacts" : "No recent contacts"}</p>}
+                {contactGroups.map(([domain, people]) => <div key={domain}>
+                  <p className="truncate px-2 py-1 text-xs font-bold text-[color:var(--imail-brand)]">{domain}</p>
+                  {people.map(contact => <button type="button" key={contact.email} title={contact.email}
+                    aria-pressed={contact.email === activeBusinessContact} onClick={() => openBusinessContact(contact)}
+                    className="flex min-h-12 w-full items-center gap-2 rounded-xl px-2 text-left hover:bg-[color:var(--imail-folder)] aria-pressed:bg-[color:var(--imail-folder)]">
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-900">{initials(contact.name || contact.email)}</span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{contact.name || contact.email}</span>
+                      <span className="block truncate text-[11px] opacity-75">{contact.name ? contact.email : contact.domain || domain}</span></span>
+                    {contact.pinned && <span aria-label="Pinned">★</span>}
+                  </button>)}
+                </div>)}
+              </section>}
             </nav>
             <div className="mt-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-white/10 dark:bg-white/[.035]"><p className="truncate text-xs font-black text-slate-800 dark:text-white">{displayName || address}</p>{displayName ? <p className="mt-0.5 truncate text-[10px] font-medium text-slate-500">{address}</p> : null}<Link href="/webmail/settings" className="mt-2 inline-flex text-[10px] font-black text-[color:var(--imail-brand)] hover:underline">Full mailbox settings</Link></div>
           </div>
@@ -1657,13 +1666,14 @@ export function HostedMailWorkspace() {
           }))}
           shortcuts={[
             { label: "Starred", icon: <Star size={17} />, active: inboxView === "starred", open: () => openVirtualView("starred") },
+            { label: "Business contacts", icon: <UsersRound size={17} />, active: !!activeBusinessContact, open: () => { setContactsExpanded(true); toggleSidebar(); } },
             { label: "Attachments", icon: <Paperclip size={17} />, active: inboxView === "attachments", open: () => openVirtualView("attachments") },
           ]}
           settings={() => setSettingsOpen(true)}
         />}
 
         <div className="min-w-0 flex-1 overflow-hidden">
-          {noPane ? (
+          {noPane || activeBusinessContact ? (
             <div className="flex h-full min-h-0">{selected ? reader : relationshipWorkspace || messageList}</div>
           ) : (
             <>

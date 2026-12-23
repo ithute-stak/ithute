@@ -34,7 +34,7 @@ jobs:
       - name: Verify native-compatible tests
         run: flutter test --exclude-tags browser
       - name: Verify browser accounts, compose and conversation reading
-        run: flutter test --platform chrome test/accounts_cubit_test.dart test/recipient_editor_test.dart test/contact_search_cubit_test.dart test/draft_bloc_test.dart test/message_reader_test.dart
+        run: flutter test --platform chrome test/accounts_cubit_test.dart test/recipient_editor_test.dart test/contact_search_cubit_test.dart test/draft_bloc_test.dart test/message_reader_test.dart test/business_contacts_test.dart
       - run: flutter build web --release --base-href /webmail/mobile/
       - run: docker build -t imail-mobile-ci .
       - name: Install browser test driver

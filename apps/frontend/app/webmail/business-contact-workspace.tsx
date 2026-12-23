@@ -150,10 +150,10 @@ export function BusinessContactWorkspace({
   if (loading) return <section className="grid min-h-0 flex-1 place-items-center bg-white p-8 text-sm font-semibold text-slate-500 dark:bg-slate-900">Loading business relationship…</section>;
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col bg-white dark:bg-slate-900">
+    <section aria-label="Business contact workspace" className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-slate-900">
       <div className="border-b border-slate-200 px-4 py-4 dark:border-white/10 sm:px-6">
         <div className="flex items-start gap-3">
-          <button type="button" onClick={onClose} className="mt-1 rounded-full px-2 py-1 text-sm font-black text-slate-500 hover:bg-slate-100">←</button>
+          <button type="button" aria-label="Close business contact" onClick={onClose} className="mt-1 rounded-full px-2 py-1 text-sm font-black text-slate-500 hover:bg-slate-100">←</button>
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[color:var(--imail-folder)] text-sm font-black text-[color:var(--imail-brand)] dark:bg-blue-400/10 dark:text-blue-200">{initials(title)}</span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-black text-slate-900 dark:text-white">{title}</h2>{data?.overview.online ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-700">Online now</span> : null}</div>

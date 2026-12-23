@@ -15,6 +15,7 @@ import 'features/auth/login_screen.dart';
 import 'features/mailbox/mailbox_cubit.dart';
 import 'features/mailbox/mail_alerts.dart';
 import 'features/mailbox/message_reader.dart';
+import 'features/mailbox/business_contacts.dart';
 import 'features/mailbox/message_tile.dart';
 
 ThemeData imailTheme(Brightness brightness) {
@@ -620,6 +621,15 @@ class MailFolderNavigation extends StatelessWidget {
             final nav = Navigator.of(context);
             if (closeDrawer) nav.pop();
             nav.push(MaterialPageRoute<void>(builder: (_) => BusinessWorkspace(api: api, address: state.address)));
+          },
+        ),
+        destination(context, Icons.people_outline, 'Business contacts',
+          enabled: !state.offline,
+          onTap: () {
+            final api = context.read<MailboxCubit>().api;
+            final nav = Navigator.of(context);
+            if (closeDrawer) nav.pop();
+            nav.push(MaterialPageRoute<void>(builder: (_) => BusinessContacts(api: api, address: state.address)));
           },
         ),
         destination(context, Icons.switch_account_outlined, 'Switch account',

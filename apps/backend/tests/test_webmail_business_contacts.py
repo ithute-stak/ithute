@@ -94,7 +94,7 @@ def test_internal_chat_rejects_external_domains(monkeypatch):
 
 
 def test_business_contact_routes_and_workspace_contract_exist():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).parents[1]
     api_source = (root / "app" / "api" / "v1" / "webmail.py").read_text(encoding="utf-8")
     ui_source = (root.parent / "frontend" / "app" / "webmail" / "hosted-workspace.tsx").read_text(encoding="utf-8")
     workspace_source = (root.parent / "frontend" / "app" / "webmail" / "business-contact-workspace.tsx").read_text(encoding="utf-8")
@@ -107,10 +107,36 @@ def test_business_contact_routes_and_workspace_contract_exist():
     assert '@router.post("/business-tasks"' in api_source
     assert '@router.post("/business-chat"' in api_source
     assert "Business contacts" in ui_source
-    assert "contactGroups" in ui_source
+    assert "contactGroups.map(" in ui_source
+    assert "onClick={() => openBusinessContact(contact)}" in ui_source
+    assert "setActiveBusinessContact(contact.email)" in ui_source
     assert "BusinessContactWorkspace" in ui_source
     assert '"documents"' in workspace_source
     assert '"people"' in workspace_source
     assert '"notes"' in workspace_source
     assert '"activity"' in workspace_source
     assert '"chat"' in workspace_source
+
+
+def test_business_workspace_scopes_contacts_and_internal_chat(monkeypatch):
+    from app.api.v1 import webmail as routes
+
+    owner = "owner@example.org"
+    coworker = "team@example.org"
+    client = "client@example.net"
+    fake = _FakeRedis()
+    monkeypatch.setattr(webmail_polish, "_redis", lambda: fake)
+    monkeypatch.setattr(routes, "_scoped_credentials", lambda request, token: (owner, "test"))
+    monkeypatch.setattr(routes, "_business_conversation_rows", lambda *args: [])
+    monkeypatch.setattr(routes, "shared_contacts", lambda address: [])
+    webmail_polish.save_contact(owner, client, "Client")
+    webmail_polish.save_contact(owner, coworker, "Team")
+    webmail_polish.save_contact("other@example.org", "private@example.net", "Private")
+    rows = routes.get_business_contacts(None, limit=50, token=None)["items"]
+    assert {row["email"] for row in rows} == {client, coworker}
+    external = routes.get_business_workspace(None, client, token=None)
+    assert external["contact"]["name"] == "Client"
+    assert external["overview"]["internal_chat"] is False
+    assert external["chat"] == []
+    assert [row["email"] for row in external["company"]["people"]] == [client]
+    assert routes.get_business_workspace(None, coworker, token=None)["overview"]["internal_chat"] is True
