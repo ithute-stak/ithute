@@ -143,6 +143,8 @@ def main():
                     payload = account
                 elif path.endswith("/session"):
                     payload = {"address": "test@example.invalid", "authenticated": True}
+                elif path.endswith("/folders"):
+                    payload = {"items": [{"name": "Sent"}, {"name": "INBOX"}]}
                 elif path.endswith("/messages"):
                     payload = {"total": 1, "items": [{
                         "uid": "1", "from": "Sender <sender@example.invalid>",
@@ -165,6 +167,27 @@ def main():
                 actual = row.evaluate("el => getComputedStyle(el).backgroundColor")
                 assert actual == background, (theme, actual)
                 print("Unread colours verified", viewport, theme)
+            appearance = page.get_by_role("combobox", name="Appearance")
+            appearance.wait_for(state="visible")
+            assert appearance.evaluate("""el => {
+                const r = el.getBoundingClientRect();
+                return r.left >= 0 && r.right <= innerWidth &&
+                    document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+            }""")
+            with page.expect_response(lambda r: r.url.endswith("/appearance") and r.request.method == "PUT"):
+                appearance.select_option("system")
+            assert account["theme"] == "system"
+            if mobile:
+                page.get_by_role("button", name="Open folders", exact=True).click()
+            folders = page.get_by_role("navigation", name="Mailbox folders")
+            folders.get_by_role("button", name="INBOX").first.wait_for()
+            assert "INBOX" in folders.locator("button").first.inner_text()
+            if not mobile:
+                page.get_by_role("button", name="Hide sidebar").click()
+                assert not folders.is_visible()
+                page.get_by_role("button", name="Show sidebar").click()
+                assert folders.is_visible()
+            print("Appearance switch and mailbox-first navigation verified", viewport)
             page.goto(f"{BASE_URL}/webmail/settings#appearance")
             for theme in ("light", "dark", "system"):
                 page.emulate_media(color_scheme="dark" if theme == "light" else "light")

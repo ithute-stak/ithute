@@ -685,6 +685,11 @@ void main() {
         )))));
     await tester.pumpAndSettle();
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.dark);
+    await tester.tap(find.byTooltip('Appearance'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('System'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.system);
     await tester.tap(find.byTooltip('Mailbox options'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
@@ -751,6 +756,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(InboxScreen)).width, 1920);
     expect(find.byType(MailFolderNavigation), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Sent')).dy, lessThan(tester.getTopLeft(find.text('Business')).dy));
     await tester.tap(find.byTooltip('Hide sidebar'));
     await tester.pumpAndSettle();
     expect(find.byType(MailFolderNavigation), findsNothing);

@@ -230,7 +230,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         if (desktop)
           const Padding(padding: EdgeInsets.only(right: 24),
             child: SizedBox(width: 168, child: Align(alignment: Alignment.centerLeft, child: MailLogo(height: 46))))
-        else if (width >= 320)
+        else if (width >= 380)
           const Padding(padding: EdgeInsets.only(right: 8), child: MailLogo(height: 32, mark: true)),
         Expanded(child: Text(state.folder, maxLines: 1, overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600))),
@@ -243,7 +243,33 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       ]),
       actions: [
         if (canCompose && compact) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
-        if (ready) ListenableBuilder(listenable: alerts, builder: (context, _) {
+          if (ready && _themes != null) BlocBuilder<MailThemeCubit, ThemeMode>(
+            builder: (context, mode) => PopupMenuButton<ThemeMode>(
+              tooltip: 'Appearance',
+              initialValue: mode,
+              position: PopupMenuPosition.under,
+              icon: Icon(switch (mode) {
+                ThemeMode.light => Icons.light_mode_outlined,
+                ThemeMode.dark => Icons.dark_mode_outlined,
+                ThemeMode.system => Icons.brightness_auto_outlined,
+              }),
+              onSelected: (value) => context.read<MailThemeCubit>().select(value),
+              itemBuilder: (_) => [
+                for (final option in const [
+                  (ThemeMode.light, Icons.light_mode_outlined, 'Light'),
+                  (ThemeMode.dark, Icons.dark_mode_outlined, 'Dark'),
+                  (ThemeMode.system, Icons.brightness_auto_outlined, 'System'),
+                ])
+                  PopupMenuItem(value: option.$1, child: Row(children: [
+                    Icon(option.$2, size: 20),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(option.$3)),
+                    if (mode == option.$1) const Icon(Icons.check, size: 18),
+                  ])),
+              ],
+            ),
+          ),
+        if (ready && width >= 360) ListenableBuilder(listenable: alerts, builder: (context, _) {
           final count = alerts.counts?.unread ?? 0;
           return IconButton(
             tooltip: alerts.badge && count > 0 ? '$count unread in Inbox · Notifications' : 'Notifications',
@@ -258,12 +284,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
             final cubit = context.read<MailboxCubit>();
             if (action == 'settings') openMailSettings(context);
             if (action == 'refresh') cubit.load();
+                if (action == 'alerts') showModalBottomSheet<void>(context: context, builder: alerts.settings);
             if (action == 'logout') cubit.logout();
           },
           itemBuilder: (_) => [
             PopupMenuItem(enabled: false, child: Text(state.address)),
             const PopupMenuItem(value: 'settings', child: Text('Settings')),
-            if (compact) const PopupMenuItem(value: 'refresh', child: Text('Refresh')),
+            if (width < 360) const PopupMenuItem(value: 'alerts', child: Text('Notifications')),
+                if (compact) const PopupMenuItem(value: 'refresh', child: Text('Refresh')),
             PopupMenuItem(value: 'logout', child: Text(signOut)),
           ]),
         if (desktop && collapsed && canCompose)
@@ -433,6 +461,26 @@ class MailFolderNavigation extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       children: [
         if (closeDrawer) const MailBanner(),
+        Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
+          for (final folder in [
+            ...state.folders.where((name) => name.toUpperCase() == 'INBOX'),
+            ...state.folders.where((name) => name.toUpperCase() != 'INBOX'),
+          ])
+          ListTile(
+            leading: Icon(folderIcon(folder)),
+            title: Text(folder, overflow: TextOverflow.ellipsis),
+            enabled: !state.offline,
+            selected: folder == state.folder,
+            selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            onTap: () {
+              final cubit = context.read<MailboxCubit>();
+              if (closeDrawer) Navigator.of(context).pop();
+              cubit.load(folder: folder);
+            },
+          ),
+          const Divider(height: 24),
+          Padding(padding: const EdgeInsets.all(12), child: Text('WORKSPACE', style: Theme.of(context).textTheme.labelMedium)),
         ListTile(
           leading: const Icon(Icons.account_circle_outlined),
           title: Text(state.address.isEmpty ? 'Current mailbox' : state.address, maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -490,21 +538,6 @@ class MailFolderNavigation extends StatelessWidget {
         ),
         const ListTile(leading: Icon(Icons.offline_pin_outlined),
           title: Text('Offline library'), onTap: openLibrary),
-        Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
-        for (final folder in state.folders)
-          ListTile(
-            leading: Icon(folderIcon(folder)),
-            title: Text(folder, overflow: TextOverflow.ellipsis),
-            enabled: !state.offline,
-            selected: folder == state.folder,
-            selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            onTap: () {
-              final cubit = context.read<MailboxCubit>();
-              if (closeDrawer) Navigator.of(context).pop();
-              cubit.load(folder: folder);
-            },
-          ),
       ],
     ),
   );
