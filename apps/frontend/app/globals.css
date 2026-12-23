@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* Follow the saved mode in webmail. Other routes retain the system default. */
+@custom-variant dark {
+  &:where(html[data-imail-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:not(:where(html[data-imail-theme] *)) {
+      @slot;
+    }
+  }
+}
+
 :root {
   --bg: #f7f9fc; --ink: #102a52; --muted: #68758a; --brand: #0b3b88; --brand2: #144f9f; --gold: #ffb733; --gold-soft: #fff3d8; --line: #dce4ef; --card: #ffffff;
   --lelefa-admin-ui-scale: 93.75%; --lelefa-admin-paper: #f4f6f4; --lelefa-admin-surface: #ffffff; --lelefa-admin-ink: #1f2f27; --lelefa-admin-muted: #718078; --lelefa-admin-line: #e1e7e3; --lelefa-admin-pine: #123a38; --lelefa-admin-pine-2: #285b55; --lelefa-admin-gold: #d8c56a;

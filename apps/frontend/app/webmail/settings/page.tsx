@@ -1,5 +1,7 @@
 "use client";
 
+import { MailSettingsThemeEnhancer } from "../mail-settings-theme-enhancer";
+import { useMailPreferences } from "../mail-preferences";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -108,7 +110,7 @@ export default function WebmailSettings() {
   const [loading, setLoading] = useState(true);
   const [contactsLoading, setContactsLoading] = useState(false);
   const [imageLoading, setImageLoading] = useState(false);
-  const [density, setDensity] = useState<Density>("comfortable");
+  const { preferences: { density }, setPreferences } = useMailPreferences();
 
   async function refreshContacts(triggerDiscovery = false) {
     setContactsLoading(true);
@@ -138,7 +140,6 @@ export default function WebmailSettings() {
       setAddress(data.address || sessionData.address || "");
     }
     if (sig.ok) setSignature((await sig.json()).html || "");
-    if (typeof window !== "undefined") setDensity((window.localStorage.getItem("ithute-webmail-density") as Density) || "comfortable");
     await refreshContacts(true);
     setLoading(false);
   }
@@ -225,8 +226,7 @@ export default function WebmailSettings() {
   }
 
   function chooseDensity(value: Density) {
-    setDensity(value);
-    if (typeof window !== "undefined") window.localStorage.setItem("ithute-webmail-density", value);
+    setPreferences((current) => ({ ...current, density: value }));
     setMessage("Inbox density preference saved on this device.");
   }
 
@@ -306,8 +306,10 @@ export default function WebmailSettings() {
           </section>
 
           <section id="appearance" className="scroll-mt-24 rounded-2xl border border-[#dfe6e2] bg-white p-5 shadow-sm sm:p-6">
-            <div className="flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-xl bg-[#faf5df] text-[#806a22]"><Palette size={19} /></div><div><h2 className="text-base font-semibold text-[#25332f]">Inbox density</h2><p className="mt-0.5 text-xs text-[#72807b]">Choose how much vertical space each message uses on this device.</p></div></div>
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">{(["comfortable", "compact"] as Density[]).map((value) => <button key={value} type="button" onClick={() => chooseDensity(value)} className={`rounded-2xl border p-4 text-left transition ${density === value ? "border-[#285b55] bg-[#f0f6f3] ring-1 ring-[#285b55]" : "border-[#d9e0dc] hover:bg-[#f8faf9]"}`}><div className="flex items-center justify-between"><span className="text-sm font-semibold capitalize text-[#34433e]">{value}</span>{density === value ? <CheckCircle2 size={17} className="text-[#285b55]" /> : null}</div><div className="mt-4 space-y-2"><div className={`${value === "compact" ? "h-2" : "h-3"} rounded bg-[#dfe6e2]`} /><div className={`${value === "compact" ? "h-2" : "h-3"} w-4/5 rounded bg-[#e8edea]`} /></div></button>)}</div>
+            <div className="flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-xl bg-[#faf5df] text-[#806a22]"><Palette size={19} /></div><div><h2 className="text-base font-semibold text-[#25332f]">Appearance</h2><p className="mt-0.5 text-xs text-[#72807b]">Choose a theme and inbox density.</p></div></div>
+            <MailSettingsThemeEnhancer />
+            <h3 className="mt-5 font-semibold">Inbox density</h3>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">{(["comfortable", "compact"] as Density[]).map((value) => <button key={value} type="button" onClick={() => chooseDensity(value)} className={`rounded-2xl border p-4 text-left transition ${density === value ? "border-[#285b55] bg-[#f0f6f3] ring-1 ring-[#285b55]" : "border-[#d9e0dc] hover:bg-[#f8faf9]"}`}><div className="flex items-center justify-between"><span className="text-sm font-semibold capitalize text-[#34433e]">{value}</span>{density === value ? <CheckCircle2 size={17} className="text-[#285b55]" /> : null}</div><div className="mt-4 space-y-2"><div className={`${value === "compact" ? "h-2" : "h-3"} rounded bg-[#dfe6e2]`} /><div className={`${value === "compact" ? "h-2" : "h-3"} w-4/5 rounded bg-[#e8edea]`} /></div></button>)}</div>
           </section>
         </section>
       </div>

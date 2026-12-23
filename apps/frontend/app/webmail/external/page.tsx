@@ -36,7 +36,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ExternalMailCompose } from "../external-compose";
 import { MailContent, MailPrivacyNote } from "../mail-content";
 import { MailLoading } from "../mail-loading";
-import { MailSettingsPanel, resolvedTheme, useMailPreferences } from "../mail-preferences";
+import { MailSettingsPanel, useResolvedTheme, useMailPreferences } from "../mail-preferences";
 import {
   API,
   addressOnly,
@@ -163,7 +163,7 @@ function quoteForForward(row: MessageRow) {
 }
 
 export default function ExternalWebmailPage() {
-  const { preferences, setPreferences, resetPreferences, ready: preferencesReady } = useMailPreferences();
+  const { preferences, setPreferences, resetPreferences, saved, ready: preferencesReady } = useMailPreferences();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [checking, setChecking] = useState(true);
@@ -205,14 +205,8 @@ export default function ExternalWebmailPage() {
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
 
-  const theme = resolvedTheme(preferences.theme);
+  const theme = useResolvedTheme(preferences.theme);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    const wantsDark = theme === "dark";
-    root.classList.toggle("dark", wantsDark);
-    root.dataset.imailTheme = theme;
-  }, [theme]);
 
   const countFor = useCallback((name: string) => {
     const row = counts.find((item) => item.name.toLowerCase() === name.toLowerCase());
@@ -628,7 +622,7 @@ export default function ExternalWebmailPage() {
         </div>
       </div>
 
-      <MailSettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} setPreferences={setPreferences} onReset={resetPreferences} displayName={displayNameDraft} signatureHtml={signatureDraft} onDisplayNameChange={setDisplayNameDraft} onSignatureChange={setSignatureDraft} onSaveAccount={saveAccountSettings} savingAccount={savingSettings} />
+      <MailSettingsPanel saved={saved} open={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} setPreferences={setPreferences} onReset={resetPreferences} displayName={displayNameDraft} signatureHtml={signatureDraft} onDisplayNameChange={setDisplayNameDraft} onSignatureChange={setSignatureDraft} onSaveAccount={saveAccountSettings} savingAccount={savingSettings} />
 
       {composeOpen ? <ExternalMailCompose address={session.address} compose={compose} setCompose={setCompose} loading={loading} minimized={composeMinimized} expanded={composeExpanded} showCcBcc={showCcBcc} title={composeTitle} signatureHtml={composeKind === "new" ? signatureHtml : ""} onMinimized={setComposeMinimized} onExpanded={setComposeExpanded} onShowCcBcc={setShowCcBcc} onClose={() => { void saveDraft(); }} onDiscard={() => { setCompose(emptyCompose); setComposeOpen(false); }} onSaveDraft={() => void saveDraft()} onSend={sendMessage} onAttach={attachFiles} searchContacts={searchContacts} /> : null}
     </main>

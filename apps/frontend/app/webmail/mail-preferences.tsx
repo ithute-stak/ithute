@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, LayoutPanelLeft, Monitor, Moon, RotateCcw, Settings2, Sun, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 export type MailTheme = "system" | "light" | "dark" | "ithute";
 export type MailDensity = "comfortable" | "compact";
@@ -33,9 +33,8 @@ const LEGACY_DENSITY_KEY = "ithute-webmail-density";
 const PREFERENCES_EVENT = "ithute-imail-preferences-changed";
 const THEMES: MailTheme[] = ["system", "light", "dark", "ithute"];
 
-function normalizeStoredPreferences(stored: Partial<MailPreferences>, migrateSystemToUniversal = false): MailPreferences {
+function normalizeStoredPreferences(stored: Partial<MailPreferences>): MailPreferences {
   let theme = stored.theme;
-  if (migrateSystemToUniversal && theme === "system") theme = "light";
   if (!theme || !THEMES.includes(theme)) theme = defaultMailPreferences.theme;
 
   return {
@@ -56,7 +55,7 @@ function readPreferences(): MailPreferences {
     const legacy = window.localStorage.getItem(key);
     if (!legacy) continue;
     const parsed = JSON.parse(legacy) as Partial<MailPreferences>;
-    const migrated = normalizeStoredPreferences(parsed, true);
+    const migrated = normalizeStoredPreferences(parsed);
     const oldDensity = window.localStorage.getItem(LEGACY_DENSITY_KEY);
     if (oldDensity === "compact" || oldDensity === "comfortable") migrated.density = oldDensity;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
@@ -71,21 +70,34 @@ function readPreferences(): MailPreferences {
 }
 
 function persistPreferences(next: MailPreferences) {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  window.localStorage.setItem(LEGACY_DENSITY_KEY, next.density);
-  window.dispatchEvent(new CustomEvent(PREFERENCES_EVENT));
+  let saved = false;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    saved = true;
+    window.localStorage.setItem(LEGACY_DENSITY_KEY, next.density);
+  } finally {
+    window.dispatchEvent(new CustomEvent(PREFERENCES_EVENT, { detail: { next, saved } }));
+  }
 }
 
 export function useMailPreferences() {
   const [preferences, setPreferencesState] = useState<MailPreferences>(defaultMailPreferences);
+  const [saved, setSaved] = useState(true);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const sync = () => {
+    const sync = (event?: Event) => {
+      if (event instanceof CustomEvent && event.detail?.next) {
+        setPreferencesState(event.detail.next);
+        setSaved(event.detail.saved);
+        return;
+      }
       try {
         setPreferencesState(readPreferences());
+        setSaved(true);
       } catch {
         setPreferencesState(defaultMailPreferences);
+        setSaved(false);
       }
     };
 
@@ -121,7 +133,7 @@ export function useMailPreferences() {
     setPreferences(defaultMailPreferences);
   }, [setPreferences]);
 
-  return { preferences, setPreferences, resetPreferences, ready };
+  return { preferences, setPreferences, resetPreferences, ready, saved };
 }
 
 export function resolvedTheme(theme: MailTheme) {
@@ -130,7 +142,20 @@ export function resolvedTheme(theme: MailTheme) {
   return "light";
 }
 
+function subscribeToSystemTheme(notify: () => void) {
+  const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+  media?.addEventListener("change", notify);
+  return () => media?.removeEventListener("change", notify);
+}
+
+export function useResolvedTheme(theme: MailTheme) {
+  const system = useSyncExternalStore(subscribeToSystemTheme,
+    () => resolvedTheme("system"), () => "light" as const);
+  return theme === "system" ? system : theme;
+}
+
 type SettingsPanelProps = {
+  saved?: boolean;
   open: boolean;
   onClose: () => void;
   preferences: MailPreferences;
@@ -148,6 +173,7 @@ function OptionButton({ active, title, subtitle, onClick, icon }: { active: bool
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`imail-settings-option flex min-h-12 w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${active ? "border-[color:var(--imail-action)] bg-[color:var(--imail-folder)] text-[color:var(--imail-brand)] shadow-sm dark:border-blue-400 dark:bg-blue-400/10 dark:text-blue-100" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-white/10 dark:bg-white/[.035] dark:text-slate-200 dark:hover:bg-white/[.06]"}`}
     >
@@ -162,6 +188,7 @@ function OptionButton({ active, title, subtitle, onClick, icon }: { active: bool
 }
 
 export function MailSettingsPanel({
+  saved = true,
   open,
   onClose,
   preferences,
@@ -192,11 +219,12 @@ export function MailSettingsPanel({
         <div className="imail-settings-body space-y-7 p-5">
           <section className="imail-settings-section">
             <h2 className="imail-settings-section-title text-xs font-black uppercase tracking-[.15em] text-slate-500 dark:text-slate-400">Appearance</h2>
+            <p className="mt-2 text-sm" role="status">{saved ? "Saved in this browser for all iMail accounts." : "Browser storage unavailable. Changes apply to this tab only."}</p>
             <div className="imail-settings-grid imail-settings-grid-appearance mt-3 grid grid-cols-2 gap-2">
-              <OptionButton active={preferences.theme === "light"} title="iMail Light" subtitle="White with forest green and gold" onClick={() => update("theme", "light")} icon={<Sun size={16} />} />
+              <OptionButton active={preferences.theme === "light"} title="Light" subtitle="White with forest green and gold" onClick={() => update("theme", "light")} icon={<Sun size={16} />} />
               <OptionButton active={preferences.theme === "ithute"} title="Ithute Green" subtitle="Brand-forward workspace" onClick={() => update("theme", "ithute")} icon={<span className="text-xs font-black text-emerald-800">!T</span>} />
               <OptionButton active={preferences.theme === "dark"} title="Dark" subtitle="Low-light mode" onClick={() => update("theme", "dark")} icon={<Moon size={16} />} />
-              <OptionButton active={preferences.theme === "system"} title="System" subtitle="Follow device only when selected" onClick={() => update("theme", "system")} icon={<Monitor size={16} />} />
+              <OptionButton active={preferences.theme === "system"} title="System" subtitle="Follow this device automatically" onClick={() => update("theme", "system")} icon={<Monitor size={16} />} />
             </div>
           </section>
 

@@ -3,6 +3,8 @@
 library;
 
 import 'dart:async';
+import 'package:imail_mobile/core/theme_preferences.dart';
+import 'package:web/web.dart' as web;
 import 'package:imail_mobile/core/imail_brand.dart';
 import 'package:file_picker/file_picker.dart' show PlatformFile;
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -597,6 +599,58 @@ void main() {
     expect(api.entry?['currency'], 'LSL');
     expect(api.entry?['amount'], '42.50');
   });
+  testWidgets('settings persist light, dark and system without losing desktop preferences', (tester) async {
+    final storage = web.window.localStorage;
+    final original = storage.getItem(mailPreferencesKey);
+    addTearDown(() {
+      if (original == null) {
+        storage.removeItem(mailPreferencesKey);
+      } else {
+        storage.setItem(mailPreferencesKey, original);
+      }
+      tester.binding.platformDispatcher.clearPlatformBrightnessTestValue();
+    });
+    storage.setItem(mailPreferencesKey, '{"theme":"dark","density":"compact","showPreview":false}');
+    final api = _ResponsiveApi();
+    addTearDown(api.close);
+    final mailbox = MailboxCubit(api);
+    await mailbox.load();
+    await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+      child: BlocProvider(create: (_) => MailThemeCubit(),
+        child: BlocBuilder<MailThemeCubit, ThemeMode>(builder: (_, mode) => MaterialApp(
+          theme: imailTheme(Brightness.light), darkTheme: imailTheme(Brightness.dark),
+          themeMode: mode, home: const InboxScreen(),
+        )))));
+    await tester.pumpAndSettle();
+    expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.dark);
+    await tester.tap(find.byTooltip('Mailbox options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    for (final mode in [ThemeMode.light, ThemeMode.dark, ThemeMode.system]) {
+      await tester.tap(find.text(switch (mode) {
+        ThemeMode.light => 'Light', ThemeMode.dark => 'Dark', ThemeMode.system => 'System',
+      }));
+      await tester.pumpAndSettle();
+      expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, mode);
+      final restored = MailThemeCubit();
+      expect(restored.state, mode);
+      await restored.close();
+      expect(jsonDecode(storage.getItem(mailPreferencesKey)!), {
+        'theme': mode.name, 'density': 'compact', 'showPreview': false,
+      });
+    }
+    for (final brightness in [Brightness.dark, Brightness.light]) {
+      tester.binding.platformDispatcher.platformBrightnessTestValue = brightness;
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(find.byType(MailSettings))).brightness, brightness);
+    }
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(InboxScreen), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('small landscape inbox keeps filters and actions accessible', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);

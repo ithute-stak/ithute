@@ -155,6 +155,22 @@ def main():
                 actual = row.evaluate("el => getComputedStyle(el).backgroundColor")
                 assert actual == background, (theme, actual)
                 print("Unread colours verified", viewport, theme)
+            page.goto(f"{BASE_URL}/webmail/settings#appearance")
+            for theme in ("light", "dark", "system"):
+                page.emulate_media(color_scheme="dark" if theme == "light" else "light")
+                option = page.locator("#appearance .imail-internal-theme-option").filter(
+                    has=page.get_by_text(theme.title(), exact=True))
+                option.click()
+                page.wait_for_function("""theme => JSON.parse(localStorage.getItem(
+                    'ithute-imail-preferences-v4')).theme === theme""", arg=theme)
+                page.reload()
+                page.wait_for_selector('#appearance [aria-pressed="true"]')
+                assert option.get_attribute("aria-pressed") == "true"
+                for system in ("light", "dark"):
+                    page.emulate_media(color_scheme=system)
+                    expected = system if theme == "system" else theme
+                    page.wait_for_function("value => document.documentElement.dataset.imailTheme === value", arg=expected)
+                print("Saved appearance verified", viewport, theme)
             context.close()
         browser.close()
 
