@@ -2,6 +2,7 @@
 
 import {
   Eye,
+  ImagePlus,
   PenLine,
   Strikethrough,
   AlignCenter,
@@ -176,10 +177,58 @@ function presetTime(kind: "later" | "tomorrow" | "monday") {
   return date;
 }
 
+async function preparePicture(file: File, editor: HTMLElement, width: number) {
+  if (!/^image\/(png|jpeg|webp)$/i.test(file.type) || file.size > 15 * 1024 * 1024)
+    throw new Error("Choose a PNG, JPEG or WebP file up to 15 MB.");
+  const pictures = Array.from(editor.querySelectorAll("img"));
+  if (pictures.length >= 8) throw new Error("A message can contain up to eight pictures.");
+  const source = new Image();
+  source.src = URL.createObjectURL(file);
+  try {
+    await source.decode();
+    const canvas = document.createElement("canvas");
+    let scale = Math.min(1, 1200 / Math.max(source.naturalWidth, source.naturalHeight));
+    for (let attempt = 0; attempt < 6; attempt++) {
+      canvas.width = Math.max(1, Math.round(source.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(source.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) break;
+      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const src = file.type === "image/jpeg" ? canvas.toDataURL("image/jpeg", 0.88) : canvas.toDataURL("image/png");
+      if (src.length < 672000 && src.startsWith("data:image/")) {
+        if (pictures.reduce((n, img) => n + img.src.length, src.length) > 1800000 || editor.innerHTML.length + src.length > 1980000)
+          throw new Error("Remove a picture or use a smaller image before inserting another.");
+        const picture = document.createElement("img");
+        picture.src = src;
+        picture.width = Math.min(width, canvas.width);
+        picture.alt = "Picture";
+        return picture.outerHTML;
+      }
+      scale *= 0.75;
+    }
+    throw new Error("Try a smaller picture.");
+  } finally {
+    URL.revokeObjectURL(source.src);
+  }
+}
+
 export function MailCompose({ address, compose, setCompose, loading, minimized, expanded, showCcBcc, signatureHtml, onMinimized, onExpanded, onShowCcBcc, onClose, onDiscard, onSaveDraft, onSend, onAttach }: Props) {
   const editorRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<Range | null>(null);
   const [ribbon, setRibbon] = useState<"Home" | "Insert" | "Color">("Home");
+  const picturePicker = useRef<HTMLInputElement>(null);
+  const [pictureWidth, setPictureWidth] = useState(480);
+  async function placePicture(file: File) {
+    const editor = editorRef.current;
+    if (!editor || preview || loading) return;
+    setActionError("");
+    try {
+      const markup = await preparePicture(file, editor, pictureWidth);
+      if (editor.isConnected && editor.isContentEditable) exec("insertHTML", markup);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Unable to insert picture.");
+    }
+  }
   const [preview, setPreview] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [link, setLink] = useState("");
@@ -387,6 +436,15 @@ export function MailCompose({ address, compose, setCompose, loading, minimized, 
                 <ToolButton title="Insert link" onClick={() => setLinkOpen(true)}><Link2 size={16}/></ToolButton>
               </>}
               {ribbon === "Insert" && <>
+                <input type="file" hidden ref={picturePicker} accept="image/jpeg,image/png,image/webp" onChange={event => {
+                  const file = event.target.files?.[0];
+                  if (file) void placePicture(file);
+                  event.target.value = "";
+                }}/>
+                <button type="button" className="flex shrink-0 items-center gap-2 px-3 text-sm" onMouseDown={e=>e.preventDefault()} onClick={()=>{rememberSelection(); picturePicker.current?.click();}}><ImagePlus size={16}/>Picture</button>
+                <select aria-label="Picture size" className="h-8 shrink-0 rounded-md border border-emerald-900/15 bg-white px-1 text-xs text-[#183b30]" value={pictureWidth} onChange={e=>setPictureWidth(Number(e.target.value))}>
+                  <option value={200}>Small</option><option value={480}>Medium</option><option value={720}>Large</option>
+                </select>
                 <button type="button" className="flex items-center gap-2 px-3 text-sm" onClick={() => setLinkOpen(true)}><Link2 size={16}/>Link</button>
                 <button type="button" className="px-3 text-sm" onClick={()=>exec("insertHorizontalRule")}>Divider</button>
                 <button type="button" className="px-3 text-sm" onClick={()=>exec("insertText",new Date().toLocaleDateString("en-GB",{dateStyle:"long"}))}>Date</button>
@@ -411,7 +469,7 @@ export function MailCompose({ address, compose, setCompose, loading, minimized, 
               <button type="button" onClick={()=>setLinkOpen(false)} className="text-xs">Cancel</button>
             </div>}
           </div>}
-          <div className="relative min-h-0 flex-1 overflow-y-auto bg-[#e9f0ec] p-2 sm:p-5 dark:bg-[#10221b]"><div className="mx-auto min-h-full max-w-[860px] rounded-md border border-[#dde2e8] bg-white shadow-[0_2px_10px_rgba(15,23,42,.08)]"><div ref={editorRef} contentEditable={!preview && !loading} suppressContentEditableWarning onClick={event => { if ((event.target as Element).closest('a')) event.preventDefault(); }} onDrop={e=>e.preventDefault()} onPaste={e=>{ e.preventDefault(); rememberSelection(); exec("insertText",e.clipboardData.getData("text/plain")); }} role="textbox" aria-multiline="true" aria-label="Message body" onInput={() => { syncEditor(); rememberSelection(); }} onMouseUp={rememberSelection} onKeyUp={rememberSelection} onFocus={rememberSelection} data-placeholder="Write your message" className="mail-rich-editor min-h-[330px] px-5 py-5 text-base leading-7 text-[#193b30] outline-none sm:px-12 sm:py-10 [&_h1]:text-3xl [&_h1]:font-bold [&_h2]:text-2xl [&_h2]:font-semibold [&_h3]:text-xl [&_h3]:font-semibold [&_blockquote]:border-l-4 [&_blockquote]:border-[#cdab50] [&_blockquote]:pl-4 [&_ol]:list-decimal [&_ul]:list-disc [&_ol]:pl-6 [&_ul]:pl-6 [&_a]:underline" />{selectedSignature ? <div className="mx-5 mb-6 border-t border-transparent pt-2 text-sm text-[#5f6368] sm:mx-7" dangerouslySetInnerHTML={{ __html: selectedSignature }} /> : null}</div></div>
+          <div className="relative min-h-0 flex-1 overflow-y-auto bg-[#e9f0ec] p-2 sm:p-5 dark:bg-[#10221b]"><div className="mx-auto min-h-full max-w-[860px] rounded-md border border-[#dde2e8] bg-white shadow-[0_2px_10px_rgba(15,23,42,.08)]"><div ref={editorRef} contentEditable={!preview && !loading} suppressContentEditableWarning onClick={event => { if ((event.target as Element).closest('a')) event.preventDefault(); }} onDrop={e=>e.preventDefault()} onPaste={e=>{ e.preventDefault(); rememberSelection(); const image=e.clipboardData.files[0]; if (image?.type.startsWith("image/")) { void placePicture(image); return; } exec("insertText",e.clipboardData.getData("text/plain")); }} role="textbox" aria-multiline="true" aria-label="Message body" onInput={() => { syncEditor(); rememberSelection(); }} onMouseUp={rememberSelection} onKeyUp={rememberSelection} onFocus={rememberSelection} data-placeholder="Write your message" className="mail-rich-editor [&_img]:inline-block [&_img]:max-w-full [&_img]:h-auto min-h-[330px] px-5 py-5 text-base leading-7 text-[#193b30] outline-none sm:px-12 sm:py-10 [&_h1]:text-3xl [&_h1]:font-bold [&_h2]:text-2xl [&_h2]:font-semibold [&_h3]:text-xl [&_h3]:font-semibold [&_blockquote]:border-l-4 [&_blockquote]:border-[#cdab50] [&_blockquote]:pl-4 [&_ol]:list-decimal [&_ul]:list-disc [&_ol]:pl-6 [&_ul]:pl-6 [&_a]:underline" />{selectedSignature ? <div className="mx-5 mb-6 border-t border-transparent pt-2 text-sm text-[#5f6368] sm:mx-7" dangerouslySetInnerHTML={{ __html: selectedSignature }} /> : null}</div></div>
           {compose.attachments.length ? <div className="flex max-h-24 shrink-0 flex-wrap gap-2 overflow-y-auto border-t border-[#dfe4ea] bg-white px-4 py-2">{compose.attachments.map((attachment, index) => <button type="button" key={`${attachment.filename}-${index}`} onClick={() => setCompose((current) => ({ ...current, attachments: current.attachments.filter((_, itemIndex) => itemIndex !== index) }))} className="flex max-w-[260px] items-center gap-2 rounded-lg border border-[#cfd6df] bg-[color:var(--imail-mist)] px-2.5 py-1.5 text-xs font-medium" title="Remove attachment"><Paperclip size={12} /><span className="truncate">{attachment.filename}</span><X size={12} /></button>)}</div> : null}
           <div className="relative shrink-0 border-t border-[#d9e0e8] bg-white px-2 py-2 sm:px-3">
             {actionError ? <div className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{actionError}</div> : null}

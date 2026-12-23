@@ -238,6 +238,7 @@ export function textToHtml(value: string) {
 
 export function stripHtml(value: string) {
   const withBreaks = value
+    .replace(/<img\b[^>]*>/gi, "[Picture]")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|blockquote|pre|h[1-3])>/gi, "\n");
   if (typeof document === "undefined") {

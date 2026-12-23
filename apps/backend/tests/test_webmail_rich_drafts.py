@@ -182,3 +182,50 @@ def test_restore_rich_draft_uses_unseen_read_and_checks_identity(mailbox, monkey
     with pytest.raises(ValueError):
         webmail.restore_draft("owner@example.com", "test-password", 42, result["message_id"])
     assert len(mailbox.messages) == 1
+
+
+def test_inline_picture_draft_and_delivery(mailbox, monkeypatch):
+    from io import BytesIO
+    from unittest.mock import patch
+    from PIL import Image
+    from app.services import webmail_polish as mail
+
+    buf = BytesIO()
+    Image.new("RGB", (300, 80), "green").save(buf, format="PNG")
+    encoded = base64.b64encode(buf.getvalue()).decode()
+    markup = mail.sanitize_html(f'Before<img src="data:image/png;base64,{encoded}" width="200" alt="Picture">After')
+    assert encoded in markup
+    result = webmail.save_draft("owner@example.com", "test-password", ["to@example.com"], [],
+                                "Picture", "Before[Picture]After", body_html=markup)
+    raw = mailbox.messages[0][2]
+    mailbox.capabilities = (b"UIDPLUS",)
+    mailbox.response = lambda name: (name, [b"71"])
+    mailbox.uid = lambda *args: ("OK", [b"1 (UID 42 FLAGS (\\Draft))"])
+    reads = []
+    monkeypatch.setattr(webmail, "_select", lambda client, folder, readonly: reads.append((folder, readonly)))
+    monkeypatch.setattr(webmail, "_fetch_raw", lambda client, uid, mark_seen: (
+        raw, reads.append((uid, mark_seen))
+    ))
+    restored = webmail.restore_draft("owner@example.com", "test-password", 42, result["message_id"])
+    assert restored["body_html"] == markup and not restored["attachments"]
+    monkeypatch.setattr(mail, "sender_header", lambda address: address)
+    monkeypatch.setattr(mail, "signature", lambda address: "")
+    monkeypatch.setattr(mail, "_imap", lambda *args: mailbox)
+    monkeypatch.setattr(mail, "_ensure_folder", lambda *args: None)
+    monkeypatch.setattr(mail, "learn_contacts_from_headers", lambda *args: None)
+    with patch.object(mail.smtplib, "SMTP") as smtp:
+        mail.send_rich_message("owner@example.com", "test-password", ["to@example.com"], [], [],
+                               "Picture", restored["body_text"], restored["body_html"])
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+    parsed = BytesParser(policy=policy.default).parsebytes(message.as_bytes())
+    html = parsed.get_body(("html",)).get_content()
+    assert html.index("Before") < html.index("cid:") < html.index("After")
+    assert "data:image" not in html
+    image, = [part for part in parsed.walk() if part.get_content_type() == "image/png"]
+    assert image.get_content_disposition() == "inline" and image.get_filename() is None
+    assert image.get_payload(decode=True) == buf.getvalue()
+    assert list(webmail._mail_images(parsed, webmail._html_body(parsed, rich_mobile=True)).values()) == [encoded]
+    assert not mail.sanitize_html('<img src="https://example.com/tracker">')
+    assert "href" not in mail.sanitize_html('<a href="data:text/html,bad">link</a>')
+    with pytest.raises(webmail.WebmailError):
+        mail.sanitize_html('<img src="data:image/png;base64,AAAA">')

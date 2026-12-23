@@ -1,5 +1,39 @@
 // Native browser editing keeps IME, touch selection and undo in the same document.
 (() => {
+async function preparePicture(file, editor, width) {
+  if (!/^image\/(png|jpeg|webp)$/i.test(file.type) || file.size > 15 * 1024 * 1024)
+    throw new Error("Choose a PNG, JPEG or WebP file up to 15 MB.");
+  const pictures = Array.from(editor.querySelectorAll("img"));
+  if (pictures.length >= 8) throw new Error("A message can contain up to eight pictures.");
+  const source = new Image();
+  source.src = URL.createObjectURL(file);
+  try {
+    await source.decode();
+    const canvas = document.createElement("canvas");
+    let scale = Math.min(1, 1200 / Math.max(source.naturalWidth, source.naturalHeight));
+    for (let attempt = 0; attempt < 6; attempt++) {
+      canvas.width = Math.max(1, Math.round(source.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(source.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) break;
+      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const src = file.type === "image/jpeg" ? canvas.toDataURL("image/jpeg", 0.88) : canvas.toDataURL("image/png");
+      if (src.length < 672000 && src.startsWith("data:image/")) {
+        if (pictures.reduce((n, img) => n + img.src.length, src.length) > 1800000 || editor.innerHTML.length + src.length > 1980000)
+          throw new Error("Remove a picture or use a smaller image before inserting another.");
+        const picture = document.createElement("img");
+        picture.src = src;
+        picture.width = Math.min(width, canvas.width);
+        picture.alt = "Picture";
+        return picture.outerHTML;
+      }
+      scale *= 0.75;
+    }
+    throw new Error("Try a smaller picture.");
+  } finally {
+    URL.revokeObjectURL(source.src);
+  }
+}
   const tags = new Set('P DIV BR SPAN STRONG B EM I U S STRIKE UL OL LI BLOCKQUOTE A CODE PRE H1 H2 H3 HR SUB SUP'.split(' '));
   const styles = new Set(['fontFamily','fontSize','fontWeight','fontStyle','textDecoration','textDecorationLine','textAlign','color','backgroundColor']);
   const validLink = value => /^(https?:\/\/|mailto:)[^\s<>]+$/i.test(value);
@@ -11,6 +45,17 @@
       for (const node of from.childNodes) {
         if (node.nodeType === 3) { to.append(node.data); continue; }
         if (node.nodeType !== 1 || ['SCRIPT','STYLE','SVG','MATH','IFRAME','OBJECT'].includes(node.tagName)) continue;
+        if (node.tagName === 'IMG') {
+          const src = node.getAttribute('src') || '';
+          if (/^data:image\/(?:png|jpeg);base64,[a-z0-9+/=]+$/i.test(src)) {
+            const img = document.createElement('img');
+            img.src = src;
+            img.alt = 'Picture';
+            img.width = Math.min(960, parseInt(node.getAttribute('width'),10) || 480);
+            to.append(img);
+          }
+          continue;
+        }
         if (!tags.has(node.tagName)) { copy(node, to); continue; }
         const part = document.createElement(node.localName);
         if (node.tagName === 'A' && validLink(node.getAttribute('href') || '')) part.href = node.getAttribute('href');
@@ -53,7 +98,7 @@ select{max-width:115px}.link{padding:8px;background:var(--wash);flex-wrap:wrap}.
 .page:empty:before{content:attr(data-placeholder);color:var(--muted);pointer-events:none}
 .page h1,.page h2,.page h3{line-height:1.25;margin:0 0 .6em}.page p{margin:0 0 .7em}
 .page blockquote{padding:6px 16px;margin:12px 0;border-left:3px solid #caa342;background:var(--wash)}
-.page a{color:inherit;text-decoration:underline}.page hr{border:0;border-top:1px solid var(--line)}
+.page img{max-width:100%;height:auto;vertical-align:middle}.page a{color:inherit;text-decoration:underline}.page hr{border:0;border-top:1px solid var(--line)}
 footer{padding:0 18px;min-height:34px;flex:none;justify-content:space-between;font-size:12px;color:var(--muted);background:var(--wash);border-top:1px solid var(--line)}
 [hidden]{display:none!important}
 @container(max-width:600px){.tabs{padding:0 4px;gap:0}.tabs button{padding:3px 8px 0}.bar{padding:5px 6px}.group{padding:0 4px}button{min-width:38px;height:40px}.page{padding:18px}footer{padding:0 12px}.wide{display:none}}
@@ -89,6 +134,13 @@ footer{padding:0 18px;min-height:34px;flex:none;justify-content:space-between;fo
       const change=()=>{
         remember(); active();
         this.plain=page.innerText.replace(/\u00a0/g,' ');
+        if(page.querySelector('img')){
+          const copy=page.cloneNode(true);
+          copy.querySelectorAll('img').forEach(img=>img.replaceWith('[Picture]'));
+          copy.querySelectorAll('br').forEach(br=>br.replaceWith('\n'));
+          copy.querySelectorAll('div,p,li,h1,h2,h3').forEach(block=>block.append('\n'));
+          this.plain=copy.textContent.trimEnd();
+        }
         this.rich=this.plain.trim() ? clean(page.innerHTML) : '';
         this.stats();
         this.dispatchEvent(new Event('mailchange'));
@@ -157,8 +209,24 @@ footer{padding:0 18px;min-height:34px;flex:none;justify-content:space-between;fo
         }
         tool(group(),'Clear formatting','Clear','removeFormat');
       }
+      const picker=document.createElement('input');
+      picker.type='file';picker.hidden=true;picker.accept='image/jpeg,image/png,image/webp';
+      root.append(picker);
+      let pictureWidth=480;
+      const place=async file=>{
+        try{
+          const markup=await preparePicture(file,page,pictureWidth);
+          if(page.isConnected&&!this.inert)exec('insertHTML',markup);
+        }catch(error){window.alert(error.message);}
+      };
+      picker.onchange=()=>{if(picker.files[0])place(picker.files[0]);picker.value='';};
       function insert(){
         const g=group();
+        button(g,'Insert picture',icon('M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M15 8h2v2h-2z')+'Picture',()=>{remember();picker.click();});
+        const sizes=document.createElement('select');
+        sizes.setAttribute('aria-label','Picture size');
+        for(const [name,width] of [['Small',200],['Medium',480],['Large',720]])sizes.add(new Option(name,String(width)));
+        sizes.value=String(pictureWidth);sizes.onchange=()=>{pictureWidth=Number(sizes.value);};g.append(sizes);
         button(g,'Insert link','Link',openLink);
         tool(g,'Quote','Quote','formatBlock','blockquote');
         tool(g,'Divider','Divider','insertHorizontalRule');
@@ -180,7 +248,7 @@ footer{padding:0 18px;min-height:34px;flex:none;justify-content:space-between;fo
       show('Home');
       page.oninput=change;
       page.onkeyup=page.onpointerup=page.onblur=()=>{remember();active();};
-      page.onpaste=e=>{e.preventDefault();exec('insertText',e.clipboardData.getData('text/plain'));};
+      page.onpaste=e=>{e.preventDefault();remember();const image=e.clipboardData.files[0];if(image?.type.startsWith('image/')){place(image);return;}exec('insertText',e.clipboardData.getData('text/plain'));};
       page.ondrop=e=>e.preventDefault();
       page.onclick=e=>{if(e.target.closest('a'))e.preventDefault();};
       root.addEventListener('keydown',e=>{

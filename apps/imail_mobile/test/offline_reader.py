@@ -39,6 +39,30 @@ def verify_editor(browser, width):
     assert editor.evaluate('e => e.scrollWidth <= e.clientWidth')
     editor.evaluate('(e, args) => e.setBody(...args)', [plain, html])
     assert field.inner_text() == plain
+    page.get_by_title('Insert', exact=True).click()
+    editor.evaluate("e => e.setBody('BeforeAfter', '')")
+    field.click()
+    page.keyboard.press('Home')
+    for _ in range(6):
+        page.keyboard.press('ArrowRight')
+    png = page.evaluate("""() => {
+        const c = document.createElement('canvas');
+        c.width = 670; c.height = 120;
+        c.getContext('2d').fillRect(0,0,670,120);
+        return c.toDataURL().split(',')[1];
+    }""")
+    import base64
+    with page.expect_file_chooser() as chooser:
+        page.get_by_title("Insert picture", exact=True).click()
+    chooser.value.set_files({"name": "example.png", "mimeType": "image/png", "buffer": base64.b64decode(png)})
+    field.locator("img").wait_for()
+    plain, html = editor.evaluate('e => [e.plain, e.rich]')
+    assert plain == 'Before[Picture]After', plain
+    assert html.index('Before') < html.index('data:image/png') < html.index('After')
+    editor.evaluate('(e, args) => e.setBody(...args)', [plain, html])
+    page.get_by_title('Preview', exact=True).click()
+    assert field.locator("img").evaluate("img => img.width <= img.parentElement.clientWidth")
+    assert field.evaluate('e => e.scrollWidth <= e.clientWidth')
     page.close()
 
 

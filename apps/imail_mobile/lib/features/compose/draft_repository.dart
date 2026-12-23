@@ -86,7 +86,7 @@ class EditableDraft {
     if (MailFormatting.html(source) != html || MailFormatting.plain(source) != plain) {
       // New drafts retain HTML separately. Do not convert rich content to
       // Markdown or silently flatten unknown layouts when saving it again.
-      if (RegExp(r'<(?!/?(?:div|p|br|span|strong|b|em|i|u|s|strike|ul|ol|li|blockquote|a|code|pre|h[123]|hr|sub|sup)\b)', caseSensitive: false).hasMatch(html)) {
+      if (RegExp(r'<(?!/?(?:div|p|br|img|span|strong|b|em|i|u|s|strike|ul|ol|li|blockquote|a|code|pre|h[123]|hr|sub|sup)\b)', caseSensitive: false).hasMatch(html)) {
         throw const FormatException('Unsupported formatting');
       }
       return plain;
