@@ -17,6 +17,10 @@ done
 curl -fsS "$base/webmail/mobile/flutter_bootstrap.js" >/dev/null
 curl -fsS "$base/webmail/mobile/alerts/index.html" | grep -F 'Background notifications'
 curl -fsS "$base/webmail/mobile/alerts/sw.js" | grep -F 'showNotification'
+for asset in imail-logo.webp imail-mark.webp; do
+  curl -fsS "$base/webmail/mobile/assets/assets/brand/$asset" | cmp - "assets/brand/$asset"
+  cmp "assets/brand/$asset" "../frontend/public/brand/$asset"
+done
 for weight in Regular Medium Bold Italic; do
   curl -fsS "$base/webmail/mobile/assets/fonts/Roboto-$weight.ttf" >/dev/null
 done
