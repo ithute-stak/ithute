@@ -76,6 +76,9 @@ class InboxScreen extends StatefulWidget {
 
 class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Timer? _timer;
+  StreamSubscription<MailboxState>? _themeSubscription;
+  MailThemeCubit? _themes;
+  MailApi? _themeApi;
   bool collapsed = false;
   String? selected, selectionFolder, selectionAddress;
   void closeReader() {
@@ -95,6 +98,18 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    final mailbox = context.read<MailboxCubit>();
+    _themes = context.read<MailThemeCubit?>();
+    _themeApi = mailbox.api;
+    void bindTheme(MailboxState state) {
+      if (state.status == MailboxStatus.ready && !state.offline) {
+        _themes?.bind(mailbox.api, state.address);
+      } else if (state.status == MailboxStatus.signedOut) {
+        _themes?.bind(mailbox.api, '');
+      }
+    }
+    bindTheme(mailbox.state);
+    _themeSubscription = mailbox.stream.listen(bindTheme);
     alerts = MailAlerts(context.read<MailboxCubit>(), () {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New mail in Inbox')));
@@ -112,11 +127,16 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _sync();
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_themes?.refresh());
+      _sync();
+    }
   }
 
   @override
   void dispose() {
+    _themeSubscription?.cancel();
+    if (_themeApi != null && _themes?.isClosed == false) _themes?.bind(_themeApi!, '');
     alerts.dispose();
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);

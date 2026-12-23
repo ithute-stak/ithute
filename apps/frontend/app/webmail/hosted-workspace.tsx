@@ -39,7 +39,7 @@ import { BusinessContactWorkspace } from "./business-contact-workspace";
 import { MailCompose } from "./mail-compose";
 import { MailPrivacyNote } from "./mail-content";
 import { MailLoading } from "./mail-loading";
-import { MailSettingsPanel, resolvedTheme, useResolvedTheme, useMailPreferences } from "./mail-preferences";
+import { MailSettingsPanel, resolvedTheme, useResolvedTheme, chooseTheme, useAccountTheme, useMailPreferences } from "./mail-preferences";
 import {
   API,
   PAGE_SIZE,
@@ -445,6 +445,7 @@ export function HostedMailWorkspace() {
 
   const theme = useResolvedTheme(preferences.theme);
   const address = session?.address || "";
+  useAccountTheme(address);
 
 
   const loadFolders = useCallback(async () => {
@@ -1632,7 +1633,11 @@ export function HostedMailWorkspace() {
         <div className="min-w-0"><p className="truncate text-sm font-black text-slate-950 dark:text-white">{displayName || address}</p><p className="truncate text-[10px] font-semibold text-slate-500">Ithute hosted mailbox</p></div>
         <div className="ml-auto flex items-center gap-0.5">
           <button type="button" onClick={() => void refresh()} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Refresh"><RefreshCw size={17} className={loading ? "animate-spin" : ""} /></button>
-          <button type="button" onClick={() => setPreferences((current) => ({ ...current, theme: resolvedTheme(current.theme) === "dark" ? "light" : "dark" }))} className="grid h-9 w-9 place-items-center rounded-full text-slate-600 transition hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-slate-200 dark:hover:bg-white/10" title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button>
+          <button type="button" onClick={() => {
+            const next = resolvedTheme(preferences.theme) === "dark" ? "light" : "dark";
+            chooseTheme(next);
+            setPreferences((current) => ({ ...current, theme: next }));
+          }} className="grid h-9 w-9 place-items-center rounded-full text-slate-600 transition hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-slate-200 dark:hover:bg-white/10" title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button>
           <button type="button" onClick={() => setSettingsOpen(true)} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Settings"><Settings2 size={17} /></button>
           <button type="button" onClick={() => void logout()} className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10" title="Sign out"><LogOut size={17} /></button>
         </div>

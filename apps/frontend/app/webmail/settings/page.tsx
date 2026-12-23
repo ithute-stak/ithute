@@ -1,7 +1,7 @@
 "use client";
 
 import { MailSettingsThemeEnhancer } from "../mail-settings-theme-enhancer";
-import { useMailPreferences } from "../mail-preferences";
+import { useAccountTheme, useMailPreferences } from "../mail-preferences";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -101,6 +101,7 @@ export default function WebmailSettings() {
   const signatureEditor = useRef<HTMLDivElement>(null);
   const signatureReady = useRef(false);
   const [address, setAddress] = useState("");
+  useAccountTheme(address);
   const [displayName, setDisplayName] = useState("");
   const [signature, setSignature] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([]);

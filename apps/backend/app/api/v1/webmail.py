@@ -13,6 +13,7 @@ import httpx
 from uuid import UUID as ArchiveId
 from app.services import imail_payroll_report
 from app.services import ithute_docs, imail_archive, imail_reminders, imail_reports, imail_ipay, imail_accounting
+from app.services.mail_appearance import ThemeChange, appearance
 from app.core.config import settings
 from app.services import imail_push
 from app.db.session import get_db
@@ -1194,6 +1195,27 @@ def draft(request: Request, payload: WebmailDraft, token: Annotated[str | None, 
         }:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _failure(exc) from exc
+
+
+@router.get("/appearance")
+def get_appearance(
+    request: Request,
+    response: Response,
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+):
+    address, _ = _scoped_credentials(request, token)
+    return appearance(response, address, "hosted")
+
+
+@router.put("/appearance")
+def put_appearance(
+    request: Request,
+    response: Response,
+    payload: ThemeChange,
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+):
+    address, _ = _scoped_credentials(request, token)
+    return appearance(response, address, "hosted", payload)
 
 
 @router.get("/identity")

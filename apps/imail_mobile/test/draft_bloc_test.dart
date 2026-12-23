@@ -385,6 +385,25 @@ class _ReportsApi extends MailApi {
   }
 }
 
+class _ThemeApi extends MailApi {
+  _ThemeApi(this.address, this.themes);
+  final String address;
+  final Map<String, String> themes;
+
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    expect(path, 'appearance');
+    if (method == 'PUT') {
+      expect(body?['address'], address);
+      if (body?['initialize'] != true || !themes.containsKey(address)) {
+        themes[address] = body!['theme'] as String;
+      }
+    }
+    return {'address': address, 'theme': themes[address]};
+  }
+}
+
 class _ResponsiveApi extends MailApi {
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
@@ -599,6 +618,47 @@ void main() {
     expect(api.entry?['currency'], 'LSL');
     expect(api.entry?['amount'], '42.50');
   });
+  testWidgets('theme sync restores the active mailbox and follows remote changes', (tester) async {
+    final storage = web.window.localStorage;
+    final original = storage.getItem(mailPreferencesKey);
+    final themes = <String, String>{'one@example.org': 'system'};
+    final first = _ThemeApi('one@example.org', themes);
+    final second = _ThemeApi('two@example.org', themes);
+    final cubit = MailThemeCubit();
+    addTearDown(() async {
+      await cubit.close();
+      first.close();
+      second.close();
+      if (original == null) {
+        storage.removeItem(mailPreferencesKey);
+      } else {
+        storage.setItem(mailPreferencesKey, original);
+      }
+    });
+    storage.setItem(mailPreferencesKey, '{"theme":"dark","density":"compact"}');
+    cubit.bind(first, first.address);
+    await tester.pump();
+    expect(cubit.state, ThemeMode.system);
+    cubit.select(ThemeMode.dark);
+    await tester.pump();
+    expect(themes[first.address], 'dark');
+    cubit.bind(second, second.address);
+    await tester.pump();
+    expect(themes.containsKey(second.address), isFalse);
+    expect(cubit.state, ThemeMode.system);
+    cubit.select(ThemeMode.light);
+    await tester.pump();
+    expect(themes[second.address], 'light');
+    cubit.bind(second, '');
+    await tester.pump();
+    expect(cubit.state, ThemeMode.dark);
+    themes[first.address] = 'system';
+    await cubit.refresh();
+    expect(cubit.state, ThemeMode.system);
+    expect(jsonDecode(storage.getItem(mailPreferencesKey)!)['density'], 'compact');
+    cubit.bind(first, '');
+  });
+
   testWidgets('settings persist light, dark and system without losing desktop preferences', (tester) async {
     final storage = web.window.localStorage;
     final original = storage.getItem(mailPreferencesKey);
