@@ -40,7 +40,15 @@ class MailThemeCubit extends Cubit<ThemeMode> {
       if (_active == null) {
         emit(_initial());
       } else {
-        unawaited(refresh());
+        // Another mailbox can be open in a second tab. Don't bounce
+        // cache writes between the two accounts.
+        try {
+          if (_read()['themeOwner'] == 'hosted:${_mailboxes[_active]}') {
+            unawaited(refresh());
+          }
+        } catch (_) {
+          // Foreground refresh still works without local storage.
+        }
       }
     });
   }
@@ -196,7 +204,7 @@ class MailSettings extends StatelessWidget {
           const SizedBox(height: 6),
           ValueListenableBuilder<String>(
             valueListenable: context.read<MailThemeCubit>().status,
-            builder: (_, message, _) => Text(message),
+            builder: (context, message, child) => Text(message),
           ),
           const SizedBox(height: 16),
           for (final item in const [

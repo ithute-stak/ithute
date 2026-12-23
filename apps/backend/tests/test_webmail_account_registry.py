@@ -538,7 +538,9 @@ def test_theme_sync_across_sessions_and_scoped_mailboxes(accounts, monkeypatch):
             pc.cookies.set(webmail.ACCOUNT_COOKIE, registry_token)
             assert pc.put(url, headers=headers, json=change).status_code == 409
             assert pc.get(url, headers=headers).json() == {"address": other, "theme": None}
-            assert pc.put(url, headers=headers, json={**change, "address": other}).is_success
+            initial = {**change, "address": other}
+            assert pc.put(url, headers=headers, json={**initial, "initialize": True}).json() == initial
+            assert pc.get(url, headers=headers).json() == initial
             assert phone.get(url).json() == dark
             monkeypatch.setattr(external, "_address", lambda token: address)
             assert pc.get("/webmail/external/appearance").json()["theme"] is None
