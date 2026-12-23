@@ -31,8 +31,8 @@ def test_domain_mail_health_healthy(monkeypatch):
     monkeypatch.setattr(
         health_service,
         "dns_readiness",
-        lambda *args: {
-            "checks": {"mx": True, "spf": True, "dkim": True, "dmarc": True},
+        lambda *args, **kwargs: {
+            "checks": {"mta_sts": True, "mta_sts_host": True, "tls_rpt": True, "mx": True, "spf": True, "dkim": True, "dmarc": True},
             "recommended_records": [{"name": "example.co.ls", "type": "MX", "value": "10 mail.ithute.co.ls.", "purpose": "mail-routing"}],
         },
     )
@@ -80,8 +80,8 @@ def test_domain_mail_health_surfaces_required_failure(monkeypatch):
     monkeypatch.setattr(
         health_service,
         "dns_readiness",
-        lambda *args: {
-            "checks": {"mx": True, "spf": True, "dkim": True, "dmarc": False},
+        lambda *args, **kwargs: {
+            "checks": {"mta_sts": True, "mta_sts_host": True, "tls_rpt": True, "mx": True, "spf": True, "dkim": True, "dmarc": False},
             "recommended_records": [],
         },
     )
