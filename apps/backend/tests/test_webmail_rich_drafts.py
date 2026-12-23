@@ -185,14 +185,10 @@ def test_restore_rich_draft_uses_unseen_read_and_checks_identity(mailbox, monkey
 
 
 def test_inline_picture_draft_and_delivery(mailbox, monkeypatch):
-    from io import BytesIO
     from unittest.mock import patch
-    from PIL import Image
     from app.services import webmail_polish as mail
 
-    buf = BytesIO()
-    Image.new("RGB", (300, 80), "green").save(buf, format="PNG")
-    encoded = base64.b64encode(buf.getvalue()).decode()
+    encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
     markup = mail.sanitize_html(f'Before<img src="data:image/png;base64,{encoded}" width="200" alt="Picture">After')
     assert encoded in markup
     result = webmail.save_draft("owner@example.com", "test-password", ["to@example.com"], [],
@@ -223,7 +219,7 @@ def test_inline_picture_draft_and_delivery(mailbox, monkeypatch):
     assert "data:image" not in html
     image, = [part for part in parsed.walk() if part.get_content_type() == "image/png"]
     assert image.get_content_disposition() == "inline" and image.get_filename() is None
-    assert image.get_payload(decode=True) == buf.getvalue()
+    assert image.get_payload(decode=True) == base64.b64decode(encoded)
     assert list(webmail._mail_images(parsed, webmail._html_body(parsed, rich_mobile=True)).values()) == [encoded]
     assert not mail.sanitize_html('<img src="https://example.com/tracker">')
     assert "href" not in mail.sanitize_html('<a href="data:text/html,bad">link</a>')

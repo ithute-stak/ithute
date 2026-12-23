@@ -1,6 +1,5 @@
 import base64
 import html
-import io
 import imaplib
 import json
 import re
@@ -13,7 +12,6 @@ from email.parser import BytesParser
 from email.utils import format_datetime, getaddresses, make_msgid
 
 import bleach
-from PIL import Image
 import redis
 
 from app.core.config import settings
@@ -79,10 +77,12 @@ def _picture_size(src: str) -> int:
         data = base64.b64decode(match[2], validate=True)
         if len(data) > 512_000 or not _small_mail_image(data, "image/" + kind):
             return 0
-        with Image.open(io.BytesIO(data), formats=[kind.upper()]) as image:
-            image.verify()
+        if kind == "png" and not data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+            return 0
+        if kind == "jpeg" and not data.endswith(b"\xff\xd9"):
+            return 0
         return len(data)
-    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+    except (ValueError, TypeError):
         return 0
 
 
