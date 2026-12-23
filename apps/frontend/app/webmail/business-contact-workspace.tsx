@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BellRing, Building2, FileText, Mail, MessageCircle, NotebookPen, Pin, Plus, Search, Send, UsersRound } from "lucide-react";
 
 import { API, humanBytes, initials, senderName, shortDate, webmail, type MessageRow } from "./mail-types";
@@ -30,6 +30,51 @@ type Workspace = {
 
 type Tab = "overview" | "emails" | "documents" | "people" | "notes" | "activity" | "chat";
 
+type Changes = Pick<Workspace, "notes" | "tasks"> & { pinned: boolean; revision: string };
+
+export function useBusinessChanges(enabled: boolean, email: string, apply: (value: Changes) => void) {
+  const receiver = useRef(apply);
+  receiver.current = apply;
+  const wake = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!enabled) return;
+    let revision = "";
+    let running = false;
+    let stopped = false;
+    const controller = new AbortController();
+    async function check() {
+      if (running || stopped || document.hidden) return;
+      running = true;
+      try {
+        const query = new URLSearchParams({ since: revision });
+        if (email) query.set("email", email);
+        const response = await webmail(`/business-changes?${query}`, { cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
+        if (!response.ok) return;
+        const next = await response.json();
+        if (stopped || !next.revision || next.revision === revision) return;
+        receiver.current(next);
+        revision = next.revision;
+      } catch {
+        // Retain the last good snapshot and retry on the next tick.
+      } finally {
+        running = false;
+      }
+    }
+    wake.current = check;
+    void check();
+    const timer = window.setInterval(check, 600);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      stopped = true;
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [enabled, email]);
+  return () => wake.current();
+}
+
 export function BusinessContactWorkspace({
   email,
   mailboxAddress,
@@ -55,12 +100,23 @@ export function BusinessContactWorkspace({
   const [chatText, setChatText] = useState("");
   const [search, setSearch] = useState("");
 
+  const sync = useBusinessChanges(Boolean(data), email, (next) => {
+    if (data?.contact.pinned !== next.pinned) onChanged?.();
+    setData(current => current && ({
+      ...current, contact: { ...current.contact, pinned: next.pinned },
+      notes: next.notes, tasks: next.tasks,
+    }));
+  });
+
   async function load(silent = false) {
     if (!silent) setLoading(true);
     try {
       const response = await webmail(`/business-workspace?email=${encodeURIComponent(email)}`);
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to load relationship workspace");
-      setData(await response.json());
+      const snapshot: Workspace = await response.json();
+      // A slow mail search must never undo a newer relationship update.
+      setData(current => current ? { ...snapshot, notes: current.notes, tasks: current.tasks,
+        contact: { ...snapshot.contact, pinned: current.contact.pinned } } : snapshot);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load relationship workspace");
@@ -107,8 +163,7 @@ export function BusinessContactWorkspace({
       body: JSON.stringify({ email, pinned: !data.contact.pinned }),
     });
     if (response.ok) {
-      await load(true);
-      onChanged?.();
+      sync();
     }
   }
 
@@ -118,7 +173,7 @@ export function BusinessContactWorkspace({
     const response = await webmail("/business-notes", { method: "POST", body: JSON.stringify({ email, text: note }) });
     if (response.ok) {
       setNote("");
-      await load(true);
+      sync();
     }
   }
 
@@ -129,7 +184,7 @@ export function BusinessContactWorkspace({
     if (response.ok) {
       setTask("");
       setDueAt("");
-      await load(true);
+      sync();
     }
   }
 

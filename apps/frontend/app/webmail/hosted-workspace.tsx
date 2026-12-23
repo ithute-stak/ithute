@@ -37,7 +37,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { BusinessContactWorkspace } from "./business-contact-workspace";
+import { BusinessContactWorkspace, useBusinessChanges } from "./business-contact-workspace";
 import { MailCompose } from "./mail-compose";
 import { MailPrivacyNote } from "./mail-content";
 import { MailLoading } from "./mail-loading";
@@ -497,6 +497,10 @@ export function HostedMailWorkspace() {
       setContactsFailed(true);
     }
   }, []);
+
+  useBusinessChanges(contactsExpanded && !activeBusinessContact && Boolean(session?.authenticated), "", () => {
+    void loadBusinessContacts();
+  });
 
   const [submitted, setSubmitted] = useState("");
   const loadMessages = useCallback(async (target: string, search = "", nextOffset = 0) => {
@@ -1132,7 +1136,7 @@ export function HostedMailWorkspace() {
 
   const relationshipWorkspace = activeBusinessContact ? (
     <BusinessContactWorkspace
-      key={activeBusinessContact}
+      key={`${address}:${activeBusinessContact}`}
       email={activeBusinessContact}
       mailboxAddress={address}
       onClose={() => setActiveBusinessContact("")}
