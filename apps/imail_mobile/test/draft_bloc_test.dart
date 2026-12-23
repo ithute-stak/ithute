@@ -412,6 +412,9 @@ class _UnreadApi extends _ResponsiveApi {
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
     if (path == 'session') return {'address': currentAddress};
+    if (path == 'appearance/sidebar') {
+      return {'address': currentAddress, 'collapsed': sidebar[currentAddress]};
+    }
     if (path == 'folders') return {'items': [{'name': 'INBOX'}, {'name': 'Sent'}, {'name': 'Archive'}]};
     if (path == 'folder-counts') {
       return {'items': [
@@ -797,22 +800,24 @@ void main() {
     await tester.tap(find.byTooltip('Collapse sidebar'));
     await tester.pumpAndSettle();
     final navigation = find.byType(MailFolderNavigation);
-    expect(find.byTooltip('INBOX, 7 unread'), findsOneWidget);
+    expect(find.byTooltip('INBOX, 7 unread'), findsOneWidget, reason: 'Initial Inbox total');
     expect(find.byTooltip('Archive, 123 unread'), findsOneWidget);
     expect(find.descendant(of: navigation, matching: find.text('99+')), findsOneWidget);
     expect(find.byTooltip('Sent'), findsOneWidget);
     expect(find.descendant(of: navigation, matching: find.byType(Badge)), findsNWidgets(2));
     await tester.tap(find.text('Letter 1'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('INBOX, 6 unread'), findsOneWidget);
+    expect(find.byTooltip('INBOX, 6 unread'), findsOneWidget, reason: 'Reading reduces total');
     await tester.tap(find.byTooltip('Close conversation'));
     await tester.pumpAndSettle();
     api.currentAddress = 'other@example.org';
+    api.sidebar[api.currentAddress] = true;
     api.inbox = 0;
     await mailbox.load(folder: 'Sent');
     await tester.pumpAndSettle();
-    expect(find.byTooltip('INBOX'), findsOneWidget);
-    expect(find.byTooltip('Archive, 1 unread'), findsOneWidget);
+    expect(tester.widget<MailFolderNavigation>(navigation).compact, isTrue);
+    expect(find.byTooltip('INBOX'), findsOneWidget, reason: 'New mailbox Inbox is clear');
+    expect(find.byTooltip('Archive, 1 unread'), findsOneWidget, reason: 'Archive uses new mailbox');
     expect(find.descendant(of: navigation, matching: find.byType(Badge)), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
