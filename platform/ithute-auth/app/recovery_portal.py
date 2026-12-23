@@ -7,9 +7,10 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .identity_lookup import lookup_user
 from .config import Settings, get_settings
 from .db import get_db
 from .delivery import DeliveryUnavailable, send_email, send_sms
@@ -18,8 +19,6 @@ from .security import (
     hash_password,
     hash_security_token,
     new_security_token,
-    normalize_email,
-    normalize_phone,
 )
 from .security_service import record_audit, recovery_request_rate_limited, revoke_sessions
 
@@ -70,9 +69,7 @@ def _require_csrf(request: Request, submitted: str) -> None:
 
 
 def _find_user(db: Session, identifier: str) -> User | None:
-    email = normalize_email(identifier)
-    phone = normalize_phone(identifier)
-    return db.scalar(select(User).where(or_(User.email == email, User.phone == phone)))
+    return lookup_user(db, identifier, active_only=False)
 
 
 def _consume_active_reset_tokens(db: Session, user: User) -> None:
