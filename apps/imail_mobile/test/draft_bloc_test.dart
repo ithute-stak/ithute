@@ -407,6 +407,7 @@ class _ThemeApi extends MailApi {
 class _UnreadApi extends _ResponsiveApi {
   _UnreadApi() : super(address: 'test@example.org');
   int inbox = 7;
+  int deliveries = 0;
   String currentAddress = 'test@example.org';
 
   @override
@@ -418,7 +419,7 @@ class _UnreadApi extends _ResponsiveApi {
     if (path == 'folders') return {'items': [{'name': 'INBOX'}, {'name': 'Sent'}, {'name': 'Archive'}]};
     if (path == 'folder-counts') {
       return {'items': [
-        {'name': 'INBOX', 'messages': 300, 'unseen': inbox},
+        {'name': 'INBOX', 'messages': 300 + deliveries, 'unseen': inbox},
         {'name': 'Sent', 'messages': 300, 'unseen': 0},
         {'name': 'Archive', 'messages': 300, 'unseen': currentAddress == address ? 123 : 1},
       ]};
@@ -782,6 +783,29 @@ void main() {
     expect(find.text('Attachments'), findsOneWidget);
     expect(find.byTooltip('Message actions'), findsWidgets);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('new mail updates collapsed counts without a tap or page refresh', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = _UnreadApi();
+    addTearDown(api.close);
+    api.sidebar[api.address] = true;
+    final mailbox = MailboxCubit(api);
+    await mailbox.load();
+    await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+      child: const MaterialApp(home: InboxScreen())));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('INBOX, 7 unread'), findsOneWidget);
+    api.deliveries++;
+    api.inbox++;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('INBOX, 8 unread'), findsOneWidget);
+    expect(find.byTooltip('Expand sidebar'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

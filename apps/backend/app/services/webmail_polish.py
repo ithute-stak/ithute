@@ -385,7 +385,7 @@ def _scan_contact_folder(client: imaplib.IMAP4, address: str, folder: str, sourc
             return
 
 
-def folder_counts(address: str, password: str) -> list[dict]:
+def folder_counts(address: str, password: str, *, discover_contacts: bool = True) -> list[dict]:
     client = _imap(address, password)
     try:
         status, data = client.list()
@@ -399,6 +399,9 @@ def folder_counts(address: str, password: str) -> list[dict]:
             values = (result[0].decode(errors="replace") if s == "OK" and result and result[0] else "")
             m = re.search(r"MESSAGES\s+(\d+).*UNSEEN\s+(\d+)", values)
             rows.append({"name": name, "messages": int(m.group(1)) if m else 0, "unseen": int(m.group(2)) if m else 0})
+
+        if not discover_contacts:
+            return rows
 
         # Contact discovery is intentionally best-effort. It scans recent Inbox
         # and Sent headers using the already-authenticated IMAP session, so

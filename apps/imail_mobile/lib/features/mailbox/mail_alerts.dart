@@ -41,6 +41,7 @@ class MailAlerts extends ChangeNotifier {
   web.EventSource? _source;
   Timer? _debounce;
   Timer? _fallback;
+  bool _streamReady = false;
   String _address = '';
   int _generation = 0;
   bool _busy = false;
@@ -74,18 +75,33 @@ class MailAlerts extends ChangeNotifier {
       try {
         final source = web.EventSource(mailbox.api.base.resolve('events/stream').toString());
         _source = source;
-        source.addEventListener('mailbox.changed', ((web.Event _) {
-          if (_generation != generation || _debounce?.isActive == true) return;
-          _debounce = Timer(const Duration(milliseconds: 750), () {
-            _check();
-            onChange();
+        void signal(web.Event event) {
+          if (_generation != generation) return;
+          _streamReady = event.type != 'error' && event.type != 'degraded';
+          if (_debounce?.isActive == true) return;
+          _debounce = Timer(const Duration(milliseconds: 200), () {
+            if (_generation != generation) return;
+            refreshCounts();
+            if (_streamReady) onChange();
           });
-        }).toJS);
+        }
+        final listener = signal.toJS;
+        for (final name in ['ready', 'mailbox.changed', 'flags_changed', 'message_moved',
+          'message_deleted', 'changed', 'degraded', 'error']) {
+          source.addEventListener(name, listener);
+        }
       } catch (_) {
         // Count checks also work when EventSource is unavailable.
       }
     }
-    _fallback = Timer.periodic(const Duration(minutes: 2), (_) => _check());
+    // Scoped mailboxes cannot use the primary cookie stream. Always retain
+    // their account headers and check more frequently when streaming is down.
+    _fallback = Timer.periodic(const Duration(seconds: 5), (timer) {
+      if (generation != _generation || _busy) return;
+      if (web.document.hidden && timer.tick % 24 != 0) return;
+      if (_streamReady && timer.tick != 1 && timer.tick % 4 != 0) return;
+      refreshCounts();
+    });
     _check();
   }
 
@@ -104,8 +120,12 @@ class MailAlerts extends ChangeNotifier {
         _reset();
         return;
       }
-      final data = await mailbox.api.get('folder-counts');
+      final data = await mailbox.api.get('folder-counts', {'live': 'true'});
       if (generation != _generation) return;
+      if (data['address'] != null && data['address'] != _address) {
+        _reset();
+        return;
+      }
       final items = data['items'];
       if (items is! List) return;
       final unread = <String, int>{};
@@ -138,6 +158,7 @@ class MailAlerts extends ChangeNotifier {
         onArrival();
       }
       notifyListeners();
+      if (arrived && !_streamReady && !web.document.hidden) onChange();
     } on MailSessionExpired {
       if (generation == _generation) _reset();
     } catch (_) {
@@ -175,6 +196,7 @@ class MailAlerts extends ChangeNotifier {
     _address = '';
     _source?.close();
     _source = null;
+    _streamReady = false;
     _debounce?.cancel();
     _fallback?.cancel();
     _busy = _again = false;
