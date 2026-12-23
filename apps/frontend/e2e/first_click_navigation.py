@@ -131,6 +131,7 @@ def main():
             print("iMail banner verified", viewport, box)
             account = {"address": "test@example.invalid", "theme": None}
 
+            unseen = {"INBOX": 7, "Sent": 0, "Archive": 123}
             sidebar_values = []
             logouts = []
 
@@ -155,7 +156,10 @@ def main():
                         logouts.append(list(sidebar_values))
                     payload = {"address": "test@example.invalid", "authenticated": True}
                 elif path.endswith("/folders"):
-                    payload = {"items": [{"name": "Sent"}, {"name": "INBOX"}]}
+                    payload = {"items": [{"name": name} for name in ("Sent", "INBOX", "Archive")]}
+                elif path.endswith("/folder-counts"):
+                    payload = {"items": [{"name": name, "messages": 300, "unseen": value}
+                                         for name, value in unseen.items()]}
                 elif path.endswith("/messages"):
                     payload = {"total": 1, "items": [{
                         "uid": "1", "from": "Sender <sender@example.invalid>",
@@ -199,6 +203,18 @@ def main():
                 rail = page.get_by_role("navigation", name="Compact mailbox navigation")
                 rail.wait_for()
                 assert 44 <= rail.bounding_box()["width"] <= 80
+                inbox = rail.get_by_role("button", name="INBOX", exact=True)
+                archive = rail.get_by_role("button", name="Archive", exact=True)
+                inbox.locator('[data-imail-unread-count="7"]').wait_for()
+                assert inbox.inner_text().strip() == "7"
+                assert archive.inner_text().strip() == "99+"
+                assert archive.get_attribute("title") == "Archive, 123 unread"
+                assert rail.get_by_role("button", name="Sent", exact=True).locator("[data-imail-unread-count]").count() == 0
+                unseen.update(INBOX=0, Sent=3)
+                page.locator('header button[title="Refresh"]:visible').first.click()
+                rail.locator('[data-imail-unread-count="3"]').wait_for()
+                assert inbox.locator("[data-imail-unread-count]").count() == 0
+                print("Collapsed folder unread badges and refresh verified")
                 for name in ("Sent", "INBOX"):
                     action = rail.get_by_role("button", name=name, exact=True)
                     action.click()

@@ -455,10 +455,15 @@ export function HostedMailWorkspace() {
     if (response.ok) setFolders((await response.json()).items || []);
   }, []);
 
+  const countsRevision = useRef(0);
   const loadCounts = useCallback(async () => {
+    const revision = ++countsRevision.current;
     const response = await webmail("/folder-counts");
     if (response.status === 401) { window.location.assign("/webmail"); return; }
-    if (response.ok) setCounts((await response.json()).items || []);
+    if (response.ok) {
+      const data = await response.json();
+      if (revision === countsRevision.current) setCounts(data.items || []);
+    }
   }, []);
 
   const loadIdentity = useCallback(async () => {
@@ -810,7 +815,7 @@ export function HostedMailWorkspace() {
   function countFor(name: string) {
     const row = counts.find((item) => item.name.toLowerCase() === name.toLowerCase());
     if (!row) return 0;
-    return folderKind(name) === "inbox" ? row.unseen : row.messages;
+    return row.unseen;
   }
 
   function closeReader() {
@@ -1670,7 +1675,7 @@ export function HostedMailWorkspace() {
         </aside>
         {sidebarCollapsed && <MailIconRail
           folders={orderedFolders.map(({ name }) => ({
-            label: name, icon: folderIcon(name),
+            label: name, icon: folderIcon(name), unread: countFor(name),
             active: folder === name && inboxView === "primary",
             open: () => openFolder(name),
           }))}

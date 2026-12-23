@@ -404,6 +404,30 @@ class _ThemeApi extends MailApi {
   }
 }
 
+class _UnreadApi extends _ResponsiveApi {
+  _UnreadApi() : super(address: 'test@example.org');
+  int inbox = 7;
+  String currentAddress = 'test@example.org';
+
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
+    if (path == 'session') return {'address': currentAddress};
+    if (path == 'folders') return {'items': [{'name': 'INBOX'}, {'name': 'Sent'}, {'name': 'Archive'}]};
+    if (path == 'folder-counts') {
+      return {'items': [
+        {'name': 'INBOX', 'messages': 300, 'unseen': inbox},
+        {'name': 'Sent', 'messages': 300, 'unseen': 0},
+        {'name': 'Archive', 'messages': 300, 'unseen': currentAddress == address ? 123 : 1},
+      ]};
+    }
+    if (path == 'messages/1') {
+      inbox = 6;
+      return {'body_text': 'Opened first message'};
+    }
+    return super.get(path, query);
+  }
+}
+
 class _ResponsiveApi extends MailApi {
   _ResponsiveApi({this.address = '', Map<String, bool>? sidebar}) : sidebar = sidebar ?? {};
   final Map<String, bool> sidebar;
@@ -755,6 +779,41 @@ void main() {
     expect(find.text('Attachments'), findsOneWidget);
     expect(find.byTooltip('Message actions'), findsWidgets);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('compact folder badges follow server unread counts, reads and account changes', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = _UnreadApi();
+    addTearDown(api.close);
+    final mailbox = MailboxCubit(api);
+    await mailbox.load();
+    await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+      child: const MaterialApp(home: InboxScreen())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Collapse sidebar'));
+    await tester.pumpAndSettle();
+    final navigation = find.byType(MailFolderNavigation);
+    expect(find.byTooltip('INBOX, 7 unread'), findsOneWidget);
+    expect(find.byTooltip('Archive, 123 unread'), findsOneWidget);
+    expect(find.descendant(of: navigation, matching: find.text('99+')), findsOneWidget);
+    expect(find.byTooltip('Sent'), findsOneWidget);
+    expect(find.descendant(of: navigation, matching: find.byType(Badge)), findsNWidgets(2));
+    await tester.tap(find.text('Letter 1'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('INBOX, 6 unread'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close conversation'));
+    await tester.pumpAndSettle();
+    api.currentAddress = 'other@example.org';
+    api.inbox = 0;
+    await mailbox.load(folder: 'Sent');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('INBOX'), findsOneWidget);
+    expect(find.byTooltip('Archive, 1 unread'), findsOneWidget);
+    expect(find.descendant(of: navigation, matching: find.byType(Badge)), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

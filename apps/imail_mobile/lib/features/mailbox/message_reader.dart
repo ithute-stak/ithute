@@ -11,7 +11,8 @@ import 'safe_mail_body.dart';
 import 'attachment_tile.dart';
 
 class MessageReader extends StatefulWidget {
-  const MessageReader({super.key, required this.api, required this.folder, required this.selected, required this.rows, this.onClose});
+  const MessageReader({super.key, required this.api, required this.folder, required this.selected, required this.rows, this.onClose, this.onRead});
+  final VoidCallback? onRead;
   final VoidCallback? onClose;
   final MailApi api;
   final String folder;
@@ -103,6 +104,7 @@ class _MessageReaderState extends State<MessageReader> {
                     ? selectedKey : ValueKey(messageKey(row)),
                 api: widget.api, folder: row['folder'] as String, row: row,
                 initiallyOpen: messageKey(row) == messageKey(selected),
+                onRead: widget.onRead,
               ),
           ]),
         )),
@@ -113,7 +115,8 @@ class _MessageReaderState extends State<MessageReader> {
 
 class _ThreadMessage extends StatefulWidget {
   const _ThreadMessage({super.key, required this.api, required this.folder,
-    required this.row, required this.initiallyOpen});
+    required this.row, required this.initiallyOpen, this.onRead});
+  final VoidCallback? onRead;
   final MailApi api;
   final String folder;
   final Map<String, dynamic> row;
@@ -132,7 +135,13 @@ class _ThreadMessageState extends State<_ThreadMessage> {
     setState(() { message = next; });
   }
 
-  Future<Map<String, dynamic>> fetch() => widget.api.get('messages/${Uri.encodeComponent(uid)}', {'folder': widget.folder, 'rich_mobile': 'true'});
+  Future<Map<String, dynamic>> fetch() async {
+    final result = await widget.api.get('messages/${Uri.encodeComponent(uid)}', {'folder': widget.folder, 'rich_mobile': 'true'});
+    if (mounted && widget.row['seen'] != true && result['offline_copy'] != true) {
+      widget.onRead?.call();
+    }
+    return result;
+  }
 
   @override
   void initState() {

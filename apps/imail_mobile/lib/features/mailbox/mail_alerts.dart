@@ -13,7 +13,7 @@ class InboxCounts {
   static InboxCounts? parse(Object? items) {
     if (items is! List) return null;
     for (final row in items) {
-      if (row is! Map || row['name'] != 'INBOX') continue;
+      if (row is! Map || row['name']?.toString().toUpperCase() != 'INBOX') continue;
       final total = row['messages'];
       final unread = row['unseen'];
       if (total is int && unread is int && unread >= 0 && total >= unread) {
@@ -46,6 +46,14 @@ class MailAlerts extends ChangeNotifier {
   bool _busy = false;
   bool _again = false;
   InboxCounts? counts;
+  Map<String, int> _unread = const {};
+  Map<String, int> unreadFor(String address) =>
+      badge && address == _address ? _unread : const {};
+
+  void refreshCounts() {
+    if (_address.isNotEmpty) unawaited(_check());
+  }
+
   bool inApp = true;
   bool browser = false;
   bool badge = true;
@@ -98,8 +106,24 @@ class MailAlerts extends ChangeNotifier {
       }
       final data = await mailbox.api.get('folder-counts');
       if (generation != _generation) return;
-      final next = InboxCounts.parse(data['items']);
-      if (next == null) return;
+      final items = data['items'];
+      if (items is! List) return;
+      final unread = <String, int>{};
+      for (final row in items) {
+        if (row is! Map) continue;
+        final name = row['name'];
+        final value = row['unseen'];
+        final total = row['messages'];
+        if (name is String && value is int && total is int && value > 0 && value <= total) {
+          unread[name.toUpperCase() == 'INBOX' ? 'INBOX' : name] = value;
+        }
+      }
+      _unread = Map.unmodifiable(unread);
+      final next = InboxCounts.parse(items);
+      if (next == null) {
+        notifyListeners();
+        return;
+      }
       final arrived = next.arrivedSince(counts);
       counts = next;
       if (arrived && web.document.hidden && browser) {
@@ -155,6 +179,7 @@ class MailAlerts extends ChangeNotifier {
     _fallback?.cancel();
     _busy = _again = false;
     counts = null;
+    _unread = const {};
     inApp = badge = true;
     browser = false;
     notice = null;
