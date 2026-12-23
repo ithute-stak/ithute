@@ -951,7 +951,7 @@ export function HostedMailWorkspace() {
   async function saveDraft() {
     setLoading(true);
     try {
-      const response = await webmail("/drafts", { method: "POST", body: JSON.stringify({ to: splitAddresses(compose.to), cc: splitAddresses(compose.cc), subject: compose.subject, body_text: compose.bodyText || stripHtml(compose.bodyHtml) }) });
+      const response = await webmail("/drafts", { method: "POST", body: JSON.stringify({ to: splitAddresses(compose.to), cc: splitAddresses(compose.cc), bcc: splitAddresses(compose.bcc), subject: compose.subject, body_text: compose.bodyText || stripHtml(compose.bodyHtml), body_html: compose.bodyHtml, attachments: compose.attachments }) });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to save draft");
       if (address) window.localStorage.removeItem(draftStorageKey(address));
       setCompose(emptyCompose);

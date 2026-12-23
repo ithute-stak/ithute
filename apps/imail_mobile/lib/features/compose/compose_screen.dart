@@ -1,9 +1,7 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../core/mail_api.dart';
-import '../mailbox/safe_mail_body.dart';
-import 'mail_formatting.dart';
+import 'rich_editor.dart';
 import 'delivery_options.dart';
 import 'signature_editor.dart';
 import 'recipient_editor.dart';
@@ -35,21 +33,18 @@ class ComposeScreen extends StatefulWidget {
 class _ComposeScreenState extends State<ComposeScreen> {
   final to = TextEditingController(), cc = TextEditingController(), bcc = TextEditingController(), subject = TextEditingController(), body = TextEditingController();
   late final DraftBloc draftBloc;
-  bool formatted = false;
-  bool preview = false;
+  String richHtml = '';
+  int editorRevision = 0;
   bool showRecipients = false;
-  bool showFormatting = false;
-  void wrapSelection(String marker) {
-    final selection = body.selection;
-    if (!selection.isValid || selection.end > body.text.length) return;
-    final selected = selection.textInside(body.text);
-    final replacement = '$marker$selected$marker';
-    body.value = TextEditingValue(
-      text: body.text.replaceRange(selection.start, selection.end, replacement),
-      selection: TextSelection(baseOffset: selection.start + marker.length, extentOffset: selection.start + marker.length + selected.length),
-    );
-    setState(() { formatted = true; });
-    _changed();
+
+  void _editorChanged(String text, String html) {
+    if (busy || closing || (body.text == text && richHtml == html)) return;
+    richHtml = html;
+    if (body.text == text) {
+      _changed(); // A formatting-only change is also a draft revision.
+    } else {
+      body.text = text;
+    }
   }
   bool busy = false;
   bool picking = false;
@@ -66,14 +61,14 @@ class _ComposeScreenState extends State<ComposeScreen> {
       if (fields.any((f) => f.text.isNotEmpty) || attachments.isNotEmpty) return;
       subject.text = result.subject;
       body.text = result.message;
-      setState(() => formatted = false);
+      setState(() => editorRevision++);
       return;
     }
     if (result is BusinessDraft && result.pdf != null) {
       if (fields.any((f) => f.text.isNotEmpty) || attachments.isNotEmpty) return;
       setState(() {
         attachments.add(result.pdf!);
-        formatted = false;
+        editorRevision++;
         error = null;
       });
       if (result.recipient.isNotEmpty) {
@@ -138,8 +133,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
       cc.text = draft.cc;
       bcc.text = draft.bcc;
       subject.text = draft.subject;
-      formatted = draft.formatted;
-      body.text = draft.source;
+      richHtml = draft.html;
+      body.text = draft.plain;
       attachments.addAll(draft.files);
       showRecipients = cc.text.isNotEmpty || bcc.text.isNotEmpty;
       savedEdit = edits;
@@ -204,14 +199,14 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final hidden = addresses(bcc.text).map(RecipientEditor.address).toList();
     final title = subject.text;
     final source = body.text;
-    final rich = formatted;
+    final rich = richHtml;
     final files = List<PlatformFile>.of(attachments);
     final version = edits;
     return (previous) async {
       final result = await repository.save(
         to: recipients, cc: copies, bcc: hidden, subject: title,
-        bodyText: rich ? MailFormatting.plain(source) : source,
-        bodyHtml: rich ? MailFormatting.html(source) : '',
+        bodyText: source,
+        bodyHtml: rich,
         attachments: files.map(mailAttachment).toList(),
         previous: previous,
       );
@@ -303,8 +298,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
       final result = await widget.api.request('POST', schedule ? 'scheduled' : 'send-rich', body: {
         if (delivery != null) 'scheduled_at': delivery.toIso8601String(),
         if (!schedule && settled.revision != null) 'draft_version': settled.revision!.toJson(),
-        'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': formatted ? MailFormatting.plain(body.text) : body.text,
-        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': formatted ? MailFormatting.html(body.text) : '', 'attachments': attachments.map(mailAttachment).toList(), if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
+        'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': body.text,
+        ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': richHtml, 'attachments': attachments.map(mailAttachment).toList(), if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });
       if (schedule) {
         if (result['status'] != 'queued' || result['id'] == null) throw StateError('Unconfirmed');
@@ -361,23 +356,47 @@ class _ComposeScreenState extends State<ComposeScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final disabled = busy || picking;
+    return LayoutBuilder(builder: (context, constraints) {
+    final width = constraints.maxWidth;
+    final compact = width < 600;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    const forest = Color(0xff0b4e31);
+    const gold = Color(0xffedcd76);
     return PopScope<bool>(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) _leave();
       },
       child: Scaffold(
-      backgroundColor: colors.surface,
+      backgroundColor: dark ? const Color(0xff0d1b17) : const Color(0xffedf3ef),
       appBar: AppBar(
-        backgroundColor: colors.surface,
+        backgroundColor: dark ? const Color(0xff102e22) : forest,
+        foregroundColor: Colors.white,
+        actionsIconTheme: const IconThemeData(color: Colors.white),
+        bottom: const PreferredSize(preferredSize: Size.fromHeight(2), child: ColoredBox(
+          color: gold, child: SizedBox(height: 2, width: double.infinity))),
         surfaceTintColor: Colors.transparent,
         titleSpacing: 4,
-        title: Text(widget.restored == null ? 'Compose' : 'Edit draft', maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(widget.restored == null ? 'New message' : 'Edit draft',
+          style: TextStyle(color: Colors.white, fontSize: compact ? 16 : 19, fontWeight: FontWeight.w600),
+          maxLines: 1, overflow: TextOverflow.ellipsis),
         leading: IconButton(tooltip: 'Close compose', icon: const Icon(Icons.arrow_back), onPressed: disabled ? null : _leave),
         actions: [
           IconButton(tooltip: 'Attach files', onPressed: disabled ? null : pickAttachments, icon: const Icon(Icons.attach_file)),
-          IconButton(tooltip: 'Send', onPressed: disabled ? null : () => submit(draft: false),
-            color: colors.primary, icon: const Icon(Icons.send_rounded)),
+          if (!compact) ...[
+            TextButton.icon(onPressed: disabled ? null : () => submit(draft: true),
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              icon: const Icon(Icons.save_outlined, size: 18), label: const Text('Save draft')),
+            const SizedBox(width: 12),
+          ],
+          if (compact)
+            IconButton.filled(tooltip: 'Send', onPressed: disabled ? null : () => submit(draft: false),
+              style: IconButton.styleFrom(backgroundColor: gold, foregroundColor: forest),
+              icon: const Icon(Icons.send_rounded))
+          else FilledButton.icon(onPressed: disabled ? null : () => submit(draft: false),
+            style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: forest,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20)),
+            icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Send')),
           PopupMenuButton<String>(
             enabled: !disabled,
             onSelected: (value) {
@@ -389,7 +408,6 @@ class _ComposeScreenState extends State<ComposeScreen> {
                 Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ScheduledMailScreen(api: widget.api)));
               }
               if (value == 'draft') { submit(draft: true); }
-              if (value == 'format') { setState(() => showFormatting = !showFormatting); }
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'signature', child: Text('Mailbox signature')),
@@ -398,16 +416,15 @@ class _ComposeScreenState extends State<ComposeScreen> {
               if (widget.api.accountId == null)
                 const PopupMenuItem(value: 'jobs', child: Text('Scheduled mail')),
               const PopupMenuItem(value: 'draft', child: Text('Save draft')),
-              PopupMenuItem(value: 'format', child: Text(showFormatting ? 'Hide formatting' : 'Formatting options')),
             ],
           ),
         ],
       ),
       body: SafeArea(
         child: Center(child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
+          constraints: const BoxConstraints(maxWidth: 1176),
           child: ListView(
-            padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 420 ? 10 : 20),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 32, vertical: compact ? 8 : 20),
             children: [
               BlocBuilder<DraftBloc, DraftState>(
                 bloc: draftBloc,
@@ -427,10 +444,24 @@ class _ComposeScreenState extends State<ComposeScreen> {
               if (disabled) const LinearProgressIndicator(),
               if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(error!, style: TextStyle(color: colors.error))),
-              Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+              Container(
+                decoration: BoxDecoration(color: colors.surface, borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: colors.outlineVariant)),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 22, vertical: 6),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                if (!compact) ...[
+                  Icon(Icons.mail_outline_rounded, size: 18, color: colors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(widget.address.isEmpty ? 'iMail' : widget.address,
+                    overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600))),
+                ],
+                Flexible(child: OutlinedButton.icon(
                 icon: const Icon(Icons.description_outlined),
                 onPressed: disabled ? null : openStudio,
-                label: const Text('Business documents'))),
+                label: const Text('Business documents', overflow: TextOverflow.ellipsis))),
+              ]),
+              const Divider(height: 1),
               recipientRow(to, 'To', trailing: IconButton(
                 tooltip: showRecipients ? 'Hide Cc and Bcc' : 'Show Cc and Bcc',
                 onPressed: disabled ? null : () => setState(() => showRecipients = !showRecipients),
@@ -444,23 +475,15 @@ class _ComposeScreenState extends State<ComposeScreen> {
               ],
               const Divider(height: 1),
               TextField(controller: subject, enabled: !busy, textInputAction: TextInputAction.next,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                 decoration: const InputDecoration(hintText: 'Subject', filled: false,
                   border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(vertical: 18))),
-              const Divider(height: 1),
-              if (showFormatting || formatted) Wrap(spacing: 4, children: [
-                IconButton(tooltip: 'Bold selection', onPressed: busy || preview ? null : () => wrapSelection('**'), icon: const Icon(Icons.format_bold)),
-                IconButton(tooltip: 'Italic selection', onPressed: busy || preview ? null : () => wrapSelection('*'), icon: const Icon(Icons.format_italic)),
-                IconButton(tooltip: 'Underline selection', onPressed: busy || preview ? null : () => wrapSelection('__'), icon: const Icon(Icons.format_underlined)),
-                TextButton(onPressed: busy ? null : () => setState(() => preview = !preview), child: Text(preview ? 'Edit' : 'Preview')),
-                if (formatted) TextButton(onPressed: busy ? null : () => setState(() { body.text = MailFormatting.plain(body.text); formatted = false; preview = false; _changed(); }), child: const Text('Plain text')),
-              ]),
-              if (preview) SafeMailBody(html: formatted ? MailFormatting.html(body.text) : const HtmlEscape().convert(body.text).replaceAll('\n', '<br>'))
-              else TextField(controller: body, enabled: !busy, minLines: 12, maxLines: null,
-                keyboardType: TextInputType.multiline,
-                decoration: const InputDecoration(hintText: 'Compose email', filled: false,
-                  border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.symmetric(vertical: 20))),
+                ])),
+              SizedBox(height: compact ? 8 : 16),
+              SizedBox(height: (MediaQuery.sizeOf(context).height - (compact ? 294 : 345)).clamp(345.0, 950.0).toDouble(),
+                child: RichEditor(key: ValueKey(editorRevision), body: body, html: richHtml,
+                  disabled: disabled || closing, changed: _editorChanged)),
               if (attachments.any((file) => invoiceLinks[file] != null))
                 const Text('Sending saves and locks the invoice in Business and tracks its balance. '
                     'Resending the same invoice keeps its existing balance.'),
@@ -473,7 +496,6 @@ class _ComposeScreenState extends State<ComposeScreen> {
                 )),
               if (attachments.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text('${attachments.length} files · ${(attachments.fold<int>(0, (sum, file) => sum + file.size) / 1048576).toStringAsFixed(1)} MB of 15 MB.')),
-              if (formatted) const Text('Use Preview to check formatting before sending.'),
               const SizedBox(height: 24),
             ],
           ),
@@ -481,5 +503,6 @@ class _ComposeScreenState extends State<ComposeScreen> {
       ),
       ),
     );
+    });
   }
 }

@@ -15,7 +15,7 @@ import bleach
 import redis
 
 from app.core.config import settings
-from app.services.webmail import WebmailError, _ensure_folder, _imap, _tls_context, sender_header
+from app.services.webmail import WebmailError, _small_mail_image, _visible_markup, _ensure_folder, _imap, _tls_context, sender_header
 
 ALLOWED_TAGS = ["p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "blockquote", "a", "code", "pre"]
 ALLOWED_ATTRS = {"a": ["href", "title"]}
@@ -36,8 +36,89 @@ def _redis():
     return redis.Redis.from_url(settings.redis_url, decode_responses=True)
 
 
+class ComposeStyles:
+    """Literal mail typography only. Never allow external resources or layout CSS."""
+    choices = {
+        "font-family": {"arial", "georgia", "calibri", "verdana", "times new roman", "courier new", "tahoma"},
+        "font-size": {"small", "medium", "large", "x-large", "xx-large", "13px", "16px", "18px", "24px", "32px"},
+        "font-weight": {"normal", "bold", "600", "700"},
+        "font-style": {"normal", "italic"},
+        "text-align": {"left", "center", "right", "justify"},
+        "text-decoration": {"underline", "line-through", "underline line-through", "none"},
+    }
+
+    @classmethod
+    def sanitize_css(cls, style: str) -> str:
+        safe = {}
+        for rule in style[:2048].lower().split(";"):
+            key, _, raw = rule.partition(":")
+            key, raw = key.strip(), raw.strip()
+            if key == "text-decoration-line":
+                key = "text-decoration"
+            if key == "font-family":
+                raw = raw.strip("\"'")
+            if raw in cls.choices.get(key, ()):
+                safe[key] = raw
+            elif key in ("color", "background-color"):
+                rgb = re.fullmatch(r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)", raw)
+                if rgb and all(int(channel) <= 255 for channel in rgb.groups()):
+                    raw = "#" + "".join(f"{int(channel):02x}" for channel in rgb.groups())
+                if re.fullmatch(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?", raw):
+                    safe[key] = raw
+        return ";".join(f"{key}:{value}" for key, value in safe.items())
+
+
+def _picture_size(src: str) -> int:
+    match = IMAGE_DATA_RE.fullmatch(src)
+    if not match or len(src) > 683_000:
+        return 0
+    kind = match[1].lower()
+    try:
+        data = base64.b64decode(match[2], validate=True)
+        if len(data) > 512_000 or not _small_mail_image(data, "image/" + kind):
+            return 0
+        if kind == "png" and not data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+            return 0
+        if kind == "jpeg" and not data.endswith(b"\xff\xd9"):
+            return 0
+        return len(data)
+    except (ValueError, TypeError):
+        return 0
+
+
 def sanitize_html(value: str) -> str:
-    return bleach.clean(value or "", tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRS, protocols=["http", "https", "mailto"], strip=True)
+    count = total = 0
+
+    def allowed(tag, key, val):
+        nonlocal count, total
+        if tag == "img":
+            if key == "alt":
+                return len(val) <= 240
+            if key == "width":
+                return bool(re.fullmatch(r"[1-9][0-9]{0,2}", val))
+            if key != "src" or not val.startswith("data:image/"):
+                return False
+            size = _picture_size(val)
+            if not size:
+                raise WebmailError("Invalid inline picture")
+            count += 1
+            total += size
+            if count > 8 or total > 1_400_000:
+                raise WebmailError("Too many inline pictures")
+            return True
+        if tag == "a" and key == "href":
+            return bool(re.match(r"^(?:https?://|mailto:)", val, re.I))
+        return key == "style" or key in ALLOWED_ATTRS.get(tag, ())
+
+    cleaned = bleach.clean(
+        _visible_markup(value or ""),
+        tags=[*ALLOWED_TAGS, "div", "span", "h1", "h2", "h3", "s", "strike", "hr", "sub", "sup", "img"],
+        attributes=allowed,
+        css_sanitizer=ComposeStyles(),
+        protocols=["http", "https", "mailto", "data"],
+        strip=True,
+    )
+    return re.sub(r'<img\b[^>]*>', lambda m: m[0] if ' src="data:image/' in m[0] else '', cleaned)
 
 
 def _valid_image_data_url(value: str) -> bool:
@@ -442,6 +523,18 @@ def _embedded_signature_images(value: str) -> tuple[str, list[tuple[bytes, str, 
     return IMAGE_SRC_RE.sub(replace, value or ""), embedded
 
 
+def add_picture_body(msg: EmailMessage, markup: str, signature_html: str = "") -> int:
+    # Leave data URLs in editable drafts. Only SMTP copies use related MIME parts.
+    content, pictures = _embedded_signature_images(markup)
+    signature, logos = _embedded_signature_images(signature_html)
+    content = content.replace('<img ', '<img style="max-width:100%;height:auto" ')
+    msg.add_alternative(content + signature, subtype="html")
+    part = msg.get_payload()[-1]
+    for payload, subtype, cid in pictures + logos:
+        part.add_related(payload, maintype="image", subtype=subtype, cid=cid, disposition="inline")
+    return len(logos)
+
+
 def _attachment_payloads(attachments: list[dict] | None) -> list[tuple[bytes, str, str, str]]:
     rows: list[tuple[bytes, str, str, str]] = []
     total_bytes = 0
@@ -508,13 +601,9 @@ def send_rich_message(
         plain = f"{plain.rstrip()}\n\n{plain_sig}" if plain.strip() else plain_sig
     msg.set_content(plain)
 
-    signature_with_cid, embedded_images = _embedded_signature_images(safe_signature)
+    logo_count = 0
     if safe_html or safe_signature:
-        html_value = (safe_html or f"<p>{html.escape(body_text)}</p>") + signature_with_cid
-        msg.add_alternative(html_value, subtype="html")
-        html_part = msg.get_payload()[-1]
-        for payload, subtype, cid in embedded_images:
-            html_part.add_related(payload, maintype="image", subtype=subtype, cid=cid, disposition="inline")
+        logo_count = add_picture_body(msg, safe_html or f"<p>{html.escape(body_text)}</p>", safe_signature)
 
     attachment_rows = _attachment_payloads(attachments)
     for payload, maintype, subtype, filename in attachment_rows:
@@ -554,5 +643,5 @@ def send_rich_message(
         "recipients": len(recipients),
         "attachments": len(attachment_rows),
         "html": bool(safe_html or safe_signature),
-        "signature_images": len(embedded_images),
+        "signature_images": logo_count,
     }

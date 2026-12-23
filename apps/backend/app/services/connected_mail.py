@@ -446,7 +446,13 @@ def send_message(
         msg["References"] = references[:4000]
     msg.set_content(body_text or "")
     if body_html:
-        msg.add_alternative(body_html, subtype="html")
+        from app.services.webmail_polish import add_picture_body, sanitize_html
+        from app.services.webmail import WebmailError
+
+        try:
+            add_picture_body(msg, sanitize_html(body_html))
+        except WebmailError as exc:
+            raise ConnectedMailError(str(exc)) from exc
     for payload, maintype, subtype, filename in _attachment_rows(attachments):
         msg.add_attachment(payload, maintype=maintype, subtype=subtype, filename=filename)
 

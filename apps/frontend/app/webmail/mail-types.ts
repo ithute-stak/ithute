@@ -238,14 +238,15 @@ export function textToHtml(value: string) {
 
 export function stripHtml(value: string) {
   const withBreaks = value
+    .replace(/<img\b[^>]*>/gi, "[Picture]")
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|blockquote|pre)>/gi, "\n");
+    .replace(/<\/(p|div|li|blockquote|pre|h[1-3])>/gi, "\n");
   if (typeof document === "undefined") {
     return withBreaks.replace(/<[^>]*>/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
   }
-  const node = document.createElement("div");
+  const node = document.createElement("template");
   node.innerHTML = withBreaks;
-  return (node.textContent || node.innerText || "")
+  return (node.content.textContent || "")
     .replace(/\u00a0/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")

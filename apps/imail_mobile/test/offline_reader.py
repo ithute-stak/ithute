@@ -11,8 +11,65 @@ def unlock(page, password):
     page.click("#go")
 
 
+def verify_editor(browser, width):
+    page = browser.new_page(viewport={"width": width, "height": 600})
+    page.route("**/flutter_bootstrap.js", lambda route: route.abort())
+    page.goto(BASE)
+    page.evaluate("""() => {
+        const e = document.createElement('imail-editor');
+        e.style.cssText = 'width:100%;height:520px';
+        document.body.replaceChildren(e);
+        e.setBody('', '');
+    }""")
+    editor = page.locator('imail-editor')
+    field = page.get_by_role('textbox', name='Message body')
+    field.click()
+    page.keyboard.type('Hello Ithute')
+    page.keyboard.press('Control+a')
+    page.get_by_title('Bold', exact=True).click()
+    page.get_by_title('Font family').select_option('Georgia')
+    page.get_by_title('Color', exact=True).click()
+    page.get_by_title('Text #087044').click()
+    plain, html = editor.evaluate('e => [e.plain, e.rich]')
+    assert plain == 'Hello Ithute' and 'georgia' in html.lower(), html
+    assert 'bold' in html or '<b>' in html, html
+    assert 'color:' in html, html
+    page.get_by_title('Preview', exact=True).click()
+    assert field.get_attribute('contenteditable') == 'false'
+    assert editor.evaluate('e => e.scrollWidth <= e.clientWidth')
+    editor.evaluate('(e, args) => e.setBody(...args)', [plain, html])
+    assert field.inner_text() == plain
+    page.get_by_title('Insert', exact=True).click()
+    editor.evaluate("e => e.setBody('BeforeAfter', '')")
+    field.click()
+    page.keyboard.press('Home')
+    for _ in range(6):
+        page.keyboard.press('ArrowRight')
+    png = page.evaluate("""() => {
+        const c = document.createElement('canvas');
+        c.width = 670; c.height = 120;
+        c.getContext('2d').fillRect(0,0,670,120);
+        return c.toDataURL().split(',')[1];
+    }""")
+    import base64
+    with page.expect_file_chooser() as chooser:
+        page.get_by_title("Insert picture", exact=True).click()
+    chooser.value.set_files({"name": "example.png", "mimeType": "image/png", "buffer": base64.b64decode(png)})
+    field.locator("img").wait_for()
+    plain, html = editor.evaluate('e => [e.plain, e.rich]')
+    assert plain == 'Before[Picture]After', plain
+    assert html.index('Before') < html.index('data:image/png') < html.index('After')
+    editor.evaluate('(e, args) => e.setBody(...args)', [plain, html])
+    page.get_by_title('Preview', exact=True).click()
+    assert field.locator("img").evaluate("img => img.width <= img.parentElement.clientWidth")
+    assert field.evaluate('e => e.scrollWidth <= e.clientWidth')
+    page.close()
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel="chrome")
+    for width in (360, 1240):
+        verify_editor(browser, width)
     context = browser.new_context()
     context.set_default_timeout(10000)
     source = context.new_page()
