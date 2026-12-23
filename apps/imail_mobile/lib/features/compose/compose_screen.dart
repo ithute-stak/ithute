@@ -356,7 +356,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final disabled = busy || picking;
-    final width = MediaQuery.sizeOf(context).width;
+    return LayoutBuilder(builder: (context, constraints) {
+    final width = constraints.maxWidth;
     final compact = width < 600;
     final dark = Theme.of(context).brightness == Brightness.dark;
     const forest = Color(0xff0b4e31);
@@ -388,7 +389,11 @@ class _ComposeScreenState extends State<ComposeScreen> {
               icon: const Icon(Icons.save_outlined, size: 18), label: const Text('Save draft')),
             const SizedBox(width: 12),
           ],
-          FilledButton.icon(onPressed: disabled ? null : () => submit(draft: false),
+          if (compact)
+            IconButton.filled(tooltip: 'Send', onPressed: disabled ? null : () => submit(draft: false),
+              style: IconButton.styleFrom(backgroundColor: gold, foregroundColor: forest),
+              icon: const Icon(Icons.send_rounded))
+          else FilledButton.icon(onPressed: disabled ? null : () => submit(draft: false),
             style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: forest,
               padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20)),
             icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Send')),
@@ -451,10 +456,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   Expanded(child: Text(widget.address.isEmpty ? 'iMail' : widget.address,
                     overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600))),
                 ],
-                OutlinedButton.icon(
+                Flexible(child: OutlinedButton.icon(
                 icon: const Icon(Icons.description_outlined),
                 onPressed: disabled ? null : openStudio,
-                label: const Text('Business documents')),
+                label: const Text('Business documents', overflow: TextOverflow.ellipsis))),
               ]),
               const Divider(height: 1),
               recipientRow(to, 'To', trailing: IconButton(
@@ -498,5 +503,6 @@ class _ComposeScreenState extends State<ComposeScreen> {
       ),
       ),
     );
+    });
   }
 }
