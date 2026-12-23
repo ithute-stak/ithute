@@ -1,3 +1,4 @@
+import '../../core/imail_brand.dart';
 import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
 import 'message_reader.dart';
@@ -114,10 +115,15 @@ class _UnifiedInboxState extends State<UnifiedInbox> {
           for (final item in result.entries)
             ListTile(
               key: ValueKey(item.key),
-              leading: Icon(item.row['seen'] == true ? Icons.drafts_outlined : Icons.mail, color: Theme.of(context).colorScheme.primary),
+              tileColor: item.row['seen'] == true ? null : Ithute.unreadSurface(Theme.of(context).colorScheme),
+              leading: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (item.row['seen'] != true) const UnreadMarker(),
+                Icon(item.row['seen'] == true ? Icons.drafts_outlined : Icons.mail, color: Theme.of(context).colorScheme.primary),
+              ]),
               title: Text(item.row['subject']?.toString() ?? '(No subject)', maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontWeight: item.row['seen'] == true ? FontWeight.normal : FontWeight.bold)),
               subtitle: Text('${item.row["from"] ?? ""}\n${item.account.address}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              shape: Border(left: BorderSide(width: 4, color: item.row['seen'] == true ? Colors.transparent : Ithute.gold)),
               isThreeLine: true,
               onTap: () => open(item, result),
             ),

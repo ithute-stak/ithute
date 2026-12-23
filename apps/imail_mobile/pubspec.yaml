@@ -23,6 +23,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/studio/
+    - assets/brand/
     - fonts/Roboto_LICENSE.txt
   fonts:
     - family: Roboto

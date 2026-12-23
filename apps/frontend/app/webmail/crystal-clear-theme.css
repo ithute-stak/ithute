@@ -157,3 +157,77 @@ html[data-imail-theme="dark"] .imail-route-webmail .imail-hosted-workspace secti
 .imail-route-webmail .imail-hosted-workspace .imail-message-reader :is(button, summary) {
   cursor: pointer;
 }
+
+/* Keep the approved artwork legible in every saved colour scheme. */
+.imail-approved-ui .imail-ithute-banner {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: white var(--imail-mark-image) center / auto 86% no-repeat;
+}
+@media (min-width: 960px) {
+  .imail-approved-ui .imail-ithute-banner {
+    flex-basis: 168px;
+    height: 46px;
+    border-inline-start: 5px solid var(--gold);
+    background: linear-gradient(115deg, var(--ink), var(--brand), var(--brand2));
+  }
+  .imail-ithute-banner::before {
+    content: "";
+    width: 94px;
+    height: 40px;
+    border-radius: 8px;
+    background: white var(--imail-logo-image) center / contain no-repeat;
+  }
+}
+html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace {
+  --imail-clear-text: var(--ink);
+  --imail-clear-border: var(--line);
+  --imail-clear-accent: var(--brand);
+  background: var(--bg) !important;
+}
+html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside button[title="Compose"] {
+  background: var(--brand) !important;
+  color: white !important;
+}
+html[data-imail-theme="light"] .imail-route-webmail .imail-hosted-workspace > div.flex > aside button[title="Compose"]:hover {
+  background: var(--brand2) !important;
+}
+.imail-approved-ui .imail-unread-dot {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  background: var(--gold);
+  vertical-align: middle;
+}
+.imail-route-external .imail-unread-dot { margin-inline-end: 6px; }
+html[data-imail-theme] .imail-approved-ui:is(.imail-route-webmail, .imail-route-external) :is(div.group.flex.cursor-pointer, article.group, button.group)[data-imail-unread="true"] {
+  background-color: #e6f0ff !important;
+  box-shadow: inset 4px 0 var(--gold) !important;
+}
+html[data-imail-theme="dark"] .imail-approved-ui:is(.imail-route-webmail, .imail-route-external) :is(div.group.flex.cursor-pointer, article.group, button.group)[data-imail-unread="true"] {
+  background-color: #1b3556 !important;
+}
+
+@media (max-width: 959px) {
+  .imail-approved-ui .imail-hosted-workspace > header > div.imail-ithute-banner:nth-of-type(1) {
+    display: grid !important;
+    background: white var(--imail-mark-image) center / auto 86% no-repeat !important;
+  }
+  .imail-approved-ui .imail-hosted-workspace > header > div.imail-ithute-banner::after {
+    content: none !important;
+  }
+}
+@media (max-width: 767px) {
+  html[data-imail-theme="light"] .sourceGmailSkin {
+    --imail-phone-green: var(--brand);
+    --imail-phone-green-dark: var(--ink);
+    --imail-phone-green-soft: #e6f0ff;
+    --imail-phone-blue: var(--brand2);
+  }
+}

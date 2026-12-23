@@ -1,3 +1,4 @@
+import '../../core/imail_brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../mailbox/mailbox_cubit.dart';
@@ -47,31 +48,14 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: constraints.maxWidth >= 940 ? 960 : 460),
                   child: Builder(builder: (context) {
-                    final brand = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                          child: Image.network('/brand/imail-logo.webp', width: 188, height: 68, fit: BoxFit.contain, semanticLabel: 'iMail — ithute mail', errorBuilder: (_, __, ___) => const Text('iMail', style: TextStyle(color: Color(0xff105849), fontWeight: FontWeight.bold, fontSize: 24))),
-                        ),
-                      ),
-                      const SizedBox(height: 32),
-                      Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [Color(0xff16362d), Color(0xff08765a)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Icon(Icons.mark_email_unread_outlined, color: Color(0xffe3c85f), size: 30),
-                          SizedBox(height: 20),
-                          Text('Your inbox.\nYour workspace.', style: TextStyle(color: Colors.white, fontSize: 28, height: 1.15, fontWeight: FontWeight.w700)),
-                          SizedBox(height: 12),
-                          Text('Stay connected, wherever work takes you.', style: TextStyle(color: Color(0xffeff5f2), height: 1.5)),
-                        ]),
-                      ),
-                    ]);
+                    final brand = constraints.maxWidth < 940
+                        ? const MailBanner(height: 104)
+                        : const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            MailBanner(height: 148),
+                            SizedBox(height: 24),
+                            Text('Your inbox.\nYour workspace.', style: TextStyle(
+                              fontSize: 32, height: 1.15, fontWeight: FontWeight.w700)),
+                          ]);
                     final login = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Text('Welcome back', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
                       const SizedBox(height: 6),
