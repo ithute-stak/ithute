@@ -29,7 +29,15 @@ test("legacy snapshots never autofill and survive a blank composer", () => {
   s.setItem(key, JSON.stringify(saved));
   assert.deepEqual(readComposeCache(s, key), { recovery: key });
   cacheCompose(s, key, {}, null, false);
-  assert.equal(s.getItem(readComposeCache(s, key).recovery), JSON.stringify(saved));
+  assert.deepEqual(readComposeCache(s, key), { recovery: key });
+  assert.equal(s.getItem(key), JSON.stringify(saved));
+});
+test("writing new mail moves a legacy snapshot safely out of the way", () => {
+  const s = store();
+  s.setItem(key, JSON.stringify(saved));
+  cacheCompose(s, key, { subject: "new" }, null, true);
+  assert.equal(readComposeCache(s, key).fresh.subject, "new");
+  assert.equal(s.getItem(recoveryKey(key, saved)), JSON.stringify(saved));
 });
 test("edits survive independently of new mail and other accounts", () => {
   const s = store();

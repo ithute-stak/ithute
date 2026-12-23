@@ -30,6 +30,8 @@ export function cacheCompose(storage: Storage, key: string, draft: ComposeState,
   if (existing?.pendingId && (!populated || JSON.stringify(existing.compose) === JSON.stringify(draft))) return;
   const target = recoveryKey(key, draft);
   if (existing?.draftVersion && target === key) {
+    // Keep the recovery button valid while an empty Compose is open.
+    if (!populated) return;
     const legacyKey = recoveryKey(key, existing);
     if (!storage.getItem(legacyKey)) storage.setItem(legacyKey, JSON.stringify(existing));
     storage.removeItem(key);
