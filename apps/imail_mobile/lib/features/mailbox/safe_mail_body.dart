@@ -1,9 +1,125 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as parser;
 import 'package:url_launcher/url_launcher.dart';
+
+/// Match web addresses without interpreting the message as markup.
+final _webAddress = RegExp(
+  r'''(?:^|[\s(<\["'“‘{])((?:https?://|www\.)[^\s<>"'“”‘’]+)''',
+  caseSensitive: false,
+);
+final _tokenEnd = RegExp(r'[?#&](?:invite|token|code)=[a-z0-9_-]{6,}[-_]$', caseSensitive: false);
+final _continuation = RegExp(r'\r?\n([A-Za-z0-9_-]{16,})(?=\r?\n|$)');
+
+Iterable<({int start, int end, String target})> mailLinks(String text) sync* {
+  var remaining = 500;
+  for (final match in _webAddress.allMatches(text)) {
+    if (remaining-- == 0) break;
+    var value = match[1]!;
+    if (value.length > 2048) continue;
+    final start = match.end - value.length;
+    // Strip surrounding prose but keep matched parentheses in paths.
+    const pairs = {')': '(', ']': '[', '}': '{'};
+    final excess = {for (final p in pairs.entries)
+      p.key: p.key.allMatches(value).length - p.value.allMatches(value).length};
+    var length = value.length;
+    while (length > 0) {
+      final last = value[length - 1];
+      if ((excess[last] ?? 0) > 0) {
+        excess[last] = excess[last]! - 1;
+      } else if (!'.,;:!?…'.contains(last)) {
+        break;
+      }
+      length--;
+    }
+    value = value.substring(0, length);
+    var end = start + length;
+    // Some senders insert a physical line break at a hyphen inside an
+    // invitation token. Only continue an isolated token, never a host.
+    if (end == match.end && _tokenEnd.hasMatch(value)) {
+      final next = _continuation.matchAsPrefix(text, end);
+      if (next != null) {
+        value += next[1]!;
+        end = next.end;
+      }
+    }
+    final target = value.toLowerCase().startsWith('www.') ? 'https://$value' : value;
+    final uri = MailDocument.link(target);
+    if (uri == null || uri.host == 'www.' || uri.host == 'www') continue;
+    yield (start: start, end: end, target: target);
+  }
+}
+
+String _linkedHtml(String text) {
+  const escape = HtmlEscape();
+  final buffer = StringBuffer();
+  var pos = 0;
+  for (final link in mailLinks(text)) {
+    buffer.write(escape.convert(text.substring(pos, link.start)));
+    buffer.write('<a href="' + escape.convert(link.target) + '">');
+    buffer.write(escape.convert(text.substring(link.start, link.end)));
+    buffer.write('</a>');
+    pos = link.end;
+  }
+  buffer.write(escape.convert(text.substring(pos)));
+  return buffer.toString();
+}
+
+class SafeMailText extends StatefulWidget {
+  const SafeMailText(this.text, {super.key, this.style});
+  final String text;
+  final TextStyle? style;
+
+  @override
+  State<SafeMailText> createState() => _SafeMailTextState();
+}
+
+class _SafeMailTextState extends State<SafeMailText> {
+  final taps = <TapGestureRecognizer>[];
+
+  void clear() {
+    for (final tap in taps) {
+      tap.dispose();
+    }
+    taps.clear();
+  }
+
+  @override
+  void dispose() {
+    clear();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(SafeMailText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text != oldWidget.text) clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.text;
+    final spans = <TextSpan>[];
+    final style = TextStyle(decoration: TextDecoration.underline,
+        color: Theme.of(context).brightness == Brightness.dark ? const Color(0xff80e5c1) : const Color(0xff00624b));
+    var pos = 0;
+    var i = 0;
+    for (final link in mailLinks(text)) {
+      if (pos < link.start) spans.add(TextSpan(text: text.substring(pos, link.start)));
+      if (i == taps.length) taps.add(TapGestureRecognizer()..onTap = () => SafeMailBody.openLink(context, link.target));
+      spans.add(TextSpan(text: text.substring(link.start, link.end), style: style,
+          mouseCursor: SystemMouseCursors.click, recognizer: taps[i++]));
+      pos = link.end;
+    }
+    if (spans.isEmpty) return SelectableText(text, style: widget.style);
+    if (pos < text.length) spans.add(TextSpan(text: text.substring(pos)));
+    return SelectionArea(child: Text.rich(TextSpan(children: spans), style: widget.style));
+  }
+}
 
 /// Rebuild from semantic elements only. Allow literal formatting and MIME images only.
 class MailDocument {
@@ -22,7 +138,7 @@ class MailDocument {
   };
 
   static Uri? link(String? value) {
-    if (value == null || value.length > 2048 || RegExp(r'[\x00-\x20\\]').hasMatch(value)) return null;
+    if (value == null || value.length > 2048 || RegExp(r'[\x00-\x20\x7f\\\u200B-\u200F\u202A-\u202E\u2066-\u2069]').hasMatch(value)) return null;
     final uri = Uri.tryParse(value);
     if (uri == null || uri.userInfo.isNotEmpty) return null;
     if (uri.scheme == 'mailto' && uri.path.isNotEmpty && !uri.hasQuery) return uri;
@@ -72,9 +188,9 @@ class MailDocument {
     final root = parser.parseFragment(html);
     const escape = HtmlEscape();
     var count = 0;
-    String encode(dom.Node node, int depth) {
+    String encode(dom.Node node, int depth, [bool inAnchor = false]) {
       if (++count > 12000 || depth > 48) throw const FormatException('Complex message');
-      if (node is dom.Text) return escape.convert(node.text);
+      if (node is dom.Text) return inAnchor ? escape.convert(node.text) : _linkedHtml(node.text);
       if (node is! dom.Element) return '';
       if (node.localName == 'img') {
         final src = node.attributes['src'] ?? '';
@@ -88,7 +204,7 @@ class MailDocument {
       if (blocked.contains(node.localName)) return '';
       final tag = node.localName;
       if (tag == 'br' || tag == 'hr') return '<$tag>';
-      final contents = node.nodes.map((child) => encode(child, depth + 1)).join();
+      final contents = node.nodes.map((child) => encode(child, depth + 1, inAnchor || tag == 'a')).join();
       if (!tags.contains(tag)) return contents;
       var attrs = tag == 'a' ? '' : _format(node.attributes['style'], themeColors);
       if (tag == 'a') {
@@ -140,7 +256,7 @@ class SafeMailBody extends StatelessWidget {
   final String html;
   final String plain;
 
-  Future<bool> _open(BuildContext context, String url) async {
+  static Future<bool> openLink(BuildContext context, String url) async {
     final uri = MailDocument.link(url);
     if (uri == null) return true;
     final approved = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
@@ -148,6 +264,16 @@ class SafeMailBody extends StatelessWidget {
       content: SingleChildScrollView(child: SelectableText(uri.toString())),
       actions: [
         TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+        TextButton(onPressed: () async {
+          try {
+            await Clipboard.setData(ClipboardData(text: url));
+            if (!dialog.mounted) return;
+            Navigator.pop(dialog, false);
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied')));
+          } catch (_) {
+            if (dialog.mounted) ScaffoldMessenger.of(dialog).showSnackBar(const SnackBar(content: Text('Select the address to copy it.')));
+          }
+        }, child: const Text('Copy link')),
         FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Open')),
       ],
     ));
@@ -165,14 +291,14 @@ class SafeMailBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final style = theme.textTheme.bodyLarge?.copyWith(height: 1.5);
-    final fallback = SelectableText(plain.trim().isEmpty ? 'No readable text in this message.' : plain, style: style);
+    final fallback = SafeMailText(plain.trim().isEmpty ? 'No readable text in this message.' : plain, style: style);
     final MailDocument document;
     try { document = MailDocument.parse(html, images: images, themeColors: true); } catch (_) { return fallback; }
     if (document.body.isEmpty) return fallback;
     Widget render(String source) => SelectionArea(child: HtmlWidget(
       source,
       textStyle: style,
-      onTapUrl: (url) => _open(context, url),
+      onTapUrl: (url) => openLink(context, url),
       customWidgetBuilder: (element) {
         final id = element.attributes['data-mail-image'];
         if (id == null) return null;
