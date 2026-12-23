@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { MailBrowserNotifications } from "./mail-browser-notifications";
 import { MailLinkEnhancer } from "./mail-link-enhancer";
 import { MailRealtime } from "./mail-realtime";
-import { MailSettingsThemeEnhancer } from "./mail-settings-theme-enhancer";
 import { MailThemeBridge } from "./mail-theme-bridge";
 import { WebmailAutomationRunner } from "./webmail-automation-runner";
 import { WebmailMobileActions } from "./webmail-mobile-actions";
@@ -36,7 +35,6 @@ export default function WebmailLayout({ children }: { children: ReactNode }) {
   return (
     <div className={`${styles.surface} sourceGmailSkin`}>
       <MailThemeBridge />
-      <MailSettingsThemeEnhancer />
       <WebmailServiceWorkerRegister />
       <MailRealtime />
       <MailBrowserNotifications />

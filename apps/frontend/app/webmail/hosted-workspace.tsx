@@ -39,7 +39,7 @@ import { BusinessContactWorkspace } from "./business-contact-workspace";
 import { MailCompose } from "./mail-compose";
 import { MailPrivacyNote } from "./mail-content";
 import { MailLoading } from "./mail-loading";
-import { MailSettingsPanel, resolvedTheme, useMailPreferences } from "./mail-preferences";
+import { MailSettingsPanel, resolvedTheme, useResolvedTheme, useMailPreferences } from "./mail-preferences";
 import {
   API,
   PAGE_SIZE,
@@ -381,7 +381,7 @@ function threadGroups(rows: MessageRow[]): ThreadGroup[] {
 
 
 export function HostedMailWorkspace() {
-  const { preferences, setPreferences, resetPreferences, ready: preferencesReady } = useMailPreferences();
+  const { preferences, setPreferences, resetPreferences, saved, ready: preferencesReady } = useMailPreferences();
   const searchRef = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -443,14 +443,9 @@ export function HostedMailWorkspace() {
     return () => { active = false; };
   }, [selected?.message_id, folder]);
 
-  const theme = resolvedTheme(preferences.theme);
+  const theme = useResolvedTheme(preferences.theme);
   const address = session?.address || "";
 
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle("dark", theme === "dark");
-    root.dataset.imailTheme = theme;
-  }, [theme]);
 
   const loadFolders = useCallback(async () => {
     const response = await webmail("/folders");
@@ -1677,7 +1672,7 @@ export function HostedMailWorkspace() {
 
       {composeOpen ? <MailCompose address={address} compose={compose} setCompose={setCompose} loading={loading} minimized={composeMinimized} expanded={composeExpanded} showCcBcc={showCcBcc} signatureHtml={signatureHtml} onMinimized={setComposeMinimized} onExpanded={setComposeExpanded} onShowCcBcc={setShowCcBcc} onClose={() => setComposeOpen(false)} onDiscard={discardDraft} onSaveDraft={() => void saveDraft()} onSend={sendMessage} onAttach={(files) => void attachFiles(files)} /> : null}
 
-      <MailSettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} setPreferences={setPreferences} onReset={resetPreferences} displayName={displayNameDraft} signatureHtml={signatureDraft} onDisplayNameChange={setDisplayNameDraft} onSignatureChange={setSignatureDraft} onSaveAccount={() => void saveAccountSettings()} savingAccount={savingSettings} />
+      <MailSettingsPanel saved={saved} open={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} setPreferences={setPreferences} onReset={resetPreferences} displayName={displayNameDraft} signatureHtml={signatureDraft} onDisplayNameChange={setDisplayNameDraft} onSignatureChange={setSignatureDraft} onSaveAccount={() => void saveAccountSettings()} savingAccount={savingSettings} />
 
       {notice ? <div className="fixed bottom-5 left-1/2 z-[120] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-xl sm:left-5 sm:translate-x-0">{notice}</div> : null}
     </main>

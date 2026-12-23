@@ -1,4 +1,5 @@
 import 'core/imail_brand.dart';
+import 'core/theme_preferences.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -52,11 +53,17 @@ class ImailApp extends StatelessWidget {
     dispose: (api) => api.close(),
     child: BlocProvider(
       create: (context) => MailboxCubit(context.read<MailApi>())..load(),
-      child: MaterialApp(
-        title: 'iMail',
-        theme: imailTheme(Brightness.light),
-        darkTheme: imailTheme(Brightness.dark),
-        home: const InboxScreen(),
+      child: BlocProvider(
+        create: (_) => MailThemeCubit(),
+        child: BlocBuilder<MailThemeCubit, ThemeMode>(
+          builder: (_, mode) => MaterialApp(
+            title: 'iMail',
+            themeMode: mode,
+            theme: imailTheme(Brightness.light),
+            darkTheme: imailTheme(Brightness.dark),
+            home: const InboxScreen(),
+          ),
+        ),
       ),
     ),
   );
@@ -229,11 +236,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         if (ready) PopupMenuButton<String>(tooltip: 'Mailbox options',
           onSelected: (action) {
             final cubit = context.read<MailboxCubit>();
+            if (action == 'settings') openMailSettings(context);
             if (action == 'refresh') cubit.load();
             if (action == 'logout') cubit.logout();
           },
           itemBuilder: (_) => [
             PopupMenuItem(enabled: false, child: Text(state.address)),
+            const PopupMenuItem(value: 'settings', child: Text('Settings')),
             if (compact) const PopupMenuItem(value: 'refresh', child: Text('Refresh')),
             PopupMenuItem(value: 'logout', child: Text(signOut)),
           ]),
@@ -450,6 +459,15 @@ class MailFolderNavigation extends StatelessWidget {
           },
         ),
         const SizedBox(height: 4),
+        ListTile(
+          leading: const Icon(Icons.settings_outlined),
+          title: const Text('Settings'),
+          subtitle: const Text('Appearance'),
+          onTap: () {
+            if (closeDrawer) Navigator.of(context).pop();
+            openMailSettings(context);
+          },
+        ),
         const ListTile(leading: Icon(Icons.offline_pin_outlined),
           title: Text('Offline library'), onTap: openLibrary),
         Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),

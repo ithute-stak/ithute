@@ -79,3 +79,18 @@
 html[data-imail-theme="dark"] .imail-approved-ui :is(button, a, input, textarea, select):focus-visible {
   outline-color: var(--imail-gold);
 }
+
+.imail-approved-ui .imail-settings-grid-appearance button[aria-pressed="true"],
+.imail-route-settings section#appearance button.imail-internal-theme-option[data-active="true"] {
+  box-shadow: inset 0 0 0 2px var(--imail-gold) !important;
+}
+html[data-imail-theme="light"] .imail-route-settings section#appearance .imail-internal-theme-option {
+  background: white !important;
+  color: var(--imail-forest) !important;
+}
+html[data-imail-theme="light"] .imail-route-settings section#appearance .imail-internal-theme-option[data-active="true"] {
+  background: var(--imail-soft) !important;
+}
+html[data-imail-theme="light"] .imail-route-settings section#appearance .imail-internal-theme-text small {
+  color: #486255 !important;
+}
