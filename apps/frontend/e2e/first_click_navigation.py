@@ -106,6 +106,23 @@ def main():
                 sidebar.get_by_role("button", name=group).click()
                 assert sidebar.get_by_role("link", name=label, exact=True).is_visible()
                 verify_direct_navigation(page, label, destination)
+            # Check the signed-out webmail route at both viewport sizes.
+            page.route("**/api/v1/**", lambda route: route.fulfill(status=401, json={}))
+            page.goto(f"{BASE_URL}/webmail")
+            banner = page.locator(".imail-login-shell .imail-partner-banner:visible").first
+            banner.wait_for(state="visible")
+            box = banner.bounding_box()
+            assert box and box["width"] > 180 and box["x"] >= -1, box
+            assert box["x"] + box["width"] <= viewport["width"] + 1, box
+            assert abs(box["width"] / box["height"] - 2048 / 682) < 0.02, box
+            assert banner.evaluate("""async el => {
+              const src = getComputedStyle(el).backgroundImage.split('"')[1];
+              const image = new Image();
+              image.src = src;
+              await image.decode();
+              return image.naturalWidth === 2048 && image.naturalHeight === 682;
+            }""")
+            print("iMail banner verified", viewport, box)
             context.close()
         browser.close()
 
