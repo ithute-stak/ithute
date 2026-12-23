@@ -410,6 +410,7 @@ class _ResponsiveApi extends MailApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/invoices') return {'items': [], 'outstanding': {}};
     return {'items': []};
   }
 

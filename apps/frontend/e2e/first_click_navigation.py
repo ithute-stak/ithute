@@ -193,7 +193,11 @@ def main():
                     action.click()
                     assert action.get_attribute("aria-current") == "page"
                 assert rail.get_by_role("link", name="Business").get_attribute("href") == "/webmail/mobile/?workspace=business"
+                # The Next.js dev badge floats over the bottom-left corner in CI.
+                # Keep normal pointer hit testing for the actual app controls.
+                badge = page.add_style_tag(content="nextjs-portal { display: none !important }")
                 rail.get_by_role("button", name="Settings").click()
+                badge.evaluate("el => el.remove()")
                 page.get_by_role("button", name="Close settings").click()
                 assert rail.is_visible()
                 print("Compact mailbox navigation verified")
