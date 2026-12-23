@@ -3,14 +3,14 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .identity_lookup import lookup_user
 from .config import Settings, get_settings
 from .db import get_db
 from .models import User, utcnow
 from .oauth import _issue_authorization_code, _redirect_with_code, _validate_authorization_request
-from .security import normalize_email, normalize_phone, verify_password
+from .security import verify_password
 from .security_service import login_rate_limited, record_audit, verify_second_factor
 
 
@@ -80,9 +80,7 @@ def authorize_post(
         db.commit()
         raise HTTPException(status_code=429, detail="too_many_login_attempts")
 
-    email = normalize_email(identifier)
-    phone = normalize_phone(identifier)
-    user = db.scalar(select(User).where(or_(User.email == email, User.phone == phone), User.is_active.is_(True)))
+    user = lookup_user(db, identifier)
     now = utcnow()
     valid = user is not None and (user.locked_until is None or user.locked_until <= now) and verify_password(password, user.password_hash)
     if not valid or user is None:

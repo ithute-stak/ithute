@@ -11,9 +11,10 @@ from urllib.parse import quote
 import jwt
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from .identity_lookup import lookup_user
 from .config import Settings, get_settings
 from .db import get_db
 from .delivery import send_email, send_sms
@@ -29,8 +30,6 @@ from .security import (
     new_numeric_code,
     new_recovery_codes,
     new_totp_secret,
-    normalize_email,
-    normalize_phone,
     totp_provisioning_uri,
     verify_password,
     verify_totp,
@@ -368,14 +367,7 @@ def portal_login_post(
             status_code=429,
         )
 
-    email = normalize_email(identifier)
-    phone = normalize_phone(identifier)
-    user = db.scalar(
-        select(User).where(
-            or_(User.email == email, User.phone == phone),
-            User.is_active.is_(True),
-        )
-    )
+    user = lookup_user(db, identifier)
     now = utcnow()
     valid = (
         user is not None

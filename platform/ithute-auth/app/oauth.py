@@ -10,9 +10,10 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import jwt
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .identity_lookup import lookup_user
 from .config import Settings, get_settings
 from .db import get_db
 from .models import Application, ApplicationRedirectURI, AuthSession, AuthorizationCode, PasskeyCredential, User, utcnow
@@ -26,8 +27,6 @@ from .security import (
     hash_refresh_token,
     new_authorization_code,
     new_refresh_token,
-    normalize_email,
-    normalize_phone,
     pkce_s256,
     verify_password,
 )
@@ -334,14 +333,7 @@ def authorize_post(
         db.commit()
         return login_error("Too many sign-in attempts. Wait a few minutes and try again.", 429)
 
-    email = normalize_email(identifier)
-    phone = normalize_phone(identifier)
-    user = db.scalar(
-        select(User).where(
-            or_(User.email == email, User.phone == phone),
-            User.is_active.is_(True),
-        )
-    )
+    user = lookup_user(db, identifier)
     now = utcnow()
     if user is None:
         record_audit(db, event_type="oidc_login_failed", success=False, client_id=client_id, request=request)

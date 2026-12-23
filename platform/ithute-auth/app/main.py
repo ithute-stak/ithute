@@ -7,10 +7,11 @@ import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .identity_lookup import lookup_user
 from .account import router as account_router
 from .account_dashboard import apply_account_dashboard
 from .admin import router as admin_router
@@ -307,14 +308,7 @@ def login(
         db.commit()
         raise HTTPException(status_code=429, detail="too many login attempts")
 
-    identifier_email = normalize_email(payload.identifier)
-    identifier_phone = normalize_phone(payload.identifier)
-    user = db.scalar(
-        select(User).where(
-            or_(User.email == identifier_email, User.phone == identifier_phone),
-            User.is_active.is_(True),
-        )
-    )
+    user = lookup_user(db, payload.identifier)
     now = utcnow()
     if user is None:
         record_audit(db, event_type="login_failed", success=False, client_id=payload.client_id, request=request)

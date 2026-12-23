@@ -10,9 +10,10 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from .identity_lookup import lookup_user
 from .config import Settings, get_settings
 from .db import get_db
 from .delivery import DeliveryUnavailable, send_email, send_sms
@@ -43,8 +44,6 @@ from .security import (
     new_recovery_codes,
     new_security_token,
     new_totp_secret,
-    normalize_email,
-    normalize_phone,
     totp_provisioning_uri,
     verify_password,
     verify_totp,
@@ -193,9 +192,7 @@ def current_session_status(
 
 
 def _find_user(db: Session, identifier: str) -> User | None:
-    email = normalize_email(identifier)
-    phone = normalize_phone(identifier)
-    return db.scalar(select(User).where(or_(User.email == email, User.phone == phone)))
+    return lookup_user(db, identifier, active_only=False)
 
 
 def _active_token(db: Session, *, token_hash: str, purpose: str) -> SecurityToken | None:
