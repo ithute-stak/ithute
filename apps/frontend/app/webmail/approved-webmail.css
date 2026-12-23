@@ -3,17 +3,15 @@
    presentation across hosted mail, external mail, settings and mobile views. */
 
 .imail-approved-ui {
-  --imail-green-950: #082f28;
-  --imail-green-900: #0b3d33;
-  --imail-green-800: #075f49;
+  --imail-green-950: var(--imail-forest);
+  --imail-green-900: var(--imail-brand);
+  --imail-green-800: var(--imail-action);
   --imail-green-700: #08765a;
   --imail-green-600: #0a8a68;
   --imail-green-100: #dff4eb;
   --imail-green-50: #effaf6;
-  --imail-gold: #e3c85f;
-  --imail-ink: #15231f;
-  --imail-muted: #6e7e78;
-  --imail-line: #e2e9e6;
+  --imail-ink: var(--imail-forest);
+  --imail-muted:  #486255;
   --imail-surface: #ffffff;
   --imail-canvas: #f6f9f8;
   min-height: 100%;

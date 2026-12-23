@@ -125,7 +125,8 @@ def main():
             action = page.locator(".imail-login-primary:visible").first
             assert action.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(11, 78, 49)"
             assert action.evaluate("el => getComputedStyle(el).color") == "rgb(255, 255, 255)"
-            assert action.evaluate("el => getComputedStyle(el).boxShadow.includes('rgb(205, 171, 80)')")
+            shadow = action.evaluate("el => getComputedStyle(el).boxShadow")
+            assert "rgb(205, 171, 80)" in shadow, shadow
             print("iMail theme verified", viewport)
             print("iMail banner verified", viewport, box)
             def mailbox(route):
