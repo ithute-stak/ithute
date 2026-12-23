@@ -44,16 +44,8 @@ const features = [
   },
 ];
 
-function Brand({ dark = false }: { dark?: boolean }) {
-  return (
-    <div className="imail-brand-row">
-      <div className="imail-brand-mark">!T</div>
-      <div>
-        <p className="imail-brand-name" style={dark ? { color: "#ffffff" } : undefined}>Ithute Mail</p>
-        <p className="imail-brand-kicker">Webmail</p>
-      </div>
-    </div>
-  );
+function Brand() {
+  return <div className="imail-partner-banner" role="img" aria-label="Ithute Solutions and iMail" />;
 }
 
 function InboxPreview() {
@@ -156,7 +148,7 @@ export function WebmailEntry() {
     <main className="imail-login-page">
       <div className="imail-login-shell">
         <section className="imail-login-hero">
-          <Brand dark />
+          <Brand />
 
           <div className="imail-login-copy">
             <h1>Your business inbox,<br /><span>done right.</span></h1>
