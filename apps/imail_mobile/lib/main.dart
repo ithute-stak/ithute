@@ -61,7 +61,7 @@ class ImailApp extends StatelessWidget {
             themeMode: mode,
             theme: imailTheme(Brightness.light),
             darkTheme: imailTheme(Brightness.dark),
-            home: const InboxScreen(),
+            home: InboxScreen(openBusiness: Uri.base.queryParameters['workspace'] == 'business'),
           ),
         ),
       ),
@@ -69,7 +69,8 @@ class ImailApp extends StatelessWidget {
   );
 }
 class InboxScreen extends StatefulWidget {
-  const InboxScreen({super.key});
+  const InboxScreen({super.key, this.openBusiness = false});
+  final bool openBusiness;
   @override
   State<InboxScreen> createState() => _InboxScreenState();
 }
@@ -101,15 +102,26 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     final mailbox = context.read<MailboxCubit>();
     _themes = context.read<MailThemeCubit?>();
     _themeApi = mailbox.api;
-    void bindTheme(MailboxState state) {
+    var pendingBusiness = widget.openBusiness;
+    if (pendingBusiness) collapsed = true;
+    void bindMailbox(MailboxState state) {
       if (state.status == MailboxStatus.ready && !state.offline) {
         _themes?.bind(mailbox.api, state.address);
+        if (pendingBusiness && state.address.isNotEmpty) {
+          pendingBusiness = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || mailbox.state.status != MailboxStatus.ready ||
+                mailbox.state.offline || mailbox.state.address != state.address) return;
+            Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => BusinessWorkspace(api: mailbox.api, address: state.address)));
+          });
+        }
       } else if (state.status == MailboxStatus.signedOut) {
         _themes?.bind(mailbox.api, '');
       }
     }
-    bindTheme(mailbox.state);
-    _themeSubscription = mailbox.stream.listen(bindTheme);
+    bindMailbox(mailbox.state);
+    _themeSubscription = mailbox.stream.listen(bindMailbox);
     alerts = MailAlerts(context.read<MailboxCubit>(), () {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New mail in Inbox')));
@@ -179,7 +191,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     final width = MediaQuery.sizeOf(context).width;
     final ready = state.status == MailboxStatus.ready;
     final desktop = width >= 960;
-    final sidebar = desktop && !collapsed && ready;
+    final sidebar = desktop && ready;
     final canCompose = ready && !state.offline;
     final compact = width < 560;
     final colors = Theme.of(context).colorScheme;
@@ -223,8 +235,8 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       shape: const Border(bottom: BorderSide(color: Ithute.gold, width: 2)),
       automaticallyImplyLeading: !desktop,
       leading: desktop && ready ? IconButton(
-        tooltip: collapsed ? 'Show sidebar' : 'Hide sidebar',
-        icon: const Icon(Icons.menu), onPressed: () => setState(() => collapsed = !collapsed)) : null,
+        tooltip: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
+        icon: Icon(collapsed ? Icons.menu_open : Icons.menu), onPressed: () => setState(() => collapsed = !collapsed)) : null,
       titleSpacing: 8,
       title: Row(children: [
         if (desktop)
@@ -304,11 +316,11 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         ? Drawer(child: MailFolderNavigation(state: state, closeDrawer: true)) : null,
     body: SafeArea(child: Row(children: [
       if (sidebar && !readerOnly) ...[
-        Material(color: colors.surfaceContainerLow, child: SizedBox(width: 256, child: Column(children: [
-          if (canCompose) Padding(padding: const EdgeInsets.fromLTRB(16,16,16,4),
+        Material(color: colors.surfaceContainerLow, child: SizedBox(width: collapsed ? 72 : 256, child: Column(children: [
+          if (canCompose && !collapsed) Padding(padding: const EdgeInsets.fromLTRB(16,16,16,4),
             child: FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
               onPressed: compose, icon: const Icon(Icons.edit_outlined), label: const Text('Compose'))),
-          Expanded(child: MailFolderNavigation(state: state)),
+          Expanded(child: MailFolderNavigation(state: state, compact: collapsed)),
         ]))),
         const VerticalDivider(width: 1),
       ],
@@ -442,9 +454,47 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
 }
 
 class MailFolderNavigation extends StatelessWidget {
-  const MailFolderNavigation({super.key, required this.state, this.closeDrawer = false});
+  const MailFolderNavigation({super.key, required this.state, this.closeDrawer = false, this.compact = false});
   final MailboxState state;
   final bool closeDrawer;
+  final bool compact;
+
+  Widget destination(BuildContext context, IconData icon, String label, {
+    required VoidCallback onTap,
+    String? subtitle,
+    bool enabled = true,
+    bool selected = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Semantics(selected: selected, child: IconButton(
+          tooltip: label,
+          onPressed: enabled ? onTap : null,
+          icon: Icon(icon),
+          style: IconButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            backgroundColor: selected ? colors.primaryContainer : null,
+            foregroundColor: selected ? colors.onPrimaryContainer : colors.onSurfaceVariant,
+            side: selected ? const BorderSide(color: Ithute.gold) : null,
+          ),
+        )),
+      );
+    }
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(label, overflow: TextOverflow.ellipsis),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      enabled: enabled,
+      selected: selected,
+      selectedTileColor: colors.primaryContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      onTap: onTap,
+    );
+  }
+
   IconData folderIcon(String folder) {
     final name = folder.toLowerCase();
     if (name == 'inbox') return Icons.inbox_outlined;
@@ -456,39 +506,33 @@ class MailFolderNavigation extends StatelessWidget {
     return Icons.folder_outlined;
   }
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
+  Widget build(BuildContext context) {
+    final folders = <Widget>[
         if (closeDrawer) const MailBanner(),
-        Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
+        if (!compact) Padding(padding: const EdgeInsets.all(12), child: Text('MAILBOXES', style: Theme.of(context).textTheme.labelMedium)),
           for (final folder in [
             ...state.folders.where((name) => name.toUpperCase() == 'INBOX'),
             ...state.folders.where((name) => name.toUpperCase() != 'INBOX'),
           ])
-          ListTile(
-            leading: Icon(folderIcon(folder)),
-            title: Text(folder, overflow: TextOverflow.ellipsis),
+          destination(context, folderIcon(folder), folder,
             enabled: !state.offline,
             selected: folder == state.folder,
-            selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             onTap: () {
               final cubit = context.read<MailboxCubit>();
               if (closeDrawer) Navigator.of(context).pop();
               cubit.load(folder: folder);
             },
           ),
-          const Divider(height: 24),
-          Padding(padding: const EdgeInsets.all(12), child: Text('WORKSPACE', style: Theme.of(context).textTheme.labelMedium)),
-        ListTile(
+    ];
+    final workspace = <Widget>[
+        const Divider(height: 24),
+        if (!compact) Padding(padding: const EdgeInsets.all(12), child: Text('WORKSPACE', style: Theme.of(context).textTheme.labelMedium)),
+        if (!compact) ListTile(
           leading: const Icon(Icons.account_circle_outlined),
           title: Text(state.address.isEmpty ? 'Current mailbox' : state.address, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: const Text('Signed-in account'),
         ),
-        ListTile(
-          leading: const Icon(Icons.business_center_outlined),
-          title: const Text('Business'),
+        destination(context, Icons.business_center_outlined, 'Business',
           enabled: !state.offline,
           onTap: () {
             final api = context.read<MailboxCubit>().api;
@@ -497,9 +541,7 @@ class MailFolderNavigation extends StatelessWidget {
             nav.push(MaterialPageRoute<void>(builder: (_) => BusinessWorkspace(api: api, address: state.address)));
           },
         ),
-        ListTile(
-          leading: const Icon(Icons.switch_account_outlined),
-          title: const Text('Switch account'),
+        destination(context, Icons.switch_account_outlined, 'Switch account',
           enabled: !state.offline,
           onTap: () async {
             final mailbox = context.read<MailboxCubit>();
@@ -527,20 +569,29 @@ class MailFolderNavigation extends StatelessWidget {
           },
         ),
         const SizedBox(height: 4),
-        ListTile(
-          leading: const Icon(Icons.settings_outlined),
-          title: const Text('Settings'),
-          subtitle: const Text('Appearance'),
+        destination(context, Icons.settings_outlined, 'Settings',
+          subtitle: 'Appearance',
           onTap: () {
             if (closeDrawer) Navigator.of(context).pop();
             openMailSettings(context);
           },
         ),
-        const ListTile(leading: Icon(Icons.offline_pin_outlined),
-          title: Text('Offline library'), onTap: openLibrary),
-      ],
-    ),
-  );
+        destination(context, Icons.offline_pin_outlined, 'Offline library', onTap: openLibrary),
+    ];
+    return SafeArea(child: LayoutBuilder(builder: (context, constraints) {
+      if (compact && constraints.maxHeight >= 340) {
+        return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
+          Expanded(child: ListView(primary: false, children: folders)),
+          ...workspace,
+        ]));
+      }
+      return ListView(
+        primary: false,
+        padding: const EdgeInsets.all(12),
+        children: [...folders, ...workspace],
+      );
+    }));
+  }
 }
 
 

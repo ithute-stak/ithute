@@ -183,9 +183,23 @@ def main():
             folders.get_by_role("button", name="INBOX").first.wait_for()
             assert "INBOX" in folders.locator("button").first.inner_text()
             if not mobile:
-                page.get_by_role("button", name="Hide sidebar").click()
+                page.get_by_role("button", name="Collapse sidebar").click()
                 assert not folders.is_visible()
-                page.get_by_role("button", name="Show sidebar").click()
+                rail = page.get_by_role("navigation", name="Compact mailbox navigation")
+                rail.wait_for()
+                assert 44 <= rail.bounding_box()["width"] <= 80
+                for name in ("Sent", "INBOX"):
+                    action = rail.get_by_role("button", name=name, exact=True)
+                    action.click()
+                    assert action.get_attribute("aria-current") == "page"
+                assert rail.get_by_role("link", name="Business").get_attribute("href") == "/webmail/mobile/?workspace=business"
+                rail.get_by_role("link", name="Other email account").click(trial=True)
+                rail.get_by_role("link", name="Business").click(trial=True)
+                rail.get_by_role("button", name="Settings").click()
+                page.get_by_role("button", name="Close settings").click()
+                assert rail.is_visible()
+                print("Compact mailbox navigation verified")
+                page.get_by_role("button", name="Expand sidebar").click()
                 assert folders.is_visible()
             print("Appearance switch and mailbox-first navigation verified", viewport)
             page.goto(f"{BASE_URL}/webmail/settings#appearance")

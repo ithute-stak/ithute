@@ -1,5 +1,6 @@
 "use client";
 
+import { MailIconRail } from "../mail-icon-rail";
 import Link from "next/link";
 import {
   Archive,
@@ -174,7 +175,7 @@ export default function ExternalWebmailPage() {
   const [notice, setNotice] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [advanced, setAdvanced] = useState(false);
-  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileFolders, setMobileFolders] = useState(false);
 
   const [email, setEmail] = useState("");
@@ -595,18 +596,26 @@ export default function ExternalWebmailPage() {
     </section>
   );
 
+  function openMailbox(name: string) {
+    setSelected(null);
+    setQuery("");
+    setFolder(name);
+    setMobileFolders(false);
+    void loadMessages(name, "");
+  }
+  const orderedFolders = [...folders].sort((a, b) => Number(b.name.toUpperCase() === "INBOX") - Number(a.name.toUpperCase() === "INBOX"));
   return (
     <main className={`min-h-screen ${theme === "dark" ? "bg-[#0b1110] text-slate-100" : theme === "ithute" ? "bg-[#eef4f1] text-slate-900" : "bg-[#f4f6f8] text-slate-900"}`}>
       <header className="sticky top-0 z-40 flex h-16 items-center gap-2 border-b border-slate-200 bg-white/95 px-2 backdrop-blur dark:border-white/10 dark:bg-slate-950/95 sm:px-4">
         <button className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 lg:hidden" onClick={() => setMobileFolders(true)} aria-label="Open folders"><Menu size={20} /></button>
         <button type="button" className="hidden h-10 w-10 shrink-0 place-items-center rounded-full border border-current/10 hover:bg-black/5 lg:grid"
-          aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!sidebarHidden}
-          onClick={() => setSidebarHidden(value => !value)}><Menu size={18} /></button>
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}
+          onClick={() => setSidebarCollapsed(value => !value)}><Menu size={18} /></button>
         <Link href="/webmail" className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" aria-label="Back to Ithute Mail"><ArrowLeft size={20} /></Link>
         <div className="imail-ithute-banner" role="img" aria-label="iMail" />
         <div className="min-w-0"><p className="truncate text-sm font-black text-emerald-950 dark:text-white">{session.display_name || session.address}</p><p className="truncate text-[10px] font-semibold text-slate-500">External • {session.imap_host}</p></div>
         <MailAppearanceSwitch />
-        <div className="flex items-center gap-0.5">{sidebarHidden && <button type="button" className="hidden h-10 items-center gap-2 rounded-full bg-[color:var(--imail-folder)] px-4 text-sm font-bold lg:flex" onClick={() => startNew()}><PenLine size={16} /> Compose</button>}
+        <div className="flex items-center gap-0.5">{sidebarCollapsed && <button type="button" className="hidden h-10 items-center gap-2 rounded-full bg-[color:var(--imail-folder)] px-4 text-sm font-bold lg:flex" onClick={() => startNew()}><PenLine size={16} /> Compose</button>}
           <button onClick={() => void refresh()} className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Refresh"><RefreshCw size={18} /></button><button onClick={() => setSettingsOpen(true)} className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Settings"><Settings2 size={18} /></button><button onClick={() => void logout()} className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" title="Disconnect external mailbox"><LogOut size={18} /></button></div>
       </header>
 
@@ -614,15 +623,24 @@ export default function ExternalWebmailPage() {
       {error ? <div className="fixed left-1/2 top-20 z-[120] w-[min(92vw,620px)] -translate-x-1/2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700 shadow-xl"><div className="flex items-start gap-3"><span className="min-w-0 flex-1">{error}</span><button onClick={() => setError("")} className="grid h-6 w-6 place-items-center rounded-full hover:bg-red-100"><X size={14} /></button></div></div> : null}
 
       <div className="flex h-[calc(100vh-64px)] min-h-0">
-        <aside className={`${mobileFolders ? "fixed inset-y-16 left-0 z-50 flex w-[280px] shadow-2xl" : "hidden"} shrink-0 flex-col border-r border-slate-200 bg-[#fbfcfc] p-3 dark:border-white/10 dark:bg-[#101817] ${sidebarHidden ? "lg:hidden" : "lg:flex"} lg:w-[244px] lg:shadow-none`}>
+        <aside className={`${mobileFolders ? "fixed inset-y-16 left-0 z-50 flex w-[280px] shadow-2xl" : "hidden"} shrink-0 flex-col border-r border-slate-200 bg-[#fbfcfc] p-3 dark:border-white/10 dark:bg-[#101817] ${sidebarCollapsed ? "lg:hidden" : "lg:flex"} lg:w-[244px] lg:shadow-none`}>
           {mobileFolders ? <button type="button" onClick={() => setMobileFolders(false)} className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"><X size={16} /></button> : null}
           <button onClick={startNew} className="flex h-13 items-center gap-3 rounded-2xl bg-emerald-100 px-4 text-sm font-black text-emerald-950 shadow-sm transition hover:bg-emerald-200 dark:bg-emerald-400/15 dark:text-emerald-100 dark:hover:bg-emerald-400/20"><PenLine size={18} /> Compose</button>
-          <nav aria-label="Mailbox folders" className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1"><p className="px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-300">Mailboxes</p>{[...folders].sort((a, b) => Number(b.name.toUpperCase() === "INBOX") - Number(a.name.toUpperCase() === "INBOX")).map((item) => {
+          <nav aria-label="Mailbox folders" className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1"><p className="px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-300">Mailboxes</p>{orderedFolders.map((item) => {
             const active = item.name.toLowerCase() === folder.toLowerCase(); const count = countFor(item.name);
-            return <button aria-current={active ? "page" : undefined} key={item.name} onClick={() => { setFolder(item.name); setMobileFolders(false); void loadMessages(item.name, ""); }} className={`mb-1 flex h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition ${active ? "bg-emerald-100 font-black text-emerald-950 dark:bg-emerald-400/15 dark:text-emerald-100" : "font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5"}`}><span className="shrink-0">{folderIcon(item.name)}</span><span className="min-w-0 flex-1 truncate">{item.name}</span>{count ? <span className="text-[10px] font-black">{count}</span> : null}</button>;
+            return <button aria-current={active ? "page" : undefined} key={item.name} onClick={() => openMailbox(item.name)} className={`mb-1 flex h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition ${active ? "bg-emerald-100 font-black text-emerald-950 dark:bg-emerald-400/15 dark:text-emerald-100" : "font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5"}`}><span className="shrink-0">{folderIcon(item.name)}</span><span className="min-w-0 flex-1 truncate">{item.name}</span>{count ? <span className="text-[10px] font-black">{count}</span> : null}</button>;
           })}</nav>
           <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3 text-[10px] leading-5 text-slate-500 dark:border-white/10 dark:bg-white/[.035]"><div className="flex items-center gap-2 font-black text-slate-700 dark:text-slate-200"><Server size={14} /> Connected securely</div><p className="mt-1 truncate">IMAP {session.imap_host}:{session.imap_port}</p><p className="truncate">SMTP {session.smtp_host}:{session.smtp_port}</p></div>
         </aside>
+        {sidebarCollapsed && <MailIconRail
+          folders={orderedFolders.map(({ name }) => ({
+            label: name, icon: folderIcon(name),
+            active: folder.toLowerCase() === name.toLowerCase(),
+            open: () => openMailbox(name),
+          }))}
+          external
+          settings={() => setSettingsOpen(true)}
+        />}
 
         <div className="min-w-0 flex flex-1 flex-col">
           {noPane && selected ? reader : paneRight ? <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(390px,46%)_1fr]"><div className="min-h-0 border-r border-slate-200 dark:border-white/10">{messageList}</div>{reader}</div> : paneBottom ? <div className="grid min-h-0 flex-1 grid-rows-[minmax(300px,48%)_1fr]"><div className="min-h-0 border-b border-slate-200 dark:border-white/10">{messageList}</div>{reader}</div> : messageList}

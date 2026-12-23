@@ -405,9 +405,18 @@ class _ThemeApi extends MailApi {
 }
 
 class _ResponsiveApi extends MailApi {
+  _ResponsiveApi({this.address = ''});
+  final String address;
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/invoices') return {'items': [], 'outstanding': {}};
+    return {'items': []};
+  }
+
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
-    if (path == 'session') return {'address': ''};
+    if (path == 'session') return {'address': address};
     if (path == 'folders') return {'items': [{'name': 'INBOX'}, {'name': 'Sent'}]};
     if (path == 'messages') {
       return {'items': [for (int i = 1; i <= 2; i++) {
@@ -741,6 +750,28 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Business shortcut opens once and returns to compact navigation', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = _ResponsiveApi(address: 'test@example.org');
+    addTearDown(api.close);
+    final mailbox = MailboxCubit(api);
+    await mailbox.load();
+    await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
+      child: const MaterialApp(home: InboxScreen(openBusiness: true))));
+    await tester.pumpAndSettle();
+    expect(find.byType(BusinessWorkspace), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await mailbox.sync();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Expand sidebar'), findsOneWidget);
+    expect(find.byType(BusinessWorkspace), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('inbox adapts between desktop reading, tablet and phone', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -752,15 +783,33 @@ void main() {
     await mailbox.load();
     expect(mailbox.state.status, MailboxStatus.ready);
     await tester.pumpWidget(BlocProvider(create: (_) => mailbox,
-      child: MaterialApp(theme: imailTheme(Brightness.dark), home: const InboxScreen())));
+      child: BlocProvider(create: (_) => MailThemeCubit(),
+        child: MaterialApp(theme: imailTheme(Brightness.dark), home: const InboxScreen()))));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(InboxScreen)).width, 1920);
     expect(find.byType(MailFolderNavigation), findsOneWidget);
     expect(tester.getTopLeft(find.text('Sent')).dy, lessThan(tester.getTopLeft(find.text('Business')).dy));
-    await tester.tap(find.byTooltip('Hide sidebar'));
+    await tester.tap(find.byTooltip('Collapse sidebar'));
     await tester.pumpAndSettle();
-    expect(find.byType(MailFolderNavigation), findsNothing);
-    await tester.tap(find.byTooltip('Show sidebar'));
+    expect(tester.getSize(find.byType(MailFolderNavigation)).width, 72);
+    for (final folder in ['Sent', 'INBOX']) {
+      await tester.tap(find.byTooltip(folder));
+      await tester.pumpAndSettle();
+      expect(mailbox.state.folder, folder);
+      expect(find.byTooltip('Expand sidebar'), findsOneWidget);
+    }
+    await tester.tap(find.byTooltip('Business'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BusinessWorkspace), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MailSettings), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Business'), findsOneWidget);
+    await tester.tap(find.byTooltip('Expand sidebar'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Letter 1'));
     await tester.pumpAndSettle();
