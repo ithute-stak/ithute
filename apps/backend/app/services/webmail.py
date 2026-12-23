@@ -1003,16 +1003,18 @@ def restore_draft(address: str, password: str, uid: int, message_id: str) -> dic
     client = _imap(address, password)
     try:
         _select(client, "Drafts", readonly=True)
-        if "UIDPLUS" not in {c.decode().upper() if isinstance(c, bytes) else c.upper()
-                             for c in client.capabilities}:
-            raise ValueError("Draft replacement unavailable")
+        from app.services.webmail_draft_identity import require_uidplus
+        require_uidplus(client)
         _, values = client.response("UIDVALIDITY")
         if not values or not isinstance(values[0], bytes) or not values[0].isdigit():
             raise ValueError("Missing folder generation")
         revision = DraftVersion(int(values[0]), uid)
         verify_active_draft(client, revision)
         raw, _ = _fetch_raw(client, str(uid), mark_seen=False)
-        return {**_editable_draft(raw, message_id), "uid": uid, "uidvalidity": revision.uidvalidity}
+        from app.services.webmail_polish import sanitize_html
+        draft = _editable_draft(raw, message_id)
+        draft["body_html"] = sanitize_html(draft["body_html"])
+        return {**draft, "uid": uid, "uidvalidity": revision.uidvalidity}
     finally:
         _close_imap(client)
 
@@ -1101,7 +1103,13 @@ def retire_sent_draft(address: str, password: str, uidvalidity: int, uid: int) -
             try:
                 _select(client, "Drafts")
                 lock.extend(300, replace_ttl=True)
-                return retire_verified_draft(client, version)
+                retired = retire_verified_draft(client, version)
+                if retired:
+                    try:
+                        publish_mailbox_change(address, "changed")
+                    except Exception:
+                        logger.warning("Sent draft removed but notification failed")
+                return retired
             finally:
                 _close_imap(client)
     except Exception:

@@ -86,6 +86,7 @@ export type MessageRow = {
 };
 
 export type ComposeState = {
+  draftVersion?: { uid: number; uidvalidity: number };
   to: string;
   cc: string;
   bcc: string;

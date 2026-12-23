@@ -34,7 +34,7 @@ import {
 import type { Dispatch, FormEvent, ReactNode, SetStateAction } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComposeState, Contact } from "./mail-types";
-import { emptyCompose, stripHtml, textToHtml, webmail } from "./mail-types";
+import { draftStorageKey, emptyCompose, stripHtml, textToHtml, webmail } from "./mail-types";
 
 type SenderIdentity = {
   key: string;
@@ -275,7 +275,7 @@ export function MailCompose({ address, compose, setCompose, loading, minimized, 
 
   useEffect(() => {
     if (!undoJob) return;
-    const timer = window.setInterval(() => setUndoJob((current) => current ? current.seconds <= 1 ? null : { ...current, seconds: current.seconds - 1 } : null), 1000);
+    const timer = window.setInterval(() => setUndoJob((current) => current ? current.seconds <= 1 ? current : { ...current, seconds: current.seconds - 1 } : null), 1000);
     const closeTimer = window.setTimeout(() => { setCompose({ ...emptyCompose, attachments: [] }); onClose(); }, Math.max(1000, undoJob.seconds * 1000));
     return () => { window.clearInterval(timer); window.clearTimeout(closeTimer); };
   }, [onClose, setCompose, undoJob?.id]);
@@ -323,10 +323,14 @@ export function MailCompose({ address, compose, setCompose, loading, minimized, 
     try {
       const body = payload();
       const schedule = delaySeconds > 0 ? { delay_seconds: delaySeconds } : { scheduled_at: date?.toISOString() };
-      const response = await webmail("/scheduled", { method: "POST", body: JSON.stringify({ connected_account_id: sender?.type === "connected" ? sender.key : null, to: body.to, cc: body.cc, bcc: body.bcc, subject: body.subject, body_text: body.body_text, body_html: body.body_html, attachments: body.attachments, request_read_receipt: sender?.type === "hosted" && Boolean(compose.request_read_receipt), ...schedule }) });
+      const response = await webmail("/scheduled", { method: "POST", body: JSON.stringify({ connected_account_id: sender?.type === "connected" ? sender.key : null, draft_version: sender?.type === "connected" ? undefined : compose.draftVersion, to: body.to, cc: body.cc, bcc: body.bcc, subject: body.subject, body_text: body.body_text, body_html: body.body_html, attachments: body.attachments, request_read_receipt: sender?.type === "hosted" && Boolean(compose.request_read_receipt), ...schedule }) });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to schedule message");
       const job = await response.json();
-      await createFollowUp(String(job.id || ""));
+      if (job.status !== "queued" || !job.id) throw new Error("Check scheduled mail before trying again.");
+      try {
+        if (address) window.localStorage.setItem(draftStorageKey(address), JSON.stringify({ pendingId: job.id, compose }));
+      } catch { /* Storage may be unavailable. */ }
+      void createFollowUp(String(job.id)).catch(() => undefined);
       if (undoSeconds) setUndoJob({ id: String(job.id), seconds: undoSeconds });
       else { setCompose({ ...emptyCompose, attachments: [] }); onClose(); }
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : "Unable to schedule message"); }
@@ -339,6 +343,9 @@ export function MailCompose({ address, compose, setCompose, loading, minimized, 
     try {
       const response = await webmail(`/scheduled/${undoJob.id}/cancel`, { method: "POST" });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to undo send");
+      try {
+        if (address) window.localStorage.setItem(draftStorageKey(address), JSON.stringify(compose));
+      } catch { /* Keep the open editor. */ }
       setUndoJob(null);
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : "Unable to undo send"); }
     finally { setActionBusy(false); }

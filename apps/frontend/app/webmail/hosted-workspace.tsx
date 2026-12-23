@@ -523,6 +523,24 @@ export function HostedMailWorkspace() {
   }, [folder, loadBusinessContacts, loadCounts, loadFolders, loadMessages, offset, query]);
 
   async function openMessageByUid(uid: string, targetFolder: string, pushHistory: boolean, preview?: MessageRow) {
+    if (targetFolder.toLowerCase() === "drafts" && preview?.message_id && !composeOpen) {
+      setError("");
+      setMessageLoading(true);
+      try {
+        const response = await webmail("/drafts/restore", { method: "POST",
+          body: JSON.stringify({ uid: Number(uid), message_id: preview.message_id }) });
+        if (!response.ok) throw new Error("Could not safely reopen the saved draft.");
+        const draft = await response.json();
+        if (draft.uid !== Number(uid) || !Number.isSafeInteger(draft.uidvalidity)) throw new Error("Draft changed");
+        openComposer("new", { ...emptyCompose, to: draft.to.join(", "), cc: draft.cc.join(", "),
+          bcc: draft.bcc.join(", "), subject: draft.subject, bodyText: draft.body_text,
+          bodyHtml: draft.body_html, attachments: draft.attachments,
+          draftVersion: { uid: draft.uid, uidvalidity: draft.uidvalidity } });
+        return;
+      } catch {
+        setNotice("Could not safely edit this draft. Opening it for viewing only.");
+      } finally { setMessageLoading(false); }
+    }
     if (preview) setSelected(preview);
     setMessageLoading(true);
     setError("");
@@ -682,6 +700,8 @@ export function HostedMailWorkspace() {
     const timer = window.setTimeout(() => {
       try {
         const key = draftStorageKey(address);
+        const existing = JSON.parse(window.localStorage.getItem(key) || "null");
+        if (existing?.pendingId && (!hasComposeContent(compose) || JSON.stringify(existing.compose) === JSON.stringify(compose))) return;
         if (hasComposeContent(compose)) window.localStorage.setItem(key, JSON.stringify(compose));
         else window.localStorage.removeItem(key);
       } catch {
@@ -847,6 +867,8 @@ export function HostedMailWorkspace() {
     await Promise.all([loadCounts(), loadMessages(folder, query, offset)]);
   }
 
+  const closeComposer = useCallback(() => setComposeOpen(false), []);
+
   function openComposer(kind: ComposeKind, next: ComposeState) {
     setComposeKind(kind);
     setCompose(next);
@@ -860,13 +882,47 @@ export function HostedMailWorkspace() {
     openComposer("new", { ...emptyCompose, to: email, attachments: [] });
   }
 
+  // A pending job is not an unfinished message. Only clear the same local
+  // snapshot after the server confirms delivery, even across a page reload.
+  useEffect(() => {
+    if (!address || composeOpen) return;
+    const key = draftStorageKey(address);
+    let stopped = false;
+    let timer = 0;
+    async function reconcile() {
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) return;
+        const entry = JSON.parse(raw);
+        if (!entry.pendingId) return;
+        const response = await webmail("/scheduled/" + encodeURIComponent(entry.pendingId));
+        if (stopped || !response.ok) return;
+        const { status } = await response.json();
+        if (stopped || window.localStorage.getItem(key) !== raw) return;
+        if (status === "sent") {
+          window.localStorage.removeItem(key);
+          if (folderKind(folder) === "drafts") void loadMessages(folder, query, offset);
+          void loadCounts();
+        } else if (status === "failed" || status === "cancelled") {
+          window.localStorage.setItem(key, JSON.stringify(entry.compose));
+        } else {
+          timer = window.setTimeout(reconcile, 5000);
+        }
+      } catch { /* Keep the draft if delivery cannot be confirmed. */ }
+    }
+    void reconcile();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [address, composeOpen, folder, query, offset, loadCounts, loadMessages]);
+
   function startNew() {
     let next = { ...emptyCompose, attachments: [] } as ComposeState;
     if (address) {
       try {
         const stored = window.localStorage.getItem(draftStorageKey(address));
         if (stored) {
-          next = { ...next, ...JSON.parse(stored) };
+          const local = JSON.parse(stored);
+          if (local.pendingId) { openComposer("new", next); return; }
+          next = { ...next, ...local };
           setNotice("Restored your unfinished draft");
         }
       } catch {
@@ -929,17 +985,19 @@ export function HostedMailWorkspace() {
         body: JSON.stringify({
           to: splitAddresses(compose.to), cc: splitAddresses(compose.cc), bcc: splitAddresses(compose.bcc), subject: compose.subject,
           body_text: compose.bodyText || stripHtml(compose.bodyHtml), body_html: compose.bodyHtml, signature_html: signatureHtml,
-          attachments: compose.attachments, in_reply_to: compose.in_reply_to, references: compose.references,
+          draft_version: compose.draftVersion, attachments: compose.attachments, in_reply_to: compose.in_reply_to, references: compose.references,
            request_read_receipt: Boolean(compose.request_read_receipt),
         }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to send message");
-      if (address) window.localStorage.removeItem(draftStorageKey(address));
+      const delivery = await response.json();
+      if (delivery.sent !== true) throw new Error("Send unconfirmed. Check Sent before trying again.");
+      try { if (address) window.localStorage.removeItem(draftStorageKey(address)); } catch {}
       setCompose(emptyCompose);
       setComposeOpen(false);
-      setNotice("Message sent");
+      setNotice(compose.draftVersion && !delivery.draft_retired ? "Message sent. Check Drafts for a remaining copy." : "Message sent");
       await Promise.all([loadFolders(), loadCounts()]);
-      if (folderKind(folder) === "sent") await loadMessages(folder, query, offset);
+      if (["sent", "drafts"].includes(folderKind(folder))) await loadMessages(folder, query, offset);
       if (selected && (composeKind === "reply" || composeKind === "reply-all")) setSelected((current) => current ? { ...current, answered: true } : current);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to send message");
@@ -951,7 +1009,7 @@ export function HostedMailWorkspace() {
   async function saveDraft() {
     setLoading(true);
     try {
-      const response = await webmail("/drafts", { method: "POST", body: JSON.stringify({ to: splitAddresses(compose.to), cc: splitAddresses(compose.cc), bcc: splitAddresses(compose.bcc), subject: compose.subject, body_text: compose.bodyText || stripHtml(compose.bodyHtml), body_html: compose.bodyHtml, attachments: compose.attachments }) });
+      const response = await webmail("/drafts", { method: "POST", body: JSON.stringify({ previous_version: compose.draftVersion, to: splitAddresses(compose.to), cc: splitAddresses(compose.cc), bcc: splitAddresses(compose.bcc), subject: compose.subject, body_text: compose.bodyText || stripHtml(compose.bodyHtml), body_html: compose.bodyHtml, attachments: compose.attachments }) });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to save draft");
       if (address) window.localStorage.removeItem(draftStorageKey(address));
       setCompose(emptyCompose);
@@ -1590,7 +1648,7 @@ export function HostedMailWorkspace() {
         </div>
       </div>
 
-      {composeOpen ? <MailCompose address={address} compose={compose} setCompose={setCompose} loading={loading} minimized={composeMinimized} expanded={composeExpanded} showCcBcc={showCcBcc} signatureHtml={signatureHtml} onMinimized={setComposeMinimized} onExpanded={setComposeExpanded} onShowCcBcc={setShowCcBcc} onClose={() => setComposeOpen(false)} onDiscard={discardDraft} onSaveDraft={() => void saveDraft()} onSend={sendMessage} onAttach={(files) => void attachFiles(files)} /> : null}
+      {composeOpen ? <MailCompose address={address} compose={compose} setCompose={setCompose} loading={loading} minimized={composeMinimized} expanded={composeExpanded} showCcBcc={showCcBcc} signatureHtml={signatureHtml} onMinimized={setComposeMinimized} onExpanded={setComposeExpanded} onShowCcBcc={setShowCcBcc} onClose={closeComposer} onDiscard={discardDraft} onSaveDraft={() => void saveDraft()} onSend={sendMessage} onAttach={(files) => void attachFiles(files)} /> : null}
 
       <MailSettingsPanel saved={saved} open={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} setPreferences={setPreferences} onReset={resetPreferences} displayName={displayNameDraft} signatureHtml={signatureDraft} onDisplayNameChange={setDisplayNameDraft} onSignatureChange={setSignatureDraft} onSaveAccount={() => void saveAccountSettings()} savingAccount={savingSettings} />
 

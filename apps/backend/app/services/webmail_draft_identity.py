@@ -25,8 +25,7 @@ class DraftVersion:
             raise ValueError("Draft mailbox version changed")
 
 
-def verify_replacement_target(client, version: DraftVersion) -> None:
-    """Require UIDPLUS, matching folder generation and an existing draft."""
+def require_uidplus(client) -> None:
     if b"UIDPLUS" not in {str(c).upper().encode() if isinstance(c, str) else c.upper()
                           for c in client.capabilities}:
         # imaplib caches the pre-login greeting. Some servers advertise
@@ -38,6 +37,10 @@ def verify_replacement_target(client, version: DraftVersion) -> None:
             for row in rows or []
         ):
             raise ValueError("Draft replacement requires UIDPLUS")
+
+
+def verify_replacement_target(client, version: DraftVersion) -> None:
+    require_uidplus(client)
     _, values = client.response("UIDVALIDITY")
     if not values or not isinstance(values[0], bytes) or not values[0].isdigit():
         raise ValueError("Draft mailbox version unavailable")

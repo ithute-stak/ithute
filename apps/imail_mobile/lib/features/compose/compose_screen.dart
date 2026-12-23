@@ -304,7 +304,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
       } else {
       final result = await widget.api.request('POST', schedule ? 'scheduled' : 'send-rich', body: {
         if (delivery != null) 'scheduled_at': delivery.toIso8601String(),
-        if (!schedule && settled.revision != null) 'draft_version': settled.revision!.toJson(),
+        if (settled.revision != null) 'draft_version': settled.revision!.toJson(),
         'to': addresses(to.text).map(RecipientEditor.address).toList(), 'cc': addresses(cc.text).map(RecipientEditor.address).toList(), 'subject': subject.text, 'body_text': body.text,
         ...{'bcc': addresses(bcc.text).map(RecipientEditor.address).toList(), 'body_html': richHtml, 'attachments': attachments.map(mailAttachment).toList(), if (!schedule) 'in_reply_to': id, if (!schedule) 'references': reply ? <String>[row == null ? '' : (row['references']?.toString() ?? ''), id].where((s) => s.isNotEmpty).join(' ') : '', 'request_read_receipt': false},
       });

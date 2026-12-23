@@ -61,7 +61,13 @@ class ScheduledAttachment(BaseModel):
     content_b64: str = Field(min_length=1, max_length=25_000_000)
 
 
+class ScheduledDraftVersion(BaseModel):
+    uidvalidity: int = Field(strict=True, ge=1, le=4294967295)
+    uid: int = Field(strict=True, ge=1, le=4294967295)
+
+
 class ScheduleIn(BaseModel):
+    draft_version: ScheduledDraftVersion | None = None
     connected_account_id: UUID | None = None
     to: list[EmailStr] = Field(min_length=1, max_length=100)
     cc: list[EmailStr] = Field(default_factory=list, max_length=100)
@@ -301,7 +307,7 @@ def _scheduled_payload(row: ScheduledMail) -> dict:
     return {
         "id": str(row.id),
         "connected_account_id": str(row.connected_account_id) if row.connected_account_id else None,
-        "source_key": row.source_key,
+        "source_key": row.source_key if row.connected_account_id else "hosted",
         "to": row.to_json,
         "cc": row.cc_json,
         "bcc": row.bcc_json,
@@ -354,10 +360,15 @@ def schedule_message(payload: ScheduleIn, token: Annotated[str | None, Cookie(al
     if total_b64 > 22_000_000:
         raise HTTPException(status_code=413, detail="Scheduled attachments are too large")
 
+    # Keep the draft reference on the durable job across restarts and retries.
+    source = str(account.id) if account else "hosted"
+    if payload.draft_version and account is None:
+        version = payload.draft_version
+        source = f"hosted:draft:{version.uidvalidity}:{version.uid}"
     row = ScheduledMail(
         mailbox_id=mailbox.id,
         connected_account_id=account.id if account else None,
-        source_key=str(account.id) if account else "hosted",
+        source_key=source,
         to_json=[str(item) for item in payload.to],
         cc_json=[str(item) for item in payload.cc],
         bcc_json=[str(item) for item in payload.bcc],
@@ -375,6 +386,15 @@ def schedule_message(payload: ScheduleIn, token: Annotated[str | None, Cookie(al
     db.refresh(row)
     start_scheduled_mail_worker()
     return _scheduled_payload(row)
+
+
+@router.get("/scheduled/{job_id}")
+def delivery_status(job_id: UUID, token: Annotated[str | None, Cookie(alias=HOSTED_COOKIE)] = None, db: Session = Depends(get_db)):
+    mailbox, _ = _owner(token, db)
+    row = db.get(ScheduledMail, job_id)
+    if row is None or row.mailbox_id != mailbox.id:
+        raise HTTPException(status_code=404, detail="Scheduled message not found")
+    return {"status": row.status}
 
 
 @router.post("/scheduled/{job_id}/cancel")
