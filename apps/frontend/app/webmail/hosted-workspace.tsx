@@ -1,6 +1,7 @@
 "use client";
 
 import { useMailSidebar } from "./use-mail-sidebar";
+import { watchMailCounts } from "./mail-live-counts";
 import { MailIconRail } from "./mail-icon-rail";
 import Link from "next/link";
 import {
@@ -664,76 +665,33 @@ export function HostedMailWorkspace() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  // Authenticated server-sent mailbox events trigger immediate lightweight reconciliation.
-  // The existing visible-tab poll remains a fallback when streaming is unavailable.
+  const refreshPage = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!session?.authenticated || typeof EventSource === "undefined") return;
-    let active = true;
-    let debounce: number | undefined;
-    let pending = false;
-    let dirty = false;
-    const source = new EventSource(`${API}/webmail/events/stream`, { withCredentials: true });
-    const reconcile = async () => {
-      if (!active || document.visibilityState !== "visible") { dirty = true; return; }
-      if (pending) { dirty = true; return; }
-      pending = true;
-      dirty = false;
-      try {
-        const params = new URLSearchParams({ folder, limit: String(PAGE_SIZE), offset: String(offset) });
-        if (query.trim()) params.set("q", query.trim());
-        const response = await webmail(`/messages?${params}`);
-        if (!response.ok || !active) return;
-        const payload = await response.json();
-        if (!active) return;
-        const incoming = (payload.items || []) as MessageRow[];
-        setMessages(previous => previous.length === incoming.length && previous.every((row, index) =>
-          row.uid === incoming[index]?.uid && row.seen === incoming[index]?.seen &&
-          row.flagged === incoming[index]?.flagged && row.subject === incoming[index]?.subject &&
-          row.snippet === incoming[index]?.snippet && row.date === incoming[index]?.date
-        ) ? previous : incoming);
-        setTotal(Number(payload.total || 0));
-        void loadCounts();
-      } catch {
-        // Poll-based reconciliation remains active if live updates fail.
-      } finally {
-        pending = false;
-        if (active && dirty && document.visibilityState === "visible") {
-          dirty = false;
-          window.setTimeout(() => { if (active) void reconcile(); }, 0);
-        }
-      }
-    };
-    const onChange = () => {
-      if (debounce !== undefined) window.clearTimeout(debounce);
-      debounce = window.setTimeout(() => void reconcile(), 300);
-    };
-    // A newly established or re-established stream may have missed changes
-    // before its cursor was available; always reconcile on readiness.
-    source.addEventListener("ready", onChange);
-    const onVisible = () => { if (document.visibilityState === "visible") onChange(); };
-    document.addEventListener("visibilitychange", onVisible);
-    source.addEventListener("mailbox.changed", onChange);
-    source.addEventListener("flags_changed", onChange);
-    source.addEventListener("message_moved", onChange);
-    source.addEventListener("message_deleted", onChange);
-    source.addEventListener("changed", onChange);
-    return () => {
-      active = false;
-      if (debounce !== undefined) window.clearTimeout(debounce);
-      document.removeEventListener("visibilitychange", onVisible);
-      source.close();
-    };
-  }, [session?.authenticated, folder, query, offset, loadCounts]);
+    if (!session?.authenticated || !address) return;
+    const stop = watchMailCounts(async () => {
+      const revision = ++countsRevision.current;
+      const response = await webmail("/folder-counts?live=true", {
+        cache: "no-store", signal: AbortSignal.timeout(12000),
+      });
+      if (revision !== countsRevision.current) return;
+      if (response.status === 401) { window.location.assign("/webmail"); return; }
+      if (!response.ok) throw Error("Counts unavailable");
+      const data = await response.json();
+      if (revision !== countsRevision.current || data.address !== address || !Array.isArray(data.items)) return;
+      setCounts(data.items);
+    }, false, () => refreshPage.current?.());
+    return () => { countsRevision.current++; stop(); };
+  }, [session?.authenticated, address]);
 
   // Reconcile the currently visible page without clearing selection or interrupting a reader.
-  // Polling is a fallback transport until the mailbox server exposes authenticated
-  // durable change events. Pause when hidden to avoid unnecessary network activity.
   useEffect(() => {
     if (!session?.authenticated) return;
     let cancelled = false;
     let busy = false;
+    let again = false;
     const reconcile = async () => {
-      if (cancelled || busy || document.visibilityState !== "visible") return;
+      if (cancelled || document.visibilityState !== "visible") return;
+      if (busy) { again = true; return; }
       busy = true;
       try {
         const params = new URLSearchParams({ folder, limit: String(PAGE_SIZE), offset: String(offset) });
@@ -755,24 +713,26 @@ export function HostedMailWorkspace() {
           return incoming;
         });
         setTotal(Number(payload.total || 0));
-        void loadCounts();
       } catch {
         // A transient sync failure must never block reading or editing mail.
       } finally {
         busy = false;
+        if (!cancelled && again) { again = false; void reconcile(); }
       }
     };
+    refreshPage.current = () => void reconcile();
     const interval = window.setInterval(() => void reconcile(), 30000);
     const onVisible = () => { if (document.visibilityState === "visible") void reconcile(); };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     return () => {
       cancelled = true;
+      refreshPage.current = null;
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [session?.authenticated, folder, query, offset, loadCounts]);
+  }, [session?.authenticated, folder, query, offset]);
 
   useEffect(() => {
     const refreshContacts = () => void loadBusinessContacts();

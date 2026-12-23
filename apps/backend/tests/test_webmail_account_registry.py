@@ -600,3 +600,49 @@ def test_sidebar_restored_after_login_with_mailbox_isolation(accounts, monkeypat
     finally:
         store.delete(f"webmail:sidebar:v1:hosted:{address}", f"webmail:sidebar:v1:hosted:{other}",
                      f"webmail:sidebar:v1:external:{address}", f"webmail:appearance:v1:hosted:{address}")
+
+
+def test_live_counts_use_selected_mailbox_and_skip_contact_discovery(accounts, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail
+    from app.services import webmail_polish
+
+    _, browser, session = accounts
+    app = FastAPI()
+    app.include_router(webmail.router)
+    token = browser()
+    selector = registry.register_authenticated_session(token, session("secondary@example.test"))
+    headers = {"x-imail-account-id": selector, "x-imail-account-request": "1"}
+    scans = []
+    monkeypatch.setattr(webmail_polish, "_scan_contact_folder", lambda *args: scans.append(True))
+
+    class Mailbox:
+        def __init__(self, address):
+            self.address = address
+
+        def list(self):
+            return "OK", [b'() "/" "INBOX"']
+
+        def status(self, name, fields):
+            assert name == "INBOX"
+            unseen = 5 if self.address == "secondary@example.test" else 2
+            return "OK", [f"INBOX (MESSAGES 10 UNSEEN {unseen})".encode()]
+
+        def logout(self):
+            pass
+
+    monkeypatch.setattr(webmail_polish, "_imap", lambda address, password: Mailbox(address))
+    url = "/webmail/folder-counts?live=true"
+    with TestClient(app) as client:
+        assert client.get(url).status_code == 401
+        client.cookies.set(webmail.settings.webmail_session_cookie_name, session("primary@example.test"))
+        client.cookies.set(webmail.ACCOUNT_COOKIE, token)
+        assert client.get(url).json()["items"][0]["unseen"] == 2
+        result = client.get(url, headers=headers)
+        assert "no-store" in result.headers["cache-control"]
+        assert result.json() == {"address": "secondary@example.test",
+                                 "items": [{"name": "INBOX", "messages": 10, "unseen": 5}]}
+        assert scans == []
+        assert client.get("/webmail/folder-counts").is_success
+        assert scans

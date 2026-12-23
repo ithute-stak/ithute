@@ -804,9 +804,12 @@ def list_folders(request: Request, token: Annotated[str | None, Cookie(alias=set
 
 
 @router.get("/folder-counts")
-def counts(request: Request, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+def counts(request: Request, response: Response, token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None, live: bool = False):
     address, password = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
     try:
+        if live:
+            return {"address": address, "items": folder_counts(address, password, discover_contacts=False)}
         return {"items": folder_counts(address, password)}
     except WebmailError as exc:
         raise _failure(exc) from exc

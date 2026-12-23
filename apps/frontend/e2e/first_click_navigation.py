@@ -158,7 +158,7 @@ def main():
                 elif path.endswith("/folders"):
                     payload = {"items": [{"name": name} for name in ("Sent", "INBOX", "Archive")]}
                 elif path.endswith("/folder-counts"):
-                    payload = {"items": [{"name": name, "messages": 300, "unseen": value}
+                    payload = {"address": account["address"], "items": [{"name": name, "messages": 300, "unseen": value}
                                          for name, value in unseen.items()]}
                 elif path.endswith("/messages"):
                     payload = {"total": 1, "items": [{
@@ -168,6 +168,13 @@ def main():
                     }]}
                 route.fulfill(status=200, json=payload)
 
+            page.add_init_script("""window.EventSource = class extends EventTarget {
+                constructor(url) {
+                    super();
+                    if (url.endsWith('/webmail/events/stream')) window.mailStream = this;
+                }
+                close() { if (window.mailStream === this) window.mailStream = null; }
+            };""")
             page.route("**/api/v1/**", mailbox)
             for theme, background in (("light", "rgb(229, 246, 237)"), ("dark", "rgb(25, 59, 43)")):
                 account["theme"] = theme
@@ -210,6 +217,13 @@ def main():
                 assert archive.inner_text().strip() == "99+"
                 assert archive.get_attribute("title") == "Archive, 123 unread"
                 assert rail.get_by_role("button", name="Sent", exact=True).locator("[data-imail-unread-count]").count() == 0
+                unseen.update(INBOX=8)
+                page.evaluate("window.mailStream.dispatchEvent(new Event('mailbox.changed'))")
+                inbox.locator('[data-imail-unread-count="8"]').wait_for(timeout=4000)
+                unseen.update(INBOX=9)
+                page.evaluate("window.mailStream.dispatchEvent(new Event('ready'))")
+                inbox.locator('[data-imail-unread-count="9"]').wait_for(timeout=4000)
+                print("Live arrival and reconnect updated counts without refresh")
                 unseen.update(INBOX=0, Sent=3)
                 page.locator('header button[title="Refresh"]:visible').first.click()
                 rail.locator('[data-imail-unread-count="3"]').wait_for()

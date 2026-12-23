@@ -1,6 +1,7 @@
 "use client";
 
 import { useMailSidebar } from "../use-mail-sidebar";
+import { watchMailCounts } from "../mail-live-counts";
 import { MailIconRail } from "../mail-icon-rail";
 import Link from "next/link";
 import {
@@ -221,7 +222,7 @@ export default function ExternalWebmailPage() {
   const countsRevision = useRef(0);
   const loadFolders = useCallback(async () => {
     const revision = ++countsRevision.current;
-    const [foldersResponse, countsResponse] = await Promise.all([external("/folders"), external("/folder-counts")]);
+    const [foldersResponse, countsResponse] = await Promise.all([external("/folders", { signal: AbortSignal.timeout(15000) }), external("/folder-counts", { cache: "no-store", signal: AbortSignal.timeout(15000) })]);
     if (revision !== countsRevision.current) return;
     if (foldersResponse.status === 401 || countsResponse.status === 401) { setSession(null); return; }
     if (foldersResponse.ok) setFolders((await foldersResponse.json()).items || []);
@@ -284,8 +285,10 @@ export default function ExternalWebmailPage() {
 
   useEffect(() => {
     if (!session) return;
-    const timer = window.setInterval(() => { void loadFolders(); }, 20000);
-    return () => window.clearInterval(timer);
+    const stop = watchMailCounts(async () => {
+      await loadFolders();
+    }, true);
+    return () => { countsRevision.current++; stop(); };
   }, [loadFolders, session]);
 
   useEffect(() => {

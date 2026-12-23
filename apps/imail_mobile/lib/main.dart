@@ -193,6 +193,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_themes?.refresh());
+      alerts.refreshCounts();
       _sync();
     }
   }
