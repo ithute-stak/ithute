@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,7 @@ from app.db.session import SessionLocal
 from app.models import ConnectedMailAccount, Mailbox, MailboxStatus, ScheduledMail
 from app.services.connected_mail import ConnectedMailError, config_for_account, send_message as send_connected
 from app.services.webmail_polish import send_rich_message
+from app.services.webmail import retire_sent_draft
 
 
 _worker_started = False
@@ -59,6 +61,7 @@ def _deliver(job_id: str) -> None:
 
         has_invoice = any(item.get("invoice_ticket") for item in row.attachments_json or [])
         staged = []
+        cleanup = None
         try:
             if row.connected_account_id:
                 account = db.get(ConnectedMailAccount, row.connected_account_id)
@@ -94,8 +97,11 @@ def _deliver(job_id: str) -> None:
                     attachments=[{k: v for k, v in item.items() if not k.startswith("invoice_")} for item in files],
                     request_read_receipt=bool(row.request_read_receipt),
                 )
-                if staged and result.get("sent") is not True:
-                    raise RuntimeError("Invoice delivery unconfirmed")
+                if result.get("sent") is not True:
+                    raise RuntimeError("Delivery unconfirmed")
+                source = getattr(row, "source_key", "") or ""
+                if source.startswith("hosted:draft:"):
+                    cleanup = (mailbox.address, password, source)
             row.status = "sent"
             row.sent_at = datetime.now(timezone.utc)
             row.error = None
@@ -109,6 +115,15 @@ def _deliver(job_id: str) -> None:
             row.status = "failed"
             row.auth_secret_encrypted = None
         db.commit()
+        # Never turn post-send housekeeping into a second delivery.
+        if cleanup and row.status == "sent":
+            address, password, source = cleanup
+            try:
+                _, _, generation, uid = source.split(":")
+                if not retire_sent_draft(address, password, int(generation), int(uid)):
+                    logging.warning("Scheduled mail sent, draft cleanup unconfirmed for job %s", job_id)
+            except Exception:
+                logging.warning("Scheduled mail sent, draft cleanup failed for job %s", job_id)
 
 
 def process_due_scheduled_mail(max_jobs: int = 20) -> int:
