@@ -836,7 +836,9 @@ void main() {
       child: const MaterialApp(home: InboxScreen())));
     await tester.pumpAndSettle();
     void check(int total) {
-      expect(find.byTooltip('INBOX, $total unread'), findsOneWidget);
+      expect(find.descendant(of: find.byType(MailFolderNavigation), matching: find.text('$total')),
+          findsOneWidget, reason: 'The mailbox badge should show $total');
+      expect(find.byTooltip('$total unread in Inbox · Notifications'), findsOneWidget);
       expect(mailbox.state.messages.first['seen'] == true, total == 6);
       expect(find.textContaining('2 loaded messages · ${total - 5} unread'), findsOneWidget);
     }
