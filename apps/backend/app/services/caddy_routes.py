@@ -132,7 +132,12 @@ def reload_caddy() -> None:
             timeout=10,
         )
         adapted.raise_for_status()
-        loaded = httpx.post(f"{base}/load", json=adapted.json(), timeout=20)
+        payload = adapted.json()
+        # Caddy's /adapt response wraps the native config alongside warnings.
+        config = payload.get("result", payload) if isinstance(payload, dict) else None
+        if not isinstance(config, dict) or not config.get("apps", {}).get("http", {}).get("servers"):
+            raise CaddyRouteError("Adapted configuration has no HTTP servers")
+        loaded = httpx.post(f"{base}/load", json=config, timeout=20)
         loaded.raise_for_status()
     except (httpx.HTTPError, ValueError) as exc:
         raise CaddyRouteError(f"Caddy reload failed: {exc.__class__.__name__}") from exc

@@ -34,9 +34,17 @@ export default function Setup() {
     const saved = sessionStorage.getItem(storage) || "";
     setName(saved);
     if (saved) setSubmitted(saved);
-    void apiFetch("/me/memberships", { cache: "no-store" }).then(async r => {
+    void apiFetch("/auth/me", { cache: "no-store" }).then(async r => {
       if (!r.ok) { setGuest(true); return; }
-      const rows: Org[] = await r.json();
+      const me = await r.json();
+      let rows: Org[];
+      if (me.is_platform_owner === true) {
+        const tenants = await request<{id:string;name:string;status:string}[]>("/tenants");
+        rows = tenants.filter(t => t.status === "active").map(t => ({tenant_id:t.id, tenant_name:t.name}));
+      } else {
+        const memberships = await request<(Org & {status:string;tenant_status:string})[]>("/me/memberships");
+        rows = memberships.filter(m => m.status === "active" && m.tenant_status === "active");
+      }
       setOrgs(rows);
       if (rows.length === 1) setTenant(rows[0].tenant_id);
     }).catch(() => setGuest(true));

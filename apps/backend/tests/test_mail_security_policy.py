@@ -21,3 +21,5 @@ def test_mta_sts_caddy_route_serves_only_well_known_policy(monkeypatch):
     assert "/.well-known/mta-sts.txt" in rendered
     assert "version: STSv1" in rendered
     assert "respond 404" in rendered
+    assert "`" + mail_security_policy.mta_sts_policy("example.com") + "`" in rendered
+    assert "text/plain" in rendered
