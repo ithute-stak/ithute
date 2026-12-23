@@ -60,6 +60,8 @@ type Props = {
   onMinimized: (value: boolean) => void;
   onExpanded: (value: boolean) => void;
   onShowCcBcc: (value: boolean) => void;
+  onSaveClose?: () => void;
+  onRecover?: () => void;
   onClose: () => void;
   onDiscard: () => void;
   onSaveDraft: () => void;
@@ -212,7 +214,7 @@ async function preparePicture(file: File, editor: HTMLElement, width: number) {
   }
 }
 
-export function MailCompose({ address, compose, setCompose, loading, minimized, expanded, showCcBcc, signatureHtml, onMinimized, onExpanded, onShowCcBcc, onClose, onDiscard, onSaveDraft, onSend, onAttach }: Props) {
+export function MailCompose({ onSaveClose, onRecover, address, compose, setCompose, loading, minimized, expanded, showCcBcc, signatureHtml, onMinimized, onExpanded, onShowCcBcc, onClose, onDiscard, onSaveDraft, onSend, onAttach }: Props) {
   const editorRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<Range | null>(null);
   const [ribbon, setRibbon] = useState<"Home" | "Insert" | "Color">("Home");
@@ -396,8 +398,12 @@ export function MailCompose({ address, compose, setCompose, loading, minimized, 
   return <div className={`fixed z-[80] ${expanded ? "inset-0 flex items-center justify-center bg-black/30 p-3 sm:p-6" : "bottom-0 right-0 sm:right-5"}`}>
     <form onSubmit={handleSubmit} className={`mail-compose-window flex overflow-hidden bg-white shadow-2xl ${expanded ? "h-[94vh] w-full max-w-6xl rounded-2xl" : minimized ? "h-11 w-[min(94vw,470px)] rounded-t-xl" : "h-[min(850px,100dvh)] sm:h-[min(850px,calc(100dvh-40px))] w-[min(100vw,920px)] rounded-t-xl"}`}>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-12 shrink-0 items-center border-b-2 border-[#cdab50] bg-[color:var(--imail-mist)] px-3 sm:px-4"><p className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[color:var(--imail-night-hover)]">New message</p><span className="mr-3 hidden text-xs text-[color:var(--imail-night-hover)] sm:inline">{compose.bodyText.trim().split(/\s+/).filter(Boolean).length} words</span><div className="flex items-center gap-0.5"><ToolButton title={minimized ? "Restore" : "Minimize"} onClick={() => onMinimized(!minimized)}>{minimized ? <Maximize2 size={14} /> : <Minimize2 size={14} />}</ToolButton><ToolButton title={expanded ? "Exit full screen" : "Full screen"} onClick={() => { onExpanded(!expanded); onMinimized(false); }}><Maximize2 size={14} /></ToolButton><ToolButton title="Save and close" onClick={onClose}><X size={16} /></ToolButton></div></div>
+        <div className="flex h-12 shrink-0 items-center border-b-2 border-[#cdab50] bg-[color:var(--imail-mist)] px-3 sm:px-4"><p className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[color:var(--imail-night-hover)]">New message</p><span className="mr-3 hidden text-xs text-[color:var(--imail-night-hover)] sm:inline">{compose.bodyText.trim().split(/\s+/).filter(Boolean).length} words</span><div className="flex items-center gap-0.5"><ToolButton title={minimized ? "Restore" : "Minimize"} onClick={() => onMinimized(!minimized)}>{minimized ? <Maximize2 size={14} /> : <Minimize2 size={14} />}</ToolButton><ToolButton title={expanded ? "Exit full screen" : "Full screen"} onClick={() => { onExpanded(!expanded); onMinimized(false); }}><Maximize2 size={14} /></ToolButton><ToolButton title="Save and close" onClick={onSaveClose ?? onClose}><X size={16} /></ToolButton></div></div>
         {!minimized ? <>
+          {onRecover && <div className="flex items-center justify-between gap-3 bg-amber-50 px-4 py-2 text-xs text-amber-950">
+            <span>A local copy may already have been sent. Check Sent before using it.</span>
+            <button type="button" className="shrink-0 font-bold underline" onClick={onRecover}>Recover local copy</button>
+          </div>}
           <div className="shrink-0 bg-white px-3 sm:px-4">
             <div className="flex min-h-11 items-center border-b border-[#e5e7eb]"><span className="w-12 shrink-0 text-xs font-semibold text-[#5b6575]">From</span><select value={senderKey} onChange={(event) => setSenderKey(event.target.value)} className="min-w-0 flex-1 bg-transparent py-2.5 text-sm font-medium text-slate-700 outline-none"><option value="hosted">{senders[0]?.displayName ? `${senders[0].displayName} <${senders[0].address}>` : senders[0]?.address || address}</option>{senders.slice(1).map((item) => <option key={item.key} value={item.key}>{item.displayName ? `${item.displayName} <${item.address}>` : item.address}{item.provider ? ` · ${item.provider}` : ""}</option>)}</select></div>
             <RecipientField label="To" value={compose.to} onChange={(value) => setCompose((current) => ({ ...current, to: value }))} placeholder="Type a name or email, then press Enter" required trailing={ccBccToggle} />
