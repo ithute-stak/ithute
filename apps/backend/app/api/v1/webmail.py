@@ -65,6 +65,7 @@ from app.services.webmail_polish import (
     folder_counts,
     internal_chat_messages,
     relationship_notes,
+    relationship_changes,
     relationship_tasks,
     save_contact,
     save_signature,
@@ -1285,6 +1286,22 @@ def get_contacts(request: Request, q: str = Query(default="", max_length=255), t
     address, _ = _scoped_credentials(request, token)
     try:
         return {"items": contacts(address, q)}
+    except WebmailError as exc:
+        raise _failure(exc) from exc
+
+
+@router.get("/business-changes")
+def get_business_changes(
+    request: Request,
+    response: Response,
+    email: WebmailAddress | None = None,
+    since: str = Query(default="", max_length=64),
+    token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+):
+    address, _ = _scoped_credentials(request, token)
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return relationship_changes(address, email, since)
     except WebmailError as exc:
         raise _failure(exc) from exc
 

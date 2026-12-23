@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
 import '../compose/compose_screen.dart';
@@ -15,7 +16,53 @@ class BusinessContacts extends StatefulWidget {
   State<BusinessContacts> createState() => _BusinessContactsState();
 }
 
-class _BusinessContactsState extends State<BusinessContacts> {
+mixin _ContactSync<T extends StatefulWidget> on State<T> {
+  Timer? _timer;
+  String _revision = '';
+  bool _checking = false;
+  MailApi get syncApi;
+  String? get peer => null;
+  void applyChanges(_Row changes);
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 600), (_) => checkChanges());
+  }
+
+  Future<void> checkChanges() async {
+    if (!mounted || _checking || ModalRoute.of(context)?.isCurrent != true ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) return;
+    _checking = true;
+    try {
+      final changes = await syncApi.get('business-changes', {
+        'since': _revision, if (peer != null) 'email': peer!,
+      });
+      final revision = changes['revision'];
+      if (!mounted || revision is! String || revision == _revision) return;
+      if (peer != null || _revision.isNotEmpty) applyChanges(changes);
+      _revision = revision;
+    } catch (_) {
+      // Keep the last successful revision and retry without clearing the view.
+    } finally {
+      _checking = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+}
+
+class _BusinessContactsState extends State<BusinessContacts> with _ContactSync<BusinessContacts> {
+  @override
+  MailApi get syncApi => widget.api;
+  @override
+  void applyChanges(_Row changes) => setState(() => pending = load());
+
   late Future<_Row> pending = load();
   String query = '';
   Future<_Row> load() => widget.api.get('business-contacts', {'limit': '50'});
@@ -68,7 +115,15 @@ class _Relationship extends StatefulWidget {
   State<_Relationship> createState() => _RelationshipState();
 }
 
-class _RelationshipState extends State<_Relationship> {
+class _RelationshipState extends State<_Relationship> with _ContactSync<_Relationship> {
+  _Row? latest;
+  @override
+  MailApi get syncApi => widget.api;
+  @override
+  String get peer => widget.email;
+  @override
+  void applyChanges(_Row changes) => setState(() => latest = changes);
+
   late Future<_Row> pending = load();
   bool busy = false;
   Future<_Row> load() => widget.api.get('business-workspace', {'email': widget.email});
@@ -79,7 +134,13 @@ class _RelationshipState extends State<_Relationship> {
     setState(() => busy = true);
     try {
       await widget.api.request(method, path, body: {'email': widget.email, ...fields}).timeout(const Duration(seconds: 30));
-      if (mounted) refresh();
+      if (mounted) {
+        if (path == 'business-chat') {
+          refresh();
+        } else {
+          await checkChanges();
+        }
+      }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Update not confirmed. Refresh before retrying.')));
     } finally {
@@ -140,7 +201,7 @@ class _RelationshipState extends State<_Relationship> {
       final data = snapshot.requireData;
       final overview = data['overview'] as Map;
       final contact = data['contact'] as Map;
-      final pinned = contact['pinned'] == true;
+      final pinned = (latest?['pinned'] ?? contact['pinned']) == true;
       final pages = <String, Widget>{
         'Overview': ListView(padding: const EdgeInsets.all(16), children: [
           Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -162,8 +223,8 @@ class _RelationshipState extends State<_Relationship> {
         'Emails': section('emails', data['emails']),
         'Documents': section('documents', data['documents']),
         'People': section('people', data['company']['people']),
-        'Notes': section('notes', data['notes'], action: 'notes'),
-        'Tasks': section('tasks', data['tasks'], action: 'tasks'),
+        'Notes': section('notes', latest?['notes'] ?? data['notes'], action: 'notes'),
+        'Tasks': section('tasks', latest?['tasks'] ?? data['tasks'], action: 'tasks'),
         'Activity': section('activity', data['timeline']),
         if (overview['internal_chat'] == true) 'Chat': section('messages', data['chat'], action: 'chat'),
       };

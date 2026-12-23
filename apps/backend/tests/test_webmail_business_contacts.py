@@ -9,6 +9,18 @@ class _FakeRedis:
         self.hashes: dict[str, dict[str, str]] = {}
         self.lists: dict[str, list[str]] = {}
 
+    def pipeline(self):
+        return self
+
+    def execute(self):
+        pass
+
+    def get(self, key):
+        return self.values.get(key)
+
+    def set(self, key, value):
+        self.values[key] = value
+
     def setex(self, key: str, ttl: int, value: str):
         assert ttl == webmail_polish.PRESENCE_TTL_SECONDS
         self.values[key] = value
@@ -140,3 +152,37 @@ def test_business_workspace_scopes_contacts_and_internal_chat(monkeypatch):
     assert external["chat"] == []
     assert [row["email"] for row in external["company"]["people"]] == [client]
     assert routes.get_business_workspace(None, coworker, token=None)["overview"]["internal_chat"] is True
+
+
+def test_relationship_sync_is_lightweight_and_scoped(monkeypatch):
+    from fastapi import Response
+    from app.api.v1 import webmail as routes
+
+    store = _FakeRedis()
+    monkeypatch.setattr(webmail_polish, "_redis", lambda: store)
+    monkeypatch.setattr(routes, "_scoped_credentials", lambda request, token: (token, "test"))
+    owner, peer = "a@example.org", "client@example.net"
+
+    def read(since="", address=owner, email=peer):
+        response = Response()
+        result = routes.get_business_changes(None, response, email, since, address)
+        assert "no-store" in response.headers["Cache-Control"]
+        return result
+
+    previous = read()["revision"]
+    assert read(previous) == {"revision": previous}
+    webmail_polish.set_contact_pinned(owner, peer, True)
+    state = read(previous)
+    assert state["pinned"]
+    assert read(email=None) == {"revision": state["revision"]}
+    webmail_polish.add_relationship_note(owner, peer, "Private")
+    state = read(state["revision"])
+    assert state["notes"][0]["text"] == "Private"
+    webmail_polish.add_relationship_task(owner, peer, "Follow up")
+    state = read(state["revision"])
+    assert state["tasks"][0]["text"] == "Follow up"
+    assert read(state["revision"]) == {"revision": state["revision"]}
+    for other in [read(address="b@example.org"), read(email="other@example.net")]:
+        assert not other["notes"] and not other["tasks"] and not other["pinned"]
+    webmail_polish.set_contact_pinned(owner, peer, False)
+    assert read(state["revision"])["pinned"] is False

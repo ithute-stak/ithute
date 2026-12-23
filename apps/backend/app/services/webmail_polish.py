@@ -5,6 +5,7 @@ import json
 import re
 import smtplib
 import ssl
+from uuid import uuid4
 from datetime import datetime, timezone
 from email import policy
 from email.message import EmailMessage
@@ -283,6 +284,28 @@ def contact_presence(addresses: list[str]) -> dict[str, bool]:
     return {value: bool(values[index]) for index, value in enumerate(clean)}
 
 
+def _revision_key(address: str) -> str:
+    return f"webmail:relationship-revision:{_normal_contact(address)}"
+
+
+def relationship_changes(address: str, email: str | None, since: str) -> dict:
+    """Read the revision first so a concurrent write is replayed on the next tick."""
+    try:
+        store = _redis()
+        revision = store.get(_revision_key(address)) or "initial"
+        if since == revision or not email:
+            return {"revision": revision}
+        meta = _contact_metadata(store.hget(_contact_meta_key(_normal_contact(address)), _normal_contact(email)))
+        return {
+            "revision": revision,
+            "pinned": bool(meta.get("pinned")),
+            "notes": relationship_notes(address, email),
+            "tasks": relationship_tasks(address, email),
+        }
+    except redis.RedisError as exc:
+        raise WebmailError("Webmail relationship store is unavailable") from exc
+
+
 def set_contact_pinned(address: str, email_address: str, pinned: bool) -> dict:
     owner = _normal_contact(address)
     email_address = _normal_contact(email_address)
@@ -293,7 +316,10 @@ def set_contact_pinned(address: str, email_address: str, pinned: bool) -> dict:
         meta_key = _contact_meta_key(owner)
         meta = _contact_metadata(store.hget(meta_key, email_address))
         meta["pinned"] = bool(pinned)
-        store.hset(meta_key, email_address, json.dumps(meta, separators=(",", ":")))
+        pipe = store.pipeline()
+        pipe.hset(meta_key, email_address, json.dumps(meta, separators=(",", ":")))
+        pipe.set(_revision_key(owner), uuid4().hex)
+        pipe.execute()
     except redis.RedisError as exc:
         raise WebmailError("Webmail contacts store is unavailable") from exc
     return {"email": email_address, "pinned": bool(pinned)}
@@ -321,8 +347,11 @@ def add_relationship_note(address: str, email_address: str, text: str) -> dict:
     try:
         store = _redis()
         key = _relationship_key("notes", address, email_address)
-        store.lpush(key, json.dumps(item, separators=(",", ":")))
-        store.ltrim(key, 0, 99)
+        pipe = store.pipeline()
+        pipe.lpush(key, json.dumps(item, separators=(",", ":")))
+        pipe.ltrim(key, 0, 99)
+        pipe.set(_revision_key(address), uuid4().hex)
+        pipe.execute()
     except redis.RedisError as exc:
         raise WebmailError("Webmail relationship store is unavailable") from exc
     return item
@@ -351,8 +380,11 @@ def add_relationship_task(address: str, email_address: str, text: str, due_at: s
     try:
         store = _redis()
         key = _relationship_key("tasks", address, email_address)
-        store.lpush(key, json.dumps(item, separators=(",", ":")))
-        store.ltrim(key, 0, 99)
+        pipe = store.pipeline()
+        pipe.lpush(key, json.dumps(item, separators=(",", ":")))
+        pipe.ltrim(key, 0, 99)
+        pipe.set(_revision_key(address), uuid4().hex)
+        pipe.execute()
     except redis.RedisError as exc:
         raise WebmailError("Webmail relationship store is unavailable") from exc
     return item
