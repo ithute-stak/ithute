@@ -90,6 +90,28 @@ export function chooseTheme(theme: MailTheme) {
   window.dispatchEvent(new CustomEvent(THEME_CHOICE, { detail: theme }));
 }
 
+export function MailAppearanceSwitch() {
+  const { preferences, setPreferences } = useMailPreferences();
+  const Icon = preferences.theme === "system" ? Monitor : preferences.theme === "dark" ? Moon : Sun;
+  return (
+    <label title="Appearance" className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full border border-current/20 text-[color:var(--imail-brand)] hover:bg-black/5 focus-within:ring-2 focus-within:ring-[#cdab50] dark:text-white">
+      <Icon size={18} aria-hidden="true" />
+      <select aria-label="Appearance" value={preferences.theme}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+        onChange={event => {
+          const theme = event.target.value as MailTheme;
+          chooseTheme(theme);
+          setPreferences(current => ({ ...current, theme }));
+        }}>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="system">System</option>
+        <option value="ithute">Ithute Green</option>
+      </select>
+    </label>
+  );
+}
+
 export function ThemeStatus() {
   const [message, setMessage] = useState("");
   useEffect(() => {
