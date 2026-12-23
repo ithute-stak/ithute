@@ -166,6 +166,10 @@ def main():
                         "subject": "Unread example", "seen": False, "snippet": "Preview",
                         "date": "2026-01-01T08:00:00Z", "attachments": [],
                     }]}
+                    if unseen["INBOX"] in (8, 9, 10):
+                        payload["items"].insert(0, {**payload["items"][0],
+                            "uid": str(unseen["INBOX"]), "subject": f"Live letter {unseen['INBOX']}"})
+                        payload["total"] = 2
                 route.fulfill(status=200, json=payload)
 
             page.add_init_script("""window.EventSource = class extends EventTarget {
@@ -220,10 +224,16 @@ def main():
                 unseen.update(INBOX=8)
                 page.evaluate("window.mailStream.dispatchEvent(new Event('mailbox.changed'))")
                 inbox.locator('[data-imail-unread-count="8"]').wait_for(timeout=4000)
+                page.get_by_text("Live letter 8", exact=True).first.wait_for(timeout=4000)
                 unseen.update(INBOX=9)
                 page.evaluate("window.mailStream.dispatchEvent(new Event('ready'))")
                 inbox.locator('[data-imail-unread-count="9"]').wait_for(timeout=4000)
-                print("Live arrival and reconnect updated counts without refresh")
+                page.get_by_text("Live letter 9", exact=True).first.wait_for(timeout=4000)
+                unseen.update(INBOX=10)
+                page.evaluate("window.dispatchEvent(new Event('online'))")
+                page.get_by_text("Live letter 10", exact=True).first.wait_for(timeout=4000)
+                assert page.get_by_text("Live letter 10", exact=True).count() == 1
+                print("Arrival, stream recovery and online updated the inbox without refresh")
                 unseen.update(INBOX=0, Sent=3)
                 page.locator('header button[title="Refresh"]:visible').first.click()
                 rail.locator('[data-imail-unread-count="3"]').wait_for()

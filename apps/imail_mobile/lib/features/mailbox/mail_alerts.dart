@@ -46,6 +46,7 @@ class MailAlerts extends ChangeNotifier {
   int _generation = 0;
   bool _busy = false;
   bool _again = false;
+  bool _signalled = false;
   InboxCounts? counts;
   Map<String, int> _unread = const {};
   Map<String, int> unreadFor(String address) =>
@@ -81,8 +82,11 @@ class MailAlerts extends ChangeNotifier {
           if (_debounce?.isActive == true) return;
           _debounce = Timer(const Duration(milliseconds: 200), () {
             if (_generation != generation) return;
+            if (_streamReady && !web.document.hidden) {
+              _signalled = true;
+              onChange();
+            }
             refreshCounts();
-            if (_streamReady) onChange();
           });
         }
         final listener = signal.toJS;
@@ -112,6 +116,8 @@ class MailAlerts extends ChangeNotifier {
       return;
     }
     final generation = _generation;
+    final signalled = _signalled;
+    _signalled = false;
     _busy = true;
     try {
       final session = await mailbox.api.get('session');
@@ -144,6 +150,10 @@ class MailAlerts extends ChangeNotifier {
         notifyListeners();
         return;
       }
+      // Delivery can coincide with a read on another device. The stricter
+      // notification policy must never prevent refreshing the list.
+      final changed = counts != null &&
+          (counts!.total != next.total || counts!.unread != next.unread);
       final arrived = next.arrivedSince(counts);
       counts = next;
       if (arrived && web.document.hidden && browser) {
@@ -158,7 +168,7 @@ class MailAlerts extends ChangeNotifier {
         onArrival();
       }
       notifyListeners();
-      if (arrived && !_streamReady && !web.document.hidden) onChange();
+      if (changed && !web.document.hidden && !signalled) onChange();
     } on MailSessionExpired {
       if (generation == _generation) _reset();
     } catch (_) {
@@ -199,7 +209,7 @@ class MailAlerts extends ChangeNotifier {
     _streamReady = false;
     _debounce?.cancel();
     _fallback?.cancel();
-    _busy = _again = false;
+    _busy = _again = _signalled = false;
     counts = null;
     _unread = const {};
     inApp = badge = true;

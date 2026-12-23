@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../core/imail_brand.dart';
 import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
@@ -61,9 +62,36 @@ class _UnifiedInboxState extends State<UnifiedInbox> {
   };
   late Future<UnifiedPage> page = UnifiedPage.load(sources);
   bool opening = false;
+  bool syncing = false;
+  late final Timer timer;
+
+  @override
+  void initState() {
+    super.initState();
+    syncing = true;
+    unawaited(page.whenComplete(() { syncing = false; }));
+    timer = Timer.periodic(const Duration(seconds: 15), (_) => sync());
+  }
+
+  Future<void> sync() async {
+    if (opening || syncing || !mounted ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) return;
+    syncing = true;
+    final previous = page;
+    try {
+      final result = await UnifiedPage.load(sources);
+      if (mounted && !opening && identical(page, previous)) {
+        setState(() { page = Future.value(result); });
+      }
+    } finally {
+      syncing = false;
+    }
+  }
 
   @override
   void dispose() {
+    timer.cancel();
     for (final api in sources.values) {
       api.close();
     }
@@ -102,7 +130,7 @@ class _UnifiedInboxState extends State<UnifiedInbox> {
     ]),
     body: FutureBuilder<UnifiedPage>(future: page, builder: (context, snapshot) {
       if (snapshot.hasError) return Center(child: TextButton(onPressed: refresh, child: const Text('Retry')));
-      if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+      if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
       final result = snapshot.requireData;
       return RefreshIndicator(onRefresh: refresh, child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),

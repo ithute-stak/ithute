@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { watchMailCounts } from "../mail-live-counts";
 import { MailContent, MailPrivacyNote } from "../mail-content";
 import { API, initials, senderName, shortDate, type Attachment } from "../mail-types";
 
@@ -143,6 +144,25 @@ export default function UnifiedInboxPage() {
     if (account) setAccountFilter(account);
     void load("");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A connected provider can receive mail without a primary mailbox event.
+  // Reuse the visible-tab fallback and serialize requests across all sources.
+  useEffect(() => {
+    if (loading) return;
+    let active = true;
+    const stop = watchMailCounts(async () => {
+      if (document.hidden) return;
+      const params = new URLSearchParams({ limit: "120" });
+      if (payload.query) params.set("q", payload.query);
+      const response = await mailApi(`/unified/inbox?${params}`, {
+        cache: "no-store", signal: AbortSignal.timeout(25000),
+      });
+      if (!active || !response.ok) return;
+      const next = await response.json();
+      if (active && Array.isArray(next.items)) setPayload(next);
+    });
+    return () => { active = false; stop(); };
+  }, [loading, payload.query]);
 
   const accounts = useMemo(() => {
     const map = new Map<string, { key: string; label: string; address: string; provider: string }>();

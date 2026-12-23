@@ -4,7 +4,7 @@ import { API } from "./mail-types";
 
 // Events are hints. Always fetch authenticated counts instead of trusting an
 // event payload that may predate a read, a folder move or an account switch.
-export function watchMailCounts(refresh: () => Promise<void>, external = false, changed?: () => void) {
+export function watchMailCounts(refresh: () => Promise<void | number>, external = false, changed?: () => void) {
   let active = true;
   let pending = false;
   let dirty = false;
@@ -14,19 +14,26 @@ export function watchMailCounts(refresh: () => Promise<void>, external = false, 
   let retry: number | undefined;
   let stream: EventSource | undefined;
   let socket: WebSocket | undefined;
+  let inboxTotal: number | undefined;
   let last = Date.now();
 
   async function run() {
     queued = undefined;
     if (!active) return;
-    if (messagesDirty && !document.hidden) {
+    const signalled = messagesDirty && !document.hidden;
+    if (signalled) {
       messagesDirty = false;
       changed?.();
     }
     if (pending) { dirty = true; return; }
     pending = true;
     try {
-      await refresh();
+      const total = await refresh();
+      // A delivery can precede the first stream snapshot or happen during an outage.
+      if (active && typeof total === "number") {
+        if (!signalled && inboxTotal !== total && !document.hidden) changed?.();
+        inboxTotal = total;
+      }
       last = Date.now();
     } catch {
       connected = false;
@@ -86,7 +93,7 @@ export function watchMailCounts(refresh: () => Promise<void>, external = false, 
     } catch { degraded(); }
   }
 
-  function resume() { if (!document.hidden) schedule(); }
+  function resume() { if (!document.hidden) onChange(); }
   connect();
   // Catch missed deliveries during the server's first IMAP snapshot.
   const initial = window.setTimeout(resume, 6500);
