@@ -1,5 +1,6 @@
 "use client";
 
+import { cacheCompose, clearComposeCache, readComposeCache, recoveryKey } from "./compose-cache";
 import { useMailSidebar } from "./use-mail-sidebar";
 import { useMailboxRows, useLiveMailbox } from "./mail-live-counts";
 import { MailIconRail } from "./mail-icon-rail";
@@ -422,6 +423,8 @@ export function HostedMailWorkspace() {
   const [businessContacts, setBusinessContacts] = useState<BusinessContact[]>([]);
   const [activeBusinessContact, setActiveBusinessContact] = useState("");
 
+  const originalDraft = useRef<ComposeState | null>(null);
+  const [recovery, setRecovery] = useState("");
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeKind, setComposeKind] = useState<ComposeKind>("new");
   const [compose, setCompose] = useState<ComposeState>(emptyCompose);
@@ -535,7 +538,7 @@ export function HostedMailWorkspace() {
         openComposer("new", { ...emptyCompose, to: draft.to.join(", "), cc: draft.cc.join(", "),
           bcc: draft.bcc.join(", "), subject: draft.subject, bodyText: draft.body_text,
           bodyHtml: draft.body_html, attachments: draft.attachments,
-          draftVersion: { uid: draft.uid, uidvalidity: draft.uidvalidity } });
+          draftVersion: { uid: draft.uid, uidvalidity: draft.uidvalidity } }, true);
         return;
       } catch {
         setNotice("Could not safely edit this draft. Opening it for viewing only.");
@@ -700,10 +703,7 @@ export function HostedMailWorkspace() {
     const timer = window.setTimeout(() => {
       try {
         const key = draftStorageKey(address);
-        const existing = JSON.parse(window.localStorage.getItem(key) || "null");
-        if (existing?.pendingId && (!hasComposeContent(compose) || JSON.stringify(existing.compose) === JSON.stringify(compose))) return;
-        if (hasComposeContent(compose)) window.localStorage.setItem(key, JSON.stringify(compose));
-        else window.localStorage.removeItem(key);
+        cacheCompose(window.localStorage, key, compose, originalDraft.current, hasComposeContent(compose));
       } catch {
         // Browser storage can be unavailable; the open composer still works.
       }
@@ -869,7 +869,19 @@ export function HostedMailWorkspace() {
 
   const closeComposer = useCallback(() => setComposeOpen(false), []);
 
-  function openComposer(kind: ComposeKind, next: ComposeState) {
+  const saveAndClose = useCallback(() => {
+    // Flush before the debounce is cancelled by closing the editor.
+    try {
+      if (address && hasComposeContent(compose)) {
+        cacheCompose(window.localStorage, draftStorageKey(address), compose, originalDraft.current, true);
+      }
+    } catch { /* Browser storage may be unavailable. */ }
+    setComposeOpen(false);
+  }, [address, compose]);
+
+  function openComposer(kind: ComposeKind, next: ComposeState, fromServer = false) {
+    originalDraft.current = fromServer ? next : null;
+    setRecovery("");
     setComposeKind(kind);
     setCompose(next);
     setShowCcBcc(Boolean(next.cc || next.bcc));
@@ -900,6 +912,10 @@ export function HostedMailWorkspace() {
         const { status } = await response.json();
         if (stopped || window.localStorage.getItem(key) !== raw) return;
         if (status === "sent") {
+          const editKey = recoveryKey(key, entry.compose);
+          if (editKey !== key && window.localStorage.getItem(editKey) === JSON.stringify(entry.compose)) {
+            window.localStorage.removeItem(editKey);
+          }
           window.localStorage.removeItem(key);
           if (folderKind(folder) === "drafts") void loadMessages(folder, query, offset);
           void loadCounts();
@@ -915,21 +931,31 @@ export function HostedMailWorkspace() {
   }, [address, composeOpen, folder, query, offset, loadCounts, loadMessages]);
 
   function startNew() {
-    let next = { ...emptyCompose, attachments: [] } as ComposeState;
-    if (address) {
-      try {
-        const stored = window.localStorage.getItem(draftStorageKey(address));
-        if (stored) {
-          const local = JSON.parse(stored);
-          if (local.pendingId) { openComposer("new", next); return; }
-          next = { ...next, ...local };
-          setNotice("Restored your unfinished draft");
-        }
-      } catch {
-        // Ignore malformed local draft data.
-      }
+    if (composeOpen) { setComposeMinimized(false); return; }
+    const blank = { ...emptyCompose, attachments: [] };
+    try {
+      const cached: ReturnType<typeof readComposeCache> = address ? readComposeCache(window.localStorage, draftStorageKey(address)) : {};
+      openComposer("new", cached.fresh ? { ...blank, ...cached.fresh } : blank);
+      if (cached.fresh) setNotice("Restored your unfinished draft");
+      if (cached.recovery) setRecovery(cached.recovery);
+    } catch {
+      openComposer("new", blank);
     }
-    openComposer("new", next);
+  }
+
+  function recoverEdits() {
+    const key = draftStorageKey(address);
+    if (!address || hasComposeContent(compose)) return;
+    try {
+      const cached = readComposeCache(window.localStorage, key);
+      if (cached.recovery !== recovery) throw new Error();
+      const draft = JSON.parse(window.localStorage.getItem(recovery) || "null");
+      if (!draft?.draftVersion || draft.pendingId) throw new Error();
+      openComposer("new", { ...emptyCompose, ...draft });
+    } catch {
+      setRecovery("");
+      setNotice("This local copy is no longer available.");
+    }
   }
 
   function startReply(row: MessageRow) {
@@ -992,7 +1018,7 @@ export function HostedMailWorkspace() {
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to send message");
       const delivery = await response.json();
       if (delivery.sent !== true) throw new Error("Send unconfirmed. Check Sent before trying again.");
-      try { if (address) window.localStorage.removeItem(draftStorageKey(address)); } catch {}
+      try { if (address) clearComposeCache(window.localStorage, draftStorageKey(address), compose); } catch {}
       setCompose(emptyCompose);
       setComposeOpen(false);
       setNotice(compose.draftVersion && !delivery.draft_retired ? "Message sent. Check Drafts for a remaining copy." : "Message sent");
@@ -1011,7 +1037,7 @@ export function HostedMailWorkspace() {
     try {
       const response = await webmail("/drafts", { method: "POST", body: JSON.stringify({ previous_version: compose.draftVersion, to: splitAddresses(compose.to), cc: splitAddresses(compose.cc), bcc: splitAddresses(compose.bcc), subject: compose.subject, body_text: compose.bodyText || stripHtml(compose.bodyHtml), body_html: compose.bodyHtml, attachments: compose.attachments }) });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unable to save draft");
-      if (address) window.localStorage.removeItem(draftStorageKey(address));
+      try { if (address) clearComposeCache(window.localStorage, draftStorageKey(address), compose); } catch {}
       setCompose(emptyCompose);
       setComposeOpen(false);
       setNotice("Draft saved");
@@ -1025,7 +1051,7 @@ export function HostedMailWorkspace() {
   }
 
   function discardDraft() {
-    if (address) window.localStorage.removeItem(draftStorageKey(address));
+    try { if (address) clearComposeCache(window.localStorage, draftStorageKey(address), compose); } catch {}
     setCompose(emptyCompose);
     setComposeOpen(false);
     setNotice("Draft discarded");
@@ -1648,7 +1674,7 @@ export function HostedMailWorkspace() {
         </div>
       </div>
 
-      {composeOpen ? <MailCompose address={address} compose={compose} setCompose={setCompose} loading={loading} minimized={composeMinimized} expanded={composeExpanded} showCcBcc={showCcBcc} signatureHtml={signatureHtml} onMinimized={setComposeMinimized} onExpanded={setComposeExpanded} onShowCcBcc={setShowCcBcc} onClose={closeComposer} onDiscard={discardDraft} onSaveDraft={() => void saveDraft()} onSend={sendMessage} onAttach={(files) => void attachFiles(files)} /> : null}
+      {composeOpen ? <MailCompose onSaveClose={saveAndClose} onRecover={recovery && !hasComposeContent(compose) ? recoverEdits : undefined} address={address} compose={compose} setCompose={setCompose} loading={loading} minimized={composeMinimized} expanded={composeExpanded} showCcBcc={showCcBcc} signatureHtml={signatureHtml} onMinimized={setComposeMinimized} onExpanded={setComposeExpanded} onShowCcBcc={setShowCcBcc} onClose={closeComposer} onDiscard={discardDraft} onSaveDraft={() => void saveDraft()} onSend={sendMessage} onAttach={(files) => void attachFiles(files)} /> : null}
 
       <MailSettingsPanel saved={saved} open={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} setPreferences={setPreferences} onReset={resetPreferences} displayName={displayNameDraft} signatureHtml={signatureDraft} onDisplayNameChange={setDisplayNameDraft} onSignatureChange={setSignatureDraft} onSaveAccount={() => void saveAccountSettings()} savingAccount={savingSettings} />
 
