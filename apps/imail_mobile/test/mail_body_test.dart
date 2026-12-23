@@ -25,7 +25,7 @@ void main() {
         ['https://example.org/?a=1&b=2', 'https://other.example/']);
   });
 
-  testWidgets('narrow safe text fallback previews the entire URL before opening', (tester) async {
+  testWidgets('native safe text fallback retains preview and copy outside web browsers', (tester) async {
     const address = 'https://school.example/login?account=platform&next=1#invite=sample-token_1234567890';
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox(width: 260,
         child: SafeMailBody(html: '', plain: address)))));

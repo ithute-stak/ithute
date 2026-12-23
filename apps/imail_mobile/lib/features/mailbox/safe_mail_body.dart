@@ -259,7 +259,29 @@ class SafeMailBody extends StatelessWidget {
   static Future<bool> openLink(BuildContext context, String url) async {
     final uri = MailDocument.link(url);
     if (uri == null) return true;
-    final newTab = opensInTab && uri.scheme != 'mailto';
+    // Call the browser while the original tap still has user activation.
+    // Always consume the event so the HTML renderer cannot navigate iMail.
+    if (opensInTab && (uri.scheme == 'https' || uri.scheme == 'http')) {
+      try {
+        if (await openMailLink(uri)) return true;
+      } catch (_) {
+        // Leave the conversation intact if the browser refuses the launch.
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('Could not open a new tab.'),
+          action: SnackBarAction(label: 'Copy link', onPressed: () async {
+            try {
+              await Clipboard.setData(ClipboardData(text: url));
+            } catch (_) {
+              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Could not copy link.')));
+            }
+          }),
+        ));
+      }
+      return true;
+    }
     await showDialog<void>(context: context, builder: (dialog) => AlertDialog(
       title: const Text('Open external link?'),
       content: SingleChildScrollView(child: SelectableText(uri.toString())),
@@ -276,8 +298,8 @@ class SafeMailBody extends StatelessWidget {
           }
         }, child: const Text('Copy link')),
         FilledButton.icon(
-          icon: Icon(newTab ? Icons.open_in_new : Icons.launch),
-          label: Text(newTab ? 'Open in new tab' : 'Open'),
+          icon: const Icon(Icons.launch),
+          label: const Text('Open'),
           onPressed: () async {
             var opened = false;
             try {
