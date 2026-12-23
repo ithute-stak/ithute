@@ -389,15 +389,15 @@ class _ThemeApi extends MailApi {
   _ThemeApi(this.address, this.themes);
   final String address;
   final Map<String, String> themes;
+  final writes = <(String, String, String)>[];
 
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
-    expect(path, 'appearance');
     if (method == 'PUT') {
-      expect(body?['address'], address);
-      if (body?['initialize'] != true || !themes.containsKey(address)) {
-        themes[address] = body!['theme'] as String;
+      writes.add((path, body!['address'] as String, body['theme'] as String));
+      if (body['initialize'] != true || !themes.containsKey(address)) {
+        themes[address] = body['theme'] as String;
       }
     }
     return {'address': address, 'theme': themes[address]};
@@ -640,14 +640,16 @@ void main() {
     await tester.pump();
     expect(cubit.state, ThemeMode.system);
     cubit.select(ThemeMode.dark);
-    await tester.pump();
+    await cubit.refresh();
+    expect(first.writes, [('appearance', first.address, 'dark')]);
     expect(themes[first.address], 'dark');
     cubit.bind(second, second.address);
     await tester.pump();
     expect(themes.containsKey(second.address), isFalse);
     expect(cubit.state, ThemeMode.system);
     cubit.select(ThemeMode.light);
-    await tester.pump();
+    await cubit.refresh();
+    expect(second.writes, [('appearance', second.address, 'light')]);
     expect(themes[second.address], 'light');
     cubit.bind(second, '');
     await tester.pump();
