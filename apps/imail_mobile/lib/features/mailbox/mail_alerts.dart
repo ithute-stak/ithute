@@ -41,6 +41,7 @@ class MailAlerts extends ChangeNotifier {
   web.EventSource? _source;
   Timer? _debounce;
   Timer? _pageTimer;
+  int? _pageFrame;
   String? _latestPage;
   Timer? _fallback;
   bool _streamReady = false;
@@ -233,18 +234,19 @@ class MailAlerts extends ChangeNotifier {
   }
 
   // EventSource may deliver several complete pages between paints. Keep
-  // one pending page without restarting the timer on each arrival.
+  // one pending page and commit before layout, including the badge and alert.
   void queueInboxPage(String raw) {
     if (web.document.hidden) {
-      _pageTimer?.cancel();
+      _cancelPage();
       _latestPage = null;
       _consumePage(raw);
       return;
     }
     _latestPage = raw;
-    if (_pageTimer?.isActive == true) return;
+    if (_pageFrame != null) return;
     final previous = mailbox.state;
-    _pageTimer = Timer(const Duration(milliseconds: 12), () {
+    void flush() {
+      _cancelPage();
       final latest = _latestPage;
       _latestPage = null;
       if (latest == null) return;
@@ -253,7 +255,21 @@ class MailAlerts extends ChangeNotifier {
         return;
       }
       _consumePage(latest);
+    }
+    _pageFrame = WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _pageFrame = null;
+      flush();
     });
+    // Tabs may become hidden between receiving the event and painting.
+    _pageTimer = Timer(const Duration(milliseconds: 80), flush);
+  }
+
+  void _cancelPage() {
+    final id = _pageFrame;
+    if (id != null) WidgetsBinding.instance.cancelFrameCallbackWithId(id);
+    _pageFrame = null;
+    _pageTimer?.cancel();
+    _pageTimer = null;
   }
 
   void _consumePage(String raw) {
@@ -328,7 +344,7 @@ class MailAlerts extends ChangeNotifier {
     _source?.close();
     _source = null;
     _streamReady = false;
-    _pageTimer?.cancel();
+    _cancelPage();
     _latestPage = null;
     _debounce?.cancel();
     _fallback?.cancel();

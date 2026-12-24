@@ -2,6 +2,7 @@
 import asyncio
 import hmac
 import secrets
+import time
 import json
 import logging
 from contextlib import contextmanager
@@ -22,11 +23,19 @@ def _status(client):
     return rows[0]
 
 
-def _snapshot(client, address, summaries):
+def _snapshot(client, address, summaries, folders):
     # Never put message contents into Redis. The authenticated SSE subscriber
     # gets a single page on the already connected, read-only IMAP session.
     try:
-        page = _read_page(client, "INBOX", 50, 0, "", True, continuous=True, previous=summaries)
+        # The watch owns this short-lived cache. Inbox totals always come
+        # from the same fresh UID and UNSEEN searches as the visible rows.
+        now = time.monotonic()
+        reuse = now < folders.get("expires", 0)
+        page = _read_page(client, "INBOX", 50, 0, "", True, continuous=True,
+                          previous=summaries, folder_counts=folders["counts"] if reuse else None)
+        if not reuse:
+            folders.update(counts=page["counts"], expires=now + 0.75)
+        folders["pending"] = reuse
     finally:
         if client.state == "SELECTED":
             client.unselect()
@@ -52,14 +61,18 @@ async def _watch(address, password, stop, subscribers):
             expires = loop.time() + 300
             previous = None
             summaries = {}
+            folders = {}
             last_change = 0.0
             while not stop.is_set() and loop.time() < expires:
                 current = await asyncio.to_thread(_status, client)
                 if loop.time() - last_change > 3:
                     summaries.clear()
-                if current != previous and not stop.is_set():
+                # Refresh other folders once after a burst, even if delivery stops.
+                flush = (subscribers and folders.get("pending") and
+                         time.monotonic() >= folders["expires"])
+                if (current != previous or flush) and not stop.is_set():
                     if subscribers:
-                        page = await asyncio.to_thread(_snapshot, client, address, summaries)
+                        page = await asyncio.to_thread(_snapshot, client, address, summaries, folders)
                         last_change = loop.time()
                         for queue in subscribers:
                             _offer(queue, page)
@@ -74,9 +87,10 @@ async def _watch(address, password, stop, subscribers):
                                 break
                             current = latest
                     # First hint closes the gap between initial render and subscription.
-                    event = await asyncio.to_thread(publish_mail_event, address, "inbox.changed")
-                    if event or subscribers:
-                        previous = current
+                    if current != previous:
+                        event = await asyncio.to_thread(publish_mail_event, address, "inbox.changed")
+                        if event or subscribers:
+                            previous = current
                 try:
                     # Poll quickly only while actively draining a burst.
                     interval = 0.05 if subscribers and loop.time() - last_change < 1 else 0.2
