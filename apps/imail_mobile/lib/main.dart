@@ -46,23 +46,37 @@ ThemeData imailTheme(Brightness brightness) {
   );
 }
 
-void main() => runApp(const ImailApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final mailbox = MailboxCubit(MailApi());
+  // The HTML startup surface stays interactive. Start I/O before building
+  // themes and avoid rendering a redundant Flutter loading route on fast reads.
+  final loaded = mailbox.load();
+  final app = ImailApp(mailbox: mailbox, light: imailTheme(Brightness.light),
+      dark: imailTheme(Brightness.dark));
+  await loaded.timeout(const Duration(milliseconds: 650), onTimeout: () {});
+  runApp(app);
+}
+
 class ImailApp extends StatelessWidget {
-  const ImailApp({super.key});
+  const ImailApp({required this.mailbox, required this.light, required this.dark, super.key});
+  final MailboxCubit mailbox;
+  final ThemeData light;
+  final ThemeData dark;
   @override
   Widget build(BuildContext context) => RepositoryProvider(
-    create: (_) => MailApi(),
+    create: (_) => mailbox.api,
     dispose: (api) => api.close(),
     child: BlocProvider(
-      create: (context) => MailboxCubit(context.read<MailApi>())..load(),
+      create: (_) => mailbox,
       child: BlocProvider(
         create: (_) => MailThemeCubit(),
         child: BlocBuilder<MailThemeCubit, ThemeMode>(
           builder: (_, mode) => MaterialApp(
             title: 'iMail',
             themeMode: mode,
-            theme: imailTheme(Brightness.light),
-            darkTheme: imailTheme(Brightness.dark),
+            theme: light,
+            darkTheme: dark,
             home: InboxScreen(openBusiness: Uri.base.queryParameters['workspace'] == 'business'),
           ),
         ),
