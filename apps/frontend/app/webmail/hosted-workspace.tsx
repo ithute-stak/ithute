@@ -381,7 +381,7 @@ function threadGroups(rows: MessageRow[]): ThreadGroup[] {
 }
 
 
-export function HostedMailWorkspace() {
+export function HostedMailWorkspace({ initialSession }: { initialSession?: SessionInfo } = {}) {
   const { preferences, setPreferences, resetPreferences, saved, ready: preferencesReady } = useMailPreferences();
   const searchRef = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -612,10 +612,14 @@ export function HostedMailWorkspace() {
     let active = true;
     void (async () => {
       try {
-        const sessionResponse = await webmail("/session");
+        let sessionData = initialSession;
+        if (!sessionData) {
+          const response = await webmail("/session");
+          if (!active) return;
+          if (!response.ok) { window.location.assign("/webmail"); return; }
+          sessionData = (await response.json()) as SessionInfo;
+        }
         if (!active) return;
-        if (!sessionResponse.ok) { window.location.assign("/webmail"); return; }
-        const sessionData = (await sessionResponse.json()) as SessionInfo;
         setSession(sessionData);
 
         const params = new URLSearchParams(window.location.search);
@@ -625,9 +629,10 @@ export function HostedMailWorkspace() {
         setFolder(initialFolder);
         setQuery(initialQuery);
 
+        void loadBusinessContacts();
         const [items] = await Promise.all([
           loadMessages(initialFolder, initialQuery, 0), loadFolders(), loadCounts(),
-          loadIdentity(), loadSignature(), loadBusinessContacts(),
+          loadIdentity(), loadSignature(),
         ]);
         if (!active) return;
         if (initialMessage) {
@@ -641,7 +646,7 @@ export function HostedMailWorkspace() {
       }
     })();
     return () => { active = false; };
-  }, [loadBusinessContacts, loadCounts, loadFolders, loadIdentity, loadMessages, loadSignature]);
+  }, [initialSession, loadBusinessContacts, loadCounts, loadFolders, loadIdentity, loadMessages, loadSignature]);
 
   useEffect(() => {
     const onPopState = () => {

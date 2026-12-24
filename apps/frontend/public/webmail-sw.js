@@ -17,6 +17,8 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Mobile owns its versioned HTTP cache and its separate offline worker.
+  if (url.pathname.startsWith("/webmail/mobile/")) return;
   // Never persist API responses, messages, attachments, auth data or mailbox
   // pages containing user mail in the service-worker cache.
   if (url.pathname.startsWith("/api/") || url.pathname.includes("/attachments/")) return;

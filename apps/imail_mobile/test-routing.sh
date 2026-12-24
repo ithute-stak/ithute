@@ -39,3 +39,11 @@ done
 
 # Both builds must ship the same lightweight sign-in and preview.
 cmp web/fast-start.js ../frontend/fast-start.js
+
+# Only versioned files get long-lived caching. The start document stays fresh.
+boot=$(curl -fsS "$base/webmail/mobile/" | grep -oE 'v/[a-f0-9]{32}/flutter_bootstrap.js' | head -1)
+test -n "$boot"
+curl -fsS -D /tmp/boot-headers "$base/webmail/mobile/$boot" -o /tmp/boot-body
+grep -iq 'Cache-Control: .*immutable' /tmp/boot-headers
+curl -fsS "$base/webmail/mobile/flutter_bootstrap.js" | cmp - /tmp/boot-body
+curl -fsSI "$base/webmail/mobile/" | grep -iq 'Cache-Control: no-store'

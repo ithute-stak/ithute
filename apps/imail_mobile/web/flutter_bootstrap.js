@@ -2,7 +2,13 @@
 {{flutter_build_config}}
 
 // Keep rendering assets on the same origin as the mailbox.
-const mailConfig = {canvasKitBaseUrl: new URL('canvaskit/', document.baseURI).href};
+// A direct Flutter build still works without the nginx packaging step.
+const root = path => new URL(path.startsWith('IMAIL_') ? './' : path, document.baseURI).href;
+const mailConfig = {
+  entryPointBaseUrl: root('IMAIL_APP_ROOT'),
+  assetBase: root('IMAIL_ASSET_ROOT'),
+  canvasKitBaseUrl: root('IMAIL_ENGINE_ROOT') + 'canvaskit/',
+};
 const reportStartupError = () => window.dispatchEvent(new Event('imail-load-error'));
 _flutter.loader.load({
   onEntrypointLoaded: async (initializer) => {
