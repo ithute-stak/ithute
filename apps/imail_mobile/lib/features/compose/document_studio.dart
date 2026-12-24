@@ -447,7 +447,12 @@ class _DocumentStudioState extends State<DocumentStudio> {
       final selection = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
         title: Text(profile ? 'Business profiles' : 'Saved documents'),
         children: [
-          if (items.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No saved items yet.')),
+          if (profile && widget.start == 'profile' && archive.isEmpty)
+            ListTile(leading: const Icon(Icons.add_business_outlined), title: const Text('New business profile'),
+              subtitle: const Text('Add a name, logo, colours and letterhead, then choose Save profile.'),
+              onTap: () => Navigator.pop(ctx)),
+          if (items.isEmpty && (!profile || widget.start != 'profile'))
+            const Padding(padding: EdgeInsets.all(20), child: Text('No saved items yet.')),
           for (final item in items) ListTile(
             title: Text(item['caption'] as String),
             subtitle: Text([
@@ -737,7 +742,11 @@ class _DocumentStudioState extends State<DocumentStudio> {
         field('company', 'Business name'),
         field('contact', 'Contact details (optional)', optional: true, limit: 110),
         const SizedBox(height: 12),
-        ListTile(contentPadding: EdgeInsets.zero, leading: SizedBox(width: 42, height: 54, child: _Paper(kind, layout, branding())),
+        ListTile(contentPadding: EdgeInsets.zero, leading: CircleAvatar(
+            backgroundColor: (fields['primary_color'] ?? '').isEmpty ? Theme.of(context).colorScheme.primary
+                : _ink(fields['primary_color']!),
+            child: Icon(Icons.description_outlined, color: (fields['primary_color'] ?? '').isEmpty
+                ? Theme.of(context).colorScheme.onPrimary : _on(_ink(fields['primary_color']!)))),
           title: Text('${kinds[kind]} templates'), subtitle: Text(_designs[layout]!),
           trailing: const Icon(Icons.grid_view), onTap: selectDesign),
         Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
