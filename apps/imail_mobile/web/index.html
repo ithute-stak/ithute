@@ -1,2 +1,82 @@
 <!DOCTYPE html>
-<html><head><base href="$FLUTTER_BASE_HREF"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b4e31"><link rel="icon" type="image/webp" href="assets/assets/brand/imail-mark.webp"><title>iMail</title></head><body><script src="imail-editor.js"></script><script src="flutter_bootstrap.js" async></script></body></html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b4e31">
+  <link rel="icon" type="image/webp" href="assets/assets/brand/imail-mark.webp">
+  <title>iMail</title>
+  <style>
+    #startup {
+      position:fixed;inset:0;z-index:2147483646;overflow:auto;display:grid;
+      place-items:center;background:#f5faf7;color:#083220;text-align:center;
+      font:16px/1.5 system-ui,sans-serif;padding:24px;
+    }
+    #startup section {width:min(100%,380px);margin:auto}
+    #startup h1 {display:flex;align-items:center;justify-content:center;gap:10px;font-size:36px;letter-spacing:-1px;margin:0}
+    #startup p {margin:16px 0 22px}
+    #startup .track {width:156px;height:4px;margin:20px auto 0;background:#81ac932f;border-radius:8px;overflow:hidden}
+    #startup .track::before {content:"";display:block;height:100%;width:45%;background:#c39b39;border-radius:8px;animation:travel 1.25s ease-in-out infinite alternate}
+    @keyframes travel {to{transform:translateX(123%)}}
+    #startup[data-error] .track::before {animation:none;width:100%}
+    @media(prefers-reduced-motion:reduce){#startup .track::before{animation:none}}
+    #startup button {background:#0b593b;color:white;font:inherit;font-weight:600;border:0;border-radius:24px;padding:11px 26px;cursor:pointer}
+    #startup a {color:inherit;font-weight:600;text-underline-offset:4px}
+    #startup footer {margin-top:20px}
+    @media(prefers-color-scheme:dark){
+      #startup {background:#101e18;color:#effaf3}
+      #startup button {background:#91e3b9;color:#083220}
+    }
+  </style>
+</head>
+<body>
+  <main id="startup">
+    <section>
+      <h1><svg width="44" height="40" viewBox="0 0 44 40" aria-hidden="true">
+        <rect x="1" y="7" width="42" height="31" rx="7" fill="#116646"/>
+        <path d="M3 12 22 25 41 12" fill="none" stroke="white" stroke-width="2.5"/>
+        <circle cx="22" cy="8" r="6" fill="#cdab50" stroke="#116646" stroke-width="2"/>
+      </svg>iMail</h1>
+      <div class="track" aria-hidden="true"></div>
+      <p id="status" role="status">Opening your mailbox…</p>
+      <button id="retry" type="button" hidden>Try again</button>
+      <footer id="desktop" hidden><a href="/webmail">Open standard webmail</a></footer>
+      <noscript>Enable JavaScript to open iMail.</noscript>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const screen = document.getElementById('startup');
+      const status = document.getElementById('status');
+      const retry = document.getElementById('retry');
+      // The edge routes mobile user agents back to this app at /webmail.
+      document.getElementById('desktop').hidden = /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent);
+      retry.onclick = () => location.reload();
+      const slow = setTimeout(() => {
+        status.textContent = 'Still loading. You can wait or try again if the connection stopped.';
+        retry.hidden = false;
+      }, 12000);
+      function failed() {
+        clearTimeout(slow);
+        screen.dataset.error = 'true';
+        status.textContent = 'iMail couldn’t finish loading. Check your connection and try again.';
+        retry.hidden = false;
+      }
+      function scriptError(event) {
+        if (event.target instanceof HTMLScriptElement && /\/(flutter_bootstrap|main\.dart)\.js(?:\?|$)/.test(event.target.src)) failed();
+      }
+      window.addEventListener('error', scriptError, true);
+      window.addEventListener('imail-load-error', failed);
+      window.addEventListener('flutter-first-frame', () => {
+        clearTimeout(slow);
+        window.removeEventListener('error', scriptError, true);
+        window.removeEventListener('imail-load-error', failed);
+        screen.remove();
+      }, {once:true});
+    })();
+  </script>
+  <script src="imail-editor.js" defer></script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

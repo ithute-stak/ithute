@@ -66,8 +66,25 @@ def verify_editor(browser, width):
     page.close()
 
 
+def verify_startup(browser):
+    page = browser.new_page(service_workers="block")
+    page.route("**/api/**", lambda r: r.fulfill(status=401, json={}))
+    page.route("**/flutter_bootstrap.js", lambda r: r.abort(), times=1)
+    page.goto(BASE, wait_until="domcontentloaded")
+    page.locator("#retry").wait_for(state="visible")
+    assert page.locator("#startup").is_visible()
+    assert page.locator("#desktop a").get_attribute("href") == "/webmail"
+    with page.expect_navigation(wait_until="domcontentloaded"):
+        page.locator("#retry").click()
+    page.locator("flutter-view").wait_for(state="attached", timeout=30000)
+    page.locator("#startup").wait_for(state="detached", timeout=30000)
+    page.close()
+    print("Startup recovery passed")
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel="chrome")
+    verify_startup(browser)
     for width in (360, 1240):
         verify_editor(browser, width)
     context = browser.new_context()
