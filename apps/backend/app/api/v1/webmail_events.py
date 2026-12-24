@@ -9,7 +9,8 @@ from fastapi import APIRouter, Cookie, HTTPException, Request, WebSocket, WebSoc
 from fastapi.responses import StreamingResponse
 
 from app.core.config import settings
-from app.services.mail_events import MailEventStream, POLL_SECONDS
+from app.services.mail_events import MailEventStream, POLL_SECONDS, stream_key
+from app.services.inbox_watch import watch_inbox
 from app.services.webmail import WebmailError, session_credentials
 from app.services.webmail_polish import touch_presence
 
@@ -63,9 +64,21 @@ async def sse_stream(
     last_id = _event_cursor(request.headers.get("last-event-id"))
 
     async def events() -> AsyncIterator[str]:
+        with watch_inbox(address, password):
+            async for frame in frames():
+                yield frame
+
+    async def frames() -> AsyncIterator[str]:
         stream = MailEventStream(address)
         cursor = last_id
         try:
+            # Pin the initial tail once so hints between XREAD calls are retained.
+            if cursor == "$":
+                try:
+                    tail = await stream.client.xrevrange(stream_key(address), count=1)
+                    cursor = tail[0][0] if tail else "0-0"
+                except redis.RedisError:
+                    pass
             await asyncio.to_thread(touch_presence, address)
             yield "event: ready\ndata: {\"type\":\"ready\"}\n\n"
             while not await request.is_disconnected():

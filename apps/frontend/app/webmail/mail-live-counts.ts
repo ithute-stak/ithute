@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+export let hostedWatchers = 0;
 import { API } from "./mail-types";
 
 // Events are hints. Always fetch authenticated counts instead of trusting an
@@ -19,7 +20,7 @@ export function watchMailCounts(refresh: (signalled: boolean) => Promise<void>, 
 
   async function run() {
     queued = undefined;
-    if (!active || document.hidden) return;
+    if (!active || (external && document.hidden)) return;
     if (pending) { dirty = true; return; }
     pending = true;
     const signalled = messagesDirty;
@@ -37,7 +38,7 @@ export function watchMailCounts(refresh: (signalled: boolean) => Promise<void>, 
   }
 
   function schedule() {
-    if (active && queued === undefined) queued = window.setTimeout(run, 200);
+    if (active && queued === undefined) queued = window.setTimeout(run, external ? 200 : 35);
   }
 
   function onChange() {
@@ -77,7 +78,7 @@ export function watchMailCounts(refresh: (signalled: boolean) => Promise<void>, 
       } else {
         stream = new EventSource(API + "/webmail/events/stream", { withCredentials: true });
         stream.addEventListener("ready", ready);
-        for (const name of ["mailbox.changed", "flags_changed", "message_moved", "message_deleted", "changed"]) {
+        for (const name of ["inbox.changed", "mailbox.changed", "flags_changed", "message_moved", "message_deleted", "changed"]) {
           stream.addEventListener(name, onChange);
         }
         stream.addEventListener("degraded", degraded);
@@ -87,16 +88,18 @@ export function watchMailCounts(refresh: (signalled: boolean) => Promise<void>, 
   }
 
   function resume() { if (!document.hidden) onChange(); }
+  if (!external) hostedWatchers++;
   connect();
   // Catch missed deliveries during the server's first IMAP snapshot.
   const initial = window.setTimeout(resume, 6500);
   const timer = window.setInterval(() => {
-    if (!document.hidden && Date.now() - last >= (connected ? 20000 : 5000)) schedule();
-  }, 5000);
+    if (!document.hidden && Date.now() - last >= (connected ? 20000 : external ? 5000 : 650)) schedule();
+  }, external ? 5000 : 750);
   window.addEventListener("online", resume);
   window.addEventListener("focus", resume);
   document.addEventListener("visibilitychange", resume);
   return () => {
+    if (!external) hostedWatchers--;
     active = false;
     window.clearTimeout(queued);
     window.clearTimeout(retry);
@@ -143,7 +146,7 @@ export function useMailboxRows<T extends Row>() {
 export function useLiveMailbox<T extends Row>(
   view: ReturnType<typeof useMailboxRows<T>>, fetchMail: MailFetch, address: string,
   folder: string, submitted: string, limit: number, offset: number, paused: boolean,
-  setSelected: Dispatch<SetStateAction<T | null>>, setTotal?: (total: number) => void,
+  setSelected: Dispatch<SetStateAction<T | null>>, setTotal?: (total: number) => void, onNotice?: (text: string) => void,
 ) {
   const { counts, countsRevision, setView } = view;
   const latest = useRef(counts);
@@ -171,18 +174,36 @@ export function useLiveMailbox<T extends Row>(
       ]);
       if (stale() || (!external && data.address !== address) || !Array.isArray(data.items)) return;
       const next: Count[] = data.items;
+      const oldInbox = latest.current.find(row => row.name.toUpperCase() === "INBOX");
+      const inbox = next.find(row => row.name.toUpperCase() === "INBOX");
+      const arrived = !external && oldInbox && inbox && inbox.messages > oldInbox.messages && inbox.unseen > oldInbox.unseen;
+      const notify = () => {
+        if (!arrived) return;
+        onNotice?.("New mail in Inbox");
+        if (document.hidden) window.dispatchEvent(new Event("ithute:mailbox-refreshed"));
+      };
       const before = latest.current.find(row => row.name === folder);
       const after = next.find(row => row.name === folder);
       const changed = before?.messages !== after?.messages || before?.unseen !== after?.unseen;
       if (!parallelPage && !changed) {
+        latest.current = next;
         setView(old => ({ ...old, counts: next }));
+        notify();
         return;
       }
       const payload = parallelPage ?? await page();
       if (stale() || !Array.isArray(payload.items)) return;
       const messages: T[] = payload.items;
+      if (!external && payload.address && payload.address !== address) return;
+      if (!external && !submitted && after && typeof payload.total === "number" &&
+          (payload.total !== after.messages || (!offset && !payload.skipped && messages.length === payload.total &&
+          messages.filter(row => !row.seen).length !== after.unseen))) {
+        throw Error("Mailbox changed during refresh");
+      }
+      latest.current = next;
       lastPage = Date.now();
       setView({ messages, counts: next });
+      notify();
       setTotal?.(Number(payload.total || 0));
       setSelected(current => {
         const row = current && messages.find(item => item.uid === current.uid);
@@ -190,5 +211,5 @@ export function useLiveMailbox<T extends Row>(
       });
     }, external);
     return () => { stopped = true; stop(); };
-  }, [address, countsRevision, external, fetchMail, folder, limit, offset, paused, setSelected, setTotal, setView, submitted]);
+  }, [address, countsRevision, external, fetchMail, folder, limit, offset, paused, setSelected, setTotal, setView, submitted, onNotice]);
 }

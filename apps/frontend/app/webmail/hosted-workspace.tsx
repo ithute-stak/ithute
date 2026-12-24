@@ -672,7 +672,7 @@ export function HostedMailWorkspace() {
   }, [notice]);
 
   useLiveMailbox(mailbox, webmail, session?.authenticated ? address : "", folder, submitted,
-    PAGE_SIZE, offset, Boolean(activeBusinessContact) || loading || checking, setSelected, setTotal);
+    PAGE_SIZE, offset, Boolean(activeBusinessContact) || loading || checking, setSelected, setTotal, setNotice);
 
   useEffect(() => {
     const refreshContacts = () => void loadBusinessContacts();

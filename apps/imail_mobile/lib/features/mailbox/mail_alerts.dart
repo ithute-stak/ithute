@@ -112,13 +112,13 @@ class MailAlerts extends ChangeNotifier {
           if (_generation != generation) return;
           _streamReady = event.type != 'error' && event.type != 'degraded';
           if (_debounce?.isActive == true) return;
-          _debounce = Timer(const Duration(milliseconds: 200), () {
+          _debounce = Timer(const Duration(milliseconds: 35), () {
             if (_generation != generation) return;
-            refreshCounts(includeRows: _streamReady && !web.document.hidden);
+            refreshCounts(includeRows: _streamReady);
           });
         }
         final listener = signal.toJS;
-        for (final name in ['ready', 'mailbox.changed', 'flags_changed', 'message_moved',
+        for (final name in ['ready', 'inbox.changed', 'mailbox.changed', 'flags_changed', 'message_moved',
           'message_deleted', 'changed', 'degraded', 'error']) {
           source.addEventListener(name, listener);
         }
@@ -128,10 +128,10 @@ class MailAlerts extends ChangeNotifier {
     }
     // Scoped mailboxes cannot use the primary cookie stream. Always retain
     // their account headers and check more frequently when streaming is down.
-    _fallback = Timer.periodic(const Duration(seconds: 5), (timer) {
+    _fallback = Timer.periodic(const Duration(milliseconds: 750), (timer) {
       if (generation != _generation || _busy) return;
-      if (web.document.hidden && timer.tick % 24 != 0) return;
-      if (_streamReady && timer.tick != 1 && timer.tick % 4 != 0) return;
+      if (web.document.hidden && timer.tick % 160 != 0) return;
+      if (_streamReady && timer.tick != 1 && timer.tick % 26 != 0) return;
       refreshCounts();
     });
     _check();
@@ -159,7 +159,13 @@ class MailAlerts extends ChangeNotifier {
         mailbox.api.get('folder-counts', {'live': 'true'}),
         if (signalled) mailbox.fetchRows(previous.folder),
       ]);
-      if (generation != _generation || !identical(previous, mailbox.state)) return;
+      if (generation != _generation) return;
+      if (!identical(previous, mailbox.state)) {
+        if (signalled && mailbox.state.status == MailboxStatus.ready) {
+          _again = _signalled = true;
+        }
+        return;
+      }
       final data = results.first as Map<String, dynamic>;
       if (data['address'] != null && data['address'] != _address) {
         _reset();
@@ -182,10 +188,19 @@ class MailAlerts extends ChangeNotifier {
       final folder = previous.folder.toUpperCase() == 'INBOX' ? 'INBOX' : previous.folder;
       final changed = counts != null && (unread[folder] != _unread[folder] ||
           (folder == 'INBOX' && counts!.total != next.total));
-      if (signalled || (changed && !web.document.hidden)) {
-        final rows = signalled ? results.last as List<Map<String, dynamic>>
+      if (signalled || changed || counts == null) {
+        final (rows, total) = signalled ? results.last as (List<Map<String, dynamic>>, int?)
             : await mailbox.fetchRows(previous.folder);
-        if (generation != _generation || !mailbox.publishRows(previous, rows)) return;
+        if (generation != _generation) return;
+        if (folder == 'INBOX' && mailbox.query.isEmpty &&
+            ((total != null && total != next.total) || (rows.length == next.total &&
+            rows.every((row) => row['seen'] is bool) &&
+            rows.where((row) => row['seen'] == false).length != next.unread))) {
+          _signalled = true;
+          _streamReady = false;
+          return;
+        }
+        if (!mailbox.publishRows(previous, rows)) return;
       }
       _unread = Map.unmodifiable(unread);
       final arrived = next.arrivedSince(counts);
@@ -205,6 +220,7 @@ class MailAlerts extends ChangeNotifier {
     } on MailSessionExpired {
       if (generation == _generation) _reset();
     } catch (_) {
+      if (generation == _generation) _streamReady = false;
       // Preserve the last successful snapshot until the next check.
     } finally {
       if (generation == _generation) {

@@ -49,6 +49,7 @@ class SyncApi extends MailApi {
   SyncApi({super.accountId});
   Completer<void>? countsGate;
   int unread = 4;
+  int? pageTotal;
   bool disconnected = false;
   bool expired = false;
   String address = 'one@example.com';
@@ -70,7 +71,7 @@ class SyncApi extends MailApi {
       return {'items': [{'name': 'INBOX', 'messages': unread + 5, 'unseen': unread}]};
     }
     if (path == 'folders') return {'items': [{'name': 'INBOX'}]};
-    if (path == 'messages') return {'items': [{'uid': '1'}]};
+    if (path == 'messages') return {'total': pageTotal, 'items': [{'uid': '1'}]};
     return {'body_text': path, 'attachments': ['not cached']};
   }
 }
@@ -153,6 +154,29 @@ void main() {
   });
 
   group('Inbox alerts', () {
+    testWidgets('a delayed message page cannot advance the unread badge', (tester) async {
+      final api = SyncApi(accountId: 'scoped')..pageTotal = 9;
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      final alerts = MailAlerts(mailbox, () {});
+      try {
+        await tester.pump();
+        expect(alerts.counts?.unread, 4);
+        api.unread++;
+        alerts.refreshCounts(includeRows: true);
+        await tester.pump();
+        expect(alerts.counts?.unread, 4);
+        api.pageTotal = 10;
+        alerts.refreshCounts(includeRows: true);
+        await tester.pump();
+        expect(alerts.counts?.unread, 5);
+      } finally {
+        alerts.dispose();
+        await mailbox.close();
+        api.close();
+      }
+    });
+
     testWidgets('confirmed flags update the row and full count before verification returns', (tester) async {
       final api = SyncApi(accountId: 'scoped');
       final mailbox = MailboxCubit(api);
