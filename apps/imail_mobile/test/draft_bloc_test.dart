@@ -33,6 +33,7 @@ class _ScheduledApi extends MailApi {
 }
 
 class _DocumentApi extends MailApi {
+  final proofs = <Map<String, dynamic>>[];
   Map<String, String>? lastQuery;
   final requests = <String>[];
   bool fail = false;
@@ -42,7 +43,10 @@ class _DocumentApi extends MailApi {
     if (path == 'business-documents/branding') return {};
     expect(method, 'POST');
     requests.add(path);
-    if (path == 'business-documents/draft') throw const MailRequestFailed(503);
+    if (path == 'business-documents/draft') {
+      proofs.add(body!);
+      throw const MailRequestFailed(503);
+    }
     expect(path, 'business-documents/render');
     lastQuery = query;
     if (fail) throw const MailRequestFailed(422);
@@ -1763,6 +1767,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
     await tester.pumpAndSettle();
+    expect(api.requests, ['business-documents/draft']);
+    expect(api.proofs.single['reference'], 'SAMPLE');
+    api.requests.clear();
     for (final entry in {'company':'Example', 'party':'Customer', 'detail-invoice':'2099-01-01',
         'description':'Service', 'price':'50'}.entries) {
       await tester.enterText(find.byKey(ValueKey(entry.key)), entry.value);
@@ -1775,6 +1782,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pumpAndSettle();
     expect(api.requests, ['business-documents/draft']);
+    expect(api.proofs.last['party'], 'Customer');
+    expect(api.proofs.last['reference'], isNot('SAMPLE'));
     expect(find.text('Check the form and retry preview'), findsOneWidget);
   });
 
@@ -1792,6 +1801,10 @@ void main() {
       await tester.tap(find.text('Preview'));
       await tester.pumpAndSettle();
       expect(find.text('Sample $name'), findsOneWidget);
+      expect(api.requests, ['business-documents/draft']);
+      expect(api.proofs.single['kind'], kind);
+      expect(api.proofs.single['reference'], 'SAMPLE');
+      expect(api.proofs.single.containsKey('customer_id'), isFalse);
     });
   }
 
@@ -1813,6 +1826,13 @@ void main() {
     await tester.tap(find.text('Preview'));
     await tester.pumpAndSettle();
     expect(find.text('Sample invoice'), findsOneWidget);
+    expect(api.requests, ['business-documents/draft']);
+    expect(api.proofs.single['layout'], 'banner');
+    expect(api.proofs.single['company'], 'Example Studio');
+    expect(api.proofs.single['party'], 'Sample customer');
+    await tester.tap(find.text('Illustration only · Retry PDF'));
+    await tester.pumpAndSettle();
+    expect(api.proofs.length, 2);
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(find.text('Example Studio'), findsOneWidget);
