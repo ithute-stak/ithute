@@ -330,12 +330,25 @@ class SafeMailBody extends StatelessWidget {
     try { document = MailDocument.parse(html, images: images, themeColors: true); } catch (_) { return fallback; }
     if (document.body.isEmpty) return fallback;
 
+
     final dark = theme.brightness == Brightness.dark;
     final accent = dark ? '#91e3b9' : '#0b593b';
     final panel = dark ? '#192f26' : '#f1f7f4';
     final edge = dark ? '#39594a' : '#d0e4d9';
-    final hint = RegExp(r'\b(?:verification|verify|passcode|one.time|otp|sign.in|login code)\b', caseSensitive: false);
-    final digits = RegExp(r'^[0-9]{4,8} => SelectionArea(child: HtmlWidget(
+    final hint = RegExp(r'\b(?:verification|verify|passcode|one[ -]time|otp|sign[ -]in|login code)\b', caseSensitive: false);
+    final digits = RegExp(r'^[0-9]{4,8}$');
+    bool isCode(dom.Element e) {
+      if (!const {'div', 'p', 'pre'}.contains(e.localName) ||
+          e.children.isNotEmpty || !digits.hasMatch(e.text.trim())) return false;
+      final before = e.previousElementSibling;
+      return before != null && (hint.hasMatch(before.text) ||
+          hint.hasMatch(before.previousElementSibling?.text ?? ''));
+    }
+    bool isDetail(dom.Element e) => e.localName == 'p' && e.children.isNotEmpty &&
+        const {'strong', 'b'}.contains(e.children.first.localName) &&
+        e.children.first.text.trim().endsWith(':') &&
+        e.text.trimLeft().startsWith(e.children.first.text);
+    Widget render(String source) => SelectionArea(child: HtmlWidget(
       source,
       textStyle: style,
       onTapUrl: (url) => openLink(context, url),
@@ -403,66 +416,6 @@ class SafeMailBody extends StatelessWidget {
     ]);
   }
 }
-);
-    bool isCode(dom.Element e) {
-      if (!const {'div', 'p', 'pre'}.contains(e.localName) ||
-          e.children.isNotEmpty || !digits.hasMatch(e.text.trim())) return false;
-      final before = e.previousElementSibling;
-      return before != null && (hint.hasMatch(before.text) ||
-          hint.hasMatch(before.previousElementSibling?.text ?? ''));
-    }
-    bool isDetail(dom.Element e) => e.localName == 'p' && e.children.isNotEmpty &&
-        const {'strong', 'b'}.contains(e.children.first.localName) &&
-        e.children.first.text.trim().endsWith(':') &&
-        e.text.trimLeft().startsWith(e.children.first.text);
-    Widget render(String source) => SelectionArea(child: HtmlWidget(
-      source,
-      textStyle: style,
-      onTapUrl: (url) => openLink(context, url),
-      customWidgetBuilder: (element) {
-        final id = element.attributes['data-mail-image'];
-        if (id == null) return null;
-        final data = images[id];
-        if (data is! String) return Text(element.text);
-        try {
-          return inlinePicture(base64Decode(data), element.text);
-        } on FormatException {
-          return Text(element.text);
-        }
-      },
-      customStylesBuilder: (element) {
-        switch (element.localName) {
-          case 'a':
-            return {'color': theme.brightness == Brightness.dark ? '#80e5c1' : '#00624b',
-              'text-decoration': 'underline'};
-          case 'blockquote':
-            return {'margin': '6px 0', 'padding-left': '10px', 'border-left': '3px solid #8596a6'};
-          case 'th':
-          case 'td':
-            for (var parent = element.parent; parent != null; parent = parent.parent) {
-              if (parent.localName != 'table') continue;
-              if (parent.attributes['role'] == 'presentation') return <String, String>{};
-              break;
-            }
-            return {'padding': '7px', 'border': '1px solid #8596a6'};
-          case 'table':
-            return {'border-collapse': 'collapse', 'max-width': '100%'};
-          case 'p':
-            return {'margin': '6px 0'};
-        }
-        return null;
-      },
-    ));
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      render(document.body),
-      if (document.quote.isNotEmpty)
-        ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Show quoted conversation'),
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [render(document.quote)]),
-    ]);
-  }
-}
-
 class _CodePanel extends StatelessWidget {
   const _CodePanel(this.value);
   final String value;
