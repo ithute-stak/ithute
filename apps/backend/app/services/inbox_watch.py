@@ -22,11 +22,11 @@ def _status(client):
     return rows[0]
 
 
-def _snapshot(client, address):
+def _snapshot(client, address, summaries):
     # Never put message contents into Redis. The authenticated SSE subscriber
     # gets a single page on the already connected, read-only IMAP session.
     try:
-        page = _read_page(client, "INBOX", 50, 0, "", True, continuous=True)
+        page = _read_page(client, "INBOX", 50, 0, "", True, continuous=True, previous=summaries)
     finally:
         if client.state == "SELECTED":
             client.unselect()
@@ -51,11 +51,16 @@ async def _watch(address, password, stop, subscribers):
             client = await asyncio.to_thread(_imap, address, password)
             expires = loop.time() + 300
             previous = None
+            summaries = {}
+            last_change = 0.0
             while not stop.is_set() and loop.time() < expires:
                 current = await asyncio.to_thread(_status, client)
+                if loop.time() - last_change > 3:
+                    summaries.clear()
                 if current != previous and not stop.is_set():
                     if subscribers:
-                        page = await asyncio.to_thread(_snapshot, client, address)
+                        page = await asyncio.to_thread(_snapshot, client, address, summaries)
+                        last_change = loop.time()
                         for queue in subscribers:
                             _offer(queue, page)
                     elif previous is not None:
@@ -73,7 +78,9 @@ async def _watch(address, password, stop, subscribers):
                     if event or subscribers:
                         previous = current
                 try:
-                    await asyncio.wait_for(stop.wait(), 0.15 if subscribers else 0.25)
+                    # Poll quickly only while actively draining a burst.
+                    interval = 0.05 if subscribers and loop.time() - last_change < 1 else 0.2
+                    await asyncio.wait_for(stop.wait(), interval)
                 except asyncio.TimeoutError:
                     pass
         except Exception:

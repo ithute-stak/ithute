@@ -173,3 +173,18 @@ def test_watch_shares_only_latest_private_page_and_publishes_only_hints():
             assert not watch._watches
 
     asyncio.run(run())
+
+
+def test_overlapping_pages_reuse_only_matching_literals_and_refresh_all_flags():
+    from app.services import webmail
+
+    old = {"uid": "7", "subject": "same", "seen": False, "draft": True, "answered": True}
+    previous = {"7": (b"mail", old)}
+    with patch.object(webmail, "_message_json", return_value={"subject": "different"}) as parse:
+        current = webmail._summary_row("7", b"mail", b"FLAGS (\\Seen \\Flagged)", previous)
+        assert current["seen"] and current["flagged"]
+        assert not current["draft"] and not current["answered"]
+        assert old["draft"] and not old["seen"]
+        parse.assert_not_called()
+        assert webmail._summary_row("7", b"other", b"", previous)["subject"] == "different"
+        parse.assert_called_once_with("7", b"other", b"")
