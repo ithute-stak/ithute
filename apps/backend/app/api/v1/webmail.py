@@ -1762,6 +1762,10 @@ def open_saved_document(entry_id: ArchiveId, as_template: bool = False, mailbox=
     entry = imail_archive.read(db, mailbox, entry_id)
     if as_template and isinstance(entry["data"], imail_archive.Document):
         entry["data"] = imail_archive.branded_copy(db, mailbox, entry["data"])
+    if isinstance(entry["data"], imail_archive.Document) and entry["data"].kind == "quotation":
+        profile = imail_archive.default_profile(db, mailbox, entry["data"].company)
+        if profile and "invoice" in profile["data"].layouts:
+            entry["invoice_layout"] = profile["data"].design("invoice")
     return entry
 
 

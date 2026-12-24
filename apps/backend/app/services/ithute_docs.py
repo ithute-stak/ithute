@@ -138,6 +138,7 @@ def payment_receipt(invoice, sender, payment):
     })
     receipt = invoice.model_copy(update={
         "kind": "receipt", "issued": date.fromisoformat(payment["receipt_date"]),
+        "layout": payment.get("receipt_layout", invoice.layout),
         "detail": payment["receipt"], "reference": payment["receipt_number"],
         "tax": "0", "payment_url": "", "items": [line], "closing": "Thank you for your payment.",
         "notes": f"Remaining balance after this payment: {invoice.currency} {money(Decimal(payment['balance_after']))}",

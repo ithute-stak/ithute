@@ -293,11 +293,64 @@ class _DocumentStudioState extends State<DocumentStudio> {
     });
   }
 
+  Map<String, dynamic>? savedBrand;
+  String? invoiceDesign;
+
+  String designFor(String type) {
+    final profile = savedBrand;
+    if (profile == null) return type == 'invoice' ? invoiceDesign ?? layout : layout;
+    return profile['layouts']?[type] as String? ?? profile['layout'] as String? ?? 'classic';
+  }
+
+  Future<void> editDesigns() => runArchive(() async {
+    final profile = savedBrand!;
+    final saved = archive['profile']!;
+    final chosen = {for (final type in kinds.keys) type: designFor(type)};
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (context, redraw) => AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+        title: const Text('Default designs'),
+        content: SizedBox(width: 410, child: Column(mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(profile['company'] as String, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(active ? 'New documents use these designs on PC and mobile.'
+                : 'These designs apply when you use this profile. Set it as default to load it automatically.'),
+            for (final type in kinds.keys) Padding(padding: const EdgeInsets.only(top: 14),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey('default-$type'), value: chosen[type], isExpanded: true,
+                decoration: InputDecoration(labelText: kinds[type], border: const OutlineInputBorder()),
+                items: [for (final item in _designs.entries)
+                  DropdownMenuItem(value: item.key, child: Text(item.value, overflow: TextOverflow.ellipsis))],
+                onChanged: (value) { if (value != null) redraw(() => chosen[type] = value); },
+              )),
+          ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save designs')),
+        ],
+      )));
+    if (!mounted || ok != true) return;
+    // Only the saved stationery is sent. Never include unsaved form or recipient fields.
+    final updated = {...profile, 'layouts': chosen};
+    final result = await widget.api.request('POST', endpoint, body: {...saved, 'data': updated})
+        .timeout(const Duration(seconds: 30));
+    if (!mounted) return;
+    setState(() {
+      archive['profile'] = result;
+      savedBrand = updated;
+      if (!archive.containsKey('document')) layout = chosen[kind]!;
+    });
+    notice('Default designs saved for ${profile["company"]}.');
+  });
+
   void convertQuotation() {
     if (kind != 'quotation') return;
     refreshForm(() {
       archive.remove('document');
       kind = 'invoice';
+      layout = designFor(kind);
       fields.remove('reference');
       fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
       fields.remove('detail');
@@ -350,10 +403,16 @@ class _DocumentStudioState extends State<DocumentStudio> {
       notice('Enter a business name before saving a profile.');
       return;
     }
+    final data = profile ? branding() : payload();
+    if (profile && savedBrand?['layouts'] != null) {
+      data['layouts'] = savedBrand!['layouts'];
+      data['layout'] = savedBrand!['layout'] ?? 'classic';
+    }
     final result = await widget.api.request('POST', endpoint, body: {
-      if (!copy) ...?archive[category], if (track) 'track': true, 'data': profile ? branding() : payload(),
+      if (!copy) ...?archive[category], if (track) 'track': true, 'data': data,
     }).timeout(const Duration(seconds: 30));
     if (!mounted) return;
+    if (profile) savedBrand = data;
     if (profile && copy) active = isDefault = false;
     archive[category] = result;
     if (!profile) {
@@ -567,7 +626,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
     fields['company'] = data['company'] as String;
     fields['contact'] = data['contact'] as String;
     accent = data['accent'] as String;
-    layout = data['layout'] as String? ?? 'classic';
+    savedBrand = profile ? data : null;
+    invoiceDesign = profile ? null : entry['invoice_layout'] as String?;
+    layout = profile ? designFor(kind) : data['layout'] as String? ?? 'classic';
     currency = data['currency'] as String;
     logo = data['logo'] as String;
   }
@@ -781,6 +842,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
           tracked = false;
           form = GlobalKey<FormState>();
           kind = v;
+          layout = designFor(kind);
         }),
         field('company', 'Business name'),
         field('contact', 'Contact details (optional)', optional: true, limit: 110),
@@ -820,6 +882,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
           Text(active ? 'Active default for new documents on PC and mobile.'
               : 'Use the saved version for new documents. Update the profile first to include edits.'),
           Wrap(children: [
+            TextButton.icon(onPressed: editDesigns, icon: const Icon(Icons.dashboard_customize_outlined),
+              label: const Text('Default designs')),
             if (!active) TextButton.icon(onPressed: () => setDefault(false), icon: const Icon(Icons.star_outline),
               label: Text(isDefault ? 'Use this business' : 'Set as default')),
             if (isDefault) TextButton(onPressed: () => setDefault(true), child: const Text('Clear default')),

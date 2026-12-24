@@ -1684,6 +1684,34 @@ void main() {
     api.close();
   });
 
+  testWidgets('default designs change independently and only save the profile', (tester) async {
+    final api = _ArchiveApi()..active = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Default designs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Default designs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('default-quotation')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Colour banner').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save designs'));
+    await tester.pumpAndSettle();
+    expect(api.saved!['data']['layouts'], {'invoice':'classic', 'quotation':'banner',
+      'receipt':'classic', 'payslip':'classic', 'delivery':'classic'});
+    expect(api.saved!['data']['company'], 'Example Co');
+    expect(api.saved!['data'].containsKey('party'), isFalse);
+    await tester.ensureVisible(find.text('Invoice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quotation').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Colour banner'), findsOneWidget);
+  });
+
   testWidgets('new documents open with the active saved business across all kinds', (tester) async {
     final api = _ArchiveApi()..active = true;
     addTearDown(api.close);
