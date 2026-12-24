@@ -833,9 +833,35 @@ def conversation_messages(address: str, password: str, folder: str, uid: str) ->
         _close_imap(client)
 
 
-def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50, offset: int = 0, query: str = "") -> dict:
+def _peek_page(client, selected):
+    """Bound literals to 64 KiB per UID. Fall back for large or missing messages."""
+    import re
+
+    try:
+        status, parts = client.uid("fetch", ",".join(selected), "(UID FLAGS BODY.PEEK[]<0.65536>)")
+    except imaplib.IMAP4.error:
+        return {}
+    result = {}
+    if status == "OK":
+        for part in parts or []:
+            if not isinstance(part, tuple) or len(part) != 2:
+                continue
+            meta, raw = part
+            match = re.search(rb"\bUID (\d+)\b", meta)
+            if match and b"FLAGS (" in meta and len(raw) < 65536:
+                uid = match[1].decode()
+                if uid in selected:
+                    result[uid] = raw, meta
+    return result
+
+
+def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50, offset: int = 0, query: str = "", *, live: bool = False) -> dict:
     client = _imap(address, password)
     try:
+        extra = {}
+        if live:
+            from app.services.webmail_polish import mailbox_totals
+            extra["counts"] = mailbox_totals(client)
         _select(client, folder, readonly=True)
         if query.strip():
             safe = query.strip().replace("\\", "\\\\").replace('"', '\\"')[:255]
@@ -849,14 +875,16 @@ def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50
         selected = uids[offset : offset + limit]
         rows = []
         skipped = 0
+        batch = _peek_page(client, selected) if live and len(selected) > 1 else {}
         for uid in selected:
             try:
-                raw, meta = _fetch_raw(client, uid, mark_seen=False)
+                raw, meta = batch.get(uid) or _fetch_raw(client, uid, mark_seen=False)
                 rows.append(_message_json(uid, raw, meta))
             except Exception as exc:
                 skipped += 1
                 logger.warning("Skipping unreadable webmail message folder=%s uid=%s: %s", folder, uid, exc)
         return {
+            **extra,
             "items": rows,
             "total": len(uids),
             "folder": folder,

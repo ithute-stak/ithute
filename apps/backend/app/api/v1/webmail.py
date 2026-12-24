@@ -818,10 +818,12 @@ def counts(request: Request, response: Response, token: Annotated[str | None, Co
 
 
 @router.get("/messages")
-def list_messages(request: Request, folder: str = Query(default="INBOX", min_length=1, max_length=255), limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000), q: str = Query(default="", max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
+def list_messages(request: Request, response: Response, live: bool = False, folder: str = Query(default="INBOX", min_length=1, max_length=255), limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000), q: str = Query(default="", max_length=255), token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None):
     address, password = _scoped_credentials(request, token)
     try:
-        return {**messages(address, password, folder=folder, limit=limit, offset=offset, query=q), "address": address}
+        response.headers["Cache-Control"] = "private, no-store"
+        options = {"live": True} if live else {}
+        return {**messages(address, password, folder=folder, limit=limit, offset=offset, query=q, **options), "address": address}
     except WebmailError as exc:
         raise _failure(exc) from exc
 

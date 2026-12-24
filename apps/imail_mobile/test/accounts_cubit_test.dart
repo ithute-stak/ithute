@@ -71,7 +71,9 @@ class SyncApi extends MailApi {
       return {'items': [{'name': 'INBOX', 'messages': unread + 5, 'unseen': unread}]};
     }
     if (path == 'folders') return {'items': [{'name': 'INBOX'}]};
-    if (path == 'messages') return {'total': pageTotal, 'items': [{'uid': '1'}]};
+    if (path == 'messages') return {
+      if (query?['live'] == 'true') 'counts': [{'name': 'INBOX', 'messages': unread + 5, 'unseen': unread}],
+      'total': pageTotal, 'items': [{'uid': '1'}]};
     return {'body_text': path, 'attachments': ['not cached']};
   }
 }
@@ -166,6 +168,7 @@ void main() {
         alerts.refreshCounts(includeRows: true);
         await tester.pump();
         expect(alerts.counts?.unread, 4);
+        api.countsGate = Completer<void>(); // A live snapshot must not wait for a second request.
         api.pageTotal = 10;
         alerts.refreshCounts(includeRows: true);
         await tester.pump();

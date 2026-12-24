@@ -149,16 +149,12 @@ class MailAlerts extends ChangeNotifier {
     _signalled = false;
     _busy = true;
     try {
-      final session = await mailbox.api.get('session');
+      // The live page authenticates the account and includes folder totals.
+      final page = signalled ? await mailbox.fetchRows(previous.folder, live: true) : null;
       if (generation != _generation) return;
-      if (session['address'] != _address) {
-        _reset();
-        return;
-      }
-      final results = await Future.wait<Object>([
-        mailbox.api.get('folder-counts', {'live': 'true'}),
-        if (signalled) mailbox.fetchRows(previous.folder),
-      ]);
+      final data = page?.$3 != null
+          ? <String, dynamic>{'items': page!.$3}
+          : await mailbox.api.get('folder-counts', {'live': 'true'});
       if (generation != _generation) return;
       if (!identical(previous, mailbox.state)) {
         if (signalled && mailbox.state.status == MailboxStatus.ready) {
@@ -166,7 +162,6 @@ class MailAlerts extends ChangeNotifier {
         }
         return;
       }
-      final data = results.first as Map<String, dynamic>;
       if (data['address'] != null && data['address'] != _address) {
         _reset();
         return;
@@ -189,8 +184,7 @@ class MailAlerts extends ChangeNotifier {
       final changed = counts != null && (unread[folder] != _unread[folder] ||
           (folder == 'INBOX' && counts!.total != next.total));
       if (signalled || changed || counts == null) {
-        final (rows, total) = signalled ? results.last as (List<Map<String, dynamic>>, int?)
-            : await mailbox.fetchRows(previous.folder);
+        final (rows, total, _) = page ?? await mailbox.fetchRows(previous.folder);
         if (generation != _generation) return;
         if (folder == 'INBOX' && mailbox.query.isEmpty &&
             ((total != null && total != next.total) || (rows.length == next.total &&

@@ -30,12 +30,22 @@ async def _watch(address, password, stop):
             while not stop.is_set() and loop.time() < expires:
                 current = await asyncio.to_thread(_status, client)
                 if current != previous and not stop.is_set():
+                    # Coalesce rapid deliveries, but never starve a continuous stream.
+                    if previous is not None:
+                        for _ in range(8):
+                            await asyncio.sleep(0.1)
+                            if stop.is_set():
+                                return
+                            latest = await asyncio.to_thread(_status, client)
+                            if current == latest:
+                                break
+                            current = latest
                     # First hint closes the gap between initial render and subscription.
                     event = await asyncio.to_thread(publish_mail_event, address, "inbox.changed")
                     if event:
                         previous = current
                 try:
-                    await asyncio.wait_for(stop.wait(), 0.4)
+                    await asyncio.wait_for(stop.wait(), 0.25)
                 except asyncio.TimeoutError:
                     pass
         except Exception:

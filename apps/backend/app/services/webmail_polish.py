@@ -498,21 +498,25 @@ def _scan_contact_folder(client: imaplib.IMAP4, address: str, folder: str, sourc
             return
 
 
+def mailbox_totals(client) -> list[dict]:
+    status, data = client.list()
+    if status != "OK":
+        raise WebmailError("Unable to list mailbox folders")
+    rows = []
+    for item in data or []:
+        text = item.decode(errors="replace") if isinstance(item, bytes) else str(item)
+        name = text.rsplit(" ", 1)[-1].strip('"')
+        s, result = client.status(name, "(MESSAGES UNSEEN)")
+        values = (result[0].decode(errors="replace") if s == "OK" and result and result[0] else "")
+        m = re.search(r"MESSAGES\s+(\d+).*UNSEEN\s+(\d+)", values)
+        rows.append({"name": name, "messages": int(m.group(1)) if m else 0, "unseen": int(m.group(2)) if m else 0})
+    return rows
+
+
 def folder_counts(address: str, password: str, *, discover_contacts: bool = True) -> list[dict]:
     client = _imap(address, password)
     try:
-        status, data = client.list()
-        if status != "OK":
-            raise WebmailError("Unable to list mailbox folders")
-        rows = []
-        for item in data or []:
-            text = item.decode(errors="replace") if isinstance(item, bytes) else str(item)
-            name = text.rsplit(" ", 1)[-1].strip('"')
-            s, result = client.status(name, "(MESSAGES UNSEEN)")
-            values = (result[0].decode(errors="replace") if s == "OK" and result and result[0] else "")
-            m = re.search(r"MESSAGES\s+(\d+).*UNSEEN\s+(\d+)", values)
-            rows.append({"name": name, "messages": int(m.group(1)) if m else 0, "unseen": int(m.group(2)) if m else 0})
-
+        rows = mailbox_totals(client)
         if not discover_contacts:
             return rows
 
