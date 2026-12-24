@@ -4,12 +4,93 @@ import { useEffect } from "react";
 
 import { webmail } from "./mail-types";
 
+import styles from "./reader.module.css";
+
+const hint = /\b(?:verification|verify|passcode|one[ -]time|otp|sign[ -]in|login code)\b/i;
+
+function decorateMessage(root: HTMLElement) {
+  for (const node of root.querySelectorAll<HTMLElement>("div,p,pre")) {
+    if (node.children.length === 0 && node.nextElementSibling?.matches("h2") && node.style.fontWeight) {
+      node.classList.add(styles.kicker);
+    }
+    const before = node.previousElementSibling;
+    const value = node.textContent?.trim() || "";
+    if (node.matches("p") && node.firstElementChild?.matches("b,strong") &&
+        node.firstElementChild.textContent?.trim().endsWith(":") &&
+        value.startsWith(node.firstElementChild.textContent.trim())) {
+      node.classList.add(styles.detail);
+    }
+    if (node.children.length || !/^\d{4,8}$/.test(value) || node.closest("a,blockquote")) continue;
+    if (!hint.test(before?.textContent || "") && !hint.test(before?.previousElementSibling?.textContent || "")) continue;
+    const panel = document.createElement("div");
+    panel.className = styles.panel;
+    const label = document.createElement("div");
+    label.textContent = "Verification code";
+    const digits = document.createElement("strong");
+    digits.dir = "ltr";
+    digits.textContent = value;
+    label.append(digits);
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copy code";
+    copy.setAttribute("aria-live", "polite");
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        copy.textContent = "Copied";
+      } catch {
+        window.getSelection()?.selectAllChildren(digits);
+        copy.textContent = "Selected · Copy manually";
+      }
+      window.setTimeout(() => { copy.textContent = "Copy code"; }, 2400);
+    });
+    panel.append(label, copy);
+    node.nextElementSibling?.classList.add(styles.afterCode);
+    node.replaceWith(panel);
+  }
+}
+
+// Work inside an inert template. No sender URL reaches a live image element.
+function safeFragment(html: string) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const fragment = template.content;
+  fragment.querySelectorAll("script,style,iframe,object,embed,form,svg,math,link,meta,video,audio,source").forEach(el => el.remove());
+  for (const el of fragment.querySelectorAll<HTMLElement>("*")) {
+    for (const attr of Array.from(el.attributes)) {
+      if (!["alt","title","href","src","width","height","style","colspan","rowspan","dir","align"].includes(attr.name) ||
+          (attr.name === "src" && el.localName !== "img") || (attr.name === "href" && el.localName !== "a")) {
+        el.removeAttribute(attr.name);
+      }
+    }
+    // Retain typography without sender-controlled layout, colours or resources.
+    const css = el.style;
+    const fontSize = css.fontSize;
+    const keep = ["font-weight","font-style","text-align","text-decoration","vertical-align"]
+      .map(key => [key, css.getPropertyValue(key)]);
+    el.removeAttribute("style");
+    if (/^\d{1,2}px$/.test(fontSize)) css.fontSize = Math.max(13, Math.min(32, parseInt(fontSize, 10))) + "px";
+    for (const [key, val] of keep) {
+      if (/^(?:bold|normal|[1-9]00|italic|left|right|center|justify|underline|line-through|middle|top|bottom)$/i.test(val)) {
+        css.setProperty(key, val);
+      }
+    }
+    if (el.localName === "img") {
+      const src = el.getAttribute("src") || "";
+      if (src.length > 683000 || !/^data:image\/(?:png;base64,iVBOR|jpeg;base64,\/9j\/)[A-Za-z0-9+/]*={0,2}$/.test(src)) {
+        el.replaceWith(el.getAttribute("alt") || "");
+        continue;
+      }
+      el.removeAttribute("height");
+    }
+  }
+  return fragment;
+}
+
 const URL_RE = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi;
 const TRAILING_RE = /[),.;:!?]+$/;
 const INTERNAL_MESSAGE_SELECTOR = ".imail-route-webmail [data-imail-message-body='true']";
 const UID_RE = /^\d+$/;
-const TRUSTED_IMAGE_SENDERS_KEY = "ithute-webmail-trusted-image-senders";
-
 type MessageTarget = {
   uid: string;
   folder: string;
@@ -38,36 +119,6 @@ function currentMessageTarget(): MessageTarget | null {
   if (!UID_RE.test(uid)) return null;
   const folder = params.get("folder") || "INBOX";
   return { uid, folder, key: `${folder}\u0000${uid}` };
-}
-
-function senderDomain(container: HTMLElement) {
-  const sender = (container.dataset.imailSender || "").trim().toLowerCase();
-  const at = sender.lastIndexOf("@");
-  return at > 0 ? sender.slice(at + 1) : "";
-}
-
-function trustedImageSenders() {
-  try {
-    const raw = window.localStorage.getItem(TRUSTED_IMAGE_SENDERS_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed.map((value) => String(value).toLowerCase()) : []);
-  } catch {
-    return new Set<string>();
-  }
-}
-
-function saveTrustedImageSender(domain: string) {
-  if (!domain) return;
-  const trusted = trustedImageSenders();
-  trusted.add(domain.toLowerCase());
-  window.localStorage.setItem(TRUSTED_IMAGE_SENDERS_KEY, JSON.stringify(Array.from(trusted).sort()));
-}
-
-function removeTrustedImageSender(domain: string) {
-  if (!domain) return;
-  const trusted = trustedImageSenders();
-  trusted.delete(domain.toLowerCase());
-  window.localStorage.setItem(TRUSTED_IMAGE_SENDERS_KEY, JSON.stringify(Array.from(trusted).sort()));
 }
 
 function appendLinkifiedText(parent: HTMLElement, value: string) {
@@ -148,15 +199,15 @@ function renderStructuredText(container: HTMLElement) {
   container.dataset.imailStructuredMail = "true";
 }
 
-function richContent(target: MessageTarget, showImages: boolean) {
-  const key = `${target.key}|images=${showImages ? "1" : "0"}`;
+function richContent(target: MessageTarget) {
+  const key = target.key;
   const existing = richContentRequests.get(key);
   if (existing) return existing;
 
   const request = (async (): Promise<RichMessageContent | null> => {
     try {
       const response = await webmail(
-        `/messages/${target.uid}/content?folder=${encodeURIComponent(target.folder)}&show_images=${showImages ? "true" : "false"}`,
+        `/messages/${target.uid}/content?folder=${encodeURIComponent(target.folder)}&show_images=false`,
       );
       if (!response.ok) return null;
       const payload = (await response.json()) as RichMessageContent;
@@ -195,7 +246,7 @@ function linkRisk(anchor: HTMLAnchorElement) {
   return "";
 }
 
-function hardenRichContent(root: HTMLElement, showImages: boolean) {
+function hardenRichContent(root: HTMLElement) {
   root.querySelectorAll("script, style, iframe, object, embed, form, svg, link, meta").forEach((node) => node.remove());
 
   root.querySelectorAll("img").forEach((node) => {
@@ -206,14 +257,7 @@ function hardenRichContent(root: HTMLElement, showImages: boolean) {
       node.style.height = "auto";
       return;
     }
-    if (!showImages || !/^https?:\/\//i.test(src)) {
-      node.remove();
-      return;
-    }
-    node.loading = "lazy";
-    node.decoding = "async";
-    node.referrerPolicy = "no-referrer";
-    node.classList.add("imail-remote-image");
+    node.replaceWith(node.alt);
   });
 
   root.querySelectorAll("a").forEach((node) => {
@@ -250,89 +294,38 @@ function hardenRichContent(root: HTMLElement, showImages: boolean) {
   });
 }
 
-function imageControls(
-  container: HTMLElement,
-  target: MessageTarget,
-  payload: RichMessageContent,
-  showImages: boolean,
-) {
-  const total = Number(payload.remote_images_total || payload.remote_images_blocked || 0);
-  if (!total) return null;
-
-  const domain = senderDomain(container);
-  const trusted = Boolean(domain && trustedImageSenders().has(domain));
-  const bar = document.createElement("div");
-  bar.className = "imail-image-controls";
-
-  const copy = document.createElement("span");
-  copy.textContent = showImages
-    ? `${total} remote image${total === 1 ? "" : "s"} shown. External servers may learn that you opened this message.`
-    : `${total} remote image${total === 1 ? "" : "s"} blocked to protect your privacy.`;
-  bar.append(copy);
-
-  if (!showImages) {
-    const show = document.createElement("button");
-    show.type = "button";
-    show.textContent = "Show images";
-    show.addEventListener("click", async () => {
-      const next = await richContent(target, true);
-      if (next) renderRichContent(container, target, next, true);
-    });
-    bar.append(show);
-
-    if (domain) {
-      const always = document.createElement("button");
-      always.type = "button";
-      always.textContent = `Always show from ${domain}`;
-      always.addEventListener("click", async () => {
-        saveTrustedImageSender(domain);
-        const next = await richContent(target, true);
-        if (next) renderRichContent(container, target, next, true);
-      });
-      bar.append(always);
-    }
-  } else if (trusted && domain) {
-    const stop = document.createElement("button");
-    stop.type = "button";
-    stop.textContent = "Stop auto-loading";
-    stop.addEventListener("click", () => {
-      removeTrustedImageSender(domain);
-      void enhanceContainer(container, false, true);
-    });
-    bar.append(stop);
-  }
-
-  return bar;
-}
-
 function renderRichContent(
   container: HTMLElement,
   target: MessageTarget,
   payload: RichMessageContent,
-  showImages: boolean,
 ) {
   if (!payload.body_html?.trim()) return;
 
   const shell = document.createElement("div");
   shell.dataset.imailRichShell = "true";
-  const controls = imageControls(container, target, payload, showImages);
-  if (controls) shell.append(controls);
+  if (payload.remote_images_blocked) {
+    const note = document.createElement("div");
+    note.className = "imail-image-controls";
+    note.textContent = "Remote images blocked for privacy";
+    shell.append(note);
+  }
 
   const root = document.createElement("div");
   root.dataset.imailRichRoot = "true";
-  root.className = "imail-rich-message";
-  root.innerHTML = payload.body_html;
-  hardenRichContent(root, showImages);
+  root.className = "imail-rich-message " + styles.body;
+  root.append(safeFragment(payload.body_html));
+  hardenRichContent(root);
+  decorateMessage(root);
   shell.append(root);
 
   container.replaceChildren(shell);
   container.dataset.imailContentKey = target.key;
   container.dataset.imailRichMail = "true";
   container.dataset.imailBlockedImages = String(payload.remote_images_blocked || 0);
-  container.dataset.imailImagesShown = showImages ? "true" : "false";
+  container.dataset.imailImagesShown = "false";
 }
 
-async function enhanceContainer(container: HTMLElement, forceImages?: boolean, force = false) {
+async function enhanceContainer(container: HTMLElement) {
   const target = currentMessageTarget();
   if (!target) {
     renderStructuredText(container);
@@ -340,21 +333,19 @@ async function enhanceContainer(container: HTMLElement, forceImages?: boolean, f
   }
 
   if (container.dataset.imailContentKey !== target.key) {
+    container.querySelector(":scope > [data-imail-rich-shell]")?.remove();
     container.dataset.imailContentKey = target.key;
     delete container.dataset.imailRichMail;
     delete container.dataset.imailBlockedImages;
     delete container.dataset.imailImagesShown;
   }
 
-  if (!force && container.querySelector(":scope > [data-imail-rich-shell='true']")) return;
+  if (container.querySelector(":scope > [data-imail-rich-shell='true']")) return;
 
   renderStructuredText(container);
 
-  const domain = senderDomain(container);
-  const trusted = Boolean(domain && trustedImageSenders().has(domain));
-  const showImages = forceImages ?? trusted;
   const requestKey = target.key;
-  const payload = await richContent(target, showImages);
+  const payload = await richContent(target);
   if (!payload) return;
 
   const liveTarget = currentMessageTarget();
@@ -367,7 +358,7 @@ async function enhanceContainer(container: HTMLElement, forceImages?: boolean, f
     return;
   }
 
-  renderRichContent(container, target, payload, showImages);
+  renderRichContent(container, target, payload);
 }
 
 function enhanceVisibleMail() {
