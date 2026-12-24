@@ -169,21 +169,35 @@ export function useLiveMailbox<T extends Row>(
       };
       const page = () => get(`/messages?${params}`);
       const loadPage = signalled || Date.now() - lastPage >= 30000;
-      const [data, parallelPage] = await (async () => {
-        if (loadPage && !external) {
-          const snapshot = await get('/messages?' + params + '&live=true');
-          if (Array.isArray(snapshot.counts)) {
-            return [{ address: snapshot.address, items: snapshot.counts }, snapshot];
-          }
-          return [await get("/folder-counts?live=true"), snapshot];
+      const before = latest.current.find(row => row.name === folder);
+      let payload;
+      let next: Count[];
+      if (external) {
+        const [data, rows] = await Promise.all([get("/folder-counts"), loadPage ? page() : undefined]);
+        if (stale() || !Array.isArray(data.items)) return;
+        next = data.items;
+        payload = rows;
+        const probe = next.find(row => row.name === folder);
+        if (!payload && (before?.messages !== probe?.messages || before?.unseen !== probe?.unseen)) {
+          payload = await page();
         }
-        return Promise.all([
-          get(external ? "/folder-counts" : "/folder-counts?live=true"),
-          loadPage ? page() : undefined,
-        ]);
-      })();
-      if (stale() || (!external && data.address !== address) || !Array.isArray(data.items)) return;
-      const next: Count[] = data.items;
+      } else {
+        const totals = async (): Promise<Count[]> => {
+          const data = await get("/folder-counts?live=true");
+          if (data.address !== address || !Array.isArray(data.items)) throw Error("Mailbox unavailable");
+          return data.items;
+        };
+        next = loadPage ? [] : await totals();
+        if (stale()) return;
+        const probe = next.find(row => row.name === folder);
+        if (loadPage || before?.messages !== probe?.messages || before?.unseen !== probe?.unseen) {
+          payload = await get('/messages?' + params + '&live=true');
+          if (stale() || (payload.address && payload.address !== address)) return;
+          // A poll can land in the middle of a burst. Use the page's totals.
+          next = Array.isArray(payload.counts) && payload.address === address ? payload.counts : await totals();
+        }
+      }
+      if (stale()) return;
       const oldInbox = latest.current.find(row => row.name.toUpperCase() === "INBOX");
       const inbox = next.find(row => row.name.toUpperCase() === "INBOX");
       const arrived = !external && oldInbox && inbox && inbox.messages > oldInbox.messages && inbox.unseen > oldInbox.unseen;
@@ -192,16 +206,13 @@ export function useLiveMailbox<T extends Row>(
         onNotice?.("New mail in Inbox");
         if (document.hidden) window.dispatchEvent(new Event("ithute:mailbox-refreshed"));
       };
-      const before = latest.current.find(row => row.name === folder);
       const after = next.find(row => row.name === folder);
-      const changed = before?.messages !== after?.messages || before?.unseen !== after?.unseen;
-      if (!parallelPage && !changed) {
+      if (!payload) {
         latest.current = next;
         setView(old => ({ ...old, counts: next }));
         notify();
         return;
       }
-      const payload = parallelPage ?? await page();
       if (stale() || !Array.isArray(payload.items)) return;
       const messages: T[] = payload.items;
       if (!external && payload.address && payload.address !== address) return;
