@@ -6,6 +6,34 @@ import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
 import 'package:imail_mobile/features/mailbox/conversation.dart';
 
 void main() {
+  for (final dark in [false, true]) {
+    testWidgets('verification mail preserves details and copy action (dark $dark)', (tester) async {
+      await tester.binding.setSurfaceSize(Size(dark ? 320 : 820, 1100));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MaterialApp(theme: dark ? ThemeData.dark() : ThemeData.light(),
+        home: const Scaffold(body: SingleChildScrollView(child: SafeMailBody(html:
+          '<div><div style="font-weight:700">Account security</div>'
+          '<h2>Verify your sign-in</h2><p>Extra verification needed.</p>'
+          '<div style="font-weight:800">012345</div><p>Expires soon</p>'
+          '<p><strong>Device:</strong> Test phone</p><p><strong>Risk:</strong> Low</p>'
+          '<img src="https://tracker.invalid/pixel"></div>')))));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy code'), findsOneWidget);
+      expect(find.text('012345'), findsOneWidget);
+      expect(find.textContaining('Test phone', findRichText: true), findsWidgets);
+      expect(find.byType(Image), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('ordinary numbers and links keep their original meaning', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SafeMailBody(html:
+      '<p>Invoice</p><div>123456</div><p>Verification</p><div><a href="https://example.org">123456</a></div>'))));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy code'), findsNothing);
+    expect(find.textContaining('123456', findRichText: true), findsWidgets);
+  });
+
   test('web links preserve queries, fragments, punctuation and balanced parentheses', () {
     const url = 'https://school.example/login?account=platform&v=1#invite=ABcde1-xyz_22';
     expect(mailLinks('($url). www.example.org/a(b), <https://example.org/>')

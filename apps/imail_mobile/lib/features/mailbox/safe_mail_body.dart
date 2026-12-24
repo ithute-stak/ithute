@@ -329,11 +329,31 @@ class SafeMailBody extends StatelessWidget {
     final MailDocument document;
     try { document = MailDocument.parse(html, images: images, themeColors: true); } catch (_) { return fallback; }
     if (document.body.isEmpty) return fallback;
+
+
+    final dark = theme.brightness == Brightness.dark;
+    final accent = dark ? '#91e3b9' : '#0b593b';
+    final panel = dark ? '#192f26' : '#f1f7f4';
+    final edge = dark ? '#39594a' : '#d0e4d9';
+    final hint = RegExp(r'\b(?:verification|verify|passcode|one[ -]time|otp|sign[ -]in|login code)\b', caseSensitive: false);
+    final digits = RegExp(r'^[0-9]{4,8}$');
+    bool isCode(dom.Element e) {
+      if (!const {'div', 'p', 'pre'}.contains(e.localName) ||
+          e.children.isNotEmpty || !digits.hasMatch(e.text.trim())) return false;
+      final before = e.previousElementSibling;
+      return before != null && (hint.hasMatch(before.text) ||
+          hint.hasMatch(before.previousElementSibling?.text ?? ''));
+    }
+    bool isDetail(dom.Element e) => e.localName == 'p' && e.children.isNotEmpty &&
+        const {'strong', 'b'}.contains(e.children.first.localName) &&
+        e.children.first.text.trim().endsWith(':') &&
+        e.text.trimLeft().startsWith(e.children.first.text);
     Widget render(String source) => SelectionArea(child: HtmlWidget(
       source,
       textStyle: style,
       onTapUrl: (url) => openLink(context, url),
       customWidgetBuilder: (element) {
+        if (isCode(element)) return _CodePanel(element.text.trim());
         final id = element.attributes['data-mail-image'];
         if (id == null) return null;
         final data = images[id];
@@ -346,6 +366,18 @@ class SafeMailBody extends StatelessWidget {
       },
       customStylesBuilder: (element) {
         switch (element.localName) {
+          case 'h1':
+          case 'h2':
+          case 'h3':
+            return {'font-size': element.localName == 'h3' ? '19px' : '23px',
+              'font-weight': '700', 'line-height': '1.25', 'margin': '14px 0 8px'};
+          case 'div':
+            if (element.children.isEmpty && element.text.length < 100 &&
+                element.nextElementSibling?.localName == 'h2' &&
+                (element.attributes['style'] ?? '').contains('font-weight')) {
+              return {'color': accent, 'font-size': '14px', 'font-weight': '700'};
+            }
+            break;
           case 'a':
             return {'color': theme.brightness == Brightness.dark ? '#80e5c1' : '#00624b',
               'text-decoration': 'underline'};
@@ -358,11 +390,19 @@ class SafeMailBody extends StatelessWidget {
               if (parent.attributes['role'] == 'presentation') return <String, String>{};
               break;
             }
-            return {'padding': '7px', 'border': '1px solid #8596a6'};
+            return {'padding': '9px', 'border': '1px solid $edge',
+              if (element.localName == 'th') 'background-color': panel};
           case 'table':
             return {'border-collapse': 'collapse', 'max-width': '100%'};
           case 'p':
-            return {'margin': '6px 0'};
+            if (isDetail(element)) {
+              return {'background-color': panel, 'border-left': '3px solid $edge',
+                'padding': '8px 12px', 'margin': '2px 0', 'font-size': '14px'};
+            }
+            if (element.previousElementSibling != null && isCode(element.previousElementSibling!)) {
+              return {'color': accent, 'font-size': '14px', 'margin': '0 0 16px'};
+            }
+            return {'margin': '9px 0'};
         }
         return null;
       },
@@ -374,5 +414,43 @@ class SafeMailBody extends StatelessWidget {
           expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
           children: [render(document.quote)]),
     ]);
+  }
+}
+class _CodePanel extends StatelessWidget {
+  const _CodePanel(this.value);
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        border: Border.all(color: colors.primary.withValues(alpha: .32)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12, runSpacing: 8, children: [
+          Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Verification code', style: theme.textTheme.labelLarge?.copyWith(color: colors.onSecondaryContainer)),
+            const SizedBox(height: 4),
+            SelectableText(value, textDirection: TextDirection.ltr,
+              style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800,
+                color: colors.onSecondaryContainer, letterSpacing: 3)),
+          ]),
+          FilledButton.icon(icon: const Icon(Icons.copy_rounded, size: 16), label: const Text('Copy code'),
+            onPressed: () async {
+              try {
+                await Clipboard.setData(ClipboardData(text: value));
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Code copied')));
+              } catch (_) {
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Select the code to copy it.')));
+              }
+            }),
+        ]),
+    );
   }
 }
