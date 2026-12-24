@@ -72,7 +72,7 @@ def test_live_page_catches_mid_burst_totals_and_reuses_retained_literals():
     ids = lambda n: [str(i) for i in range(n, 0, -1)]
     all_ids = lambda n: ("OK", [" ".join(reversed(ids(n))).encode()])
     client.uid.side_effect = [
-        all_ids(154), all_ids(153), all_ids(157),
+        all_ids(154), all_ids(154), all_ids(153), all_ids(157),
         all_ids(157), all_ids(156), all_ids(157),
     ]
     with patch("time.sleep"), patch.object(webmail, "_peek_page",
@@ -90,8 +90,52 @@ def test_live_page_never_returns_inconsistent_totals_under_sustained_churn():
     from app.services import webmail
 
     client = MagicMock()
-    client.uid.side_effect = [("OK", [str(n).encode()]) for n in range(1, 13)]
-    with patch("time.sleep"), patch.object(webmail, "_peek_page", return_value={}), \
+    # Replacements are not pure deliveries: no previous page is safe.
+    client.uid.side_effect = [("OK", [str(n).encode()]) for n in range(1, 9)]
+    with patch("time.monotonic", side_effect=[0] + [2] * 10), patch.object(webmail, "_peek_page", return_value={}), \
             pytest.raises(webmail.WebmailError, match="changed during refresh"):
         webmail._live_inbox_page(client, ["1"], [{"name": "INBOX", "messages": 1}], 0, 50)
-    assert client.uid.call_count == 11
+    assert client.uid.call_count == 8
+
+
+def test_continuous_delivery_freezes_verified_page_and_excludes_later_unread():
+    from app.services import webmail
+
+    client = MagicMock()
+    counts = [{"name": "INBOX", "messages": 307, "unseen": 306}]
+    ids = [str(n) for n in range(307, 0, -1)]
+    # One delivery during each search. The final prefix must not affect
+    # either the returned rows or the mailbox-wide unread count.
+    def deliver(command, charset, key):
+        nonlocal last
+        last += 1
+        start = 2 if key == "UNSEEN" else 1
+        return "OK", [" ".join(map(str, range(start, last + 1))).encode()]
+
+    last = 307
+    client.uid.side_effect = deliver
+    with patch("time.sleep"), patch.object(webmail, "_peek_page",
+            side_effect=lambda client, keys: {key: (b"raw", b"flags") for key in keys}):
+        current, batch, unseen = webmail._live_inbox_page(client, ids, counts, 0, 50)
+    assert len(current) == last - 2
+    assert set(batch) == set(current[:50])
+    assert unseen == set(current) - {"1"}
+    assert counts[0] == {"name": "INBOX", "messages": len(current), "unseen": len(current) - 1}
+    assert client.uid.call_count <= 44
+
+
+def test_live_inbox_finishes_hundred_arrivals_without_downloading_every_shift():
+    from app.services import webmail
+
+    def response(n):
+        return "OK", [" ".join(map(str, range(1, n + 1))).encode()]
+
+    client = MagicMock()
+    client.uid.side_effect = [response(n) for n in (320, 336, 359, 382, 405, 407, 407, 406, 407)]
+    counts = [{"name": "INBOX", "messages": 307}]
+    with patch("time.sleep"), patch.object(webmail, "_peek_page", return_value={}) as peek:
+        current, _, unseen = webmail._live_inbox_page(
+            client, [str(n) for n in range(307, 0, -1)], counts, 0, 50)
+    assert len(current) == 407 and len(unseen) == 406
+    assert counts[0]["unseen"] == 406
+    assert peek.call_count == 2

@@ -870,12 +870,20 @@ def _live_inbox_page(client, uids, counts, offset, limit):
         raise WebmailError("Inbox totals unavailable")
     batch = {}
     moving = inbox["messages"] != len(uids)
-    for _ in range(4):
+    # During a burst, poll membership instead of downloading a moving page
+    # on every attempt. Share one short settling budget across all retries.
+    deadline = time.monotonic() + 1.35
+    for attempt in range(4):
         if moving:
-            # Give consecutive deliveries a short window to settle. Never
-            # postpone a refresh indefinitely on a busy mailbox.
-            time.sleep(0.1)
-            uids = search("ALL")[::-1]
+            for _ in range(12):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.12, remaining))
+                latest = search("ALL")[::-1]
+                if latest == uids:
+                    break
+                uids = latest
         selected = uids[offset : offset + limit]
         batch = {uid: batch[uid] for uid in selected if uid in batch}
         missing = [uid for uid in selected if uid not in batch]
@@ -885,9 +893,19 @@ def _live_inbox_page(client, uids, counts, offset, limit):
         # literals on a shifted page, but take seen flags from the final search.
         unseen = set(search("UNSEEN"))
         current = search("ALL")[::-1]
-        if current == uids and unseen.issubset(current):
-            inbox.update(messages=len(current), unseen=len(unseen))
-            return current, batch, unseen
+        stable = current == uids
+        # Descending UIDs on one selected connection: a strict suffix proves
+        # every original message is still present. Freeze at the earlier UID
+        # boundary if arrivals continue. The next hint covers the new prefix.
+        exhausted = attempt == 3 or time.monotonic() >= deadline
+        appended = (exhausted and len(current) > len(uids)
+                    and current[len(current) - len(uids):] == uids)
+        if (stable or appended) and unseen.issubset(current):
+            if appended:
+                unseen.intersection_update(uids)
+            inbox.update(messages=len(uids), unseen=len(unseen))
+            return uids, batch, unseen
+        uids = current
         moving = True
     raise WebmailError("Inbox changed during refresh")
 
