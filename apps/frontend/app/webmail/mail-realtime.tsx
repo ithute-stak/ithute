@@ -1,5 +1,6 @@
 "use client";
 
+import { hostedWatchers } from "./mail-live-counts";
 import { useEffect } from "react";
 
 const RETRY_MS = 3000;
@@ -52,6 +53,7 @@ export function MailRealtime() {
     };
 
     const scheduleRefresh = () => {
+      if (hostedWatchers) return;
       pendingRefresh = true;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
