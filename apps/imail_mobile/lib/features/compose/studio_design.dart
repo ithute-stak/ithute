@@ -174,6 +174,41 @@ Future<String?> _chooseDesign(BuildContext context, String selected, String kind
         ])));
     });
 
+// Keep sample recipients and amounts outside the form, archive and send flow.
+Map<String, dynamic> _samplePdf(String kind, String layout, Map<String, dynamic> brand) {
+  final now = DateTime.now();
+  String iso(DateTime date) => date.toIso8601String().substring(0, 10);
+  final company = (brand['company'] as String? ?? '').trim();
+  final payroll = kind == 'payslip';
+  final delivery = kind == 'delivery';
+  return {
+    ...brand, 'company': company.isEmpty ? 'Your business' : company,
+    'kind': kind, 'layout': layout, 'reference': 'SAMPLE',
+    'party': payroll ? 'Sample employee' : 'Sample customer',
+    'issued': iso(now),
+    'detail': switch (kind) {
+      'receipt' => 'Bank transfer',
+      'payslip' => iso(now).substring(0, 7),
+      'delivery' => 'Sample delivery address',
+      _ => iso(DateTime(now.year, now.month, now.day + 30)),
+    },
+    'items': [
+      if (payroll) ...[
+        {'description': 'Basic salary', 'price': '8000'},
+        {'description': 'Pension contribution', 'price': '400', 'deduction': true},
+      ] else if (delivery) ...[
+        {'description': 'Office chairs', 'quantity': 4},
+        {'description': 'Work desks', 'quantity': 2},
+      ] else if (kind == 'receipt')
+        {'description': 'Payment received for services', 'price': '1800'}
+      else ...[
+        {'description': 'Design services', 'quantity': 2, 'price': '600'},
+        {'description': 'Installation', 'price': '600'},
+      ],
+    ],
+  };
+}
+
 class _LiveProof extends StatefulWidget {
   const _LiveProof(this.api, this.layout, this.data, this.kind, this.brand);
   final MailApi api;
@@ -188,7 +223,7 @@ class _LiveProof extends StatefulWidget {
 class _LiveProofState extends State<_LiveProof> {
   Timer? debounce;
   int revision = 0;
-  Widget? page;
+  Widget Function()? viewer;
   String? summary;
   bool failed = false;
 
@@ -201,17 +236,20 @@ class _LiveProofState extends State<_LiveProof> {
   @override
   void didUpdateWidget(_LiveProof oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (jsonEncode(oldWidget.data) != jsonEncode(widget.data)) schedule();
+    final changed = widget.data == null && oldWidget.data == null
+        ? widget.kind != oldWidget.kind || widget.layout != oldWidget.layout ||
+            !mapEquals(oldWidget.brand, widget.brand)
+        : jsonEncode(oldWidget.data) != jsonEncode(widget.data);
+    if (changed) schedule();
   }
 
   void schedule() {
     final request = ++revision;
     debounce?.cancel();
-    page = null;
+    viewer = null;
     failed = false;
     summary = null;
-    final data = widget.data;
-    if (data == null) return;
+    final data = widget.data ?? _samplePdf(widget.kind, widget.layout, widget.brand);
     debounce = Timer(const Duration(milliseconds: 750), () async {
       try {
         final result = await widget.api.request('POST', 'business-documents/draft',
@@ -221,7 +259,7 @@ class _LiveProofState extends State<_LiveProof> {
         if (ascii.decode(bytes.take(5).toList()) != '%PDF-') throw const FormatException();
         setState(() {
           summary = result['summary'] as String;
-          page = PdfViewer.data(bytes, key: ValueKey(request),
+          viewer = () => PdfViewer.data(bytes, key: ValueKey(request),
               sourceName: 'draft-$request-${identityHashCode(bytes)}.pdf');
         });
       } catch (_) {
@@ -237,15 +275,26 @@ class _LiveProofState extends State<_LiveProof> {
   }
 
   @override
-  Widget build(BuildContext context) => Card(margin: const EdgeInsets.all(12),
-    child: Column(children: [
-      ListTile(title: Text(widget.data == null ? 'Sample ${_DocumentStudioState.kinds[widget.kind]!.toLowerCase()}' : 'Live draft'),
-        subtitle: Text(widget.data == null ? 'Complete the required fields to see your draft.'
-            : summary ?? 'No number reserved')),
-      Expanded(child: widget.data == null
-          ? Padding(padding: const EdgeInsets.all(12), child: _Paper(widget.kind, widget.layout, widget.brand))
-          : failed ? Center(child: TextButton(onPressed: () => setState(schedule),
-              child: const Text('Check the form and retry preview')))
-          : page ?? const Center(child: CircularProgressIndicator())),
+  Widget build(BuildContext context) {
+    final sample = widget.data == null;
+    final title = sample ? 'Sample ${_DocumentStudioState.kinds[widget.kind]!.toLowerCase()}' : 'Live draft';
+    final pdf = viewer;
+    return Card(margin: const EdgeInsets.all(12), child: Column(children: [
+      ListTile(title: Text(title),
+        subtitle: Text(sample ? 'Illustrative details · Nothing saved' : summary ?? 'No number reserved'),
+        trailing: pdf == null ? null : IconButton(tooltip: 'Expand PDF', icon: const Icon(Icons.fullscreen),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => Scaffold(appBar: AppBar(title: Text(title)), body: SafeArea(child: pdf())))))),
+      Expanded(child: failed
+          ? Column(children: [
+              if (sample) Expanded(child: Padding(padding: const EdgeInsets.all(12),
+                child: _Paper(widget.kind, widget.layout, widget.brand)))
+              else const Spacer(),
+              TextButton(onPressed: () => setState(schedule),
+                child: Text(sample ? 'Illustration only · Retry PDF' : 'Check the form and retry preview')),
+              if (!sample) const Spacer(),
+            ])
+          : pdf?.call() ?? const Center(child: CircularProgressIndicator())),
     ]));
+  }
 }
