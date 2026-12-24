@@ -200,7 +200,7 @@ def test_burst_reuses_folder_scan_but_refreshes_unread_and_expires():
                               (b"1", b"", b"1", b"1 2", b"2", b"1 2", b"1 2", b"1 2", b"1 2")]
     folders = {}
     with patch("app.services.webmail_polish.mailbox_totals", side_effect=[
-        [{"name": "INBOX"}, {"name": "Sent", "messages": n}] for n in (3, 4)
+        [{"name": "INBOX", "messages": 1, "unseen": 0}, {"name": "Sent", "messages": n}] for n in (3, 4)
     ]) as scan, patch.object(webmail, "_peek_page", side_effect=lambda c, ids: {
         uid: (b"mail", b"") for uid in ids
     }), patch.object(webmail, "_message_json", side_effect=lambda uid, *_: {"uid": uid}):
