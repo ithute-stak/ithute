@@ -918,7 +918,20 @@ def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50
         _close_imap(client)
 
 
-def _read_page(client, folder, limit, offset, query, live, *, continuous=False):
+def _summary_row(uid, raw, meta, previous):
+    # IMAP message bytes are immutable for a UID, but flags can change
+    # independently. Compare the literal too, including after UIDVALIDITY resets.
+    cached = previous.get(uid) if previous else None
+    if cached is None or cached[0] != raw:
+        return _message_json(uid, raw, meta)
+    row = cached[1].copy()
+    flags = meta.decode(errors="replace") if isinstance(meta, bytes) else str(meta)
+    for name in ("Seen", "Flagged", "Answered", "Draft"):
+        row[name.lower()] = "\\" + name in flags
+    return row
+
+
+def _read_page(client, folder, limit, offset, query, live, *, continuous=False, previous=None):
     extra = {}
     if live:
         from app.services.webmail_polish import mailbox_totals
@@ -941,16 +954,22 @@ def _read_page(client, folder, limit, offset, query, live, *, continuous=False):
     selected = uids[offset : offset + limit]
     rows = []
     skipped = 0
+    retained = {}
     for uid in selected:
         try:
             raw, meta = batch.get(uid) or _fetch_raw(client, uid, mark_seen=False)
-            row = _message_json(uid, raw, meta)
+            row = _summary_row(uid, raw, meta, previous)
+            if previous is not None and len(raw) <= 16384:
+                retained[uid] = (raw, row)
             if unseen is not None:
                 row["seen"] = uid not in unseen
             rows.append(row)
         except Exception as exc:
             skipped += 1
             logger.warning("Skipping unreadable webmail message folder=%s uid=%s: %s", folder, uid, exc)
+    if previous is not None:
+        previous.clear()
+        previous.update(retained)
     return {
         **extra,
         "items": rows,
