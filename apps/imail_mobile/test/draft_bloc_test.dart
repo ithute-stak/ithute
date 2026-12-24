@@ -1684,6 +1684,37 @@ void main() {
     api.close();
   });
 
+  testWidgets('footers and account numbers stay separate by type', (tester) async {
+    final api = _ArchiveApi()..active = true;
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
+    final open = find.text('Footers, signatures & banking');
+    await tester.ensureVisible(open);
+    await tester.pumpAndSettle();
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('print-invoice-footer')), 'Invoice copy');
+    await tester.enterText(find.byKey(const ValueKey('print-invoice-account')), '00123');
+    await tester.ensureVisible(find.byKey(const ValueKey('print-type')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('print-type')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quotation').last);
+    await tester.pumpAndSettle();
+    expect(find.text('00123'), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('print-quotation-signed_by')), 'Quote approver');
+    await tester.tap(find.text('Save details'));
+    await tester.pumpAndSettle();
+    final details = api.saved!['data']['details_by_kind'];
+    expect(details['invoice']['account'], '00123');
+    expect(details['invoice']['footer'], 'Invoice copy');
+    expect(details['quotation']['signed_by'], 'Quote approver');
+    expect(details['quotation']['account'], isNull);
+    expect(details['receipt'], isNull);
+    expect(api.saved!['data'].containsKey('party'), isFalse);
+  });
+
   testWidgets('default designs change independently and only save the profile', (tester) async {
     final api = _ArchiveApi()..active = true;
     addTearDown(api.close);

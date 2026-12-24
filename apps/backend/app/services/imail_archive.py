@@ -18,7 +18,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Tab
 from app.core.security import decrypt_secret, encrypt_secret, hash_token
 from app.db.session import Base
 from app.models.mail import Mailbox, MailboxStatus
-from app.services.ithute_docs import Stationery, Layout, Line, ShortText, render, Document, KINDS, Label, Money, logo_image, totals
+from app.services.ithute_docs import PrintDetails, Stationery, Layout, Line, ShortText, render, Document, KINDS, Label, Money, logo_image, totals
 
 archive = Table(
     "imail_archive", Base.metadata,
@@ -136,6 +136,8 @@ class Profile(Stationery):
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
     logo: str = Field(default="", max_length=350000)
     layout: Layout = "classic"
+    details_by_kind: dict[Literal["invoice", "quotation", "receipt", "delivery", "payslip"], PrintDetails] = Field(
+        default_factory=dict, exclude_if=lambda value: not value)
     layouts: dict[Literal["invoice", "quotation", "receipt", "delivery", "payslip"], Layout] = Field(
         default_factory=dict, exclude_if=lambda value: not value)
 
@@ -143,7 +145,9 @@ class Profile(Stationery):
         return self.layouts.get(kind, self.layout)
 
     def payroll_fields(self):
-        data = self.model_dump(exclude={"company", "currency", "payment_terms", "closing", "layouts"})
+        data = self.model_dump(exclude={"company", "currency", "payment_terms", "closing", "layouts", "details_by_kind"})
+        if "payslip" in self.details_by_kind:
+            data["print_details"] = self.details_by_kind["payslip"]
         return {**data, "layout": self.design("payslip")}
 
     registration: ShortText = ""
@@ -215,6 +219,8 @@ def branded_copy(db, mailbox, source):
     profile = selected["data"]
     changes = {name: getattr(profile, name) for name in fields}
     changes["layout"] = profile.design(source.kind)
+    changes["print_details"] = profile.details_by_kind.get(source.kind)
+    changes["signatory"] = profile.signatory
     return source.model_copy(update=changes)
 
 
@@ -338,6 +344,11 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
     if isinstance(data, (Document, Profile)):
         logo_image(data.logo)
         logo_image(data.letterhead)
+        if isinstance(data, Profile):
+            for details in data.details_by_kind.values():
+                logo_image(details.signature)
+        elif data.print_details:
+            logo_image(data.print_details.signature)
     if isinstance(data, Document):
         if data.employee_id and not create_id:
             raise HTTPException(409, "Generate linked payslips from Employees")
@@ -383,9 +394,10 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
         if prior and prior.category == "profile" and category == "profile":
             old_profile = Profile.model_validate_json(decrypt_secret(prior.payload))
             old_key = old_profile.company.casefold()
-            if old_profile.layouts and "layouts" not in data.model_fields_set:
-                # Older studios only submit the shared design.
-                values["payload"] = encrypt_secret(data.model_copy(update={"layouts": old_profile.layouts}).model_dump_json())
+            preserved = {key: getattr(old_profile, key) for key in ("layouts", "details_by_kind")
+                         if key not in data.model_fields_set and getattr(old_profile, key)}
+            if preserved:
+                values["payload"] = encrypt_secret(data.model_copy(update=preserved).model_dump_json())
             if old_key != caption.casefold() and preferences(db, mailbox)["defaults"].get(old_key) == str(entry_id):
                 raise HTTPException(409, "Clear the default before renaming this business")
         if prior and prior.category == "employee" and isinstance(data, Employee):
@@ -614,6 +626,8 @@ def record(db, mailbox, entry_id, payment):
             day = datetime.fromisoformat(timestamp).astimezone(LOCAL).date()
             receipt = source.model_copy(update={"kind": "receipt", "issued": day})
             profile = default_profile(db, mailbox, source.company)
+            if profile and "receipt" in profile["data"].details_by_kind:
+                entries[-1]["receipt_details"] = profile["data"].details_by_kind["receipt"].model_dump()
             if profile and "receipt" in profile["data"].layouts:
                 entries[-1]["receipt_layout"] = profile["data"].design("receipt")
             entries[-1].update(receipt_number=next_reference(db, mailbox, receipt),
@@ -696,6 +710,8 @@ def dashboard(db, mailbox):
             if (attempt["status"] == "open" and
                     datetime.fromisoformat(attempt["expires"]) > datetime.now(timezone.utc)):
                 data["ipay"]["url"] = attempt["candidate"]
+        for payment in data["payments"]:
+            payment.pop("receipt_details", None)
         data["reminders_enabled"] = enabled(data, start)
         data["reminders_active"] = bool(start and today >= start)
         remaining = balance(data)

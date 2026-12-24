@@ -95,7 +95,9 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
       }
       if (action == _DocumentAction.convert) {
         if (kind == 'quotation') {
-          await convert(id, {...source, if (entry['invoice_layout'] != null) 'layout': entry['invoice_layout']});
+          final copy = Map<String, dynamic>.of(source)..remove('print_details');
+          if (entry['invoice_details'] != null) copy['print_details'] = entry['invoice_details'];
+          await convert(id, {...copy, if (entry['invoice_layout'] != null) 'layout': entry['invoice_layout']});
         }
         return;
       }

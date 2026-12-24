@@ -182,7 +182,12 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
         layouts = dict(invoice="classic", quotation="luxury", delivery="legal", receipt="modern", payslip="minimal")
         for invalid in ({"invoice": "unknown"}, {"contract": "banner"}):
             assert client.post(url, json={"data": {**profile, "layouts": invalid}}).status_code == 422
+        details = {kind: dict(footer=f"{kind} footer", signature=PNG, account=f"{kind}-001") for kind in layouts}
+        for invalid in ({"letter": {}}, {"invoice": {"signature": "bm90YWxvZ28="}},
+                        {"invoice": {"footer": "x"*181}}, {"invoice": {"account": "abc\n123"}}):
+            assert client.post(url, json={"data": {**profile, "details_by_kind": invalid}}).status_code == 422
         first_profile = client.post(url, json={"data": {**profile, "logo": PNG, "layout": "banner",
+            "details_by_kind": details,
             "layouts": layouts, "company": "Private Revision"}}).json()
         other = client.post(url, json={"data": {**profile, "company": "Other Business"}}).json()
         assert client.post(brand, json=first_profile).json()["active"]
@@ -191,12 +196,16 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
         for kind, layout in layouts.items():
             source = docs.Document(**sample(company="Private Revision")).model_copy(update={"kind": kind})
             copy = store.branded_copy(db, first, source)
+            assert copy.print_details.account == kind + "-001"
+            assert copy.print_details.footer == kind + " footer"
             assert copy.layout == layout and copy.logo == copy.letterhead == PNG
             assert copy.primary_color == profile["primary_color"] and copy.secondary_color == profile["secondary_color"]
         assert store.employer_brand(db, first, "Private Revision")["layout"] == "minimal"
+        assert store.employer_brand(db, first, "Private Revision")["print_details"].account == "payslip-001"
         assert "layouts" not in store.employer_brand(db, first, "Private Revision")
         assert client.post(brand, json=other).json()["active"]
         assert client.get(brand).json()["profile"]["id"] == other["id"]
+        assert "details_by_kind" not in client.get(brand).json()["profile"]["data"]
         assert "layouts" not in client.get(brand).json()["profile"]["data"]
         assert store.employer_brand(db, first, " PRIVATE revision ")["logo"] == PNG
         assert client.get(path).json() == original
@@ -738,9 +747,11 @@ def test_automatic_receipts_and_retries(monkeypatch):
 
         contact = customer("accounts@example.org")
         receipt_profile = store.save(db, mailbox, store.Save(data=store.Profile(company="Example",
-            accent="navy", currency="LSL", layouts={"receipt": "legal"})))
+            accent="navy", currency="LSL", layouts={"receipt": "legal"},
+            details_by_kind={"receipt": {"account": "Receipt-only", "footer": "Customer copy"}})))
         store.choose_brand(db, mailbox, store.BrandChoice(**receipt_profile))
-        invoice = docs.Document(**sample(customer_id=contact["id"], layout="emerald"))
+        invoice = docs.Document(**sample(customer_id=contact["id"], layout="emerald",
+            print_details={"account": "Invoice-only"}))
         saved = store.save(db, mailbox, store.Save(track=True, data=invoice))
         path = f"/webmail/business-documents/invoices/{saved['id']}"
         pay = path + "/payments"
@@ -753,6 +764,8 @@ def test_automatic_receipts_and_retries(monkeypatch):
         file = smtp.call_args.kwargs["attachments"][0]
         assert file["content_type"] == "application/pdf"
         page = read_pdf(file["content_b64"]).pages[0].extract_text()
+        assert "Invoice-only" not in page and "Receipt-only" in page and "Customer copy" in page
+        assert "receipt_details" not in str(store.dashboard(db, mailbox))
         for value in ("BANK-1", "A-1", "1,500.00", "10,500.00", result["receipt_number"]):
             assert value in page
         assert client.post(pay, json=first).status_code == 409
@@ -1183,13 +1196,19 @@ def test_custom_stationery_on_all_pages(kind, layout):
     from decimal import Decimal
     doc = docs.Document(**sample(kind=kind, layout=layout, company="Brand A", logo=PNG,
         primary_color="#FFE48A", secondary_color="#654321", letterhead=JPG,
+        print_details=dict(footer="Private stationery", signature=PNG, signed_by="Sam Example",
+            bank="Test Bank", account="000123", holder="Studio", branch="001", reference="Example ref"),
         tagline="Independent studio", items=[dict(description="Design", quantity=1)] * 50))
     pdf = docs._render(doc, "staff@example.org",
         dict.fromkeys(["gross", "total", "tax", "deductions"], Decimal("0")))
     pages = read_pdf(pdf["pdf_base64"]).pages
     assert len(pages) > 1
+    full = " ".join(page.extract_text() for page in pages)
+    for word in ("Sam Example", "Test Bank", "000123", "Example ref", "BANKING DETAILS"):
+        assert full.count(word) == 1
     for page in pages:
         text = page.extract_text()
+        assert "Private stationery" in text
         assert "Independent studio" in text and docs.KINDS[kind][0] in text
         assert len(page["/Resources"]["/XObject"]) >= 2
 
