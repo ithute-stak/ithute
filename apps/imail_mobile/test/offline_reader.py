@@ -66,10 +66,25 @@ def verify_editor(browser, width):
     page.close()
 
 
+def verify_preview(browser):
+    page = browser.new_page(service_workers="block")
+    page.route("**/flutter_bootstrap.js", lambda r: r.abort(), times=1)
+    page.route("**/api/**", lambda r: r.fulfill(json={
+        "address": "test@example.invalid",
+        "items": [{"subject": "<img src=x>", "snippet": "preview only"}]
+    }))
+    page.goto(BASE, wait_until="commit")
+    page.locator("summary").click()
+    assert page.get_by_text("preview only").is_visible()
+    assert page.locator("summary img").count() == 0
+    page.locator("#startup").wait_for(state="detached", timeout=30000)
+    page.close()
+
+
 def verify_startup(browser):
     page = browser.new_page(service_workers="block")
     page.route("**/api/**", lambda r: r.fulfill(status=401, json={}))
-    page.route("**/flutter_bootstrap.js", lambda r: r.abort(), times=1)
+    page.route("**/flutter_bootstrap.js", lambda r: r.abort(), times=2)
     page.goto(BASE, wait_until="domcontentloaded")
     page.locator("#retry").wait_for(state="visible")
     assert page.locator("#startup").is_visible()
@@ -84,6 +99,7 @@ def verify_startup(browser):
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel="chrome")
+    verify_preview(browser)
     verify_startup(browser)
     for width in (360, 1240):
         verify_editor(browser, width)

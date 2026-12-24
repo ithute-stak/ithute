@@ -91,6 +91,8 @@ export function WebmailEntry() {
     let active = true;
     void (async () => {
       try {
+        await (window as Window & { imailHandoff?: () => Promise<void> }).imailHandoff?.();
+        if (!active) return;
         const response = await webmail("/session");
         if (!active) return;
         setSessionState(response.ok ? "mailbox" : "guest");
@@ -102,6 +104,10 @@ export function WebmailEntry() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (sessionState !== "checking") window.dispatchEvent(new Event("imail-ready"));
+  }, [sessionState]);
 
   function selectMode(nextMode: LoginMode) {
     setMode(nextMode);

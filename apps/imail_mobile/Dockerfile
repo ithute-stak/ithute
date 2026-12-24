@@ -8,6 +8,8 @@ COPY --from=build /app/build/web /usr/share/nginx/html/webmail/mobile
 # worker must be able to read the compiled public assets, including fonts.
 # Precompress immutable build output once. Keep the originals for identity clients.
 RUN cd /usr/share/nginx/html/webmail/mobile \
+    && sed -i '/<!-- inline fast start -->/r fast-start.js' index.html \
+    && gzip -9 -k index.html \
     && find . -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.ttf' -o -name '*.otf' \) -exec gzip -9 -k {} \; \
     && test -s main.dart.js.gz && test -s canvaskit/chromium/canvaskit.wasm.gz \
     && chmod -R a+rX .

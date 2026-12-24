@@ -63,8 +63,18 @@
         status.textContent = 'iMail couldn’t finish loading. Check your connection and try again.';
         retry.hidden = false;
       }
+      let retried = false;
       function scriptError(event) {
-        if (event.target instanceof HTMLScriptElement && /\/(flutter_bootstrap|main\.dart)\.js(?:\?|$)/.test(event.target.src)) failed();
+        if (!retried && event.target instanceof HTMLScriptElement && event.target.src.endsWith('/flutter_bootstrap.js')) {
+          retried = true;
+          setTimeout(() => {
+            const script = document.createElement('script');
+            script.src = 'flutter_bootstrap.js';
+            document.head.append(script);
+          }, 400);
+          return;
+        }
+        if (event.target instanceof HTMLScriptElement && /\/(flutter_bootstrap|main\.dart)\.js(?:\?|$)/.test(event.target.src)) window.dispatchEvent(new Event('imail-load-error'));
       }
       window.addEventListener('error', scriptError, true);
       window.addEventListener('imail-load-error', failed);
@@ -72,9 +82,14 @@
         clearTimeout(slow);
         window.removeEventListener('error', scriptError, true);
         window.removeEventListener('imail-load-error', failed);
+        window.dispatchEvent(new Event('imail-ready'));
         screen.remove();
       }, {once:true});
     })();
+  </script>
+  <div id="imail-fast"></div>
+  <script>
+    // <!-- inline fast start -->
   </script>
   <script src="imail-editor.js" defer></script>
   <script src="flutter_bootstrap.js" async></script>
