@@ -137,6 +137,20 @@ class MailAlerts extends ChangeNotifier {
     _check();
   }
 
+  Map<String, int> _badges(List items) {
+    final unread = <String, int>{};
+    for (final row in items) {
+      if (row is! Map) continue;
+      final name = row['name'];
+      final value = row['unseen'];
+      final total = row['messages'];
+      if (name is String && value is int && total is int && value > 0 && value <= total) {
+        unread[name.toUpperCase() == 'INBOX' ? 'INBOX' : name] = value;
+      }
+    }
+    return unread;
+  }
+
   Future<void> _check() async {
     if (_address.isEmpty) return;
     if (_busy) {
@@ -166,26 +180,23 @@ class MailAlerts extends ChangeNotifier {
         _reset();
         return;
       }
-      final items = data['items'];
-      if (items is! List) return;
-      final unread = <String, int>{};
-      for (final row in items) {
-        if (row is! Map) continue;
-        final name = row['name'];
-        final value = row['unseen'];
-        final total = row['messages'];
-        if (name is String && value is int && total is int && value > 0 && value <= total) {
-          unread[name.toUpperCase() == 'INBOX' ? 'INBOX' : name] = value;
-        }
+      final folder = previous.folder.toUpperCase() == 'INBOX' ? 'INBOX' : previous.folder;
+      final probe = InboxCounts.parse(data['items']);
+      if (probe == null) return;
+      var snapshot = page;
+      if (snapshot == null && (counts == null || _unread[folder] != _badges(data['items'])[folder] ||
+          (folder == 'INBOX' && counts!.total != probe.total))) {
+        // A poll can see the middle of a burst. Commit the page's newer totals,
+        // never the probe's intermediate count with the final rows.
+        snapshot = await mailbox.fetchRows(previous.folder, live: true);
+        if (generation != _generation || !identical(previous, mailbox.state)) return;
       }
+      final items = snapshot?.$3 ?? data['items'];
       final next = InboxCounts.parse(items);
       if (next == null) return;
-      final folder = previous.folder.toUpperCase() == 'INBOX' ? 'INBOX' : previous.folder;
-      final changed = counts != null && (unread[folder] != _unread[folder] ||
-          (folder == 'INBOX' && counts!.total != next.total));
-      if (signalled || changed || counts == null) {
-        final (rows, total, _) = page ?? await mailbox.fetchRows(previous.folder);
-        if (generation != _generation) return;
+      final unread = _badges(items);
+      if (snapshot != null) {
+        final (rows, total, _) = snapshot;
         if (folder == 'INBOX' && mailbox.query.isEmpty &&
             ((total != null && total != next.total) || (rows.length == next.total &&
             rows.every((row) => row['seen'] is bool) &&
