@@ -39,6 +39,7 @@ class _DocumentApi extends MailApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/branding') return {};
     expect(method, 'POST');
     requests.add(path);
     if (path == 'business-documents/draft') throw const MailRequestFailed(503);
@@ -65,10 +66,17 @@ class _CustomerMailApi extends MailApi {
 }
 
 class _ArchiveApi extends MailApi {
+  bool active = false;
   Map<String, dynamic>? saved;
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/branding') {
+      if (method == 'GET') return {'profile': active ? await request('GET', 'archive/profile-id') : null};
+      expect(body!['id'], 'profile-id');
+      active = body['clear'] != true;
+      return {'is_default': active, 'active': active};
+    }
     if (method == 'POST') {
       saved = body;
       return {'id': 'profile-id', 'revision': 1};
@@ -164,6 +172,7 @@ class _DeliveryNotesApi extends _QuotesApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/branding') return {'profile': null};
     if (path == 'business-documents/archive') {
       if (query?['kind'] != 'delivery') return {'items': []};
       expect(query?['category'], 'document');
@@ -362,6 +371,7 @@ class _ReportsApi extends MailApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/branding') return {'profile': null};
     if (path == 'business-documents/invoices') {
       return {'outstanding': {'LSL': '50.00', 'USD': '2.00'}, 'items': [
         {'status':'Overdue'}, {'status':'Paid'},
@@ -636,7 +646,7 @@ void main() {
   });
 
   testWidgets('document sections stack on phones and preserve input across resizes', (tester) async {
-    final api = _AccountsApi();
+    final api = _DocumentApi();
     addTearDown(api.close);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -1670,9 +1680,32 @@ void main() {
     api.close();
   });
 
+  testWidgets('new documents open with the active saved business across all kinds', (tester) async {
+    final api = _ArchiveApi()..active = true;
+    addTearDown(api.close);
+    for (final kind in ['invoice','quotation','delivery','receipt','payslip']) {
+      await tester.pumpWidget(MaterialApp(home: DocumentStudio(key: ValueKey(kind), api: api, start: kind)));
+      await tester.pumpAndSettle();
+      expect(find.text('Example Co'), findsOneWidget);
+      expect(find.text('Maseru'), findsOneWidget);
+      expect(find.text('Clear default'), findsOneWidget);
+    }
+    await tester.ensureVisible(find.text('Clear default'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear default'));
+    await tester.pumpAndSettle();
+    expect(api.active, isFalse);
+    await tester.ensureVisible(find.text('Set as default'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set as default'));
+    await tester.pumpAndSettle();
+    expect(api.active, isTrue);
+  });
+
   testWidgets('applying and updating a profile excludes recipient and item data', (tester) async {
     final api = _ArchiveApi();
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Business profiles'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Example Co'));
@@ -1729,6 +1762,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
     for (final entry in {'company':'Example', 'party':'Customer', 'detail-invoice':'2099-01-01',
         'description':'Service', 'price':'50'}.entries) {
       await tester.enterText(find.byKey(ValueKey(entry.key)), entry.value);
@@ -1769,6 +1803,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).first, 'Example Studio');
     await tester.tap(find.text('Design'));
     await tester.pumpAndSettle();
@@ -1787,6 +1822,7 @@ void main() {
   testWidgets('delivery notes show quantity without monetary fields', (tester) async {
     final api = _DocumentApi();
     await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Invoice'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delivery note').last);
