@@ -152,21 +152,31 @@ class _ThreadMessageState extends State<_ThreadMessage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(elevation: 0, color: open ? theme.colorScheme.surface : theme.colorScheme.surfaceContainerLow,
+    final colors = theme.colorScheme;
+    final sender = widget.row['from']?.toString().trim() ?? '';
+    final date = widget.row['date']?.toString().trim() ?? '';
+    return Card(elevation: 0, clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.only(top: 10, bottom: 6),
+      color: open ? colors.surfaceContainerLowest : colors.surfaceContainerLow,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: theme.colorScheme.outlineVariant)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          tileColor: open ? colors.surfaceContainer : null,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
           horizontalTitleGap: 8,
           minLeadingWidth: 24,
           onTap: () => setState(() {
             open = !open;
             if (open) message ??= fetch();
           }),
-          leading: Icon(open ? Icons.mark_email_read_outlined : Icons.mail_outline),
-          title: Text(widget.row['from']?.toString() ?? '', maxLines: open ? null : 2, overflow: open ? null : TextOverflow.ellipsis),
-          subtitle: Text("${widget.folder} · ${widget.row['date'] ?? ''}", style: theme.textTheme.bodySmall),
+          leading: CircleAvatar(radius: 19, backgroundColor: colors.primaryContainer,
+            foregroundColor: colors.onPrimaryContainer,
+            child: Text(sender.isEmpty ? '?' : sender.characters.first.toUpperCase(),
+              style: const TextStyle(fontWeight: FontWeight.w700))),
+          title: Text(sender.isEmpty ? 'Unknown sender' : sender, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700), maxLines: open ? null : 2, overflow: open ? null : TextOverflow.ellipsis),
+          subtitle: Text([widget.folder, if (date.isNotEmpty) date].join('  ·  '),
+            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
           trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
         ),
         if (open) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -191,18 +201,27 @@ class _ThreadMessageState extends State<_ThreadMessage> {
           final footer = segments is Map ? segments['footer_text']?.toString() ?? '' : '';
           final canCollapse = main.trim().isNotEmpty && quoted.trim().isNotEmpty;
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Recipients'), children: [
+            ExpansionTile(tilePadding: EdgeInsets.zero, dense: true,
+              title: Text('Recipients', style: theme.textTheme.labelLarge), children: [
                 ListTile(title: const Text('To'), subtitle: SelectableText(data['to']?.toString() ?? '')),
                 if ((data['cc']?.toString() ?? '').isNotEmpty) ListTile(title: const Text('Cc'), subtitle: SelectableText(data['cc'].toString())),
               ]),
 
 
-            const Divider(),
-            Text(html.trim().isNotEmpty ? 'Safe formatted view · Remote content blocked' : 'Safe text view · Remote content blocked'),
-            const SizedBox(height: 12),
+            Row(children: [
+              Icon(Icons.shield_outlined, size: 16, color: colors.primary),
+              const SizedBox(width: 6),
+              Expanded(child: Text(html.trim().isNotEmpty ? 'Safe formatted view · Remote content blocked' : 'Safe text view · Remote content blocked',
+                style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant))),
+            ]),
+            const SizedBox(height: 14),
+            Container(width: 42, height: 3, decoration: BoxDecoration(color: colors.tertiary,
+              borderRadius: BorderRadius.circular(4))),
+            const SizedBox(height: 14),
             if (html.trim().isNotEmpty) ...[
               SafeMailBody(html: html, plain: plain, images: data['inline_images'] as Map? ?? const {}),
-              if (plain.trim().isNotEmpty) ExpansionTile(title: const Text('Plain-text version'), children: [SafeMailText(plain)]),
+              if (plain.trim().isNotEmpty) ExpansionTile(tilePadding: EdgeInsets.zero, dense: true,
+                title: Text('Plain-text version', style: theme.textTheme.labelLarge), children: [SafeMailText(plain)]),
             ] else SafeMailText(canCollapse ? main : plain.trim().isNotEmpty ? plain : 'No readable text in this message.', style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
             if (canCollapse && html.trim().isEmpty) ...[
               if (signature.isNotEmpty) SafeMailText(signature),
@@ -216,19 +235,23 @@ class _ThreadMessageState extends State<_ThreadMessage> {
             ],
             for (final attachment in (data['attachments'] as List? ?? []))
               if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder, accountId: widget.api.accountId),
-            const SizedBox(height: 14),
-            Wrap(spacing: 8, children: [
-              if (widget.folder != 'Drafts' && (plain.isNotEmpty || html.isNotEmpty))
-                OutlinedButton.icon(onPressed: () => saveOffline(data,
-                  plain.trim().isNotEmpty ? plain : parser.parseFragment(html).text ?? ''),
-                  icon: const Icon(Icons.offline_pin_outlined), label: const Text('Save offline')),
+            const Divider(height: 28),
+            Wrap(spacing: 8, runSpacing: 6, children: [
               for (final mode in ['reply', 'reply-all', 'forward'])
-                OutlinedButton.icon(onPressed: () async {
+                OutlinedButton.icon(
+                  style: mode == 'reply' ? OutlinedButton.styleFrom(
+                    foregroundColor: colors.onPrimary, backgroundColor: colors.primary,
+                    side: BorderSide.none) : null,
+                  onPressed: () async {
                   String address = '';
                   try { address = (await widget.api.get('session'))['address']?.toString() ?? ''; } catch (_) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to verify mailbox session. Try again.'))); return; }
                   if (!context.mounted) return;
                   await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: widget.api, original: data, mode: mode, address: address)));
                 }, icon: Icon(mode == 'reply' ? Icons.reply : mode == 'reply-all' ? Icons.reply_all : Icons.forward), label: Text(mode == 'reply' ? 'Reply' : mode == 'reply-all' ? 'Reply all' : 'Forward')),
+              if (widget.folder != 'Drafts' && (plain.isNotEmpty || html.isNotEmpty))
+                OutlinedButton.icon(onPressed: () => saveOffline(data,
+                  plain.trim().isNotEmpty ? plain : parser.parseFragment(html).text ?? ''),
+                  icon: const Icon(Icons.offline_pin_outlined), label: const Text('Save offline')),
             ]),
           ]);
           }),
