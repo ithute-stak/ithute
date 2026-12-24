@@ -1,0 +1,62 @@
+.body {
+  --accent: #0b593b;
+  --panel: #e2f3e9;
+  --detail: #f1f7f4;
+  --edge: #c6dfd1;
+  --ink: #083220;
+  --contrast: #fff;
+}
+:global(html[data-imail-theme="dark"]) .body, :global(html.dark) .body {
+  --accent: #91e3b9;
+  --panel: #214633;
+  --detail: #192f26;
+  --edge: #39594a;
+  --ink: #effaf3;
+  --contrast: #083220;
+}
+:global(.imail-route-webmail) :global(.imail-hosted-workspace) :global(.imail-message-reader) .body[data-imail-rich-root="true"] { color: var(--ink); line-height: 1.6; }
+:global(.imail-route-webmail) :global(.imail-hosted-workspace) :global(.imail-message-reader) .body[data-imail-rich-root="true"] :is(h1,h2,h3) { color: inherit; margin: 14px 0 8px; }
+:global(.imail-route-webmail) :global(.imail-hosted-workspace) :global(.imail-message-reader) .body[data-imail-rich-root="true"] .kicker { color: var(--accent) !important; font-size: .9em; }
+.body img { display: block; max-width: 100%; height: auto; margin-block: 10px; }
+:global(.imail-route-webmail) :global(.imail-hosted-workspace) :global(.imail-message-reader) .body[data-imail-rich-root="true"] .detail {
+  margin: 3px 0;
+  background-color: var(--detail) !important;
+  border-inline-start: 3px solid var(--edge);
+  padding: 9px 13px;
+  font-size: .93em;
+  overflow-wrap: anywhere;
+}
+:global(.imail-route-webmail) :global(.imail-hosted-workspace) :global(.imail-message-reader) .body[data-imail-rich-root="true"] .panel {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  gap: 10px 24px;
+  align-items: center;
+  margin: 18px 0 8px;
+  border-radius: 15px;
+  background-color: var(--panel) !important;
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  padding: 14px 18px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.panel strong {
+  display: block;
+  font-size: 28px;
+  letter-spacing: 3px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+:global(.imail-route-webmail) :global(.imail-hosted-workspace) :global(.imail-message-reader) .body[data-imail-rich-root="true"] .panel button {
+  background-color: var(--accent) !important;
+  color: var(--contrast) !important;
+  padding: 9px 16px;
+  border-radius: 24px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+:global(.imail-route-webmail) :global(.imail-hosted-workspace) :global(.imail-message-reader) .body[data-imail-rich-root="true"] .afterCode { color: var(--accent) !important; font-size: .93em; margin-bottom: 18px; }
