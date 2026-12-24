@@ -1744,6 +1744,23 @@ void main() {
     expect(find.text('Check the form and retry preview'), findsOneWidget);
   });
 
+  for (final kind in ['quotation', 'receipt', 'delivery', 'payslip']) {
+    testWidgets('template gallery opens for $kind', (tester) async {
+      final api = _DocumentApi();
+      addTearDown(api.close);
+      await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api, start: 'design/$kind')));
+      await tester.pumpAndSettle();
+      final name = kind == 'delivery' ? 'delivery note' : kind;
+      expect(find.text('Choose a design'), findsOneWidget);
+      expect(find.text('Sample invoices'), findsNothing);
+      await tester.tap(find.text('Classic').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Preview'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sample $name'), findsOneWidget);
+    });
+  }
+
   testWidgets('mobile design gallery keeps the form when previewing a sample', (tester) async {
     final api = _DocumentApi();
     addTearDown(api.close);

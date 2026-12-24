@@ -148,7 +148,8 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
         assert client.get(url, params={"category": "document"}).status_code == 401
         monkeypatch.setattr(webmail, "_scoped_credentials", lambda req, token: ("a@example.org", ""))
         monkeypatch.setattr(store, "owner", lambda db, address: current[0])
-        profile = dict(company="Private Organisation", accent="navy", currency="LSL")
+        profile = dict(company="Private Organisation", accent="navy", currency="LSL",
+                       letterhead=PNG, primary_color="#12485A", secondary_color="#992201")
         form = sample(kind="delivery", detail="Maseru", party="Private Recipient",
                       items=[dict(description="Equipment", quantity=7)])
         for category, data in [("profile", profile), ("document", form)]:
@@ -161,6 +162,10 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
             assert "payload" not in listing.text
             response = client.get(path)
             assert response.json()["data"]["company"] == data["company"]
+            if category == "profile":
+                assert store.employer_brand(db, first, data["company"])["letterhead"] == PNG
+                assert store.employer_brand(db, second, data["company"]) == {}
+                assert response.json()["data"]["primary_color"] == "#12485A"
             patch = {**saved, "data": {**data, "company": "Private Revision"}}
             current[0] = second
             assert client.get(path).status_code == 404
@@ -1126,3 +1131,30 @@ def test_legacy_payroll_uses_saved_descriptions():
         docs.Line(description="P.A.Y.E.", price="80", deduction=True)])
     values, uncertain = amounts(doc)
     assert uncertain and values == (5000, 200, 300, 5500, 80, 0, 80, 5420)
+
+
+@pytest.mark.parametrize("kind", docs.KINDS)
+@pytest.mark.parametrize("layout", get_args(docs.Layout))
+def test_custom_stationery_on_all_pages(kind, layout):
+    from decimal import Decimal
+    doc = docs.Document(**sample(kind=kind, layout=layout, company="Brand A", logo=PNG,
+        primary_color="#FFE48A", secondary_color="#654321", letterhead=JPG,
+        tagline="Independent studio", items=[dict(description="Design", quantity=1)] * 50))
+    pdf = docs._render(doc, "staff@example.org",
+        dict.fromkeys(["gross", "total", "tax", "deductions"], Decimal("0")))
+    pages = read_pdf(pdf["pdf_base64"]).pages
+    assert len(pages) > 1
+    for page in pages:
+        text = page.extract_text()
+        assert "Independent studio" in text and docs.KINDS[kind][0] in text
+        assert len(page["/Resources"]["/XObject"]) >= 2
+
+
+def test_stationery_input():
+    assert docs.foreground("#FFFFEE") == "#000000"
+    assert docs.foreground("#101010") == "#ffffff"
+    with pytest.raises(ValidationError):
+        docs.Document(**sample(primary_color="red"))
+    with pytest.raises(ValueError):
+        docs.render(docs.Document(**sample(kind="delivery", items=[dict(description="Boxes")],
+                    letterhead="bm90YWxvZ28=")), "test@example.org")
