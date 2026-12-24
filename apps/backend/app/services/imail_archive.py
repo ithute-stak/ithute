@@ -171,6 +171,73 @@ def owner(db, address):
     return mailbox
 
 
+class BrandChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    revision: int = Field(ge=1)
+    clear: bool = False
+
+
+def preferences(db, mailbox, *, lock=False):
+    c = archive.c
+    query = select(c.payload).where(c.id == uuid5(mailbox, "document-branding"),
+        c.mailbox_id == mailbox, c.category == "branding")
+    raw = db.scalar(query.with_for_update() if lock else query)
+    return json.loads(decrypt_secret(raw)) if raw else {"active": None, "defaults": {}}
+
+
+def default_profile(db, mailbox, company=None):
+    prefs = preferences(db, mailbox)
+    key = company.strip().casefold() if company is not None else prefs["active"]
+    selected = prefs["defaults"].get(key)
+    if selected:
+        entry = read(db, mailbox, UUID(selected))
+        if isinstance(entry["data"], Profile) and entry["data"].company.casefold() == key:
+            return entry
+    return None
+
+
+def branded_copy(db, mailbox, source):
+    selected = default_profile(db, mailbox, source.company)
+    if not selected:
+        return source
+    fields = ("logo", "accent", "layout", "letterhead", "primary_color", "secondary_color", "tagline")
+    return source.model_copy(update={name: getattr(selected["data"], name) for name in fields})
+
+
+def choose_brand(db, mailbox, choice):
+    c = archive.c
+    row = db.execute(select(c.revision, c.caption).where(c.mailbox_id == mailbox,
+        c.category == "profile", c.id == choice.id).with_for_update()).one_or_none()
+    if not row:
+        raise HTTPException(404, "Profile unavailable")
+    if row.revision != choice.revision:
+        raise HTTPException(409, "Refresh the saved profile")
+    key = decrypt_secret(row.caption).strip().casefold()
+    entry = uuid5(mailbox, "document-branding")
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    db.execute(insert(archive).values(id=entry, mailbox_id=mailbox, category="branding",
+        revision=0, updated=datetime.now(timezone.utc), caption=encrypt_secret("Preferences"),
+        payload=encrypt_secret(json.dumps({"active": None, "defaults": {}}))).on_conflict_do_nothing(index_elements=[c.id]))
+    prefs = preferences(db, mailbox, lock=True)
+    if choice.clear:
+        if prefs["defaults"].get(key) != str(choice.id):
+            raise HTTPException(409, "Default changed")
+        del prefs["defaults"][key]
+        if prefs["active"] == key:
+            prefs["active"] = None
+    else:
+        prefs["defaults"][key] = str(choice.id)
+        prefs["active"] = key
+    values = dict(updated=datetime.now(timezone.utc), payload=encrypt_secret(json.dumps(prefs)))
+    result = db.execute(update(archive).where(c.id == entry, c.mailbox_id == mailbox,
+        c.category == "branding").values(revision=c.revision + 1, **values))
+    if result.rowcount != 1:
+        raise HTTPException(409, "Refresh business profiles")
+    db.commit()
+    return {"active": prefs["active"] == key, "is_default": not choice.clear}
+
+
 def listing(db, mailbox, category, offset, search="", kind=""):
     c = archive.c
     query = select(c.id, c.revision, c.updated, c.caption).where(
@@ -197,6 +264,12 @@ def listing(db, mailbox, category, offset, search="", kind=""):
         rows = db.execute(query).all()
     items = [{"id": row.id, "revision": row.revision, "updated": row.updated,
               "caption": decrypt_secret(row.caption)} for row in rows[:25]]
+    if category == "profile":
+        prefs = preferences(db, mailbox)
+        for item in items:
+            key = item["caption"].strip().casefold()
+            chosen = prefs["defaults"].get(key) == str(item["id"])
+            item.update(is_default=chosen, active=chosen and prefs["active"] == key)
     if category == "document":
         ids = [item["id"] for item in items]
         statuses = {row.id: invoice_status(json.loads(decrypt_secret(row.payload)))
@@ -212,7 +285,7 @@ def read(db, mailbox, entry_id):
     c = archive.c
     row = db.execute(select(c.revision, c.category, c.payload).where(
         c.id == entry_id, c.mailbox_id == mailbox)).one_or_none()
-    if row is None:
+    if row is None or row.category == "branding":
         raise HTTPException(404, "Saved item unavailable")
     model = {"document": Document, "profile": Profile, "employee": Employee}.get(row.category, DirectoryEntry)
     tracked = db.scalar(select(ledger.c.id).where(ledger.c.id == entry_id, ledger.c.mailbox_id == mailbox)) if row.category == "document" else None
@@ -294,6 +367,10 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
         # Lock in the same order for edits and track requests.
         prior = db.execute(select(c.category, c.payload).where(
             c.id == entry_id, c.mailbox_id == mailbox).with_for_update()).one_or_none()
+        if prior and prior.category == "profile" and category == "profile":
+            old_key = Profile.model_validate_json(decrypt_secret(prior.payload)).company.casefold()
+            if old_key != caption.casefold() and preferences(db, mailbox)["defaults"].get(old_key) == str(entry_id):
+                raise HTTPException(409, "Clear the default before renaming this business")
         if prior and prior.category == "employee" and isinstance(data, Employee):
             old = Employee.model_validate_json(decrypt_secret(prior.payload))
             if (old.recurring and "recurring" not in data.model_fields_set or
@@ -373,6 +450,9 @@ def payroll_lines(employee, month, salary, adjustments):
 
 
 def employer_brand(db, mailbox, company):
+    selected = default_profile(db, mailbox, company)
+    if selected:
+        return selected["data"].model_dump(exclude={"company", "currency", "payment_terms", "closing"})
     # Never guess across multiple profiles with the same employer name.
     c = archive.c
     matches = []
@@ -555,6 +635,7 @@ def repeat(db, mailbox, entry_id, request):
         issued = date.fromisoformat(due)
         deadline = issued + (date.fromisoformat(source.detail) - source.issued)
         draft = source.model_copy(update={"issued": issued, "detail": deadline.isoformat()})
+        draft = branded_copy(db, mailbox, draft)
         draft.payment_url = ""
         draft.reference = next_reference(db, mailbox, draft)
         result = {"reference": draft.reference}

@@ -126,6 +126,43 @@ class _DocumentStudioState extends State<DocumentStudio> {
   var form = GlobalKey<FormState>();
   final archive = <String, Map<String, dynamic>>{};
   bool working = false;
+  bool loadingBrand = false, brandError = false, isDefault = false, active = false;
+  static const brandEndpoint = 'business-documents/branding';
+
+  Future<void> loadBrand() async {
+    try {
+      final response = await widget.api.request('GET', brandEndpoint).timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      final entry = response['profile'] as Map<String, dynamic>?;
+      if (entry != null) {
+        applyEntry(entry, 'profile', false);
+        active = isDefault = true;
+      }
+      finishBrand();
+    } catch (_) {
+      if (mounted) setState(() => brandError = true);
+    }
+  }
+
+  void finishBrand() {
+    setState(() => loadingBrand = brandError = false);
+    if (widget.start?.startsWith('design/') == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) selectDesign(); });
+    }
+  }
+
+  Future<void> setDefault(bool clear) => runArchive(() async {
+    final saved = archive['profile']!;
+    final result = await widget.api.request('POST', brandEndpoint,
+        body: {...saved, 'clear': clear}).timeout(const Duration(seconds: 20));
+    if (!mounted) return;
+    setState(() {
+      isDefault = result['is_default'] == true;
+      active = result['active'] == true;
+    });
+    notice(clear ? 'Default cleared. The profile is still saved.'
+        : 'New documents will use this saved profile on PC and mobile.');
+  });
   bool savedPreview = false;
   String? directoryPage;
   int offsetPage = 0;
@@ -207,14 +244,10 @@ class _DocumentStudioState extends State<DocumentStudio> {
       return;
     }
     final start = widget.start;
-    if (start == null) return;
-    if (start.startsWith('design/') && kinds.containsKey(start.substring(7))) {
-      kind = start.substring(7);
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) selectDesign(); });
-      return;
-    }
-    if (kinds.containsKey(start)) {
-      kind = start;
+    if (start == null || kinds.containsKey(start) || start.startsWith('design/')) {
+      if (start != null) kind = start.split('/').last;
+      loadingBrand = true;
+      loadBrand();
       return;
     }
     if (widget.standalone && const {'customer','supplier','product','service'}.contains(start)) {
@@ -320,6 +353,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
       if (!copy) ...?archive[category], if (track) 'track': true, 'data': profile ? branding() : payload(),
     }).timeout(const Duration(seconds: 30));
     if (!mounted) return;
+    if (profile && copy) active = isDefault = false;
     archive[category] = result;
     if (!profile) {
       tracked = track;
@@ -456,6 +490,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
           for (final item in items) ListTile(
             title: Text(item['caption'] as String),
             subtitle: Text([
+              if (profile && item['active'] == true) 'Active default'
+              else if (profile && item['is_default'] == true) 'Business default',
               if (item['status'] != null) item['status'].toString(),
               "Updated ${item['updated'].toString().split('T').first}",
             ].join(' · ')),
@@ -469,7 +505,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
         offset += selection == 'prev' ? -25 : 25;
         continue;
       }
-      final entry = await widget.api.request('GET', '$endpoint/$selection').timeout(const Duration(seconds: 20));
+      final entry = await widget.api.request('GET', '$endpoint/$selection',
+          query: asTemplate ? {'as_template': 'true'} : null).timeout(const Duration(seconds: 20));
       if (!mounted) return;
       final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: Text(profile ? 'Apply business profile?' : 'Open saved document?'),
@@ -481,7 +518,12 @@ class _DocumentStudioState extends State<DocumentStudio> {
         ]));
       if (!mounted || confirm != true) return;
       cubit.edit();
-      setState(() => applyEntry(entry, category, asTemplate));
+      setState(() {
+        applyEntry(entry, category, asTemplate);
+        final item = items.firstWhere((i) => i['id'] == selection);
+        active = profile && item['active'] == true;
+        isDefault = profile && item['is_default'] == true;
+      });
       return;
     }
   });
@@ -773,6 +815,15 @@ class _DocumentStudioState extends State<DocumentStudio> {
           TextButton(onPressed: () => save('profile'), child: Text(archive.containsKey('profile') ? 'Update profile' : 'Save profile')),
           if (archive.containsKey('profile')) TextButton(onPressed: () => save('profile', copy: true), child: const Text('Save new profile')),
         ]),
+        if (archive.containsKey('profile')) ...[
+          Text(active ? 'Active default for new documents on PC and mobile.'
+              : 'Use the saved version for new documents. Update the profile first to include edits.'),
+          Wrap(children: [
+            if (!active) TextButton.icon(onPressed: () => setDefault(false), icon: const Icon(Icons.star_outline),
+              label: Text(isDefault ? 'Use this business' : 'Set as default')),
+            if (isDefault) TextButton(onPressed: () => setDefault(true), child: const Text('Clear default')),
+          ]),
+        ],
         if (!payroll) Wrap(children: [
           TextButton(onPressed: () => directory('customer'), child: const Text('Customers')),
           TextButton(onPressed: () => directory('supplier'), child: const Text('Suppliers')),
@@ -847,6 +898,17 @@ class _DocumentStudioState extends State<DocumentStudio> {
   Widget build(BuildContext context) => BlocBuilder<DocumentCubit, DocumentState>(
     bloc: cubit, builder: (context, state) {
       if (directoryPage != null) return directoryScreen(directoryPage!);
+      if (loadingBrand) {
+        return Scaffold(appBar: AppBar(title: const Text('Business documents')),
+          body: Center(child: brandError ? Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Could not load business branding.'),
+            FilledButton(onPressed: () {
+              setState(() => brandError = false);
+              loadBrand();
+            }, child: const Text('Retry')),
+            TextButton(onPressed: finishBrand, child: const Text('Continue without branding')),
+          ]) : const CircularProgressIndicator()));
+      }
       final file = state.file;
       return Scaffold(appBar: AppBar(title: Text(file == null ? 'Business documents' : 'Review PDF')),
         body: SafeArea(child: Stack(children: [Positioned.fill(child: AbsorbPointer(absorbing: working, child: file == null

@@ -1735,6 +1735,17 @@ def _archive_owner(
     return imail_archive.owner(db, address)
 
 
+@router.get("/business-documents/branding")
+def document_branding(mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    return {"profile": imail_archive.default_profile(db, mailbox)}
+
+
+@router.post("/business-documents/branding")
+def choose_document_branding(choice: imail_archive.BrandChoice, mailbox=Depends(_archive_owner),
+                             db: Session = Depends(get_db)):
+    return imail_archive.choose_brand(db, mailbox, choice)
+
+
 class ArchiveFilters(BaseModel):
     search: str = Field(default="", max_length=100)
     kind: str = Field(default="", pattern="^(|invoice|quotation|receipt|delivery|payslip)$")
@@ -1747,8 +1758,11 @@ def list_saved_documents(category: imail_archive.Category, filters: ArchiveFilte
 
 
 @router.get("/business-documents/archive/{entry_id}")
-def open_saved_document(entry_id: ArchiveId, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
-    return imail_archive.read(db, mailbox, entry_id)
+def open_saved_document(entry_id: ArchiveId, as_template: bool = False, mailbox=Depends(_archive_owner), db: Session = Depends(get_db)):
+    entry = imail_archive.read(db, mailbox, entry_id)
+    if as_template and isinstance(entry["data"], imail_archive.Document):
+        entry["data"] = imail_archive.branded_copy(db, mailbox, entry["data"])
+    return entry
 
 
 @router.post("/business-documents/archive")

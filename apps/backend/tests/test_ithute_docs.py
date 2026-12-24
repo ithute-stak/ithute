@@ -175,6 +175,33 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
             assert client.post(url, json=patch).json()["revision"] == 2
             assert client.post(url, json=patch).status_code == 409
             assert client.get(path).json()["data"]["company"] == "Private Revision"
+        brand = "/webmail/business-documents/branding"
+        assert client.get(brand).json()["profile"] is None
+        original = client.get(path).json()
+        assert client.post(brand, json={"id": saved["id"], "revision": 2}).status_code == 404
+        first_profile = client.post(url, json={"data": {**profile, "logo": PNG, "company": "Private Revision"}}).json()
+        other = client.post(url, json={"data": {**profile, "company": "Other Business"}}).json()
+        assert client.post(brand, json=first_profile).json()["active"]
+        assert client.get(brand).json()["profile"]["data"]["logo"] == PNG
+        assert client.post(brand, json=other).json()["active"]
+        assert client.get(brand).json()["profile"]["id"] == other["id"]
+        assert store.employer_brand(db, first, " PRIVATE revision ")["logo"] == PNG
+        assert client.get(path).json() == original
+        assert client.get(path, params={"as_template": True}).json()["data"]["logo"] == PNG
+        assert sum(p["is_default"] for p in client.get(url, params={"category": "profile"}).json()["items"]) == 2
+        current[0] = second
+        assert client.get(brand).json()["profile"] is None
+        assert client.post(brand, json=other).status_code == 404
+        current[0] = first
+        assert client.post(url, json={**other, "data": profile}).status_code == 409
+        changed = client.post(url, json={**other, "data": {**profile, "company": "Other Business",
+                                                           "primary_color": "#345678"}}).json()
+        assert client.get(brand).json()["profile"]["data"]["primary_color"] == "#345678"
+        assert client.post(brand, json=other).status_code == 409
+        assert client.post(brand, json={**changed, "clear": True}).status_code == 200
+        assert client.get(brand).json()["profile"] is None
+        assert store.default_profile(db, first, "Private Revision")["data"].logo == PNG
+        assert client.get(path).json() == original
         for row in db.execute(select(store.archive)):
             assert "Private" not in row.caption and "Private" not in row.payload
 
