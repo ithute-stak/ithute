@@ -205,7 +205,9 @@ def document(db, mailbox, invoice, kind):
     attempt = data.get("ipay", {})
     if kind == "receipt" and attempt.get("status") == "paid":
         source = docs.Document(kind="receipt", company=source.company, contact=source.contact,
-            logo=source.logo, accent=source.accent, party=source.party, currency="LSL",
+            logo=source.logo, accent=source.accent, layout=source.layout, letterhead=source.letterhead,
+            primary_color=source.primary_color, secondary_color=source.secondary_color, tagline=source.tagline,
+            registration=source.registration, vat_number=source.vat_number, party=source.party, currency="LSL",
             issued=datetime.fromisoformat(attempt["recorded"]).astimezone(store.LOCAL).date(),
             detail="M-PESA via iPay", reference="MP-" + attempt["reference"][3:23],
             items=[docs.Line(description="Payment for invoice " + source.reference, price=attempt["amount"])],

@@ -35,7 +35,22 @@ class Line(BaseModel):
     deduction: bool = False
 
 
-class Document(BaseModel):
+class Stationery(BaseModel):
+    primary_color: str = Field(default="", pattern=r"^$|^#[a-fA-F0-9]{6}$", exclude_if=lambda v: not v)
+    secondary_color: str = Field(default="", pattern=r"^$|^#[a-fA-F0-9]{6}$", exclude_if=lambda v: not v)
+    letterhead: str = Field(default="", max_length=350000, exclude_if=lambda v: not v)
+    tagline: ShortText = Field(default="", exclude_if=lambda v: not v)
+
+
+def foreground(color):
+    def linear(channel):
+        c = channel / 255
+        return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+    light = sum(w * linear(c) for w, c in zip((.2126, .7152, .0722), bytes.fromhex(color[1:])))
+    return "#000000" if light > .179 else "#ffffff"
+
+
+class Document(Stationery):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     kind: Literal["invoice", "quotation", "receipt", "payslip", "delivery"]
     company: Label
@@ -140,6 +155,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
         label = "Invoice total"
     number = doc.reference or f"{prefix}-{doc.issued.year}-{uuid4().hex[:10].upper()}"
     logo = logo_image(doc.logo)
+    letterhead = logo_image(doc.letterhead)
     if recorded_payment:
         detail = "Payment reference"
     delivery = doc.kind == "delivery"
@@ -161,8 +177,14 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
         accent, ink, tint = "#79581b", "#191e31", "#faf5e9"
     elif style == "legal":
         accent, ink, tint = "#27272a", "#202125", "#f8f8f8"
+    if doc.primary_color:
+        accent = doc.primary_color
+        tint = "#" + "".join(f"{round(238 + n / 15):02x}" for n in bytes.fromhex(accent[1:]))
+    highlight = doc.secondary_color or accent
+    heading_ink = ink if doc.primary_color and foreground(accent) == "#000000" else accent
     dark = style in ("executive", "luxury", "commercial")
     bar = ink if dark else accent
+    on_bar = foreground(bar) if doc.primary_color else "#ffffff"
 
     def page(first=False):
         banner = style in ("banner", "executive", "luxury", "corporate")
@@ -170,7 +192,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
             box(0, 0, 12, height, accent)
             box(0, height-16, 175, 16, accent)
         if style == "creative":
-            for i, color in enumerate((accent, "#f0bc64", "#d96558", ink)):
+            for i, color in enumerate((accent, doc.secondary_color or "#f0bc64", doc.primary_color or "#d96558", ink)):
                 box(i*width/4, height-21, width/4+1, 21, color)
         if style == "commercial":
             box(0, height-22, width, 22, ink)
@@ -182,12 +204,12 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
             box(0, 0, width, 12, accent)
         if style == "luxury":
             box(0, 0, width, 14, ink)
-            box(0, 14, width, 3, "#dbba75")
-            box(0, 723, width, 4, "#dbba75")
+            box(0, 14, width, 3, doc.secondary_color or "#dbba75")
+            box(0, 723, width, 4, doc.secondary_color or "#dbba75")
         if style == "executive":
             box(0, 719, width, 8, accent)
         if draft:
-            text(left, 52, "DRAFT", 9, bold, accent)
+            text(left, 52, "DRAFT", 9, bold, heading_ink)
         if doc.layout == "classic":
             box(0, height-8, width, 8, accent)
         elif banner:
@@ -203,20 +225,30 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
         name = lines(doc.company, 350-start, 13, bold)
         if banner and len(name) > 4:
             box(0, 727-(len(name)-4)*15, width, (len(name)-4)*15+1, bar)
-        brand = "#dbba75" if style == "luxury" else "#ffffff" if banner else accent
+        brand = "#dbba75" if style == "luxury" and not doc.primary_color else on_bar if banner else heading_ink
         for index, part in enumerate(name):
             text(start, 789-index*15, part, 13, bold, brand)
-        text(right, 779, title, 24, bold, "#ffffff" if banner else ink, True, 190)
+        text(right, 779, title, 24, bold, on_bar if banner else ink, True, 190)
         text(right, 755, number, 11, bold, brand, True, 190)
-        text(right, 737, doc.issued.strftime("%d %b %Y"), 10, normal, "#ffffff" if banner else muted, True)
+        text(right, 737, doc.issued.strftime("%d %b %Y"), 10, normal, on_bar if banner else muted, True)
         y = min(710 if banner else 716, 770-len(name)*15)
+        if doc.primary_color or doc.secondary_color:
+            box(left, y+5, right-left, 2, highlight)
+            box(left, y+5, 118, 2, accent)
+            y -= 9
+        if letterhead:
+            pdf.logo(letterhead, left, y-59, right-left, 63)
+            y -= 72
+        if doc.tagline:
+            text(left, y, doc.tagline, 10, bold, heading_ink, limit=right-left)
+            y -= 16
         identifiers = "   /   ".join(f"{k} {v}" for k, v in (("Reg.", doc.registration), ("VAT", doc.vat_number)) if v)
         for info in (doc.contact, identifiers):
             if info:
                 for part in lines(info, 510, 9):
                     text(left, y, part, 9, normal, muted)
                     y -= 12
-        box(left, 48, right-left, 1, tint)
+        box(left, 48, right-left, 1, doc.secondary_color or tint)
         text(left, 30, sender, 8, normal, muted, limit=330)
         text(right, 30, f"{number}   /   {pdf.page}", 8, normal, muted, True)
         if first:
@@ -226,7 +258,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
                 for x, heading, value in entries:
                     if not value:
                         continue
-                    text(x, y, heading.upper(), 8, bold, accent)
+                    text(x, y, heading.upper(), 8, bold, heading_ink)
                     parts = lines(value, 230, 11, bold)
                     for i, part in enumerate(parts):
                         text(x, y-18-i*14, part, 11, bold)
@@ -238,7 +270,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
         return y
 
     def header(y):
-        label_color = "#ffffff"
+        label_color = on_bar
         if style in ("minimal", "legal", "elegant", "modern"):
             if style == "legal":
                 box(left, y, right-left, 1, ink)
@@ -283,10 +315,11 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
             text(318, y, caption, 10, normal, muted)
             text(right-10, y, money(value), end=True)
             y -= 19
-    box(283, y-20, right-283, 34, accent if style in ("emerald", "modern", "corporate", "creative") else ink)
-    text(294, y-7, label, 10, bold, "#ffffff")
+    total_color = accent if style in ("emerald", "modern", "corporate", "creative") else ink
+    box(283, y-20, right-283, 34, total_color)
+    text(294, y-7, label, 10, bold, foreground(total_color))
     result = str(sum(item.quantity for item in doc.items)) if delivery else f"{doc.currency} {money(values['total'])}"
-    text(right-10, y-7, result, 12, bold, "#ffffff", True, 150)
+    text(right-10, y-7, result, 12, bold, foreground(total_color), True, 150)
     y -= 50
     if delivery:
         text(left, y, "Received by  ________________________      Signature  ___________________      Date  __________")
@@ -296,7 +329,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
             pdf.next_page()
             y = page()
         box(left, y-11, 143, 29, accent)
-        text(left+10, y, "Pay online with iPay", 11, bold, "#ffffff")
+        text(left+10, y, "Pay online with iPay", 11, bold, foreground(accent))
         text(left+155, y, doc.payment_url, 8, normal, muted, limit=350)
         if not draft:
             pdf.link(doc.payment_url, left, y-11, right-left, 29)
@@ -312,7 +345,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
             pdf.next_page()
             y = page()
         if heading:
-            text(left, y, heading, 8, bold, accent)
+            text(left, y, heading, 8, bold, heading_ink)
             y -= 17
         for part in parts:
             text(left, y, part)

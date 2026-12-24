@@ -18,7 +18,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Tab
 from app.core.security import decrypt_secret, encrypt_secret, hash_token
 from app.db.session import Base
 from app.models.mail import Mailbox, MailboxStatus
-from app.services.ithute_docs import Layout, Line, ShortText, render, Document, KINDS, Label, Money, logo_image, totals
+from app.services.ithute_docs import Stationery, Layout, Line, ShortText, render, Document, KINDS, Label, Money, logo_image, totals
 
 archive = Table(
     "imail_archive", Base.metadata,
@@ -130,7 +130,7 @@ class MonthlyPayslip(BaseModel):
     adjustments: list[Line] = Field(default_factory=list, max_length=49)
 
 
-class Profile(BaseModel):
+class Profile(Stationery):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     company: Label
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
@@ -251,6 +251,7 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
     data = request.data
     if isinstance(data, (Document, Profile)):
         logo_image(data.logo)
+        logo_image(data.letterhead)
     if isinstance(data, Document):
         if data.employee_id and not create_id:
             raise HTTPException(409, "Generate linked payslips from Employees")
@@ -371,6 +372,23 @@ def payroll_lines(employee, month, salary, adjustments):
     return items, notes, f"Gross {gross:.2f} · Deductions {deductions:.2f} · Net {employee.currency} {gross - deductions:.2f}"
 
 
+def employer_brand(db, mailbox, company):
+    # Never guess across multiple profiles with the same employer name.
+    c = archive.c
+    matches = []
+    for row in db.execute(select(c.id, c.caption).where(c.mailbox_id == mailbox, c.category == "profile")):
+        if decrypt_secret(row.caption).strip().casefold() == company.strip().casefold():
+            matches.append(row.id)
+            if len(matches) > 1:
+                return {}
+    if not matches:
+        return {}
+    profile = read(db, mailbox, matches[0])["data"]
+    if profile.company.casefold() != company.strip().casefold():
+        return {}
+    return profile.model_dump(exclude={"company", "currency", "payment_terms", "closing"})
+
+
 def monthly_payslip(db, mailbox, request, *, preview=False):
     c = archive.c
     row = db.execute(select(c.payload, c.revision).where(
@@ -393,7 +411,7 @@ def monthly_payslip(db, mailbox, request, *, preview=False):
     allowances = [i for i, item in enumerate(employee.recurring, 1) if item.kind == "allowance"]
     allowances.extend(i for i, line in enumerate(request.adjustments, 1 + len(employee.recurring))
                       if not line.deduction and allowance_label(line.description))
-    doc = Document(kind="payslip", employee_id=request.employee_id, allowance_indices=allowances,
+    doc = Document(**employer_brand(db, mailbox, employee.company), kind="payslip", employee_id=request.employee_id, allowance_indices=allowances,
                    party=employee.name, company=employee.company, issued=local_today(),
                    currency=employee.currency, detail=request.month, notes=notes + " · " + tax_note,
                    items=items)

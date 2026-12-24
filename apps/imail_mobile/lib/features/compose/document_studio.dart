@@ -208,7 +208,12 @@ class _DocumentStudioState extends State<DocumentStudio> {
     }
     final start = widget.start;
     if (start == null) return;
-    if (start == 'quotation' || start == 'delivery') {
+    if (start.startsWith('design/') && kinds.containsKey(start.substring(7))) {
+      kind = start.substring(7);
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) selectDesign(); });
+      return;
+    }
+    if (kinds.containsKey(start)) {
       kind = start;
       return;
     }
@@ -463,7 +468,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
       if (!mounted) return;
       final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: Text(profile ? 'Apply business profile?' : 'Open saved document?'),
-        content: Text(profile ? 'Replace business details, logo, colour and currency. Prices will stay unchanged.'
+        content: Text(profile ? 'Replace business details, logo, letterhead, colours and currency. Prices will stay unchanged.'
             : 'This replaces the current form, including unsaved changes.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -536,14 +541,30 @@ class _DocumentStudioState extends State<DocumentStudio> {
     super.dispose();
   }
 
-  Future<void> chooseLogo() async {
+  Widget colourButton(String key, String label) {
+    final code = fields[key] ?? '';
+    return OutlinedButton.icon(icon: Icon(Icons.circle, color: code.isEmpty ? null : _ink(code)),
+      label: Text(code.isEmpty ? label : '$label $code'),
+      onPressed: () async {
+        final next = await _pickColour(context, label, code);
+        if (mounted && next != null) setState(() => fields[key] = next);
+      });
+  }
+
+  Future<void> chooseLogo({bool header = false}) async {
     try {
       final result = await FilePicker.platform.pickFiles(type: FileType.custom,
           allowedExtensions: ['png', 'jpg', 'jpeg'], withData: true);
       if (!mounted || result == null) return;
       final bytes = result.files.single.bytes;
       if (bytes != null && bytes.isNotEmpty && bytes.length <= 250000) {
-        setState(() => logo = base64Encode(bytes));
+        setState(() {
+          if (header) {
+            fields['letterhead'] = base64Encode(bytes);
+          } else {
+            logo = base64Encode(bytes);
+          }
+        });
         return;
       }
     } catch (_) {
@@ -634,7 +655,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
   bool showDraft = false;
 
   Future<void> selectDesign() async {
-    final id = await _chooseDesign(context, layout);
+    final id = await _chooseDesign(context, layout, kind, branding());
     if (mounted && id != null) setState(() => layout = id);
   }
 
@@ -667,7 +688,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (wide || !showDraft) Expanded(child: editor(state))
         else Offstage(child: SizedBox(width: box.maxWidth, child: editor(state))),
         if (preview) SizedBox(width: wide ? (box.maxWidth * .32).clamp(340, 570).toDouble() : box.maxWidth,
-          child: _LiveProof(widget.api, layout, draftData())),
+          child: _LiveProof(widget.api, layout, draftData(), kind, branding())),
       ])),
     ]);
   });
@@ -716,17 +737,29 @@ class _DocumentStudioState extends State<DocumentStudio> {
         field('company', 'Business name'),
         field('contact', 'Contact details (optional)', optional: true, limit: 110),
         const SizedBox(height: 12),
-        ListTile(contentPadding: EdgeInsets.zero, leading: SizedBox(width: 42, child: _sample(layout)),
-          title: const Text('PDF design'), subtitle: Text(_designs[layout]!),
+        ListTile(contentPadding: EdgeInsets.zero, leading: SizedBox(width: 42, height: 54, child: _Paper(kind, layout, branding())),
+          title: Text('${kinds[kind]} templates'), subtitle: Text(_designs[layout]!),
           trailing: const Icon(Icons.grid_view), onTap: selectDesign),
         Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          SizedBox(width: 200, child: choice('Brand colour', accent, const {'jade':'Jade','navy':'Navy','plum':'Plum'}, (v) => accent = v)),
-          if (logo.isEmpty) TextButton.icon(onPressed: chooseLogo,
+          colourButton('primary_color', 'Primary colour'),
+          colourButton('secondary_color', 'Accent colour'),
+          if (logo.isEmpty) TextButton.icon(onPressed: () => chooseLogo(),
             icon: const Icon(Icons.image_outlined), label: const Text('Add logo'))
           else ...[Image.memory(base64Decode(logo), width: 48, height: 48,
               errorBuilder: (_, error, trace) => const Icon(Icons.broken_image)),
             IconButton(tooltip: 'Remove logo', onPressed: () => setState(() => logo = ''), icon: const Icon(Icons.close))],
         ]),
+        field('tagline', 'Letterhead text', optional: true, limit: 90),
+        if ((fields['letterhead'] ?? '').isNotEmpty)
+          Image.memory(base64Decode(fields['letterhead']!), height: 80, fit: BoxFit.contain,
+            errorBuilder: (_, error, trace) => const Icon(Icons.broken_image)),
+        Wrap(children: [
+          TextButton.icon(onPressed: () => chooseLogo(header: true), icon: const Icon(Icons.panorama_outlined),
+            label: Text((fields['letterhead'] ?? '').isEmpty ? 'Add letterhead' : 'Replace letterhead')),
+          if ((fields['letterhead'] ?? '').isNotEmpty) TextButton(onPressed: () => setState(() => fields.remove('letterhead')),
+            child: const Text('Remove letterhead')),
+        ]),
+        const Text('Use a wide PNG or JPG up to 250 KB. Save a profile to reuse this branding on other documents.'),
         Wrap(children: [
           TextButton(onPressed: () => save('profile'), child: Text(archive.containsKey('profile') ? 'Update profile' : 'Save profile')),
           if (archive.containsKey('profile')) TextButton(onPressed: () => save('profile', copy: true), child: const Text('Save new profile')),

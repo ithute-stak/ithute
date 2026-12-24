@@ -131,6 +131,13 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
           tile(Icons.bar_chart, 'Reports and statements', () => open(BusinessReports(api: api))),
           tile(Icons.history, 'Activity history', () => open(_Register(api: api, history: true))),
           ]);
+          final templates = group('Document templates', [
+            for (final item in _DocumentStudioState.kinds.entries)
+              tile(const {'invoice':Icons.request_quote_outlined, 'quotation':Icons.description_outlined,
+                'receipt':Icons.receipt_long_outlined, 'delivery':Icons.local_shipping_outlined,
+                'payslip':Icons.badge_outlined}[item.key]!, '${item.value} templates',
+                () => studio('design/${item.key}')),
+          ]);
           final tools = group('Documents and contacts', [
           tile(Icons.content_copy, 'Use a saved document as a template', () => studio('template')),
           tile(Icons.palette_outlined, 'Company branding', () => studio('profile')),
@@ -140,10 +147,10 @@ class _BusinessWorkspaceState extends State<BusinessWorkspace> {
           tile(Icons.handyman_outlined, 'Services', () => studio('service')),
           ]);
           if (!wide) return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [overviewCards, finance, tools]);
+            children: [overviewCards, templates, tools, finance]);
           return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(flex: 11, child: overviewCards), const SizedBox(width: 12),
-            Expanded(flex: 10, child: finance), const SizedBox(width: 12),
+            Expanded(flex: 10, child: Column(children: [templates, finance])), const SizedBox(width: 12),
             Expanded(flex: 10, child: tools),
           ]);
         }))))),
