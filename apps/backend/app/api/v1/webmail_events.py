@@ -58,15 +58,52 @@ def _allowed_websocket_origin(websocket: WebSocket) -> bool:
 @router.get("/stream")
 async def sse_stream(
     request: Request,
+    pages: bool = False,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
 ):
     address, password = await asyncio.to_thread(_credentials, token)
     last_id = _event_cursor(request.headers.get("last-event-id"))
 
     async def events() -> AsyncIterator[str]:
-        with watch_inbox(address, password):
-            async for frame in frames():
-                yield frame
+        with watch_inbox(address, password, pages=pages) as queue:
+            if queue is None:
+                async for frame in frames():
+                    yield frame
+                return
+            hints = frames()
+            hint = asyncio.create_task(anext(hints))
+            page = asyncio.create_task(queue.get())
+            try:
+                while True:
+                    done, _ = await asyncio.wait((hint, page), return_when=asyncio.FIRST_COMPLETED)
+                    if page in done:
+                        data = page.result()
+                        if data is None:
+                            yield 'event: degraded\ndata: {}\n\n'
+                        else:
+                            # A stream can outlive its cookie. Recheck before
+                            # sending any private data, even on a shared watch.
+                            try:
+                                active = await asyncio.to_thread(_credentials, token)
+                            except HTTPException:
+                                return
+                            if active != (address, password):
+                                return
+                            yield f"event: inbox.page\ndata: {data}\n\n"
+                        page = asyncio.create_task(queue.get())
+                    if hint in done:
+                        try:
+                            frame = hint.result()
+                        except StopAsyncIteration:
+                            return
+                        if "\nevent: inbox.changed\n" not in frame:
+                            yield frame
+                        hint = asyncio.create_task(anext(hints))
+            finally:
+                hint.cancel()
+                page.cancel()
+                await asyncio.gather(hint, page, return_exceptions=True)
+                await hints.aclose()
 
     async def frames() -> AsyncIterator[str]:
         stream = MailEventStream(address)
@@ -108,7 +145,7 @@ async def sse_stream(
         events(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache, no-transform",
+            "Cache-Control": "private, no-store, no-transform",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },

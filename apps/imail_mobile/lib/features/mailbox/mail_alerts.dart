@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
@@ -106,8 +107,17 @@ class MailAlerts extends ChangeNotifier {
     // Cookie stream only. Scoped clients use authenticated count requests.
     if (mailbox.api.accountId == null) {
       try {
-        final source = web.EventSource(mailbox.api.base.resolve('events/stream').toString());
+        final source = web.EventSource(mailbox.api.base.resolve('events/stream?pages=true').toString());
         _source = source;
+        source.addEventListener('inbox.page', ((web.MessageEvent event) {
+          if (generation != _generation) return;
+          try {
+            final data = jsonDecode(event.data.dartify() as String) as Map<String, dynamic>;
+            if (!applyInboxPage(data)) refreshCounts(includeRows: true);
+          } catch (_) {
+            refreshCounts(includeRows: true);
+          }
+        }).toJS);
         void signal(web.Event event) {
           if (_generation != generation) return;
           _streamReady = event.type != 'error' && event.type != 'degraded';
@@ -207,21 +217,7 @@ class MailAlerts extends ChangeNotifier {
         }
         if (!mailbox.publishRows(previous, rows)) return;
       }
-      _unread = Map.unmodifiable(unread);
-      final arrived = next.arrivedSince(counts);
-      counts = next;
-      if (arrived && web.document.hidden && browser) {
-        try {
-          if (web.Notification.permission != 'granted') throw StateError('Permission');
-          web.Notification('New mail in iMail');
-        } catch (_) {
-          browser = false;
-          notice = 'Browser alerts unavailable. Check notification permissions.';
-        }
-      } else if (arrived && !web.document.hidden && inApp) {
-        onArrival();
-      }
-      notifyListeners();
+      _commit(next, unread);
     } on MailSessionExpired {
       if (generation == _generation) _reset();
     } catch (_) {
@@ -236,6 +232,46 @@ class MailAlerts extends ChangeNotifier {
         }
       }
     }
+  }
+
+  // A live page may overtake a count poll. Publishing the rows changes
+  // mailbox.state so the older poll's identity guard discards its result.
+  bool applyInboxPage(Map<String, dynamic> data) {
+    final previous = mailbox.state;
+    if (_address.isEmpty || previous.address != _address || data['address'] != _address ||
+        previous.folder != 'INBOX' || mailbox.query.isNotEmpty || previous.offline ||
+        data['folder'] != 'INBOX' || previous.status != MailboxStatus.ready) return false;
+    final next = InboxCounts.parse(data['counts']);
+    final items = data['items'];
+    if (next == null || data['total'] != next.total || items is! List ||
+        items.length != (next.total > 50 ? 50 : next.total)) return false;
+    final rows = items.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+    if (rows.length == next.total && rows.where((row) => row['seen'] == false).length != next.unread) {
+      return false;
+    }
+    final unread = _badges(data['counts']);
+    if (!mailbox.publishRows(previous, rows)) return false;
+    _streamReady = true;
+    _commit(next, unread);
+    return true;
+  }
+
+  void _commit(InboxCounts next, Map<String, int> unread) {
+    _unread = Map.unmodifiable(unread);
+    final arrived = next.arrivedSince(counts);
+    counts = next;
+    if (arrived && web.document.hidden && browser) {
+      try {
+        if (web.Notification.permission != 'granted') throw StateError('Permission');
+        web.Notification('New mail in iMail');
+      } catch (_) {
+        browser = false;
+        notice = 'Browser alerts unavailable. Check notification permissions.';
+      }
+    } else if (arrived && !web.document.hidden && inApp) {
+      onArrival();
+    }
+    notifyListeners();
   }
 
   Future<void> toggleBrowser(bool value) async {

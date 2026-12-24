@@ -855,7 +855,7 @@ def _peek_page(client, selected):
     return result
 
 
-def _live_inbox_page(client, uids, counts, offset, limit):
+def _live_inbox_page(client, uids, counts, offset, limit, *, continuous=False):
     """Catch up on the selected connection before decoding any message bodies."""
     import time
 
@@ -872,7 +872,7 @@ def _live_inbox_page(client, uids, counts, offset, limit):
     moving = inbox["messages"] != len(uids)
     # During a burst, poll membership instead of downloading a moving page
     # on every attempt. Share one short settling budget across all retries.
-    deadline = time.monotonic() + 1.35
+    deadline = time.monotonic() + (0 if continuous else 1.35)
     for attempt in range(4):
         if moving:
             for _ in range(12):
@@ -913,51 +913,54 @@ def _live_inbox_page(client, uids, counts, offset, limit):
 def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50, offset: int = 0, query: str = "", *, live: bool = False) -> dict:
     client = _imap(address, password)
     try:
-        extra = {}
-        if live:
-            from app.services.webmail_polish import mailbox_totals
-            extra["counts"] = mailbox_totals(client)
-        _select(client, folder, readonly=True)
-        if query.strip():
-            safe = query.strip().replace("\\", "\\\\").replace('"', '\\"')[:255]
-            status, data = client.uid("search", None, "TEXT", f'"{safe}"')
-        else:
-            status, data = client.uid("search", None, "ALL")
-        if status != "OK":
-            raise WebmailError("Unable to search mailbox")
-        uids = data[0].decode(errors="replace").split() if data and data[0] else []
-        uids.reverse()
-        unseen = None
-        if live and folder.upper() == "INBOX" and not query.strip():
-            uids, batch, unseen = _live_inbox_page(client, uids, extra["counts"], offset, limit)
-        else:
-            batch = _peek_page(client, uids[offset : offset + limit]) if live and limit > 1 and offset < len(uids) else {}
-        selected = uids[offset : offset + limit]
-        rows = []
-        skipped = 0
-        for uid in selected:
-            try:
-                raw, meta = batch.get(uid) or _fetch_raw(client, uid, mark_seen=False)
-                row = _message_json(uid, raw, meta)
-                if unseen is not None:
-                    row["seen"] = uid not in unseen
-                rows.append(row)
-            except Exception as exc:
-                skipped += 1
-                logger.warning("Skipping unreadable webmail message folder=%s uid=%s: %s", folder, uid, exc)
-        return {
-            **extra,
-            "items": rows,
-            "total": len(uids),
-            "folder": folder,
-            "limit": limit,
-            "offset": offset,
-            "query": query.strip(),
-            "skipped": skipped,
-        }
+        return _read_page(client, folder, limit, offset, query, live)
     finally:
         _close_imap(client)
 
+
+def _read_page(client, folder, limit, offset, query, live, *, continuous=False):
+    extra = {}
+    if live:
+        from app.services.webmail_polish import mailbox_totals
+        extra["counts"] = mailbox_totals(client)
+    _select(client, folder, readonly=True)
+    if query.strip():
+        safe = query.strip().replace("\\", "\\\\").replace('"', '\\"')[:255]
+        status, data = client.uid("search", None, "TEXT", f'"{safe}"')
+    else:
+        status, data = client.uid("search", None, "ALL")
+    if status != "OK":
+        raise WebmailError("Unable to search mailbox")
+    uids = data[0].decode(errors="replace").split() if data and data[0] else []
+    uids.reverse()
+    unseen = None
+    if live and folder.upper() == "INBOX" and not query.strip():
+        uids, batch, unseen = _live_inbox_page(client, uids, extra["counts"], offset, limit, continuous=continuous)
+    else:
+        batch = _peek_page(client, uids[offset : offset + limit]) if live and limit > 1 and offset < len(uids) else {}
+    selected = uids[offset : offset + limit]
+    rows = []
+    skipped = 0
+    for uid in selected:
+        try:
+            raw, meta = batch.get(uid) or _fetch_raw(client, uid, mark_seen=False)
+            row = _message_json(uid, raw, meta)
+            if unseen is not None:
+                row["seen"] = uid not in unseen
+            rows.append(row)
+        except Exception as exc:
+            skipped += 1
+            logger.warning("Skipping unreadable webmail message folder=%s uid=%s: %s", folder, uid, exc)
+    return {
+        **extra,
+        "items": rows,
+        "total": len(uids),
+        "folder": folder,
+        "limit": limit,
+        "offset": offset,
+        "query": query.strip(),
+        "skipped": skipped,
+    }
 
 
 def messages_with_bodies(

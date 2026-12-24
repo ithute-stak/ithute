@@ -19,7 +19,7 @@ def test_shared_watch_detects_delivery_and_stops_on_last_disconnect():
                 patch.object(watch, "_close_imap") as close:
             with watch.watch_inbox("QA@example.org", "test"):
                 with watch.watch_inbox("qa@example.org", "test"):
-                    task, stop, listeners = watch._watches["qa@example.org"]
+                    task, stop, listeners, _ = watch._watches["qa@example.org"]
                     assert len(listeners) == 2
                 assert not stop.is_set()
                 async def delivered():
@@ -139,3 +139,37 @@ def test_live_inbox_finishes_hundred_arrivals_without_downloading_every_shift():
     assert len(current) == 407 and len(unseen) == 406
     assert counts[0]["unseen"] == 406
     assert peek.call_count == 2
+
+
+def test_continuous_inbox_does_not_wait_for_quiet():
+    from app.services import webmail
+    client = MagicMock()
+    client.uid.side_effect = [("OK", [b"2 3 4"]), ("OK", [b"1 2 3 4"])]
+    counts = [{"name": "INBOX", "messages": 2}]
+    with patch("time.sleep") as sleep, patch.object(webmail, "_peek_page", return_value={}):
+        ids, _, unread = webmail._live_inbox_page(
+            client, ["3", "2", "1"], counts, 0, 50, continuous=True)
+    sleep.assert_not_called()
+    assert ids == ["3", "2", "1"] and unread == {"2", "3"}
+    assert counts[0] == {"name": "INBOX", "messages": 3, "unseen": 2}
+
+
+def test_watch_shares_only_latest_private_page_and_publishes_only_hints():
+    async def run():
+        client = MagicMock()
+        client.status.return_value = ("OK", [b"INBOX (MESSAGES 1)"])
+        with patch.object(watch, "_imap", return_value=client) as login, \
+                patch.object(watch, "_snapshot", return_value="private"), \
+                patch.object(watch, "publish_mail_event", return_value="1-1") as publish:
+            with watch.watch_inbox("test@example.org", "test", pages=True) as first, \
+                    watch.watch_inbox("test@example.org", "test", pages=True) as second:
+                task = next(iter(watch._watches.values()))[0]
+                assert await asyncio.wait_for(first.get(), 1) == "private"
+                watch._offer(second, "newer")
+                assert second.get_nowait() == "newer" and second.empty()
+            await asyncio.wait_for(task, 1)
+            login.assert_called_once()
+            publish.assert_called_once_with("test@example.org", "inbox.changed")
+            assert not watch._watches
+
+    asyncio.run(run())

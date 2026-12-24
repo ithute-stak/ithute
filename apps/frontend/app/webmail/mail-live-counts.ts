@@ -6,7 +6,7 @@ import { API } from "./mail-types";
 
 // Events are hints. Always fetch authenticated counts instead of trusting an
 // event payload that may predate a read, a folder move or an account switch.
-export function watchMailCounts(refresh: (signalled: boolean) => Promise<void>, external = false) {
+export function watchMailCounts(refresh: (signalled: boolean, snapshot?: unknown) => Promise<void>, external = false, pages = false) {
   let active = true;
   let pending = false;
   let dirty = false;
@@ -76,7 +76,17 @@ export function watchMailCounts(refresh: (signalled: boolean) => Promise<void>, 
           if (active && event.code !== 4401 && event.code !== 4403) retry = window.setTimeout(connect, 10000);
         };
       } else {
-        stream = new EventSource(API + "/webmail/events/stream", { withCredentials: true });
+        stream = new EventSource(API + "/webmail/events/stream" + (pages ? "?pages=true" : ""), { withCredentials: true });
+        if (pages) stream.addEventListener("inbox.page", event => {
+          if (!active) return;
+          try {
+            const snapshot = JSON.parse((event as MessageEvent).data);
+            connected = true;
+            last = Date.now();
+            // A pushed page supersedes an older, pending poll immediately.
+            void refresh(true, snapshot).catch(onChange);
+          } catch { onChange(); }
+        });
         stream.addEventListener("ready", ready);
         for (const name of ["inbox.changed", "mailbox.changed", "flags_changed", "message_moved", "message_deleted", "changed"]) {
           stream.addEventListener(name, onChange);
@@ -156,7 +166,8 @@ export function useLiveMailbox<T extends Row>(
     if (!address || paused) return;
     let stopped = false;
     let lastPage = Date.now();
-    const stop = watchMailCounts(async signalled => {
+    const pages = !external && folder === "INBOX" && !submitted && !offset && limit === 50;
+    const stop = watchMailCounts(async (signalled, snapshot) => {
       const revision = ++countsRevision.current;
       const stale = () => stopped || revision !== countsRevision.current;
       const params = new URLSearchParams({ folder, limit: String(limit), offset: String(offset) });
@@ -172,7 +183,17 @@ export function useLiveMailbox<T extends Row>(
       const before = latest.current.find(row => row.name === folder);
       let payload;
       let next: Count[];
-      if (external) {
+      if (snapshot !== undefined) {
+        const pushed = snapshot as {address: string; folder: string; items: T[]; counts: Count[]; total: number};
+        if (!pages || pushed?.address !== address || pushed.folder !== folder ||
+            !Array.isArray(pushed.items) || !Array.isArray(pushed.counts) ||
+            !Number.isInteger(pushed.total) || pushed.items.length !== Math.min(limit, pushed.total) ||
+            !pushed.counts.some(row => row.name === folder && row.messages === pushed.total)) {
+          throw Error("Incomplete live inbox");
+        }
+        payload = pushed;
+        next = pushed.counts;
+      } else if (external) {
         const [data, rows] = await Promise.all([get("/folder-counts"), loadPage ? page() : undefined]);
         if (stale() || !Array.isArray(data.items)) return;
         next = data.items;
@@ -230,7 +251,7 @@ export function useLiveMailbox<T extends Row>(
         const row = current && messages.find(item => item.uid === current.uid);
         return current && row && row.seen !== current.seen ? { ...current, seen: row.seen } : current;
       });
-    }, external);
+    }, external, pages);
     return () => { stopped = true; stop(); };
   }, [address, countsRevision, external, fetchMail, folder, limit, offset, paused, setSelected, setTotal, setView, submitted, onNotice]);
 }

@@ -147,6 +147,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
 
   bool unreadFirst = false;
   late final MailAlerts alerts;
+  bool _arrivalVisible = false;
   @override
   void initState() {
     super.initState();
@@ -176,9 +177,12 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     bindMailbox(mailbox.state);
     _themeSubscription = mailbox.stream.listen(bindMailbox);
     alerts = MailAlerts(context.read<MailboxCubit>(), () {
-      if (!mounted) return;
+      if (!mounted || _arrivalVisible) return;
+      _arrivalVisible = true;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New mail in Inbox')),
-          snackBarAnimationStyle: AnimationStyle.noAnimation);
+          snackBarAnimationStyle: AnimationStyle.noAnimation).closed.then((_) {
+        _arrivalVisible = false;
+      });
     });
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _sync());
