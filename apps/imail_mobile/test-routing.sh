@@ -36,3 +36,6 @@ for asset in main.dart.js canvaskit/chromium/canvaskit.wasm; do
   curl -fsS -H 'Accept-Encoding: identity' -o /tmp/imail-original "$url"
   gzip -dc /tmp/imail-compressed | cmp - /tmp/imail-original
 done
+
+# Both builds must ship the same lightweight sign-in and preview.
+cmp web/fast-start.js ../frontend/fast-start.js

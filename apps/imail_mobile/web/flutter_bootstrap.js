@@ -8,6 +8,7 @@ _flutter.loader.load({
   onEntrypointLoaded: async (initializer) => {
     try {
       const engine = await initializer.initializeEngine(mailConfig);
+      await window.imailHandoff?.();
       await engine.runApp();
     } catch (error) {
       reportStartupError();

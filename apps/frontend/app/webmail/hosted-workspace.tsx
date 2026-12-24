@@ -625,8 +625,10 @@ export function HostedMailWorkspace() {
         setFolder(initialFolder);
         setQuery(initialQuery);
 
-        await Promise.all([loadFolders(), loadCounts(), loadIdentity(), loadSignature(), loadBusinessContacts()]);
-        const items = await loadMessages(initialFolder, initialQuery, 0);
+        const [items] = await Promise.all([
+          loadMessages(initialFolder, initialQuery, 0), loadFolders(), loadCounts(),
+          loadIdentity(), loadSignature(), loadBusinessContacts(),
+        ]);
         if (!active) return;
         if (initialMessage) {
           const preview = items.find((item) => item.uid === initialMessage);
@@ -1129,6 +1131,10 @@ export function HostedMailWorkspace() {
     if (allVisibleSelected) setSelectedUids(new Set());
     else setSelectedUids(new Set(visibleMessages.map((row) => row.uid)));
   }
+
+  useEffect(() => {
+    if (!checking && preferencesReady) window.dispatchEvent(new Event("imail-ready"));
+  }, [checking, preferencesReady]);
 
   if (checking || !preferencesReady || !session) {
     return <MailLoading label="Opening iMail" detail="Preparing your hosted business mailbox" />;
