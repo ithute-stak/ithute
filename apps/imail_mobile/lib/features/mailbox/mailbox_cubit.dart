@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:http/http.dart' show ClientException;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/mail_api.dart';
+import '../../core/startup.dart' if (dart.library.js_interop) '../../core/startup_web.dart';
 
 enum MailFilter { all, unread, starred, attachments }
 
@@ -86,7 +87,15 @@ class MailboxCubit extends Cubit<MailboxState> {
     if (!retain) emit(MailboxState(MailboxStatus.loading, folder: target, folders: state.folders, filter: filter));
     var sameAccount = true;
     try {
-      final session = await api.get('session');
+      // Only overlap the primary account's first requests after an authenticated
+      // preview. Every endpoint still authorizes the current cookie independently.
+      List<Future<Map<String, dynamic>>> inbox() => [
+        api.get('folders'),
+        api.get('messages', {'folder': target, 'limit': '50', 'offset': '0', if (query.isNotEmpty) 'q': query}),
+      ];
+      final overlap = generation == 1 && api.accountId == null && previewAvailable;
+      final first = await Future.wait([api.get('session'), if (overlap) ...inbox()]);
+      final session = first.first;
       if (isClosed || generation != _generation) return;
       sameAccount = state.address == (session['address']?.toString() ?? '');
       if (retain && !sameAccount) {
@@ -94,7 +103,10 @@ class MailboxCubit extends Cubit<MailboxState> {
         api.clearRecent();
         return;
       }
-      final results = await Future.wait([api.get('folders'), api.get('messages', {'folder': target, 'limit': '50', 'offset': '0', if (query.isNotEmpty) 'q': query})]);
+      final results = overlap ? first.sublist(1) : await Future.wait(inbox());
+      if (results[1]['address'] != null && results[1]['address'] != session['address']) {
+        throw const MailSessionExpired();
+      }
       final folders = (results[0]['items'] as List? ?? []).map((row) => (row as Map)['name'].toString()).toList();
       final rows = (results[1]['items'] as List? ?? []).map((row) => Map<String, dynamic>.from(row as Map)).toList();
       if (!isClosed && generation == _generation) emit(MailboxState(MailboxStatus.ready, messages: rows, folders: folders.isEmpty ? ['INBOX'] : folders, folder: target, filter: state.filter, synced: DateTime.now(), address: session['address']?.toString() ?? ''));

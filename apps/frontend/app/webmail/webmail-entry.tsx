@@ -80,6 +80,7 @@ function InboxPreview() {
 
 export function WebmailEntry() {
   const [sessionState, setSessionState] = useState<SessionState>("checking");
+  const [initialSession, setInitialSession] = useState<{ address: string; authenticated?: boolean }>();
   const [mode, setMode] = useState<LoginMode>("mailbox");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -95,6 +96,11 @@ export function WebmailEntry() {
         if (!active) return;
         const response = await webmail("/session");
         if (!active) return;
+        if (response.ok) {
+          const data = await response.json();
+          if (!active) return;
+          if (data.authenticated && data.address) setInitialSession(data);
+        }
         setSessionState(response.ok ? "mailbox" : "guest");
       } catch {
         if (active) setSessionState("guest");
@@ -149,7 +155,7 @@ export function WebmailEntry() {
     );
   }
 
-  if (sessionState === "mailbox") return <MailClient />;
+  if (sessionState === "mailbox") return <MailClient initialSession={initialSession} />;
 
   return (
     <main className="imail-login-page">

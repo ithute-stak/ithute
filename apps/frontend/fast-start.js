@@ -112,6 +112,7 @@
       if (!response.ok) throw Error('Inbox unavailable');
       const data = await response.json();
       if (!dialog.open || !data.address || !Array.isArray(data.items)) return;
+      if (!pc) host.setAttribute("data-inbox-available", "");
       status.textContent = data.address + (data.items.length ? ' · Latest inbox messages' : ' · Inbox empty');
       for (const item of data.items) {
         const detail = document.createElement('details');
