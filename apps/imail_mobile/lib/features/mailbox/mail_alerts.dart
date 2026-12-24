@@ -159,7 +159,13 @@ class MailAlerts extends ChangeNotifier {
         mailbox.api.get('folder-counts', {'live': 'true'}),
         if (signalled) mailbox.fetchRows(previous.folder),
       ]);
-      if (generation != _generation || !identical(previous, mailbox.state)) return;
+      if (generation != _generation) return;
+      if (!identical(previous, mailbox.state)) {
+        if (signalled && mailbox.state.status == MailboxStatus.ready) {
+          _again = _signalled = true;
+        }
+        return;
+      }
       final data = results.first as Map<String, dynamic>;
       if (data['address'] != null && data['address'] != _address) {
         _reset();
@@ -188,7 +194,8 @@ class MailAlerts extends ChangeNotifier {
         if (generation != _generation) return;
         if (folder == 'INBOX' && mailbox.query.isEmpty &&
             ((total != null && total != next.total) || (rows.length == next.total &&
-            rows.where((row) => row['seen'] != true).length != next.unread))) {
+            rows.every((row) => row['seen'] is bool) &&
+            rows.where((row) => row['seen'] == false).length != next.unread))) {
           _signalled = true;
           _streamReady = false;
           return;
@@ -213,7 +220,7 @@ class MailAlerts extends ChangeNotifier {
     } on MailSessionExpired {
       if (generation == _generation) _reset();
     } catch (_) {
-      _streamReady = false;
+      if (generation == _generation) _streamReady = false;
       // Preserve the last successful snapshot until the next check.
     } finally {
       if (generation == _generation) {
