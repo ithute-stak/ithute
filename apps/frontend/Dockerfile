@@ -26,6 +26,8 @@ ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 COPY --from=builder /app/.next/standalone ./
+# Next created its standalone copy before the startup installer ran.
+COPY --from=builder /app/.next/server/app/webmail.html ./.next/server/app/webmail.html
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 EXPOSE 3000
