@@ -158,6 +158,36 @@ void main() {
   });
 
   group('Inbox alerts', () {
+    testWidgets('live rows supersede a delayed poll and reject other accounts', (tester) async {
+      final api = SyncApi(accountId: 'scoped')..pageTotal = 9;
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      var arrivals = 0;
+      final alerts = MailAlerts(mailbox, () => arrivals++);
+      try {
+        await tester.pump();
+        api.countsGate = Completer<void>();
+        alerts.refreshCounts();
+        final page = <String, dynamic>{
+          'address': api.address, 'folder': 'INBOX', 'total': 209,
+          'counts': [{'name': 'INBOX', 'messages': 209, 'unseen': 204}],
+          'items': List.generate(50, (i) => {'uid': (209 - i).toString(), 'seen': false}),
+        };
+        expect(alerts.applyInboxPage({...page, 'address': 'other@example.org'}), isFalse);
+        expect(alerts.applyInboxPage(page), isTrue);
+        expect(alerts.counts?.unread, 204);
+        expect(mailbox.state.messages.first['uid'], '209');
+        expect(arrivals, 1);
+        api.countsGate!.complete();
+        await tester.pump();
+        expect(alerts.counts?.unread, 204);
+      } finally {
+        alerts.dispose();
+        await mailbox.close();
+        api.close();
+      }
+    });
+
     testWidgets('a mid-burst probe publishes the final live totals immediately', (tester) async {
       final api = SyncApi(accountId: 'scoped')..pageTotal = 9;
       final mailbox = MailboxCubit(api);

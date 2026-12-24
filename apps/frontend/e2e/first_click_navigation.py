@@ -185,7 +185,7 @@ def main():
             page.add_init_script("""window.EventSource = class extends EventTarget {
                 constructor(url) {
                     super();
-                    if (url.endsWith('/webmail/events/stream')) window.mailStream = this;
+                    if (url.split('?')[0].endsWith('/webmail/events/stream')) window.mailStream = this;
                 }
                 close() { if (window.mailStream === this) window.mailStream = null; }
             };""")
@@ -272,6 +272,15 @@ def main():
                 page.get_by_text("Live letter 10", exact=True).first.wait_for(timeout=4000)
                 assert live_rows.filter(has_text="Live letter 10").count() == 1
                 print("Arrival, stream recovery and online updated the inbox without refresh")
+                unseen.update(INBOX=11)
+                page.evaluate("""snapshot => window.mailStream.dispatchEvent(
+                    new MessageEvent('inbox.page', {data:JSON.stringify(snapshot)}))""", {
+                    "address": account["address"], "folder": "INBOX", "total": 304,
+                    "counts": totals(), "items": [{"uid": str(304-i), "subject": f"Stream row {i}",
+                        "seen": i >= 11, "from": "test@example.invalid", "attachments": [],
+                        "date": "2026-01-01T08:00:00Z", "snippet": "Preview"} for i in range(50)]})
+                inbox.locator('[data-imail-unread-count="11"]').wait_for(timeout=2000)
+                page.get_by_text("Stream row 0", exact=True).first.wait_for(timeout=2000)
                 unseen.update(INBOX=0, Sent=3)
                 page.locator('header button[title="Refresh"]:visible').first.click()
                 rail.locator('[data-imail-unread-count="3"]').wait_for()
