@@ -1696,6 +1696,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('print-invoice-footer')), 'Invoice copy');
     await tester.enterText(find.byKey(const ValueKey('print-invoice-account')), '00123');
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const ValueKey('print-type')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('print-type')));
