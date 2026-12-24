@@ -136,6 +136,16 @@ class Profile(Stationery):
     contact: str = Field(default="", max_length=110, pattern=r"^[^\x00-\x1f\x7f]*$")
     logo: str = Field(default="", max_length=350000)
     layout: Layout = "classic"
+    layouts: dict[Literal["invoice", "quotation", "receipt", "delivery", "payslip"], Layout] = Field(
+        default_factory=dict, exclude_if=lambda value: not value)
+
+    def design(self, kind):
+        return self.layouts.get(kind, self.layout)
+
+    def payroll_fields(self):
+        data = self.model_dump(exclude={"company", "currency", "payment_terms", "closing", "layouts"})
+        return {**data, "layout": self.design("payslip")}
+
     registration: ShortText = ""
     vat_number: ShortText = ""
     signatory: ShortText = ""
@@ -202,7 +212,10 @@ def branded_copy(db, mailbox, source):
     if not selected:
         return source
     fields = ("logo", "accent", "layout", "letterhead", "primary_color", "secondary_color", "tagline")
-    return source.model_copy(update={name: getattr(selected["data"], name) for name in fields})
+    profile = selected["data"]
+    changes = {name: getattr(profile, name) for name in fields}
+    changes["layout"] = profile.design(source.kind)
+    return source.model_copy(update=changes)
 
 
 def choose_brand(db, mailbox, choice):
@@ -368,7 +381,11 @@ def save(db, mailbox, request, *, commit=True, create_id=None):
         prior = db.execute(select(c.category, c.payload).where(
             c.id == entry_id, c.mailbox_id == mailbox).with_for_update()).one_or_none()
         if prior and prior.category == "profile" and category == "profile":
-            old_key = Profile.model_validate_json(decrypt_secret(prior.payload)).company.casefold()
+            old_profile = Profile.model_validate_json(decrypt_secret(prior.payload))
+            old_key = old_profile.company.casefold()
+            if old_profile.layouts and "layouts" not in data.model_fields_set:
+                # Older studios only submit the shared design.
+                values["payload"] = encrypt_secret(data.model_copy(update={"layouts": old_profile.layouts}).model_dump_json())
             if old_key != caption.casefold() and preferences(db, mailbox)["defaults"].get(old_key) == str(entry_id):
                 raise HTTPException(409, "Clear the default before renaming this business")
         if prior and prior.category == "employee" and isinstance(data, Employee):
@@ -452,7 +469,7 @@ def payroll_lines(employee, month, salary, adjustments):
 def employer_brand(db, mailbox, company):
     selected = default_profile(db, mailbox, company)
     if selected:
-        return selected["data"].model_dump(exclude={"company", "currency", "payment_terms", "closing"})
+        return selected["data"].payroll_fields()
     # Never guess across multiple profiles with the same employer name.
     c = archive.c
     matches = []
@@ -466,7 +483,7 @@ def employer_brand(db, mailbox, company):
     profile = read(db, mailbox, matches[0])["data"]
     if profile.company.casefold() != company.strip().casefold():
         return {}
-    return profile.model_dump(exclude={"company", "currency", "payment_terms", "closing"})
+    return profile.payroll_fields()
 
 
 def monthly_payslip(db, mailbox, request, *, preview=False):
@@ -596,6 +613,9 @@ def record(db, mailbox, entry_id, payment):
             source = read(db, mailbox, entry_id)["data"]
             day = datetime.fromisoformat(timestamp).astimezone(LOCAL).date()
             receipt = source.model_copy(update={"kind": "receipt", "issued": day})
+            profile = default_profile(db, mailbox, source.company)
+            if profile and "receipt" in profile["data"].layouts:
+                entries[-1]["receipt_layout"] = profile["data"].design("receipt")
             entries[-1].update(receipt_number=next_reference(db, mailbox, receipt),
                                receipt_date=day.isoformat(), balance_after=f"{balance(data):.2f}",
                                receipt_status="ready", receipt_attempt=0)

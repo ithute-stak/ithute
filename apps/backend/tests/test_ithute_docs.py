@@ -179,12 +179,25 @@ def test_encrypted_archive_and_concurrent_updates(monkeypatch):
         assert client.get(brand).json()["profile"] is None
         original = client.get(path).json()
         assert client.post(brand, json={"id": saved["id"], "revision": 2}).status_code == 404
-        first_profile = client.post(url, json={"data": {**profile, "logo": PNG, "company": "Private Revision"}}).json()
+        layouts = dict(invoice="classic", quotation="luxury", delivery="legal", receipt="modern", payslip="minimal")
+        for invalid in ({"invoice": "unknown"}, {"contract": "banner"}):
+            assert client.post(url, json={"data": {**profile, "layouts": invalid}}).status_code == 422
+        first_profile = client.post(url, json={"data": {**profile, "logo": PNG, "layout": "banner",
+            "layouts": layouts, "company": "Private Revision"}}).json()
         other = client.post(url, json={"data": {**profile, "company": "Other Business"}}).json()
         assert client.post(brand, json=first_profile).json()["active"]
-        assert client.get(brand).json()["profile"]["data"]["logo"] == PNG
+        data = client.get(brand).json()["profile"]["data"]
+        assert data["layouts"] == layouts and data["logo"] == data["letterhead"] == PNG
+        for kind, layout in layouts.items():
+            source = docs.Document(**sample(company="Private Revision")).model_copy(update={"kind": kind})
+            copy = store.branded_copy(db, first, source)
+            assert copy.layout == layout and copy.logo == copy.letterhead == PNG
+            assert copy.primary_color == profile["primary_color"] and copy.secondary_color == profile["secondary_color"]
+        assert store.employer_brand(db, first, "Private Revision")["layout"] == "minimal"
+        assert "layouts" not in store.employer_brand(db, first, "Private Revision")
         assert client.post(brand, json=other).json()["active"]
         assert client.get(brand).json()["profile"]["id"] == other["id"]
+        assert "layouts" not in client.get(brand).json()["profile"]["data"]
         assert store.employer_brand(db, first, " PRIVATE revision ")["logo"] == PNG
         assert client.get(path).json() == original
         assert client.get(path, params={"as_template": True}).json()["data"]["logo"] == PNG
@@ -724,12 +737,16 @@ def test_automatic_receipts_and_retries(monkeypatch):
                 category="customer", name="Customer", contact=contact)))
 
         contact = customer("accounts@example.org")
+        receipt_profile = store.save(db, mailbox, store.Save(data=store.Profile(company="Example",
+            accent="navy", currency="LSL", layouts={"receipt": "legal"})))
+        store.choose_brand(db, mailbox, store.BrandChoice(**receipt_profile))
         invoice = docs.Document(**sample(customer_id=contact["id"], layout="emerald"))
         saved = store.save(db, mailbox, store.Save(track=True, data=invoice))
         path = f"/webmail/business-documents/invoices/{saved['id']}"
         pay = path + "/payments"
         first = dict(revision=1, receipt="BANK-1", amount="1500")
         result = client.post(pay, json=first).json()
+        assert store.receipt_entry(db, mailbox, saved["id"], 0)[-1]["receipt_layout"] == "legal"
         assert result["balance"] == "10500.00"
         assert result["receipt_status"] == "sent"
         assert smtp.call_args.args[2] == ["accounts@example.org"]

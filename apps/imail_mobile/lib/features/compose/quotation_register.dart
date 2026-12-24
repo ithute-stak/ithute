@@ -94,7 +94,9 @@ class _DocumentRegisterState extends State<_DocumentRegister> with AutomaticKeep
         throw const FormatException();
       }
       if (action == _DocumentAction.convert) {
-        if (kind == 'quotation') await convert(id, source);
+        if (kind == 'quotation') {
+          await convert(id, {...source, if (entry['invoice_layout'] != null) 'layout': entry['invoice_layout']});
+        }
         return;
       }
       await renderer.preview(source);
