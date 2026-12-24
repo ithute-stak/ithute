@@ -188,3 +188,29 @@ def test_overlapping_pages_reuse_only_matching_literals_and_refresh_all_flags():
         parse.assert_not_called()
         assert webmail._summary_row("7", b"other", b"", previous)["subject"] == "different"
         parse.assert_called_once_with("7", b"other", b"")
+
+
+def test_burst_reuses_folder_scan_but_refreshes_unread_and_expires():
+    import json
+    from app.services import webmail
+
+    client = MagicMock()
+    client.select.return_value = ("OK", [b"1"])
+    client.uid.side_effect = [("OK", [x]) for x in
+                              (b"1", b"", b"1", b"1 2", b"2", b"1 2", b"1 2", b"1 2", b"1 2")]
+    folders = {}
+    with patch("app.services.webmail_polish.mailbox_totals", side_effect=[
+        [{"name": "INBOX", "messages": 1, "unseen": 0}, {"name": "Sent", "messages": n}] for n in (3, 4)
+    ]) as scan, patch.object(webmail, "_peek_page", side_effect=lambda c, ids: {
+        uid: (b"mail", b"") for uid in ids
+    }), patch.object(webmail, "_message_json", side_effect=lambda uid, *_: {"uid": uid}):
+        def read():
+            return json.loads(watch._snapshot(client, "qa@example.org", {}, folders))["counts"]
+
+        assert read()[0]["unseen"] == 0
+        assert read()[0] == {"name": "INBOX", "messages": 2, "unseen": 1}
+        assert scan.call_count == 1 and folders["pending"]
+        folders["expires"] = 0
+        final = read()
+        assert final[0]["unseen"] == 2 and final[1]["messages"] == 4
+        assert scan.call_count == 2 and not folders["pending"]

@@ -159,7 +159,7 @@ void main() {
   });
 
   group('Inbox alerts', () {
-    testWidgets('a burst publishes only the latest page without extending the deadline', (tester) async {
+    testWidgets('a burst publishes only the latest page on the next frame', (tester) async {
       final api = SyncApi(accountId: 'scoped')..pageTotal = 9;
       final mailbox = MailboxCubit(api);
       await mailbox.load();
@@ -173,9 +173,9 @@ void main() {
       try {
         await tester.pump();
         alerts.queueInboxPage(page(109));
-        await tester.pump(const Duration(milliseconds: 8));
         alerts.queueInboxPage(page(509));
-        await tester.pump(const Duration(milliseconds: 5));
+        expect(arrivals, 0);
+        await tester.pump();
         expect(alerts.counts?.unread, 504);
         expect(mailbox.state.messages.first['uid'], '509');
         expect(arrivals, 1);

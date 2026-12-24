@@ -931,11 +931,11 @@ def _summary_row(uid, raw, meta, previous):
     return row
 
 
-def _read_page(client, folder, limit, offset, query, live, *, continuous=False, previous=None):
+def _read_page(client, folder, limit, offset, query, live, *, continuous=False, previous=None, folder_counts=None):
     extra = {}
     if live:
         from app.services.webmail_polish import mailbox_totals
-        extra["counts"] = mailbox_totals(client)
+        extra["counts"] = mailbox_totals(client) if folder_counts is None else [dict(row) for row in folder_counts]
     _select(client, folder, readonly=True)
     if query.strip():
         safe = query.strip().replace("\\", "\\\\").replace('"', '\\"')[:255]
