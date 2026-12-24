@@ -172,6 +172,7 @@ class _DeliveryNotesApi extends _QuotesApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/branding') return {'profile': null};
     if (path == 'business-documents/archive') {
       if (query?['kind'] != 'delivery') return {'items': []};
       expect(query?['category'], 'document');
@@ -370,6 +371,7 @@ class _ReportsApi extends MailApi {
   @override
   Future<Map<String, dynamic>> request(String method, String path,
       {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'business-documents/branding') return {'profile': null};
     if (path == 'business-documents/invoices') {
       return {'outstanding': {'LSL': '50.00', 'USD': '2.00'}, 'items': [
         {'status':'Overdue'}, {'status':'Paid'},
