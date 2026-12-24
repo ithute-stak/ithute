@@ -160,10 +160,10 @@ def main():
                 elif path.endswith("/folders"):
                     payload = {"items": [{"name": name} for name in ("Sent", "INBOX", "Archive")]}
                 elif path.endswith("/folder-counts"):
-                    payload = {"address": account["address"], "items": [{"name": name, "messages": 300, "unseen": value}
+                    payload = {"address": account["address"], "items": [{"name": name, "messages": 300 + (max(0, value - 7) if name == "INBOX" else 0), "unseen": value}
                                          for name, value in unseen.items()]}
                 elif path.endswith("/messages"):
-                    payload = {"total": 1, "items": [{
+                    payload = {"total": 300, "items": [{
                         "uid": "1", "from": "Sender <sender@example.invalid>",
                         "subject": "Unread example", "seen": unseen["INBOX"] == 6, "snippet": "Preview",
                         "date": "2026-01-01T08:00:00Z", "attachments": [],
@@ -171,7 +171,7 @@ def main():
                     if unseen["INBOX"] in (8, 9, 10):
                         payload["items"].insert(0, {**payload["items"][0],
                             "uid": str(unseen["INBOX"]), "subject": f"Live letter {unseen['INBOX']}"})
-                        payload["total"] = 2
+                        payload["total"] = 300 + unseen["INBOX"] - 7
                 if delay_path and path.endswith(delay_path):
                     held.append((route, payload))
                     return
@@ -252,7 +252,8 @@ def main():
                     assert example.count() == int(new == 7)
                 print("Read and unread stayed paired with the mailbox count in both response orders")
                 unseen.update(INBOX=8)
-                page.evaluate("window.mailStream.dispatchEvent(new Event('mailbox.changed'))")
+                page.evaluate("window.mailStream.dispatchEvent(new Event('inbox.changed'))")
+                page.get_by_text("New mail in Inbox", exact=True).wait_for(timeout=2000)
                 inbox.locator('[data-imail-unread-count="8"]').wait_for(timeout=4000)
                 page.get_by_text("Live letter 8", exact=True).first.wait_for(timeout=4000)
                 unseen.update(INBOX=9)
