@@ -5,6 +5,7 @@
   const request = (path, body) => fetch(base + path, {
     cache: 'no-store', mode: 'same-origin', redirect: 'error',
     priority: 'high', credentials: 'same-origin',
+    ...(AbortSignal.timeout ? {signal: AbortSignal.timeout(body ? 30000 : 5000)} : {}),
     ...(body ? {method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify(body)} : {})
   });
@@ -53,6 +54,7 @@
     function release() {
       released = true;
       form.hidden = true;
+      if (status.textContent === 'Welcome back') status.textContent = 'Opening sign-in…';
       password.value = '';
       get('a').parentElement.hidden = true;
       resume();
@@ -68,6 +70,7 @@
       if (!busy) release();
     };
     function close() {
+      if (!dialog.open) return;
       release();
       dialog.close();
       root.replaceChildren();
@@ -78,13 +81,15 @@
       window.removeEventListener('pagehide', close);
     }
     window.addEventListener('imail-ready', close);
+    // A missing client signal must never leave an invisible modal blocking the app.
+    window.addEventListener('imail-mounted', () => setTimeout(close, 12000), {once:true});
     window.addEventListener('imail-load-error', close);
     window.addEventListener('pagehide', close);
     if (pc) window.addEventListener('popstate', close, {once:true});
     setTimeout(() => {
       if (dialog.open && !busy) {
         get('section > small').textContent = 'The full workspace is taking longer to load.';
-        if (!pc && !rows.childElementCount && form.hidden) close();
+        if (!pc && !rows.childElementCount && form.hidden && !released) close();
         else {
           const link = document.createElement('a');
           link.href = pc ? '/webmail/mobile/' : '/webmail';
@@ -126,6 +131,7 @@
       event.preventDefault();
       if (busy || released) return;
       busy = submit.disabled = true;
+      get('a').parentElement.hidden = true;
       const credentials = {address:address.value.trim().toLowerCase(),password:password.value};
       password.value = '';
       status.textContent = 'Signing in…';
@@ -135,7 +141,7 @@
           if (external.ok) return location.assign('/webmail/external');
           if (external.status !== 404) throw Error('External sign-in failed');
         }
-        const response = await request('session', {...credentials, remember_me:remember.checked});
+        const response = await request('session', pc ? credentials : {...credentials, remember_me:remember.checked});
         if (!response.ok) throw Error('Sign-in failed');
         release();
         status.textContent = 'Opening your mailbox…';

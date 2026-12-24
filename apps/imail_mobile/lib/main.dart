@@ -1,4 +1,5 @@
 import 'core/imail_brand.dart';
+import 'core/startup.dart' if (dart.library.js_interop) 'core/startup_web.dart';
 import 'core/theme_preferences.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -81,6 +82,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   StreamSubscription<MailboxState>? _themeSubscription;
   MailThemeCubit? _themes;
   MailApi? _themeApi;
+  bool _reportedReady = false;
   bool collapsed = false;
   String _sidebarAddress = '';
   int _sidebarRevision = 0;
@@ -261,6 +263,10 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     });
     final state = context.read<MailboxCubit>().state;
     final width = MediaQuery.sizeOf(context).width;
+    if (!_reportedReady && state.status != MailboxStatus.loading) {
+      _reportedReady = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => notifyReady());
+    }
     final ready = state.status == MailboxStatus.ready;
     final desktop = width >= 960;
     final sidebar = desktop && ready;

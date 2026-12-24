@@ -82,7 +82,7 @@
         clearTimeout(slow);
         window.removeEventListener('error', scriptError, true);
         window.removeEventListener('imail-load-error', failed);
-        window.dispatchEvent(new Event('imail-ready'));
+        window.dispatchEvent(new Event('imail-mounted'));
         screen.remove();
       }, {once:true});
     })();

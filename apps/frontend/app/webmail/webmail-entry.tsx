@@ -106,7 +106,8 @@ export function WebmailEntry() {
   }, []);
 
   useEffect(() => {
-    if (sessionState !== "checking") window.dispatchEvent(new Event("imail-ready"));
+    if (sessionState === "guest") window.dispatchEvent(new Event("imail-ready"));
+    if (sessionState === "mailbox") window.dispatchEvent(new Event("imail-mounted"));
   }, [sessionState]);
 
   function selectMode(nextMode: LoginMode) {
