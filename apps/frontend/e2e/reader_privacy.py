@@ -41,11 +41,11 @@ def run(browser):
 
     page.route("**/*", route)
     page.goto(ROOT + "/webmail?message=1", wait_until="domcontentloaded")
-    reader = page.locator("[data-imail-rich-root]")
+    reader = page.locator("[data-imail-rich-root]:visible")
     copy = reader.get_by_role("button", name="Copy code")
     expect(copy).to_have_count(1)
     copy.click()
-    expect(copy).to_have_text("Copied")
+    expect(reader.get_by_role("button", name="Copied")).to_be_visible()
     assert page.evaluate("navigator.clipboard.readText()") == "012345"
     expect(reader.locator("b")).to_have_text("Above")
     expect(reader.locator("i")).to_have_text("Below")
