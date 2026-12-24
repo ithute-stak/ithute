@@ -1543,6 +1543,23 @@ void main() {
     }
   });
 
+  testWidgets('a recycled inbox row never opens a replacement mid-tap', (tester) async {
+    final opened = <String>[];
+    Widget tile(String uid) => MaterialApp(home: Scaffold(body: MessageTile(
+      row: {'uid': uid, 'from': 'Ithute', 'subject': 'Message $uid'},
+      onOpen: () => opened.add(uid), onAction: (_) {},
+    )));
+    await tester.pumpWidget(tile('1'));
+    final gesture = await tester.startGesture(tester.getCenter(find.text('Message 1')));
+    await tester.pumpWidget(tile('2'));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.tap(find.text('Message 2'));
+    await tester.pumpAndSettle();
+    expect(opened, ['2']);
+  });
+
   testWidgets('unread remains distinct when selected and clears on read', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:imail_mobile/features/mailbox/account_workspace.dart';
@@ -158,6 +159,36 @@ void main() {
   });
 
   group('Inbox alerts', () {
+    testWidgets('a burst publishes only the latest page without extending the deadline', (tester) async {
+      final api = SyncApi(accountId: 'scoped')..pageTotal = 9;
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      var arrivals = 0;
+      final alerts = MailAlerts(mailbox, () => arrivals++);
+      String page(int total) => jsonEncode({
+        'address': api.address, 'folder': 'INBOX', 'total': total,
+        'counts': [{'name': 'INBOX', 'messages': total, 'unseen': total - 5}],
+        'items': List.generate(50, (i) => {'uid': (total - i).toString(), 'seen': false}),
+      });
+      try {
+        await tester.pump();
+        alerts.queueInboxPage(page(109));
+        await tester.pump(const Duration(milliseconds: 8));
+        alerts.queueInboxPage(page(509));
+        await tester.pump(const Duration(milliseconds: 5));
+        expect(alerts.counts?.unread, 504);
+        expect(mailbox.state.messages.first['uid'], '509');
+        expect(arrivals, 1);
+        alerts.queueInboxPage(page(510));
+      } finally {
+        alerts.dispose();
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(arrivals, 1);
+        await mailbox.close();
+        api.close();
+      }
+    });
+
     testWidgets('live rows supersede a delayed poll and reject other accounts', (tester) async {
       final api = SyncApi(accountId: 'scoped')..pageTotal = 9;
       final mailbox = MailboxCubit(api);
