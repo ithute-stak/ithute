@@ -855,6 +855,43 @@ def _peek_page(client, selected):
     return result
 
 
+def _live_inbox_page(client, uids, counts, offset, limit):
+    """Catch up on the selected connection before decoding any message bodies."""
+    import time
+
+    def search(key):
+        status, data = client.uid("search", None, key)
+        if status != "OK" or not data or data[0] is None:
+            raise WebmailError("Unable to verify inbox snapshot")
+        return data[0].decode("ascii").split()
+
+    inbox = next((row for row in counts if row["name"].upper() == "INBOX"), None)
+    if inbox is None:
+        raise WebmailError("Inbox totals unavailable")
+    batch = {}
+    moving = inbox["messages"] != len(uids)
+    for _ in range(4):
+        if moving:
+            # Give consecutive deliveries a short window to settle. Never
+            # postpone a refresh indefinitely on a busy mailbox.
+            time.sleep(0.1)
+            uids = search("ALL")[::-1]
+        selected = uids[offset : offset + limit]
+        batch = {uid: batch[uid] for uid in selected if uid in batch}
+        missing = [uid for uid in selected if uid not in batch]
+        if missing:
+            batch.update(_peek_page(client, missing))
+        # The two ALL searches bracket the unread snapshot. Reuse immutable
+        # literals on a shifted page, but take seen flags from the final search.
+        unseen = set(search("UNSEEN"))
+        current = search("ALL")[::-1]
+        if current == uids and unseen.issubset(current):
+            inbox.update(messages=len(current), unseen=len(unseen))
+            return current, batch, unseen
+        moving = True
+    raise WebmailError("Inbox changed during refresh")
+
+
 def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50, offset: int = 0, query: str = "", *, live: bool = False) -> dict:
     client = _imap(address, password)
     try:
@@ -872,14 +909,21 @@ def messages(address: str, password: str, folder: str = "INBOX", limit: int = 50
             raise WebmailError("Unable to search mailbox")
         uids = data[0].decode(errors="replace").split() if data and data[0] else []
         uids.reverse()
+        unseen = None
+        if live and folder.upper() == "INBOX" and not query.strip():
+            uids, batch, unseen = _live_inbox_page(client, uids, extra["counts"], offset, limit)
+        else:
+            batch = _peek_page(client, uids[offset : offset + limit]) if live and limit > 1 and offset < len(uids) else {}
         selected = uids[offset : offset + limit]
         rows = []
         skipped = 0
-        batch = _peek_page(client, selected) if live and len(selected) > 1 else {}
         for uid in selected:
             try:
                 raw, meta = batch.get(uid) or _fetch_raw(client, uid, mark_seen=False)
-                rows.append(_message_json(uid, raw, meta))
+                row = _message_json(uid, raw, meta)
+                if unseen is not None:
+                    row["seen"] = uid not in unseen
+                rows.append(row)
             except Exception as exc:
                 skipped += 1
                 logger.warning("Skipping unreadable webmail message folder=%s uid=%s: %s", folder, uid, exc)
