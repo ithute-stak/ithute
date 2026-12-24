@@ -298,3 +298,106 @@ class _LiveProofState extends State<_LiveProof> {
     ]));
   }
 }
+
+class _PrintSettings extends StatefulWidget {
+  const _PrintSettings(this.profile, this.initialKind);
+  final Map<String, dynamic> profile;
+  final String initialKind;
+
+  @override
+  State<_PrintSettings> createState() => _PrintSettingsState();
+}
+
+class _PrintSettingsState extends State<_PrintSettings> {
+  late String kind = widget.initialKind;
+  late final entries = <String, dynamic>{
+    for (final item in (widget.profile['details_by_kind'] as Map? ?? {}).entries)
+      item.key as String: Map<String, dynamic>.from(item.value as Map),
+  };
+  String? warning;
+  bool picking = false;
+  Map<String, dynamic> get current => entries[kind] as Map<String, dynamic>? ??
+      <String, dynamic>{'signed_by': widget.profile['signatory'] ?? ''};
+
+  void change(String key, String value) {
+    entries[kind] = {...current, key: value};
+  }
+
+  Future<void> signature() async {
+    setState(() { picking = true; warning = null; });
+    try {
+      final result = await FilePicker.platform.pickFiles(type: FileType.custom,
+          allowedExtensions: ['png', 'jpg', 'jpeg'], withData: true);
+      if (result == null || !mounted) return;
+      final bytes = result.files.single.bytes;
+      if (bytes == null || bytes.isEmpty || bytes.length > 60000) throw const FormatException();
+      setState(() => change('signature', base64Encode(bytes)));
+    } catch (_) {
+      if (mounted) setState(() => warning = 'Choose a PNG or JPG up to 60 KB.');
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
+  }
+
+  Widget input(String key, String label, {int limit = 90}) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: TextFormField(
+      key: ValueKey('print-$kind-$key'), initialValue: current[key] as String? ?? '',
+      maxLength: limit, autocorrect: false, enableSuggestions: false,
+      decoration: InputDecoration(labelText: label, counterText: '', border: const OutlineInputBorder()),
+      onChanged: (value) => change(key, value.trim()),
+    ));
+
+  @override
+  Widget build(BuildContext context) {
+    final image = current['signature'] as String? ?? '';
+    final types = _DocumentStudioState.kinds;
+    final theme = Theme.of(context);
+    return AlertDialog(
+      scrollable: true, insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+      title: const Text('Footers, signatures & banking'),
+      content: SizedBox(width: 480, child: Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(widget.profile['company'] as String, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: const ValueKey('print-type'), value: kind, isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Document type', border: OutlineInputBorder()),
+            items: [for (final type in types.entries) DropdownMenuItem(value: type.key, child: Text(type.value))],
+            onChanged: picking ? null : (value) {
+              if (value != null) setState(() { kind = value; warning = null; });
+            },
+          ),
+          const SizedBox(height: 12),
+          const Text('Changes apply to new documents of this type. Switch types to edit more before saving.'),
+          input('footer', 'Footer on every page', limit: 180),
+          input('signed_by', 'Signatory name and title'),
+          if (image.isNotEmpty) Container(color: Colors.white, margin: const EdgeInsets.only(top: 8),
+            child: Image.memory(base64Decode(image), height: 64, fit: BoxFit.contain,
+              errorBuilder: (_, error, trace) => const Text('Invalid signature image'))),
+          Wrap(children: [
+            TextButton.icon(icon: const Icon(Icons.draw_outlined),
+              label: Text(image.isEmpty ? 'Add signature' : 'Replace signature'),
+              onPressed: picking ? null : signature),
+            if (image.isNotEmpty) TextButton(onPressed: picking ? null :
+                () => setState(() => change('signature', '')), child: const Text('Remove signature')),
+          ]),
+          Text(warning ?? 'PNG or JPG up to 60 KB. This image will appear on the PDF.',
+            style: theme.textTheme.bodySmall),
+          const Divider(height: 28),
+          Text('Banking details', style: theme.textTheme.titleMedium),
+          const Text('Only include details you want recipients to see. Check existing payment terms for duplicates.'),
+          input('bank', 'Bank name'),
+          input('holder', 'Account holder'),
+          input('account', 'Account number or IBAN'),
+          input('branch', 'Branch or routing code'),
+          input('reference', 'Payment reference'),
+        ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: picking ? null : () => Navigator.pop(context, entries),
+          child: const Text('Save details')),
+      ],
+    );
+  }
+}

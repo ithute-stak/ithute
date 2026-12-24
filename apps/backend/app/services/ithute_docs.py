@@ -50,7 +50,20 @@ def foreground(color):
     return "#000000" if light > .179 else "#ffffff"
 
 
+class PrintDetails(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    footer: str = Field(default="", max_length=180, pattern=r"^[^\x00-\x1f\x7f]*$")
+    signed_by: ShortText = ""
+    signature: str = Field(default="", max_length=80000)
+    bank: ShortText = ""
+    holder: ShortText = ""
+    account: ShortText = ""
+    branch: ShortText = ""
+    reference: ShortText = ""
+
+
 class Document(Stationery):
+    print_details: PrintDetails | None = Field(default=None, exclude_if=lambda v: v is None)
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     kind: Literal["invoice", "quotation", "receipt", "payslip", "delivery"]
     company: Label
@@ -139,6 +152,7 @@ def payment_receipt(invoice, sender, payment):
     receipt = invoice.model_copy(update={
         "kind": "receipt", "issued": date.fromisoformat(payment["receipt_date"]),
         "layout": payment.get("receipt_layout", invoice.layout),
+        "print_details": PrintDetails(**payment["receipt_details"]) if payment.get("receipt_details") else None,
         "detail": payment["receipt"], "reference": payment["receipt_number"],
         "tax": "0", "payment_url": "", "items": [line], "closing": "Thank you for your payment.",
         "notes": f"Remaining balance after this payment: {invoice.currency} {money(Decimal(payment['balance_after']))}",
@@ -157,6 +171,8 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
     number = doc.reference or f"{prefix}-{doc.issued.year}-{uuid4().hex[:10].upper()}"
     logo = logo_image(doc.logo)
     letterhead = logo_image(doc.letterhead)
+    details = doc.print_details or PrintDetails()
+    signature = logo_image(details.signature)
     if recorded_payment:
         detail = "Payment reference"
     delivery = doc.kind == "delivery"
@@ -187,6 +203,9 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
     bar = ink if dark else accent
     on_bar = foreground(bar) if doc.primary_color else "#ffffff"
 
+    footer = lines(details.footer, right-left, 8) if details.footer else []
+    reserve = 10 * len(footer) + 6 if footer else 0
+
     def page(first=False):
         banner = style in ("banner", "executive", "luxury", "corporate")
         if style in ("modern", "emerald"):
@@ -210,7 +229,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
         if style == "executive":
             box(0, 719, width, 8, accent)
         if draft:
-            text(left, 52, "DRAFT", 9, bold, heading_ink)
+            text(left, 52+reserve, "DRAFT", 9, bold, heading_ink)
         if doc.layout == "classic":
             box(0, height-8, width, 8, accent)
         elif banner:
@@ -249,7 +268,9 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
                 for part in lines(info, 510, 9):
                     text(left, y, part, 9, normal, muted)
                     y -= 12
-        box(left, 48, right-left, 1, doc.secondary_color or tint)
+        box(left, 48+reserve, right-left, 1, doc.secondary_color or tint)
+        for i, part in enumerate(footer):
+            text(left, 36+reserve-i*10, part, 8, normal, ink)
         text(left, 30, sender, 8, normal, muted, limit=330)
         text(right, 30, f"{number}   /   {pdf.page}", 8, normal, muted, True)
         if first:
@@ -290,7 +311,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
     for idx, item in enumerate(doc.items):
         parts = lines(item.description, 420 if delivery else 213)
         row_height = 18 + len(parts)*13
-        if y-row_height < 68:
+        if y-row_height < 68+reserve:
             pdf.next_page()
             y = header(page())
         if style not in ("minimal", "elegant", "legal") and idx % 2 == 0:
@@ -304,7 +325,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
             text(right-10, y-19, money(-amount if item.deduction else amount), 10, bold, end=True, limit=130)
         y -= row_height
 
-    if y < 185:
+    if y < 185+reserve:
         pdf.next_page()
         y = page()
     y -= 24
@@ -326,7 +347,7 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
         text(left, y, "Received by  ________________________      Signature  ___________________      Date  __________")
         y -= 30
     if doc.payment_url:
-        if y < 108:
+        if y < 108+reserve:
             pdf.next_page()
             y = page()
         box(left, y-11, 143, 29, accent)
@@ -335,14 +356,31 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
         if not draft:
             pdf.link(doc.payment_url, left, y-11, right-left, 29)
         y -= 37
+    banking = []
+    for name, value in (("Bank", details.bank), ("Account holder", details.holder),
+                        ("Account number", details.account), ("Branch / code", details.branch),
+                        ("Reference", details.reference)):
+        if value:
+            banking.extend(lines(f"{name}: {value}", right-left-24, 9))
+    if banking:
+        block = 34 + len(banking)*13
+        if y-block < 72+reserve:
+            pdf.next_page()
+            y = page()
+        box(left, y-block+8, right-left, block, tint)
+        box(left, y-block+8, 3, block, accent)
+        text(left+12, y-9, "BANKING DETAILS", 8, bold, heading_ink)
+        for i, part in enumerate(banking):
+            text(left+12, y-26-i*13, part, 9, normal, ink)
+        y -= block+14
     for heading, value in [
         ("PAYMENT TERMS", doc.payment_terms if doc.kind in ("invoice", "quotation") else ""),
-        ("NOTES", doc.notes), ("AUTHORISED BY", doc.signatory), ("", doc.closing),
+        ("NOTES", doc.notes), ("AUTHORISED BY", doc.signatory if not doc.print_details else ""), ("", doc.closing),
     ]:
         if not value:
             continue
         parts = lines(value, 505)
-        if y - 17 - len(parts)*13 < 72:
+        if y - 17 - len(parts)*13 < 72+reserve:
             pdf.next_page()
             y = page()
         if heading:
@@ -352,5 +390,20 @@ def _render(doc, sender, values, *, draft=False, recorded_payment=False):
             text(left, y, part)
             y -= 13
         y -= 15
+    signer = details.signed_by
+    if signer or signature:
+        names = lines(signer, right-left, 10) if signer else []
+        if y-22-(54 if signature else 0)-len(names)*13 < 72+reserve:
+            pdf.next_page()
+            y = page()
+        text(left, y, "AUTHORISED BY", 8, bold, heading_ink)
+        y -= 17
+        if signature:
+            pdf.logo(signature, left, y-40, 145, 46)
+            box(left, y-45, 145, 1, highlight)
+            y -= 60
+        for part in names:
+            text(left, y, part)
+            y -= 13
     return {"number": number, "filename": f"{prefix}-{number}.pdf" if doc.reference else f"{number}.pdf",
             "summary": f"{label}  {result}", "pdf_base64": base64.b64encode(pdf.finish()).decode()}

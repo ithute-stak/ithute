@@ -295,6 +295,35 @@ class _DocumentStudioState extends State<DocumentStudio> {
 
   Map<String, dynamic>? savedBrand;
   String? invoiceDesign;
+  Map<String, dynamic>? documentDetails, conversionDetails;
+  String? detailsCompany;
+
+  Map<String, dynamic>? get printDetails {
+    final profile = savedBrand;
+    if (profile != null) {
+      if (profile['company'] != fields['company']) return null;
+      return profile['details_by_kind']?[kind] as Map<String, dynamic>?;
+    }
+    if (detailsCompany != fields['company']) return null;
+    return documentDetails;
+  }
+
+  Future<void> editPrintDetails() => runArchive(() async {
+    final profile = savedBrand!;
+    final saved = archive['profile']!;
+    final changes = await showDialog<Map<String, dynamic>>(context: context,
+        builder: (_) => _PrintSettings(profile, kind));
+    if (changes == null || !mounted) return;
+    final updated = {...profile, 'details_by_kind': changes};
+    final result = await widget.api.request('POST', endpoint, body: {...saved, 'data': updated})
+        .timeout(const Duration(seconds: 30));
+    if (!mounted) return;
+    setState(() {
+      archive['profile'] = result;
+      savedBrand = updated;
+    });
+    notice('Document details saved for ${profile["company"]}.');
+  });
 
   String designFor(String type) {
     final profile = savedBrand;
@@ -350,6 +379,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
     refreshForm(() {
       archive.remove('document');
       kind = 'invoice';
+      documentDetails = conversionDetails;
       layout = designFor(kind);
       fields.remove('reference');
       fields['issued'] = DateTime.now().toIso8601String().substring(0, 10);
@@ -404,6 +434,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
       return;
     }
     final data = profile ? branding() : payload();
+    if (profile && !copy && savedBrand?['details_by_kind'] != null) {
+      data['details_by_kind'] = savedBrand!['details_by_kind'];
+    }
     if (profile && savedBrand?['layouts'] != null) {
       data['layouts'] = savedBrand!['layouts'];
       data['layout'] = savedBrand!['layout'] ?? 'classic';
@@ -627,6 +660,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
     fields['contact'] = data['contact'] as String;
     accent = data['accent'] as String;
     savedBrand = profile ? data : null;
+    documentDetails = data['print_details'] as Map<String, dynamic>?;
+    detailsCompany = data['company'] as String;
+    conversionDetails = entry['invoice_details'] as Map<String, dynamic>?;
     invoiceDesign = profile ? null : entry['invoice_layout'] as String?;
     layout = profile ? designFor(kind) : data['layout'] as String? ?? 'classic';
     currency = data['currency'] as String;
@@ -752,6 +788,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
   }
 
   Map<String, dynamic> payload() => {
+      if (printDetails != null) 'print_details': printDetails,
       ...fields, 'kind': kind, 'accent': accent, if (layout != 'classic') 'layout': layout, 'currency': currency, 'logo': logo,
       if (delivery || payroll) 'tax': '0',
       'items': [for (final row in rows) {
@@ -797,7 +834,9 @@ class _DocumentStudioState extends State<DocumentStudio> {
         if (wide || !showDraft) Expanded(child: editor(state))
         else Offstage(child: SizedBox(width: box.maxWidth, child: editor(state))),
         if (preview) SizedBox(width: wide ? (box.maxWidth * .32).clamp(340, 570).toDouble() : box.maxWidth,
-          child: _LiveProof(widget.api, layout, draftData(), kind, branding())),
+          child: _LiveProof(widget.api, layout, draftData(), kind, {
+            ...branding(), if (printDetails != null) 'print_details': printDetails,
+          })),
       ])),
     ]);
   });
@@ -842,6 +881,7 @@ class _DocumentStudioState extends State<DocumentStudio> {
           tracked = false;
           form = GlobalKey<FormState>();
           kind = v;
+          documentDetails = kind == 'invoice' ? conversionDetails : null;
           layout = designFor(kind);
         }),
         field('company', 'Business name'),
@@ -882,6 +922,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
           Text(active ? 'Active default for new documents on PC and mobile.'
               : 'Use the saved version for new documents. Update the profile first to include edits.'),
           Wrap(children: [
+            TextButton.icon(onPressed: editPrintDetails, icon: const Icon(Icons.draw_outlined),
+              label: const Text('Footers, signatures & banking')),
             TextButton.icon(onPressed: editDesigns, icon: const Icon(Icons.dashboard_customize_outlined),
               label: const Text('Default designs')),
             if (!active) TextButton.icon(onPressed: () => setDefault(false), icon: const Icon(Icons.star_outline),
@@ -898,7 +940,8 @@ class _DocumentStudioState extends State<DocumentStudio> {
             field('registration', 'Registration number', optional: true, limit: 90),
             field('vat_number', 'VAT number', optional: true, limit: 90),
             if (deadline) field('payment_terms', 'Payment terms or bank instructions', optional: true, limit: 90),
-            field('signatory', 'Authorised by (name)', optional: true, limit: 90),
+            if (printDetails == null) field('signatory', 'Authorised by (name)', optional: true, limit: 90)
+            else const Text('The signature comes from this document type’s settings.'),
             field('closing', 'Closing message', optional: true, limit: 90),
           ]),
         field('party', payroll ? 'Employee' : 'Customer or recipient'),
