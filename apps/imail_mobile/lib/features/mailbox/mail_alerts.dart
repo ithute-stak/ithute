@@ -40,6 +40,8 @@ class MailAlerts extends ChangeNotifier {
   late final StreamSubscription<MailboxState> _subscription;
   web.EventSource? _source;
   Timer? _debounce;
+  Timer? _pageTimer;
+  String? _latestPage;
   Timer? _fallback;
   bool _streamReady = false;
   String _address = '';
@@ -111,12 +113,8 @@ class MailAlerts extends ChangeNotifier {
         _source = source;
         source.addEventListener('inbox.page', ((web.MessageEvent event) {
           if (generation != _generation) return;
-          try {
-            final data = jsonDecode(event.data.dartify() as String) as Map<String, dynamic>;
-            if (!applyInboxPage(data)) refreshCounts(includeRows: true);
-          } catch (_) {
-            refreshCounts(includeRows: true);
-          }
+          final raw = event.data.dartify();
+          if (raw is String) queueInboxPage(raw);
         }).toJS);
         void signal(web.Event event) {
           if (_generation != generation) return;
@@ -234,6 +232,39 @@ class MailAlerts extends ChangeNotifier {
     }
   }
 
+  // EventSource may deliver several complete pages between paints. Keep
+  // one pending page without restarting the timer on each arrival.
+  void queueInboxPage(String raw) {
+    if (web.document.hidden) {
+      _pageTimer?.cancel();
+      _latestPage = null;
+      _consumePage(raw);
+      return;
+    }
+    _latestPage = raw;
+    if (_pageTimer?.isActive == true) return;
+    final previous = mailbox.state;
+    _pageTimer = Timer(const Duration(milliseconds: 12), () {
+      final latest = _latestPage;
+      _latestPage = null;
+      if (latest == null) return;
+      if (!identical(previous, mailbox.state)) {
+        refreshCounts(includeRows: true);
+        return;
+      }
+      _consumePage(latest);
+    });
+  }
+
+  void _consumePage(String raw) {
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      if (!applyInboxPage(data)) refreshCounts(includeRows: true);
+    } catch (_) {
+      refreshCounts(includeRows: true);
+    }
+  }
+
   // A live page may overtake a count poll. Publishing the rows changes
   // mailbox.state so the older poll's identity guard discards its result.
   bool applyInboxPage(Map<String, dynamic> data) {
@@ -245,7 +276,7 @@ class MailAlerts extends ChangeNotifier {
     final items = data['items'];
     if (next == null || data['total'] != next.total || items is! List ||
         items.length != (next.total > 50 ? 50 : next.total)) return false;
-    final rows = items.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+    final rows = List<Map<String, dynamic>>.from(items, growable: false);
     if (rows.length == next.total && rows.where((row) => row['seen'] == false).length != next.unread) {
       return false;
     }
@@ -297,6 +328,8 @@ class MailAlerts extends ChangeNotifier {
     _source?.close();
     _source = null;
     _streamReady = false;
+    _pageTimer?.cancel();
+    _latestPage = null;
     _debounce?.cancel();
     _fallback?.cancel();
     _busy = _again = _signalled = false;

@@ -252,7 +252,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   }
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<MailboxCubit>().state;
+    // The list and notification button subscribe separately. Only rebuild
+    // navigation for mailbox changes, or when an open reader needs new rows.
+    context.select((MailboxCubit cubit) {
+      final s = cubit.state;
+      return (s.status, s.address, s.folder, s.folders, s.offline, s.error,
+          s.filter, cubit.query, selected == null ? null : s.messages);
+    });
+    final state = context.read<MailboxCubit>().state;
     final width = MediaQuery.sizeOf(context).width;
     final ready = state.status == MailboxStatus.ready;
     final desktop = width >= 960;
@@ -467,6 +474,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
             child: ListView.builder(
               key: PageStorageKey('${state.address}:${state.folder}:$query'),
               padding: EdgeInsets.only(bottom: desktop ? 12 : 96),
+              cacheExtent: compact ? 96 : null,
               physics: const AlwaysScrollableScrollPhysics(),
               itemCount: visible.isEmpty ? 1 : visible.length,
               itemBuilder: (_, index) {
@@ -480,7 +488,8 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                 if (visible.isEmpty) return const Padding(padding: EdgeInsets.all(40), child: Column(children: [Icon(Icons.inbox_outlined, size: 64), SizedBox(height: 16), Text('No messages to display')]));
                 final row = visible[index];
                 return MessageTile(
-                  key: ValueKey('${state.folder}:${row['uid']}'),
+                  // Reuse visible slots as new messages shift the window.
+                  key: ValueKey((state.address, state.folder, index)),
                   row: row,
                   selected: current != null && row['uid'] == current['uid'],
                   onAction: (action) {

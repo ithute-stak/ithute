@@ -1,18 +1,38 @@
 import '../../core/imail_brand.dart';
 import 'package:flutter/material.dart';
 
-class MessageTile extends StatelessWidget {
+class MessageTile extends StatefulWidget {
   const MessageTile({super.key, required this.row, required this.onOpen, required this.onAction, this.selected = false});
   final bool selected;
   final Map<String, dynamic> row;
   final VoidCallback onOpen;
   final ValueChanged<String> onAction;
+  @override
+  State<MessageTile> createState() => _MessageTileState();
+}
+
+class _MessageTileState extends State<MessageTile> {
+  static final _datePattern = RegExp(r'^(?:\w+,\s*)?(\d{1,2}) (\w{3}) (\d{4}) (\d\d:\d\d(?::\d\d)?) ([+-]\d{4})');
+  static final _months = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+  static final _addressPattern = RegExp(r'<([^>]+)>');
+  static final _spacing = RegExp(r'\s+');
+  Map<String, dynamic> get row => widget.row;
+  bool get selected => widget.selected;
+  Object? _pressedUid;
+  int? _pointer;
+
+  void _open() {
+    final valid = _pointer == null || _pressedUid == row['uid'];
+    _pointer = null;
+    if (valid) widget.onOpen();
+  }
+
   String displayDate(BuildContext context) {
     final raw = row['date']?.toString() ?? '';
     var date = DateTime.tryParse(raw)?.toLocal();
-    final match = RegExp(r'^(?:\w+,\s*)?(\d{1,2}) (\w{3}) (\d{4}) (\d\d:\d\d(?::\d\d)?) ([+-]\d{4})').firstMatch(raw);
+    final match = date == null ? _datePattern.firstMatch(raw) : null;
     if (date == null && match != null) {
-      final month = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(match[2]!.toLowerCase()) + 1;
+      final month = _months.indexOf(match[2]!.toLowerCase()) + 1;
       if (month > 0) {
         date = DateTime.tryParse("${match[3]}-${month.toString().padLeft(2, '0')}-${match[1]!.padLeft(2, '0')}T${match[4]}${match[5]}")?.toLocal();
       }
@@ -31,15 +51,16 @@ class MessageTile extends StatelessWidget {
     final theme = Theme.of(context);
     final unread = row['seen'] != true;
     final sender = (row['from']?.toString() ?? '').split('<').first.trim();
-    final address = RegExp(r'<([^>]+)>').firstMatch(row['from']?.toString() ?? '')?.group(1)?.trim();
+    final address = _addressPattern.firstMatch(row['from']?.toString() ?? '')?.group(1)?.trim();
     final name = sender.isNotEmpty ? sender : (address?.isNotEmpty == true ? address! : 'Unknown sender');
     final subject = row['subject']?.toString().trim() ?? '';
-    final snippet = (row['snippet']?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final snippet = (row['snippet']?.toString() ?? '').replaceAll(_spacing, ' ').trim();
     final attachments = row['attachments'];
     final colors = theme.colorScheme;
     final hasFiles = attachments is List && attachments.isNotEmpty;
     final starred = row['flagged'] == true;
-    final menu = PopupMenuButton<String>(tooltip: 'Message actions', onSelected: onAction, itemBuilder: (_) => [
+    final menu = PopupMenuButton<String>(key: ValueKey(row['uid']),
+        tooltip: 'Message actions', onSelected: widget.onAction, itemBuilder: (_) => [
             PopupMenuItem(value: 'seen', child: Text(unread ? 'Mark read' : 'Mark unread')),
             PopupMenuItem(value: 'flagged', child: Text(row['flagged'] == true ? 'Remove star' : 'Star')),
             const PopupMenuItem(value: 'move', child: Text('Move to folder')),
@@ -64,7 +85,21 @@ class MessageTile extends StatelessWidget {
     ]);
     return Material(
       color: selected ? colors.primaryContainer : unread ? Ithute.unreadSurface(colors) : colors.surfaceContainerLowest,
-      child: InkWell(onTap: onOpen, child: Container(
+      child: Listener(
+        onPointerDown: (event) {
+          _pointer = event.pointer;
+          _pressedUid = row['uid'];
+        },
+        onPointerCancel: (event) {
+          if (_pointer == event.pointer) _pointer = null;
+        },
+        onPointerUp: (event) {
+          // InkWell may resolve the tap later in this same event dispatch.
+          Future.microtask(() {
+            if (_pointer == event.pointer) _pointer = null;
+          });
+        },
+        child: InkWell(onTap: _open, child: Container(
         decoration: BoxDecoration(border: Border(
           left: BorderSide(color: selected ? colors.primary : unread ? Ithute.gold : Colors.transparent, width: 4),
           bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: .6)))),
@@ -94,6 +129,6 @@ class MessageTile extends StatelessWidget {
               ])),
               menu,
             ]));
-        }))));
+        })))));
   }
 }
