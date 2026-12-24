@@ -168,10 +168,20 @@ export function useLiveMailbox<T extends Row>(
         return response.json();
       };
       const page = () => get(`/messages?${params}`);
-      const [data, parallelPage] = await Promise.all([
-        get(external ? "/folder-counts" : "/folder-counts?live=true"),
-        signalled || Date.now() - lastPage >= 30000 ? page() : undefined,
-      ]);
+      const loadPage = signalled || Date.now() - lastPage >= 30000;
+      const [data, parallelPage] = await (async () => {
+        if (loadPage && !external) {
+          const snapshot = await get('/messages?' + params + '&live=true');
+          if (Array.isArray(snapshot.counts)) {
+            return [{ address: snapshot.address, items: snapshot.counts }, snapshot];
+          }
+          return [await get("/folder-counts?live=true"), snapshot];
+        }
+        return Promise.all([
+          get(external ? "/folder-counts" : "/folder-counts?live=true"),
+          loadPage ? page() : undefined,
+        ]);
+      })();
       if (stale() || (!external && data.address !== address) || !Array.isArray(data.items)) return;
       const next: Count[] = data.items;
       const oldInbox = latest.current.find(row => row.name.toUpperCase() === "INBOX");

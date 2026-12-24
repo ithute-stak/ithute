@@ -137,6 +137,10 @@ def main():
             sidebar_values = []
             logouts = []
 
+            def totals():
+                return [{"name": name, "messages": 300 + (max(0, value - 7) if name == "INBOX" else 0),
+                         "unseen": value} for name, value in unseen.items()]
+
             def mailbox(route):
                 path = urlparse(route.request.url).path
                 payload = {"items": []}
@@ -160,8 +164,7 @@ def main():
                 elif path.endswith("/folders"):
                     payload = {"items": [{"name": name} for name in ("Sent", "INBOX", "Archive")]}
                 elif path.endswith("/folder-counts"):
-                    payload = {"address": account["address"], "items": [{"name": name, "messages": 300 + (max(0, value - 7) if name == "INBOX" else 0), "unseen": value}
-                                         for name, value in unseen.items()]}
+                    payload = {"address": account["address"], "items": totals()}
                 elif path.endswith("/messages"):
                     payload = {"total": 300, "items": [{
                         "uid": "1", "from": "Sender <sender@example.invalid>",
@@ -172,6 +175,8 @@ def main():
                         payload["items"].insert(0, {**payload["items"][0],
                             "uid": str(unseen["INBOX"]), "subject": f"Live letter {unseen['INBOX']}"})
                         payload["total"] = 300 + unseen["INBOX"] - 7
+                    if "live=true" in route.request.url and delay_path != "/folder-counts":
+                        payload.update(address=account["address"], counts=totals())
                 if delay_path and path.endswith(delay_path):
                     held.append((route, payload))
                     return
@@ -231,16 +236,18 @@ def main():
                 assert archive.inner_text().strip() == "99+"
                 assert archive.get_attribute("title") == "Archive, 123 unread"
                 assert rail.get_by_role("button", name="Sent", exact=True).locator("[data-imail-unread-count]").count() == 0
-                # Hold one half of each update. Neither the badge nor the row
-                # may change independently, even if the other request finishes.
+                # Hold the combined response, then exercise the legacy fallback
+                # with the separate totals delayed. Neither may partially commit.
                 example = live_rows.filter(has_text="Unread example")
-                for delay_path, fast, old, new in [
-                    ("/messages", "/folder-counts", 7, 6),
-                    ("/folder-counts", "/messages", 6, 7),
-                ]:
+                for delay_path, old, new in [("/messages", 7, 6), ("/folder-counts", 6, 7)]:
                     unseen.update(INBOX=new)
-                    with page.expect_response(lambda r: urlparse(r.url).path.endswith(fast), timeout=5000):
-                        page.evaluate("window.mailStream.dispatchEvent(new Event('flags_changed'))")
+                    page.evaluate("window.mailStream.dispatchEvent(new Event('flags_changed'))")
+                    deadline = time.monotonic() + 5
+                    while not held and time.monotonic() < deadline:
+                        page.wait_for_timeout(25)
+                    assert held
+                    if delay_path == "/messages":
+                        assert held[0][1]["counts"] == totals()
                     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                     assert held and inbox.inner_text().strip() == str(old)
                     assert example.count() == int(old == 7)
@@ -250,7 +257,7 @@ def main():
                         pending.fulfill(status=200, json=response_body)
                     inbox.locator(f'[data-imail-unread-count="{new}"]').wait_for(timeout=4000)
                     assert example.count() == int(new == 7)
-                print("Read and unread stayed paired with the mailbox count in both response orders")
+                print("Read and unread stayed paired with the mailbox count for combined and fallback responses")
                 unseen.update(INBOX=8)
                 page.evaluate("window.mailStream.dispatchEvent(new Event('inbox.changed'))")
                 page.get_by_text("New mail in Inbox", exact=True).wait_for(timeout=2000)

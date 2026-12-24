@@ -39,14 +39,14 @@ class MailboxCubit extends Cubit<MailboxState> {
     return true;
   }
 
-  Future<(List<Map<String, dynamic>>, int?)> fetchRows(String folder) async {
-    final result = await api.get('messages', {'folder': folder, 'limit': '50',
+  Future<(List<Map<String, dynamic>>, int?, List?)> fetchRows(String folder, {bool live = false}) async {
+    final result = await api.get('messages', {if (live) 'live': 'true', 'folder': folder, 'limit': '50',
       'offset': '0', if (query.isNotEmpty) 'q': query});
     if (result['address'] != null && result['address'] != state.address) {
       throw const MailSessionExpired();
     }
     final rows = (result['items'] as List).map((row) => Map<String, dynamic>.from(row as Map)).toList();
-    return (rows, result['total'] as int?);
+    return (rows, result['total'] as int?, result['counts'] as List?);
   }
 
   void setFilter(MailFilter filter) {
