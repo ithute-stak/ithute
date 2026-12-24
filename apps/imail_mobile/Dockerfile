@@ -6,6 +6,10 @@ FROM nginx:alpine
 COPY --from=build /app/build/web /usr/share/nginx/html/webmail/mobile
 # Source archives may be extracted with a restrictive umask. The nginx
 # worker must be able to read the compiled public assets, including fonts.
-RUN chmod -R a+rX /usr/share/nginx/html/webmail/mobile
+# Precompress immutable build output once. Keep the originals for identity clients.
+RUN cd /usr/share/nginx/html/webmail/mobile \
+    && find . -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.ttf' -o -name '*.otf' \) -exec gzip -9 -k {} \; \
+    && test -s main.dart.js.gz && test -s canvaskit/chromium/canvaskit.wasm.gz \
+    && chmod -R a+rX .
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8080

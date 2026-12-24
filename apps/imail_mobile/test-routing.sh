@@ -27,3 +27,12 @@ done
 curl -fsS "$base/webmail/mobile/canvaskit/canvaskit.js" >/dev/null
 node --check web/alerts/settings.js
 node test/push_worker.cjs
+
+# Exercise the same Via path as the public edge and verify decoded bytes.
+for asset in main.dart.js canvaskit/chromium/canvaskit.wasm; do
+  url="$base/webmail/mobile/$asset"
+  curl -fsS -H 'Via: 1.1 Caddy' -H 'Accept-Encoding: gzip' -D /tmp/imail-headers -o /tmp/imail-compressed "$url"
+  grep -iq '^content-encoding: gzip' /tmp/imail-headers
+  curl -fsS -H 'Accept-Encoding: identity' -o /tmp/imail-original "$url"
+  gzip -dc /tmp/imail-compressed | cmp - /tmp/imail-original
+done
