@@ -5,3 +5,11 @@ void notifyReady() {
 }
 
 bool get previewAvailable => web.document.getElementById("imail-fast")?.hasAttribute("data-inbox-available") ?? false;
+
+void rememberSetupAddress(String address) {
+  try {
+    web.window.sessionStorage.setItem('imail.setup.address', address);
+  } catch (_) {
+    // Private browsing can disable storage. The form still works without prefill.
+  }
+}

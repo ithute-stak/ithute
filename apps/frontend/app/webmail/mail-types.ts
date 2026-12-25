@@ -126,34 +126,20 @@ async function externalSession(path: string, init?: RequestInit) {
 export async function webmail(path: string, init?: RequestInit) {
   const method = String(init?.method || "GET").toUpperCase();
 
-  // A previously verified external mailbox is a normal mailbox login. Check
-  // the remembered profile first so it never records a failed hosted-mailbox
-  // attempt before reaching its real mail server. A registry miss is cheap and
-  // immediately falls through to the hosted Ithute mailbox path.
-  if (
-    typeof window !== "undefined" &&
-    path === "/session" &&
-    method === "POST" &&
-    typeof init?.body === "string"
-  ) {
-    try {
-      const body = JSON.parse(init.body) as { address?: string; password?: string };
-      const address = String(body.address || "").trim().toLowerCase();
-      const password = String(body.password || "");
-      if (address && password) {
-        const external = await externalSession("/known-session", {
-          method: "POST",
-          body: JSON.stringify({ address, password }),
-        });
-        if (external.ok) {
-          window.location.assign("/webmail/external");
-          return external;
-        }
-        if (external.status !== 404) return external;
-      }
-    } catch {
-      // A malformed local request still falls through to the normal endpoint.
+  // Only an explicit hosted routing response permits local authentication.
+  if (typeof window !== "undefined" && path === "/session" &&
+      method === "POST" && typeof init?.body === "string") {
+    const { address, password } = JSON.parse(init.body);
+    const external = await externalSession("/auto-session", {
+      method: "POST", body: JSON.stringify({ address, password }),
+    });
+    if (external.status === 200) {
+      window.location.assign("/webmail/external");
+    } else if (external.headers.get("X-iMail-Setup") === "manual") {
+      try { sessionStorage.setItem("imail.setup.address", address); } catch {}
+      window.location.assign("/webmail/external#" + (external.status === 401 ? "password" : "manual"));
     }
+    if (external.status !== 204) return external;
   }
 
   const response = await fetch(`${API}/webmail${path}`, {

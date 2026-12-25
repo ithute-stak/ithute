@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:url_launcher/url_launcher.dart';
+import 'startup.dart' if (dart.library.js_interop) 'startup_web.dart' show rememberSetupAddress;
 import 'package:http/browser_client.dart';
 import 'package:http/http.dart' as http;
 
@@ -81,7 +83,22 @@ class MailApi {
     return req;
   }
   Future<void> login(String address, String password, {bool rememberMe = false}) async {
-    await request('POST', 'session', body: {'address': address.trim().toLowerCase(), 'password': password, 'remember_me': rememberMe});
+    final credentials = {'address': address.trim().toLowerCase(), 'password': password};
+    final uri = base.resolve('external/auto-session');
+    final response = await _client.send(await _request('POST', uri, credentials));
+    await response.stream.drain<void>();
+    if (response.statusCode == 204) {
+      await request('POST', 'session', body: {...credentials, 'remember_me': rememberMe});
+      return;
+    }
+    final setup = response.headers['x-imail-setup'] == 'manual';
+    if (response.statusCode != 200 && !setup) throw MailRequestFailed(response.statusCode);
+    if (setup) rememberSetupAddress(address.trim().toLowerCase());
+    final fragment = setup ? (response.statusCode == 401 ? '#password' : '#manual') : '';
+    if (!await launchUrl(base.resolve('/webmail/external$fragment'), webOnlyWindowName: '_self')) {
+      throw const MailRequestFailed(503);
+    }
+    throw const ExternalMailboxNavigation();
   }
   Future<MailAccount> addAccount(String address, String password) async {
     return MailAccount.fromJson(await request('POST', 'accounts', body: {
@@ -121,4 +138,8 @@ class MailSessionExpired implements Exception { const MailSessionExpired(); }
 class MailRequestFailed implements Exception {
   final int status;
   const MailRequestFailed(this.status);
+}
+
+class ExternalMailboxNavigation implements Exception {
+  const ExternalMailboxNavigation();
 }

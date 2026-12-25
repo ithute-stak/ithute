@@ -269,6 +269,20 @@ export default function ExternalWebmailPage() {
 
   useEffect(() => {
     let active = true;
+    const mode = window.location.hash;
+    if (mode === "#manual" || mode === "#password") {
+      try {
+        const address = sessionStorage.getItem("imail.setup.address");
+        if (address) setEmail(address);
+        sessionStorage.removeItem("imail.setup.address");
+      } catch {}
+      setAdvanced(mode === "#manual");
+      setError(mode === "#manual"
+        ? "Automatic setup couldn’t verify both servers. Enter the IMAP and SMTP settings from your provider."
+        : "Sign-in was declined. Check your password or app password, or open manual setup.");
+      setChecking(false);
+      return;
+    }
     void (async () => {
       try {
         const response = await external("/session");
@@ -306,14 +320,20 @@ export default function ExternalWebmailPage() {
     event.preventDefault(); setLoading(true); setError("");
     try {
       const address = email.trim().toLowerCase();
-      const domain = address.split("@")[1] || "";
-      const defaultHost = domain ? `mail.${domain}` : "";
       const response = await external("/session", { method: "POST", body: JSON.stringify({
-        address, password, display_name: displayName.trim(), username: username.trim() || address,
-        imap_host: imapHost.trim() || defaultHost, imap_port: Number(imapPort || 993), imap_security: imapSecurity,
-        smtp_host: smtpHost.trim() || defaultHost, smtp_port: Number(smtpPort || 465), smtp_security: smtpSecurity,
+        address, password, display_name: displayName.trim(), manual: advanced,
+        ...(advanced ? {
+          username: username.trim() || address,
+          imap_host: imapHost.trim(), imap_port: Number(imapPort), imap_security: imapSecurity,
+          smtp_host: smtpHost.trim(), smtp_port: Number(smtpPort), smtp_security: smtpSecurity,
+        } : {}),
       }) });
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Could not connect to this external mailbox.");
+      if (!response.ok) {
+        if (response.status === 422) setAdvanced(true);
+        const detail = (await response.json().catch(() => ({}))).detail;
+        throw new Error(typeof detail === "string" ? detail : "Check your mailbox address and server settings.");
+      }
+      window.history.replaceState(null, "", window.location.pathname);
       const data = await response.json();
       setSession(data); setDisplayNameDraft(String(data.display_name || "")); setFolder("INBOX"); setPassword("");
       await Promise.all([loadFolders(), loadMessages("INBOX"), loadPreferences()]);
@@ -506,13 +526,13 @@ export default function ExternalWebmailPage() {
                 <label><span className="text-xs font-bold text-slate-600">Display name <span className="font-normal text-slate-400">optional</span></span><input value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Your name" className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-4 text-sm outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10" /></label>
               </div>
               <label className="block"><span className="text-xs font-bold text-slate-600">Mailbox password</span><div className="relative mt-1.5"><input type={showPassword ? "text" : "password"} required value={password} onChange={(event) => setPassword(event.target.value)} className="h-12 w-full rounded-xl border border-slate-200 px-4 pr-12 text-sm outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10" /><button type="button" onClick={() => setShowPassword((value) => !value)} className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500 hover:bg-slate-100">{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
-              <div className="flex flex-wrap gap-2"><button type="button" onClick={useDomainDefaults} className="rounded-xl border border-emerald-900/15 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100">Use standard domain defaults</button><button type="button" onClick={() => setAdvanced((value) => !value)} className="inline-flex items-center gap-1 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50">{advanced ? "Hide" : "Show"} server settings <ChevronDown size={15} className={advanced ? "rotate-180" : ""} /></button></div>
+              <div className="flex flex-wrap gap-2"><button type="button" onClick={useDomainDefaults} className="rounded-xl border border-emerald-900/15 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100">Use standard domain defaults</button><button type="button" onClick={() => setAdvanced((value) => !value)} className="inline-flex items-center gap-1 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50">{advanced ? "Use automatic setup" : "Manual setup"} <ChevronDown size={15} className={advanced ? "rotate-180" : ""} /></button></div>
               {advanced ? <div className="grid gap-5 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
-                <div className="space-y-3"><p className="text-xs font-black uppercase tracking-[.12em] text-slate-500">Incoming IMAP</p><input value={username} onChange={(event) => setUsername(event.target.value)} placeholder="Username (usually full email)" className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" /><input value={imapHost} onChange={(event) => setImapHost(event.target.value)} placeholder="mail.example.com" className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" /><div className="grid grid-cols-[100px_1fr] gap-2"><input inputMode="numeric" value={imapPort} onChange={(event) => setImapPort(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm" /><select value={imapSecurity} onChange={(event) => setImapSecurity(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option></select></div></div>
-                <div className="space-y-3"><p className="text-xs font-black uppercase tracking-[.12em] text-slate-500">Outgoing SMTP</p><div className="h-11 rounded-xl border border-dashed border-slate-200 bg-white px-3 text-xs leading-[42px] text-slate-500">Uses the same username and password</div><input value={smtpHost} onChange={(event) => setSmtpHost(event.target.value)} placeholder="mail.example.com" className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" /><div className="grid grid-cols-[100px_1fr] gap-2"><input inputMode="numeric" value={smtpPort} onChange={(event) => setSmtpPort(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm" /><select value={smtpSecurity} onChange={(event) => setSmtpSecurity(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option></select></div></div>
+                <div className="space-y-3"><p className="text-xs font-black uppercase tracking-[.12em] text-slate-500">Incoming IMAP</p><input value={username} onChange={(event) => setUsername(event.target.value)} placeholder="Username (usually full email)" className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" /><input required value={imapHost} onChange={(event) => setImapHost(event.target.value)} placeholder="mail.example.com" className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" /><div className="grid grid-cols-[100px_1fr] gap-2"><input inputMode="numeric" required value={imapPort} onChange={(event) => setImapPort(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm" /><select value={imapSecurity} onChange={(event) => setImapSecurity(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option></select></div></div>
+                <div className="space-y-3"><p className="text-xs font-black uppercase tracking-[.12em] text-slate-500">Outgoing SMTP</p><div className="h-11 rounded-xl border border-dashed border-slate-200 bg-white px-3 text-xs leading-[42px] text-slate-500">Uses the same username and password</div><input required value={smtpHost} onChange={(event) => setSmtpHost(event.target.value)} placeholder="mail.example.com" className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" /><div className="grid grid-cols-[100px_1fr] gap-2"><input inputMode="numeric" required value={smtpPort} onChange={(event) => setSmtpPort(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm" /><select value={smtpSecurity} onChange={(event) => setSmtpSecurity(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option></select></div></div>
               </div> : null}
               <div className="flex items-start gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-950"><ShieldCheck size={17} className="mt-0.5 shrink-0" /> Credentials stay in the encrypted server-side session. iMail requires public mail-server addresses and verified TLS connections.</div>
-              <button disabled={loading} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 text-sm font-black text-white transition hover:bg-emerald-900 disabled:opacity-60">{loading ? <Loader2 size={18} className="animate-spin" /> : <Server size={18} />} Test and connect mailbox</button>
+              <button disabled={loading} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 text-sm font-black text-white transition hover:bg-emerald-900 disabled:opacity-60">{loading ? <Loader2 size={18} className="animate-spin" /> : <Server size={18} />} {loading ? "Checking secure settings…" : advanced ? "Connect with these settings" : "Find settings and sign in"}</button>
             </form>
           </div>
         </div>

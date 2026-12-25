@@ -137,11 +137,18 @@
       password.value = '';
       status.textContent = 'Signing in…';
       try {
-        if (pc) {
-          const external = await request('external/known-session', credentials);
-          if (external.ok) return location.assign('/webmail/external');
-          if (external.status !== 404) throw Error('External sign-in failed');
+        status.textContent = 'Finding secure mail settings…';
+        const external = await request('external/auto-session', credentials);
+        if (external.status === 200) return location.assign('/webmail/external');
+        if (external.headers.get('X-iMail-Setup') === 'manual') {
+          try { sessionStorage.setItem('imail.setup.address', credentials.address); } catch {}
+          return location.assign('/webmail/external#' + (external.status === 401 ? 'password' : 'manual'));
         }
+        if (external.status === 429) {
+          status.textContent = 'Too many attempts. Please wait before signing in again.';
+          return;
+        }
+        if (external.status !== 204) throw Error('Sign-in unavailable');
         const response = await request('session', pc ? credentials : {...credentials, remember_me:remember.checked});
         if (!response.ok) throw Error('Sign-in failed');
         release();

@@ -162,6 +162,9 @@ class MailboxCubit extends Cubit<MailboxState> {
     try {
       await api.login(address, password, rememberMe: rememberMe);
       if (!isClosed && generation == _generation) await load(folder: 'INBOX', search: '');
+    } on ExternalMailboxNavigation {
+      // The external workspace owns this session. Do not load a hosted inbox.
+      return;
     } catch (_) {
       if (!isClosed && generation == _generation) emit(const MailboxState(MailboxStatus.signedOut, error: 'Unable to sign in. Check your mailbox credentials or connection.'));
     }
