@@ -4,6 +4,7 @@ import secrets
 import smtplib
 import socket
 import ssl
+from time import monotonic
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
@@ -34,6 +35,10 @@ class ExternalSetupError(ExternalWebmailError):
     def __init__(self, message: str, *, authentication_failed: bool = False):
         super().__init__(message)
         self.authentication_failed = authentication_failed
+
+
+class _SavedServerUnavailable(ExternalSetupError):
+    """Only a failed connection before login permits rediscovery."""
 
 
 def _probe_timeout() -> float:
@@ -127,6 +132,16 @@ def connect_known_external_account(
     if known is None:
         return None
 
+    # The registry is shared across devices. A manually entered third-party
+    # host is not proof of authorisation to receive another user's password.
+    domain = mailbox.rsplit("@", 1)[1]
+    if (known.imap_host not in {domain, f"mail.{domain}", f"imap.{domain}"}
+            or known.smtp_host not in {domain, f"mail.{domain}", f"smtp.{domain}"}):
+        trusted_in, trusted_out = provider_candidates(mailbox)
+        if ((known.imap_host, known.imap_port, known.imap_security) not in trusted_in
+                or (known.smtp_host, known.smtp_port, known.smtp_security) not in trusted_out):
+            raise ExternalSetupError("Confirm your provider’s servers in manual setup.")
+
     outcome = _probe_imap(
         known.imap_host,
         known.imap_port,
@@ -137,12 +152,14 @@ def connect_known_external_account(
     if outcome == "ok":
         token = _persist_verified_session(known)
         return ExternalConnectionResult(token=token, config=known, auto_configured=True)
+    if outcome == "uncertain":
+        raise ExternalSetupError("Sign-in interrupted. Please try again.")
     if outcome == "auth":
         raise ExternalSetupError(
             "The mailbox password was not accepted. Check the email address and password and try again.",
             authentication_failed=True,
         )
-    raise ExternalSetupError(
+    raise _SavedServerUnavailable(
         "This known mailbox could not reach its saved mail server securely. "
         "Use external mailbox setup once to refresh its server settings."
     )
@@ -229,6 +246,7 @@ def _outgoing_candidates(address: str, host: str, port: int, security: str):
 
 def _probe_imap(host: str, port: int, security: str, username: str, password: str) -> str:
     _assert_public_host(host, port)
+    authenticating = False
     client = None
     try:
         if security == "ssl":
@@ -243,15 +261,17 @@ def _probe_imap(host: str, port: int, security: str, username: str, password: st
             client.starttls(ssl_context=_tls_context())
         else:
             return "settings"
+        authenticating = True
         client.login(username, password)
-        client.noop()
         return "ok"
+    except imaplib.IMAP4.abort:
+        return "uncertain" if authenticating else "network"
     except imaplib.IMAP4.error:
-        return "auth"
+        return "auth" if authenticating else "network"
     except (socket.timeout, TimeoutError):
-        return "timeout"
-    except (OSError, ssl.SSLError):
-        return "network"
+        return "uncertain" if authenticating else "timeout"
+    except (OSError, ssl.SSLError, UnicodeError):
+        return "uncertain" if authenticating else "network"
     finally:
         if client is not None:
             try:
@@ -262,6 +282,7 @@ def _probe_imap(host: str, port: int, security: str, username: str, password: st
 
 def _probe_smtp(host: str, port: int, security: str, username: str, password: str) -> str:
     _assert_public_host(host, port)
+    authenticating = False
     client = None
     try:
         if security == "ssl":
@@ -279,15 +300,23 @@ def _probe_smtp(host: str, port: int, security: str, username: str, password: st
             client.ehlo()
         else:
             return "settings"
-        client.login(username, password)
-        client.noop()
+        # smtplib.login may replay a rejected password with another method.
+        offered = client.esmtp_features.get("auth", "").upper().split()
+        for method in ("CRAM-MD5", "PLAIN", "LOGIN"):
+            if method in offered:
+                client.user, client.password = username, password
+                authenticating = True
+                client.auth(method, getattr(client, "auth_" + method.lower().replace("-", "_")))
+                break
+        else:
+            return "settings"
         return "ok"
     except smtplib.SMTPAuthenticationError:
         return "auth"
     except (socket.timeout, TimeoutError):
-        return "timeout"
-    except (smtplib.SMTPException, OSError, ssl.SSLError):
-        return "network"
+        return "uncertain" if authenticating else "timeout"
+    except (smtplib.SMTPException, OSError, ssl.SSLError, UnicodeError):
+        return "uncertain" if authenticating else "network"
     finally:
         if client is not None:
             try:
@@ -311,6 +340,7 @@ def connect_external_account(
     smtp_host: str = "",
     smtp_port: int = 587,
     smtp_security: str = "starttls",
+    manual: bool = False,
 ) -> ExternalConnectionResult:
     mailbox = (address or "").strip().lower()
     if "@" not in mailbox or mailbox.startswith("@") or mailbox.endswith("@"):
@@ -321,102 +351,63 @@ def connect_external_account(
     if not password:
         raise ExternalSetupError("Mailbox password is required", authentication_failed=True)
 
-    # Fast path: once an external mailbox has successfully completed the full
-    # secure setup, treat it as a known iMail mailbox on future sign-ins.
-    try:
-        known_result = connect_known_external_account(
-            address=mailbox,
-            password=password,
-            display_name=display_name,
+    if manual:
+        # Validate both entries before making any connection. Never silently
+        # substitute a provider preset or a previously saved server.
+        exact = normalized_config(
+            address=mailbox, username=login, password=password, display_name=display_name,
+            imap_host=imap_host, imap_port=imap_port, imap_security=imap_security,
+            smtp_host=smtp_host, smtp_port=smtp_port, smtp_security=smtp_security,
         )
-    except ExternalSetupError as exc:
-        if exc.authentication_failed:
-            raise
-        # A provider can change hosts or TLS policy. Setup-mode login is
-        # allowed to fall through to discovery so the remembered account can
-        # repair itself automatically.
-        known_result = None
-    if known_result is not None:
-        return known_result
-
-    incoming_match = None
-    incoming_auth_rejected = False
-    incoming_attempted = False
-    for host, port, security in _incoming_candidates(mailbox, imap_host, imap_port, imap_security):
+        incoming = [(exact.imap_host, exact.imap_port, exact.imap_security)]
+        outgoing = [(exact.smtp_host, exact.smtp_port, exact.smtp_security)]
+    else:
         try:
-            # normalized_config applies the same host, port, TLS and SSRF policy
-            # as normal external-webmail sessions before any probe is made.
-            normalized_config(
-                address=mailbox,
-                username=login,
-                password=password,
-                display_name=display_name,
-                imap_host=host,
-                imap_port=port,
-                imap_security=security,
-                smtp_host=smtp_host or f"mail.{mailbox.rsplit('@', 1)[1]}",
-                smtp_port=smtp_port or 587,
-                smtp_security=smtp_security or "starttls",
+            known = connect_known_external_account(
+                address=mailbox, password=password, display_name=display_name,
             )
-            incoming_attempted = True
-            outcome = _probe_imap(host, port, security, login, password)
-        except ExternalWebmailError:
-            continue
-        if outcome == "ok":
-            incoming_match = (host, port, security)
-            break
-        if outcome == "auth":
-            incoming_auth_rejected = True
+        except _SavedServerUnavailable:
+            known = None
+        if known is not None:
+            return known
 
-    if incoming_match is None:
-        if incoming_auth_rejected:
-            raise ExternalSetupError(
-                "The incoming mail server was reached but did not accept the sign-in. "
-                "Check the mailbox username and password, or review the IMAP server and security settings.",
-                authentication_failed=True,
-            )
-        detail = "No secure incoming mail server could be verified."
-        if incoming_attempted:
-            detail = "The incoming mail server could not be reached securely."
+        # MX hosts may only receive mail. Never send credentials to an
+        # arbitrary MX target or to a host supplied in an automatic request.
+        domain = mailbox.rsplit("@", 1)[1]
+        provider_in, provider_out = provider_candidates(mailbox)
+        incoming = provider_in or [
+            row for row in _incoming_candidates(mailbox, "", 993, "ssl")
+            if row[0] in {domain, f"mail.{domain}", f"imap.{domain}"}
+        ]
+        outgoing = provider_out or [
+            row for row in _outgoing_candidates(mailbox, "", 587, "starttls")
+            if row[0] in {domain, f"mail.{domain}", f"smtp.{domain}"}
+        ]
+
+    deadline = monotonic() + 18
+    def verify(rows, probe, protocol):
+        for host, port, security in rows:
+            if not manual and monotonic() >= deadline:
+                break
+            try:
+                outcome = probe(host, port, security, login, password)
+            except ExternalWebmailError:
+                continue
+            if outcome == "ok":
+                return host, port, security
+            if outcome == "auth":
+                raise ExternalSetupError(
+                    f"{protocol} rejected sign-in. Check the mailbox or app password and server settings.",
+                    authentication_failed=True,
+                )
+            if outcome == "uncertain":
+                raise ExternalSetupError(f"{protocol} sign-in was interrupted. Please try again.")
         raise ExternalSetupError(
-            f"{detail} Review the IMAP host, port and SSL/TLS settings and try again."
+            f"No secure {protocol} connection was found. Enter your provider’s server settings."
         )
 
-    outgoing_match = None
-    outgoing_auth_rejected = False
-    for host, port, security in _outgoing_candidates(mailbox, smtp_host, smtp_port, smtp_security):
-        try:
-            normalized_config(
-                address=mailbox,
-                username=login,
-                password=password,
-                display_name=display_name,
-                imap_host=incoming_match[0],
-                imap_port=incoming_match[1],
-                imap_security=incoming_match[2],
-                smtp_host=host,
-                smtp_port=port,
-                smtp_security=security,
-            )
-            outcome = _probe_smtp(host, port, security, login, password)
-        except ExternalWebmailError:
-            continue
-        if outcome == "ok":
-            outgoing_match = (host, port, security)
-            break
-        if outcome == "auth":
-            outgoing_auth_rejected = True
-
-    if outgoing_match is None:
-        if outgoing_auth_rejected:
-            raise ExternalSetupError(
-                "Incoming mail connected successfully, but the outgoing mail server did not accept the SMTP sign-in. "
-                "Your mailbox password may still be correct. Check the SMTP username, port, SSL/TLS mode, or the server's outgoing-mail authentication policy."
-            )
-        raise ExternalSetupError(
-            "Incoming mail connected successfully, but no secure outgoing mail server could be verified. "
-            "Check the SMTP host, port and SSL/TLS settings."
-        )
+    incoming_match = verify(incoming, _probe_imap, "IMAP")
+    outgoing_match = verify(outgoing, _probe_smtp, "SMTP")
 
     config = normalized_config(
         address=mailbox,

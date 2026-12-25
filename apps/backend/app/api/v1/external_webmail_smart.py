@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.v1 import external_webmail as legacy_external
 from app.core.config import settings
 from app.db.session import SessionLocal, get_db
-from app.models import AuditLog, MailMigrationJob, Mailbox, MailboxStatus
+from app.models import Domain, AuditLog, MailMigrationJob, Mailbox, MailboxStatus
 from app.services.external_webmail import ExternalMailboxConfig, ExternalWebmailError, session_config
 from app.services.mail_migration import migrate_imap_mailbox
 from app.services.mail_provider_detection import (
@@ -48,7 +48,7 @@ def _provider_adjusted_login(payload: legacy_external.ExternalLogin) -> tuple[le
     address = str(payload.address).strip().lower()
     detection = provider_detection_payload(address)
     provider = detection["provider"]
-    if not detection["detected"]:
+    if payload.manual or not detection["detected"]:
         return payload, detection
 
     domain = address.rsplit("@", 1)[1]
@@ -77,6 +77,29 @@ def provider_detect(address: str = Query(min_length=3, max_length=320)):
         return provider_detection_payload(address)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/auto-session")
+def automatic_login(
+    payload: legacy_external.ExternalLogin,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Route hosted addresses locally before doing any external discovery."""
+    address = str(payload.address).strip().lower()
+    domain = address.rsplit("@", 1)[1].encode("idna").decode("ascii")
+    if (db.scalar(select(Domain.id).where(Domain.ascii_name == domain, Domain.mail_enabled.is_(True)))
+            or db.scalar(select(Mailbox.id).where(Mailbox.address == address))):
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    # Only accept credentials here. The separate manual form owns overrides.
+    credentials = legacy_external.ExternalLogin(address=address, password=payload.password)
+    try:
+        return legacy_external.login(credentials, request, response, db)
+    except HTTPException as exc:
+        if exc.status_code in (401, 422):
+            exc.headers = {**(exc.headers or {}), "X-iMail-Setup": "manual"}
+        raise
 
 
 @router.post("/session")

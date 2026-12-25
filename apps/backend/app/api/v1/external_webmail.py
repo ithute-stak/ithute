@@ -39,6 +39,7 @@ EXTERNAL_COOKIE = f"{settings.webmail_session_cookie_name}_external"
 
 
 class ExternalLogin(BaseModel):
+    manual: bool = False
     address: EmailStr
     password: str = Field(min_length=1, max_length=512)
     username: str = Field(default="", max_length=320)
@@ -178,6 +179,7 @@ def login(payload: ExternalLogin, request: Request, response: Response, db: Sess
 
     try:
         result = connect_external_account(
+            manual=payload.manual or bool(payload.imap_host and payload.smtp_host),
             address=address,
             username=payload.username,
             password=payload.password,
