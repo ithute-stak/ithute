@@ -15,6 +15,12 @@ void main() {
     expect(find.byType(InputChip), findsOneWidget);
     final field = find.byType(TextField);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(tester.widget<TextField>(field).keyboardType, TextInputType.text);
+    await tester.enterText(field, 'wrong@example.com');
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+      text: 'wrong@example.com', selection: TextSelection(baseOffset: 0, extentOffset: 5)));
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.selection.textInside('wrong@example.com'), 'wrong');
     await tester.enterText(field, 'second@example.com,');
     await tester.pump();
     expect(find.byType(InputChip), findsNWidgets(2));
