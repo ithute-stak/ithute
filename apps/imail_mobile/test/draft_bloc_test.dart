@@ -1870,6 +1870,33 @@ void main() {
     });
   }
 
+  testWidgets('preview releases focus and preserves quantity and price on edit', (tester) async {
+    final api = _DocumentApi();
+    addTearDown(api.close);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: DocumentStudio(api: api)));
+    await tester.pumpAndSettle();
+    for (final entry in {'quantity': '3', 'price': '12.50'}.entries) {
+      final field = find.byKey(ValueKey(entry.key));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, entry.value);
+      await tester.pump();
+      final input = tester.widget<EditableText>(find.descendant(
+        of: field, matching: find.byType(EditableText)));
+      expect(input.focusNode.hasFocus, isTrue);
+      await tester.tap(find.text('Preview'));
+      await tester.pumpAndSettle();
+      expect(input.focusNode.hasFocus, isFalse);
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value), findsOneWidget);
+    }
+    expect(find.text('3'), findsOneWidget);
+  });
+
   testWidgets('mobile design gallery keeps the form when previewing a sample', (tester) async {
     final api = _DocumentApi();
     addTearDown(api.close);

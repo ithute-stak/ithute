@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'recipient_cubit.dart';
@@ -72,7 +73,10 @@ class _RecipientEditorState extends State<RecipientEditor> {
             ),
           ]),
           TextField(controller: input, focusNode: focus, enabled: widget.enabled,
-            keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.done,
+            // Flutter web selects text via setSelectionRange, unsupported by type=email.
+            keyboardType: kIsWeb ? TextInputType.text : TextInputType.emailAddress,
+            autocorrect: false, enableSuggestions: false,
+            textInputAction: TextInputAction.done,
             onChanged: (value) {
               _apply(() => cubit.change(value));
               search?.search(cubit.state.pending);

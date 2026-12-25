@@ -800,6 +800,11 @@ class _DocumentStudioState extends State<DocumentStudio> {
 
   bool showDraft = false;
 
+  void toggleDraft() {
+    if (!showDraft) FocusScope.of(context).unfocus();
+    setState(() => showDraft = !showDraft);
+  }
+
   Future<void> selectDesign() async {
     final id = await _chooseDesign(context, layout, kind, branding());
     if (mounted && id != null) setState(() => layout = id);
@@ -821,22 +826,25 @@ class _DocumentStudioState extends State<DocumentStudio> {
 
   Widget workspace(DocumentState state) => LayoutBuilder(builder: (context, box) {
     final wide = box.maxWidth >= 1024;
-    final preview = wide || showDraft;
+    Widget proof() => _LiveProof(widget.api, layout, draftData(), kind, {
+      ...branding(), if (printDetails != null) 'print_details': printDetails,
+    });
     return Column(children: [
       if (!wide) Row(children: [
         Expanded(child: TextButton.icon(icon: const Icon(Icons.grid_view),
           label: const Text('Design'), onPressed: selectDesign)),
         Expanded(child: TextButton.icon(icon: Icon(showDraft ? Icons.edit : Icons.visibility),
           label: Text(showDraft ? 'Edit' : 'Preview'),
-          onPressed: () => setState(() => showDraft = !showDraft))),
+          onPressed: toggleDraft)),
       ]),
-      Expanded(child: Row(children: [
-        if (wide || !showDraft) Expanded(child: editor(state))
-        else Offstage(child: SizedBox(width: box.maxWidth, child: editor(state))),
-        if (preview) SizedBox(width: wide ? (box.maxWidth * .32).clamp(340, 570).toDouble() : box.maxWidth,
-          child: _LiveProof(widget.api, layout, draftData(), kind, {
-            ...branding(), if (printDetails != null) 'print_details': printDetails,
-          })),
+      Expanded(child: wide ? Row(children: [
+        Expanded(child: editor(state)),
+        SizedBox(width: (box.maxWidth * .32).clamp(340, 570).toDouble(), child: proof()),
+      ]) : Stack(fit: StackFit.expand, children: [
+        // Keep the same form and scroll position, without an active hidden input.
+        Offstage(offstage: showDraft, child: ExcludeFocus(
+          excluding: showDraft, child: editor(state))),
+        if (showDraft) proof(),
       ])),
     ]);
   });
