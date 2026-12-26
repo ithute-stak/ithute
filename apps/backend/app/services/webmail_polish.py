@@ -2,6 +2,7 @@ import base64
 import html
 import imaplib
 import json
+import logging
 import re
 import smtplib
 import ssl
@@ -16,7 +17,9 @@ import bleach
 import redis
 
 from app.core.config import settings
-from app.services.webmail import WebmailError, _small_mail_image, _visible_markup, _ensure_folder, _imap, _tls_context, sender_header
+from app.services.webmail import WebmailError, _append_sent, _small_mail_image, _visible_markup, _ensure_folder, _imap, _tls_context, sender_header
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_TAGS = ["p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "blockquote", "a", "code", "pre"]
 ALLOWED_ATTRS = {"a": ["href", "title"]}
@@ -660,11 +663,12 @@ def send_rich_message(
         client = _imap(address, password)
         try:
             _ensure_folder(client, "Sent")
-            client.append("Sent", "\\Seen", imaplib.Time2Internaldate(datetime.now().timestamp()), msg.as_bytes())
+            _append_sent(client, address, msg)
         finally:
             client.logout()
     except Exception:
-        pass
+        # A post-delivery failure must never requeue an accepted message.
+        logger.warning("Sent copy or notification unavailable after SMTP delivery")
 
     # Learn successful outgoing recipients immediately. A Redis preference-store
     # outage must never make a message that was already sent look unsuccessful.
