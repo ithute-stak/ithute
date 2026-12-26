@@ -214,3 +214,40 @@ def test_burst_reuses_folder_scan_but_refreshes_unread_and_expires():
         final = read()
         assert final[0]["unseen"] == 2 and final[1]["messages"] == 4
         assert scan.call_count == 2 and not folders["pending"]
+
+
+def test_sent_append_pushes_private_page_without_false_inbox_hint():
+    async def run():
+        client = MagicMock()
+        client.status.side_effect = lambda folder, _: ("OK", [b"inbox" if folder == "INBOX" else status[0]])
+        status = [b"Sent (UIDNEXT 3)"]
+        with patch.object(watch, "_imap", return_value=client) as login, \
+                patch.object(watch, "_snapshot", side_effect=["first", "updated"]) as read, \
+                patch.object(watch, "publish_mail_event", return_value="1-1") as publish:
+            with watch.watch_inbox("test@example.org", "test", sent=True) as pc, \
+                    watch.watch_inbox("test@example.org", "test", sent=True) as mobile:
+                task = next(iter(watch._watches.values()))[0]
+                for queue in (pc, mobile):
+                    assert await asyncio.wait_for(queue.get(), 1) == "first"
+                status[0] = b"Sent (UIDNEXT 4)"
+                for queue in (pc, mobile):
+                    assert await asyncio.wait_for(queue.get(), 1) == "updated"
+                assert all(call.args[-1] == "Sent" for call in read.call_args_list)
+            await asyncio.wait_for(task, 1)
+            login.assert_called_once()
+            publish.assert_called_once_with("test@example.org", "inbox.changed")
+
+    asyncio.run(run())
+
+
+def test_private_watch_isolated_by_credentials_and_folder():
+    async def run():
+        with watch.watch_inbox("qa@example.org", "a", sent=True), \
+                watch.watch_inbox("qa@example.org", "a", pages=True), \
+                watch.watch_inbox("qa@example.org", "b", sent=True):
+            tasks = [entry[0] for entry in watch._watches.values()]
+            assert len(tasks) == 3
+        await asyncio.gather(*tasks)
+        assert not watch._watches
+
+    asyncio.run(run())

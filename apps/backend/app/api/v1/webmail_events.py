@@ -60,12 +60,13 @@ async def sse_stream(
     request: Request,
     pages: bool = False,
     token: Annotated[str | None, Cookie(alias=settings.webmail_session_cookie_name)] = None,
+    sent: bool = False,
 ):
     address, password = await asyncio.to_thread(_credentials, token)
     last_id = _event_cursor(request.headers.get("last-event-id"))
 
     async def events() -> AsyncIterator[str]:
-        with watch_inbox(address, password, pages=pages) as queue:
+        with watch_inbox(address, password, pages=pages, sent=sent) as queue:
             if queue is None:
                 async for frame in frames():
                     yield frame
@@ -89,7 +90,8 @@ async def sse_stream(
                                 return
                             if active != (address, password):
                                 return
-                            yield f"event: inbox.page\ndata: {data}\n\n"
+                            event_name = "sent.page" if sent else "inbox.page"
+                            yield f"event: {event_name}\ndata: {data}\n\n"
                         page = asyncio.create_task(queue.get())
                     if hint in done:
                         try:

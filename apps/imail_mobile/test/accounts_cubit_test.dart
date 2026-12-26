@@ -189,6 +189,43 @@ void main() {
       }
     });
 
+    testWidgets('Sent updates use Sent totals and never trigger inbox alerts', (tester) async {
+      final api = SyncApi(accountId: 'scoped');
+      final mailbox = MailboxCubit(api);
+      await mailbox.load();
+      var arrivals = 0;
+      final alerts = MailAlerts(mailbox, () => arrivals++);
+      try {
+        await tester.pump();
+        alerts.inApp = false;
+        await mailbox.load(folder: 'Sent');
+        await tester.pump();
+        expect(alerts.inApp, isFalse);
+        alerts.inApp = true;
+        final page = <String, dynamic>{
+          'address': api.address, 'folder': 'Sent', 'total': 1,
+          'counts': [
+            {'name': 'INBOX', 'messages': 9, 'unseen': 4},
+            {'name': 'Sent', 'messages': 1, 'unseen': 0},
+          ],
+          'items': [{'uid': '7', 'seen': true}],
+        };
+        expect(alerts.applyInboxPage({...page, 'folder': 'INBOX'}), isFalse);
+        expect(alerts.applyInboxPage({...page, 'total': 2}), isFalse);
+        expect(alerts.applyInboxPage(page), isTrue);
+        expect(mailbox.state.messages.single['uid'], '7');
+        expect(alerts.counts?.unread, 4);
+        expect(arrivals, 0);
+        await mailbox.load(folder: 'INBOX');
+        await tester.pump();
+        expect(alerts.applyInboxPage(page), isFalse);
+      } finally {
+        alerts.dispose();
+        await mailbox.close();
+        api.close();
+      }
+    });
+
     testWidgets('live rows supersede a delayed poll and reject other accounts', (tester) async {
       final api = SyncApi(accountId: 'scoped')..pageTotal = 9;
       final mailbox = MailboxCubit(api);
