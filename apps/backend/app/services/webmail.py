@@ -1359,6 +1359,21 @@ def attachment(address: str, password: str, uid: str, folder: str, index: int) -
         _close_imap(client)
 
 
+def _append_sent(client: imaplib.IMAP4, address: str, message: EmailMessage) -> None:
+    """Notify all open sessions only after IMAP confirms the Sent copy."""
+    status, _ = client.append(
+        "Sent", "\\Seen", imaplib.Time2Internaldate(datetime.now().timestamp()), message.as_bytes()
+    )
+    if status != "OK":
+        logger.warning("IMAP did not confirm the Sent copy after SMTP delivery")
+        return
+
+    # Both browser clients consume mailbox.changed and fetch authenticated
+    # rows. Publish before logout and contact learning, without message data.
+    from app.services.mail_events import publish_mail_event
+    publish_mail_event(address, "mailbox.changed", {"folder": "Sent"})
+
+
 def send_message(
     address: str,
     password: str,
@@ -1420,10 +1435,10 @@ def send_message(
         client = _imap(address, password)
         try:
             _ensure_folder(client, "Sent")
-            client.append("Sent", "\\Seen", imaplib.Time2Internaldate(datetime.now().timestamp()), msg.as_bytes())
+            _append_sent(client, address, msg)
         finally:
             _close_imap(client)
     except Exception:
-        pass
-    publish_mailbox_change(address, "changed")
+        # A post-delivery failure must never requeue an accepted message.
+        logger.warning("Sent copy or notification unavailable after SMTP delivery")
     return {"sent": True, "message_id": msg["Message-ID"], "recipients": len(recipients), "attachments": len(attachments or [])}
