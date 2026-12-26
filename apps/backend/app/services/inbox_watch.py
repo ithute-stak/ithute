@@ -23,15 +23,20 @@ def _status(client):
     return rows[0]
 
 
-def _snapshot(client, address, summaries, folders):
+def _sent_status(client):
+    status, rows = client.status("Sent", "(UIDVALIDITY UIDNEXT MESSAGES UNSEEN)")
+    return rows[0] if status == "OK" and rows else None
+
+
+def _snapshot(client, address, summaries, folders, folder="INBOX"):
     # Never put message contents into Redis. The authenticated SSE subscriber
     # gets a single page on the already connected, read-only IMAP session.
     try:
         # The watch owns this short-lived cache. Inbox totals always come
         # from the same fresh UID and UNSEEN searches as the visible rows.
         now = time.monotonic()
-        reuse = now < folders.get("expires", 0)
-        page = _read_page(client, "INBOX", 50, 0, "", True, continuous=True,
+        reuse = folder == "INBOX" and now < folders.get("expires", 0)
+        page = _read_page(client, folder, 50, 0, "", True, continuous=True,
                           previous=summaries, folder_counts=folders["counts"] if reuse else None)
         if not reuse:
             folders.update(counts=page["counts"], expires=now + 0.75)
@@ -51,7 +56,7 @@ def _offer(queue, page):
     queue.put_nowait(page)
 
 
-async def _watch(address, password, stop, subscribers):
+async def _watch(address, password, stop, subscribers, sent=False):
     # Finish any outstanding IMAP command before closing its connection.
     loop = asyncio.get_running_loop()
     while not stop.is_set():
@@ -59,20 +64,25 @@ async def _watch(address, password, stop, subscribers):
         try:
             client = await asyncio.to_thread(_imap, address, password)
             expires = loop.time() + 300
-            previous = None
+            previous = previous_sent = None
             summaries = {}
             folders = {}
             last_change = 0.0
             while not stop.is_set() and loop.time() < expires:
                 current = await asyncio.to_thread(_status, client)
+                sent_status = await asyncio.to_thread(_sent_status, client) if sent else None
                 if loop.time() - last_change > 3:
                     summaries.clear()
                 # Refresh other folders once after a burst, even if delivery stops.
                 flush = (subscribers and folders.get("pending") and
                          time.monotonic() >= folders["expires"])
-                if (current != previous or flush) and not stop.is_set():
+                if (current != previous or sent_status != previous_sent or flush) and not stop.is_set():
                     if subscribers:
-                        page = await asyncio.to_thread(_snapshot, client, address, summaries, folders)
+                        page = None
+                        if not sent or sent_status:
+                            page = await asyncio.to_thread(
+                                _snapshot, client, address, summaries, folders, "Sent" if sent else "INBOX")
+                        previous_sent = sent_status
                         last_change = loop.time()
                         for queue in subscribers:
                             _offer(queue, page)
@@ -111,15 +121,16 @@ async def _watch(address, password, stop, subscribers):
 
 
 @contextmanager
-def watch_inbox(address, password, *, pages=False):
-    """Share one connection per mailbox in this worker, only while SSE is open."""
+def watch_inbox(address, password, *, pages=False, sent=False):
+    """Share one connection per mailbox and view in this worker, only while SSE is open."""
     normalized = address.strip().lower()
     # Never share a private page with a session holding different credentials.
-    key = (normalized, hmac.digest(_watch_key, password.encode(), "sha256")) if pages else normalized
+    pages = pages or sent
+    key = (normalized, hmac.digest(_watch_key, password.encode(), "sha256"), sent) if pages else normalized
     if key not in _watches:
         stop = asyncio.Event()
         subscribers = set()
-        task = asyncio.create_task(_watch(normalized, password, stop, subscribers))
+        task = asyncio.create_task(_watch(normalized, password, stop, subscribers, sent))
         _watches[key] = (task, stop, set(), subscribers)
     task, stop, listeners, subscribers = _watches[key]
     listener = object()

@@ -11,10 +11,10 @@ class InboxCounts {
   final int unread;
   const InboxCounts(this.total, this.unread);
 
-  static InboxCounts? parse(Object? items) {
+  static InboxCounts? parse(Object? items, {String folder = 'INBOX'}) {
     if (items is! List) return null;
     for (final row in items) {
-      if (row is! Map || row['name']?.toString().toUpperCase() != 'INBOX') continue;
+      if (row is! Map || row['name']?.toString().toUpperCase() != folder.toUpperCase()) continue;
       final total = row['messages'];
       final unread = row['unseen'];
       if (total is int && unread is int && unread >= 0 && total >= unread) {
@@ -44,6 +44,7 @@ class MailAlerts extends ChangeNotifier {
   int? _pageFrame;
   String? _latestPage;
   Timer? _fallback;
+  bool _watchSent = false;
   bool _streamReady = false;
   String _address = '';
   int _generation = 0;
@@ -103,16 +104,24 @@ class MailAlerts extends ChangeNotifier {
       return;
     }
     if (state.status != MailboxStatus.ready || state.offline) return;
-    if (_address == state.address || state.address.isEmpty) return;
-    _reset();
+    if (state.address.isEmpty) return;
+    final sent = state.folder == 'Sent' && mailbox.query.isEmpty;
+    if (_address == state.address) {
+      if (_watchSent == sent) return;
+      _stopStream();
+    } else {
+      _reset();
+    }
+    _watchSent = sent;
     _address = state.address;
     final generation = _generation;
     // Cookie stream only. Scoped clients use authenticated count requests.
     if (mailbox.api.accountId == null) {
       try {
-        final source = web.EventSource(mailbox.api.base.resolve('events/stream?pages=true').toString());
+        final source = web.EventSource(mailbox.api.base.resolve(
+          sent ? 'events/stream?sent=true' : 'events/stream?pages=true').toString());
         _source = source;
-        source.addEventListener('inbox.page', ((web.MessageEvent event) {
+        source.addEventListener(sent ? 'sent.page' : 'inbox.page', ((web.MessageEvent event) {
           if (generation != _generation) return;
           final raw = event.data.dartify();
           if (raw is String) queueInboxPage(raw);
@@ -141,7 +150,7 @@ class MailAlerts extends ChangeNotifier {
       if (generation != _generation || _busy) return;
       if (web.document.hidden && timer.tick % 160 != 0) return;
       if (_streamReady && timer.tick != 1 && timer.tick % 26 != 0) return;
-      refreshCounts();
+      refreshCounts(includeRows: _watchSent);
     });
     _check();
   }
@@ -286,14 +295,15 @@ class MailAlerts extends ChangeNotifier {
   bool applyInboxPage(Map<String, dynamic> data) {
     final previous = mailbox.state;
     if (_address.isEmpty || previous.address != _address || data['address'] != _address ||
-        previous.folder != 'INBOX' || mailbox.query.isNotEmpty || previous.offline ||
-        data['folder'] != 'INBOX' || previous.status != MailboxStatus.ready) return false;
+        previous.folder != (_watchSent ? 'Sent' : 'INBOX') || mailbox.query.isNotEmpty || previous.offline ||
+        data['folder'] != previous.folder || previous.status != MailboxStatus.ready) return false;
     final next = InboxCounts.parse(data['counts']);
+    final visible = _watchSent ? InboxCounts.parse(data['counts'], folder: 'Sent') : next;
     final items = data['items'];
-    if (next == null || data['total'] != next.total || items is! List ||
-        items.length != (next.total > 50 ? 50 : next.total)) return false;
+    if (next == null || visible == null || data['total'] != visible.total || items is! List ||
+        items.length != (visible.total > 50 ? 50 : visible.total)) return false;
     final rows = List<Map<String, dynamic>>.from(items, growable: false);
-    if (rows.length == next.total && rows.where((row) => row['seen'] == false).length != next.unread) {
+    if (rows.length == visible.total && rows.where((row) => row['seen'] == false).length != visible.unread) {
       return false;
     }
     final unread = _badges(data['counts']);
@@ -338,9 +348,8 @@ class MailAlerts extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _reset({bool silent = false}) {
+  void _stopStream() {
     _generation++;
-    _address = '';
     _source?.close();
     _source = null;
     _streamReady = false;
@@ -349,6 +358,12 @@ class MailAlerts extends ChangeNotifier {
     _debounce?.cancel();
     _fallback?.cancel();
     _busy = _again = _signalled = false;
+  }
+
+  void _reset({bool silent = false}) {
+    _stopStream();
+    _address = '';
+    _watchSent = false;
     counts = null;
     _unread = const {};
     inApp = badge = true;

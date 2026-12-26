@@ -6,7 +6,7 @@ import { API } from "./mail-types";
 
 // Events are hints. Always fetch authenticated counts instead of trusting an
 // event payload that may predate a read, a folder move or an account switch.
-export function watchMailCounts(refresh: (signalled: boolean, snapshot?: unknown) => Promise<void>, external = false, pages = false) {
+export function watchMailCounts(refresh: (signalled: boolean, snapshot?: unknown) => Promise<void>, external = false, pages = false, sent = false) {
   let active = true;
   let pending = false;
   let dirty = false;
@@ -76,8 +76,8 @@ export function watchMailCounts(refresh: (signalled: boolean, snapshot?: unknown
           if (active && event.code !== 4401 && event.code !== 4403) retry = window.setTimeout(connect, 10000);
         };
       } else {
-        stream = new EventSource(API + "/webmail/events/stream" + (pages ? "?pages=true" : ""), { withCredentials: true });
-        if (pages) stream.addEventListener("inbox.page", event => {
+        stream = new EventSource(API + "/webmail/events/stream" + (sent ? "?sent=true" : pages ? "?pages=true" : ""), { withCredentials: true });
+        if (pages || sent) stream.addEventListener(sent ? "sent.page" : "inbox.page", event => {
           if (!active) return;
           try {
             const snapshot = JSON.parse((event as MessageEvent).data);
@@ -166,7 +166,9 @@ export function useLiveMailbox<T extends Row>(
     if (!address || paused) return;
     let stopped = false;
     let lastPage = Date.now();
-    const pages = !external && folder === "INBOX" && !submitted && !offset && limit === 50;
+    const firstPage = !external && !submitted && !offset && limit === 50;
+    const pages = firstPage && folder === "INBOX";
+    const sent = firstPage && folder === "Sent";
     const stop = watchMailCounts(async (signalled, snapshot) => {
       const revision = ++countsRevision.current;
       const stale = () => stopped || revision !== countsRevision.current;
@@ -185,7 +187,7 @@ export function useLiveMailbox<T extends Row>(
       let next: Count[];
       if (snapshot !== undefined) {
         const pushed = snapshot as {address: string; folder: string; items: T[]; counts: Count[]; total: number};
-        if (!pages || pushed?.address !== address || pushed.folder !== folder ||
+        if ((!pages && !sent) || pushed?.address !== address || pushed.folder !== folder ||
             !Array.isArray(pushed.items) || !Array.isArray(pushed.counts) ||
             !Number.isInteger(pushed.total) || pushed.items.length !== Math.min(limit, pushed.total) ||
             !pushed.counts.some(row => row.name === folder && row.messages === pushed.total)) {
@@ -251,7 +253,7 @@ export function useLiveMailbox<T extends Row>(
         const row = current && messages.find(item => item.uid === current.uid);
         return current && row && row.seen !== current.seen ? { ...current, seen: row.seen } : current;
       });
-    }, external, pages);
+    }, external, pages, sent);
     return () => { stopped = true; stop(); };
   }, [address, countsRevision, external, fetchMail, folder, limit, offset, paused, setSelected, setTotal, setView, submitted, onNotice]);
 }
