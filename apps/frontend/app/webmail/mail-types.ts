@@ -134,7 +134,7 @@ export async function webmail(path: string, init?: RequestInit) {
       method: "POST", body: JSON.stringify({ address, password }),
     });
     if (external.status === 200) {
-      window.location.assign("/webmail/external");
+      window.location.replace("/webmail/mobile/?external=1");
     } else if (external.headers.get("X-iMail-Setup") === "manual") {
       try { sessionStorage.setItem("imail.setup.address", address); } catch {}
       window.location.assign("/webmail/external#" + (external.status === 401 ? "password" : "manual"));
@@ -152,7 +152,7 @@ export async function webmail(path: string, init?: RequestInit) {
     try {
       const external = await externalSession("/session");
       if (external.ok) {
-        window.location.assign("/webmail/external");
+        window.location.replace("/webmail/mobile/?external=1");
         return external;
       }
     } catch {

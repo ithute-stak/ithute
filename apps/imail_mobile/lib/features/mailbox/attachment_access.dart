@@ -3,7 +3,7 @@ import 'package:http/browser_client.dart';
 
 Future<Uint8List> fetchAttachment(Uri uri, {String? accountId, required int limit}) async {
   if (uri.origin != Uri.base.origin ||
-      !RegExp(r'^/api/v1/webmail/messages/\d+/attachments/\d+$').hasMatch(uri.path)) {
+      !RegExp(r'^/api/v1/webmail/(?:external/)?messages/\d+/attachments/\d+$').hasMatch(uri.path)) {
     throw ArgumentError('Invalid attachment URL');
   }
   final client = BrowserClient()..withCredentials = true;

@@ -10,7 +10,12 @@ class MailApi {
   final Uri base;
   final String? accountId;
   MailApi({Uri? base, this.accountId}) : base = base ?? Uri.base.resolve('/api/v1/webmail/');
+  bool get isExternal => base.path.endsWith('/webmail/external/');
+  factory MailApi.workspace(Uri page) => MailApi(base: page.resolve(
+      page.queryParameters['external'] == '1' ? '/api/v1/webmail/external/' : '/api/v1/webmail/'));
+
   MailApi forAccount(String id) {
+    if (isExternal) throw StateError('External sessions cannot select hosted accounts');
     if (!RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(id)) {
       throw ArgumentError('Invalid mailbox account identifier');
     }
@@ -84,18 +89,33 @@ class MailApi {
   }
   Future<void> login(String address, String password, {bool rememberMe = false}) async {
     final credentials = {'address': address.trim().toLowerCase(), 'password': password};
-    final uri = base.resolve('external/auto-session');
+    final hosted = isExternal ? base.resolve('../') : base;
+    final uri = hosted.resolve('external/auto-session');
     final response = await _client.send(await _request('POST', uri, credentials));
     await response.stream.drain<void>();
     if (response.statusCode == 204) {
-      await request('POST', 'session', body: {...credentials, 'remember_me': rememberMe});
-      return;
+      if (!isExternal) {
+        await request('POST', 'session', body: {...credentials, 'remember_me': rememberMe});
+        return;
+      }
+      final local = MailApi(base: hosted);
+      try {
+        await local.request('POST', 'session', body: {...credentials, 'remember_me': rememberMe});
+      } finally {
+        local.close();
+      }
+      return _navigate('/webmail/mobile/');
     }
     final setup = response.headers['x-imail-setup'] == 'manual';
     if (response.statusCode != 200 && !setup) throw MailRequestFailed(response.statusCode);
     if (setup) rememberSetupAddress(address.trim().toLowerCase());
     final fragment = setup ? (response.statusCode == 401 ? '#password' : '#manual') : '';
-    if (!await launchUrl(base.resolve('/webmail/external$fragment'), webOnlyWindowName: '_self')) {
+    if (!setup && isExternal) return;
+    return _navigate(setup ? '/webmail/external$fragment' : '/webmail/mobile/?external=1');
+  }
+
+  Future<void> _navigate(String path) async {
+    if (!await launchUrl(base.resolve(path), webOnlyWindowName: '_self')) {
       throw const MailRequestFailed(503);
     }
     throw const ExternalMailboxNavigation();
@@ -112,6 +132,7 @@ class MailApi {
         MailAccount.fromJson(Map<String, dynamic>.from(item as Map))).toList(growable: false);
   }
   Future<void> removeAccount(String id) async {
+    if (isExternal) throw StateError('External sessions cannot select hosted accounts');
     if (!RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(id)) {
       throw ArgumentError('Invalid mailbox account identifier');
     }

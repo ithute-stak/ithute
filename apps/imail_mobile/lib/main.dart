@@ -49,7 +49,7 @@ ThemeData imailTheme(Brightness brightness) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final mailbox = MailboxCubit(MailApi());
+  final mailbox = MailboxCubit(MailApi.workspace(Uri.base));
   // The HTML startup surface stays interactive. Start I/O before building
   // themes and avoid rendering a redundant Flutter loading route on fast reads.
   final loaded = mailbox.load();
@@ -78,7 +78,7 @@ class ImailApp extends StatelessWidget {
             themeMode: mode,
             theme: light,
             darkTheme: dark,
-            home: InboxScreen(openBusiness: Uri.base.queryParameters['workspace'] == 'business'),
+            home: InboxScreen(openBusiness: !mailbox.api.isExternal && Uri.base.queryParameters['workspace'] == 'business'),
           ),
         ),
       ),
@@ -300,7 +300,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     final current = ready && selected != null && selectionFolder == state.folder && selectionAddress == state.address ? state.messages.where((m) => m['uid'].toString() == selected).firstOrNull : null;
     final split = width >= 1024 && current != null;
     final readerOnly = current != null && !split;
-    final signOut = api.accountId == null ? 'Sign out of all mailboxes' : 'Disconnect this mailbox';
+    final signOut = api.isExternal ? 'Sign out' : api.accountId == null ? 'Sign out of all mailboxes' : 'Disconnect this mailbox';
 
     if (state.status == MailboxStatus.signedOut) {
       if (context.read<MailboxCubit>().api.accountId != null) {
@@ -526,7 +526,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reconnect to edit drafts.')));
                       return;
                     }
-                    if (state.folder == 'Drafts') {
+                    if (!cubit.api.isExternal && state.folder == 'Drafts') {
                       await Navigator.of(context).push(MaterialPageRoute<bool>(
                         builder: (_) => DraftOpener(api: cubit.api, row: row),
                       ));
@@ -649,6 +649,7 @@ class MailFolderNavigation extends StatelessWidget {
           title: Text(state.address.isEmpty ? 'Current mailbox' : state.address, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: const Text('Signed-in account'),
         ),
+        if (!context.read<MailboxCubit>().api.isExternal) ...[
         destination(context, Icons.business_center_outlined, 'Business',
           enabled: !state.offline,
           onTap: () {
@@ -706,6 +707,7 @@ class MailFolderNavigation extends StatelessWidget {
             if (!mailbox.isClosed) await mailbox.sync();
           },
         ),
+        ],
         const SizedBox(height: 4),
         destination(context, Icons.settings_outlined, 'Settings',
           subtitle: 'Appearance',

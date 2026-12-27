@@ -116,7 +116,7 @@ class MailAlerts extends ChangeNotifier {
     _address = state.address;
     final generation = _generation;
     // Cookie stream only. Scoped clients use authenticated count requests.
-    if (mailbox.api.accountId == null) {
+    if (!mailbox.api.isExternal && mailbox.api.accountId == null) {
       try {
         final source = web.EventSource(mailbox.api.base.resolve(
           sent ? 'events/stream?sent=true' : 'events/stream?pages=true').toString());
@@ -146,7 +146,7 @@ class MailAlerts extends ChangeNotifier {
     }
     // Scoped mailboxes cannot use the primary cookie stream. Always retain
     // their account headers and check more frequently when streaming is down.
-    _fallback = Timer.periodic(const Duration(milliseconds: 750), (timer) {
+    _fallback = Timer.periodic(mailbox.api.isExternal ? const Duration(seconds: 30) : const Duration(milliseconds: 750), (timer) {
       if (generation != _generation || _busy) return;
       if (web.document.hidden && timer.tick % 160 != 0) return;
       if (_streamReady && timer.tick != 1 && timer.tick % 26 != 0) return;
@@ -390,7 +390,7 @@ class MailAlerts extends ChangeNotifier {
           onChanged: (v) { badge = v; notifyListeners(); }),
         SwitchListTile(title: const Text('In-app alerts'), value: inApp,
           onChanged: (v) { inApp = v; notifyListeners(); }),
-        if (mailbox.api.accountId == null)
+        if (!mailbox.api.isExternal && mailbox.api.accountId == null)
           ListTile(leading: const Icon(Icons.notifications_active_outlined),
             title: const Text('Background notifications'),
             subtitle: const Text('Manage alerts when iMail is closed on this device.'),

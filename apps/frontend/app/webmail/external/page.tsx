@@ -333,11 +333,8 @@ export default function ExternalWebmailPage() {
         const detail = (await response.json().catch(() => ({}))).detail;
         throw new Error(typeof detail === "string" ? detail : "Check your mailbox address and server settings.");
       }
-      window.history.replaceState(null, "", window.location.pathname);
-      const data = await response.json();
-      setSession(data); setDisplayNameDraft(String(data.display_name || "")); setFolder("INBOX"); setPassword("");
-      await Promise.all([loadFolders(), loadMessages("INBOX"), loadPreferences()]);
-      setNotice("Mailbox connected securely");
+      setPassword("");
+      window.location.replace("/webmail/mobile/?external=1");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to connect external mailbox"); }
     finally { setLoading(false); }
   }

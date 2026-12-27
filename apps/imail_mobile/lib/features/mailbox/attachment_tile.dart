@@ -5,22 +5,24 @@ import 'attachment_download.dart';
 import 'pdf_attachment_preview.dart';
 
 class AttachmentTile extends StatelessWidget {
-  const AttachmentTile({super.key, required this.attachment, required this.uid, required this.folder, this.accountId});
+  const AttachmentTile({super.key, required this.attachment, required this.uid, required this.folder, this.accountId, this.externalMailbox = false});
   final Map attachment;
   final String uid;
   final String folder;
   final String? accountId;
+  final bool externalMailbox;
 
-  static Uri? downloadUri(String uid, String folder, Object? index) {
+  static Uri? downloadUri(String uid, String folder, Object? index, {bool externalMailbox = false}) {
     final number = int.tryParse(index.toString());
     if (number == null || number < 0 || !RegExp(r'^\d+$').hasMatch(uid)) return null;
-    return Uri.base.resolve('/api/v1/webmail/messages/$uid/attachments/$number')
+    final root = externalMailbox ? '/api/v1/webmail/external/' : '/api/v1/webmail/';
+    return Uri.base.resolve('${root}messages/$uid/attachments/$number')
         .replace(queryParameters: {'folder': folder});
   }
 
   @override
   Widget build(BuildContext context) {
-    final uri = downloadUri(uid, folder, attachment['index']);
+    final uri = downloadUri(uid, folder, attachment['index'], externalMailbox: externalMailbox);
     final name = attachment['filename']?.toString() ?? 'Attachment';
     final size = int.tryParse(attachment['size'].toString());
     final type = attachment['content_type']?.toString() ?? '';
