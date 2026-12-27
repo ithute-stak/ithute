@@ -93,6 +93,7 @@ from app.api.v1 import (
     webmail_events,
     webmail_migration_center,
     webmail_productivity,
+    office_cloud,
 )
 
 api_router = APIRouter()
@@ -180,6 +181,7 @@ api_router.include_router(transactional.router)
 api_router.include_router(webmail.router)
 api_router.include_router(webmail_connected_accounts.router)
 api_router.include_router(webmail_productivity.router)
+api_router.include_router(office_cloud.router)
 api_router.include_router(webmail_compose_tools.router)
 api_router.include_router(webmail_migration_center.router)
 # Exact counts, smart provider setup and rich compose aliases are registered

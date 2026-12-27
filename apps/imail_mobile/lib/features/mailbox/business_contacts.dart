@@ -1,3 +1,4 @@
+import 'office_preview.dart' show OfficeCloud;
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
@@ -183,7 +184,7 @@ class _RelationshipState extends State<_Relationship> with _ContactSync<_Relatio
       for (final row in rows.whereType<_Row>())
         if (title == 'documents')
           AttachmentTile(attachment: row, uid: row['message_uid'].toString(), folder: row['folder'] ?? 'INBOX', accountId: widget.api.accountId,
-            onAttach: officeMessage(widget.api, expected: widget.address))
+            cloud: OfficeCloud(widget.api, widget.address), onAttach: officeMessage(widget.api, expected: widget.address))
         else ListTile(
           title: Text((row['subject'] ?? row['text'] ?? row['name'] ?? row['email'] ?? '').toString(), maxLines: title == 'emails' ? 2 : null),
           subtitle: Text([row['email'], row['folder'], row['date'], if (action == 'chat') row['from'], row['due_at'], row['created_at']]

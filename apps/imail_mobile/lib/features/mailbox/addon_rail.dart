@@ -108,7 +108,7 @@ class _Files extends StatelessWidget {
               if (index == 0) {
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (kind != null) ...[
-                    OfficeActions(kind: kind!, onAttach: officeMessage(api, expected: state.address)),
+                    OfficeActions(kind: kind!, cloud: OfficeCloud(api, state.address), onAttach: officeMessage(api, expected: state.address)),
                     const SizedBox(height: 20),
                   ],
                   Text(files.isEmpty
@@ -122,7 +122,7 @@ class _Files extends StatelessWidget {
                 Text(entry.subject, maxLines: 2, overflow: TextOverflow.ellipsis),
                 AttachmentTile(attachment: entry.file, uid: entry.uid, folder: state.folder,
                   accountId: api.accountId, externalMailbox: api.isExternal,
-                  onAttach: officeMessage(api, expected: state.address)),
+                  cloud: OfficeCloud(api, state.address), onAttach: officeMessage(api, expected: state.address)),
               ]);
             },
           ),

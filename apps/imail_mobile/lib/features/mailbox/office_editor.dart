@@ -26,7 +26,8 @@ Future<JSAny> _convert(OfficeKind kind, {Uint8List? bytes, String? model, bool c
 typedef AttachOffice = Future<void> Function(BuildContext editor, PlatformFile file);
 
 class OfficeActions extends StatelessWidget {
-  const OfficeActions({super.key, required this.kind, this.onAttach});
+  const OfficeActions({super.key, required this.kind, this.onAttach, this.cloud});
+  final OfficeCloud? cloud;
   final AttachOffice? onAttach;
   final OfficeKind kind;
 
@@ -40,7 +41,7 @@ class OfficeActions extends StatelessWidget {
           OfficeKind.detect(file.name) != kind) {
         throw const FormatException();
       }
-      await _editCopy(context, kind, file.name, file.bytes!, onAttach);
+      await _editCopy(context, kind, file.name, file.bytes!, onAttach, cloud);
     } catch (_) {
       if (context.mounted) _notice(context, 'Choose a .${kind.name} file up to 8 MB.');
     }
@@ -50,9 +51,12 @@ class OfficeActions extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(spacing: 10, runSpacing: 8, children: [
     FilledButton.icon(icon: const Icon(Icons.add), label: Text('New ${kind.label}'),
       onPressed: () => Navigator.push(context, MaterialPageRoute<void>(
-        builder: (_) => OfficeEditor(kind: kind, onAttach: onAttach)))),
+        builder: (_) => OfficeEditor(kind: kind, cloud: cloud, onAttach: onAttach)))),
     OutlinedButton.icon(icon: const Icon(Icons.folder_open), label: const Text('Open file'),
       onPressed: () => _pick(context)),
+    if (cloud != null) OutlinedButton.icon(icon: const Icon(Icons.cloud_outlined),
+      label: const Text('Cloud files'), onPressed: () => Navigator.push(context,
+        MaterialPageRoute<void>(builder: (_) => OfficeLibrary(cloud: cloud!, kind: kind, onAttach: onAttach)))),
   ]);
 }
 
@@ -60,7 +64,7 @@ void _notice(BuildContext context, String text) {
   ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(text)));
 }
 
-Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8List bytes, AttachOffice? onAttach) async {
+Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8List bytes, AttachOffice? onAttach, OfficeCloud? cloud) async {
   final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
     title: const Text('Edit a simplified copy?'),
     content: Text('${switch (kind) {
@@ -80,14 +84,19 @@ Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8
     final pages = (jsonDecode(data.toDart) as List).cast<Map<String, dynamic>>();
     if (!context.mounted || route?.isCurrent != true) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) =>
-      OfficeEditor(kind: kind, onAttach: onAttach, initial: pages, filename: '${name.substring(0, name.lastIndexOf('.'))} copy')));
+      OfficeEditor(kind: kind, cloud: cloud, onAttach: onAttach, initial: pages, filename: '${name.substring(0, name.lastIndexOf('.'))} copy')));
   } catch (_) {
     if (context.mounted) _notice(context, 'Cannot import this file safely. It may be protected, partial or too large.');
   }
 }
 
 class OfficeEditor extends StatefulWidget {
-  const OfficeEditor({super.key, required this.kind, this.initial, this.filename = 'Untitled', this.onAttach});
+  const OfficeEditor({super.key, required this.kind, this.initial, this.filename = 'Untitled',
+      this.onAttach, this.cloud, this.scope, this.document, this.revision = 0});
+  final OfficeCloud? cloud;
+  final String? scope;
+  final String? document;
+  final int revision;
   final AttachOffice? onAttach;
   final OfficeKind kind;
   final List<Map<String, dynamic>>? initial;
@@ -96,7 +105,7 @@ class OfficeEditor extends StatefulWidget {
   State<OfficeEditor> createState() => _OfficeEditorState();
 }
 
-class _OfficeEditorState extends State<OfficeEditor> {
+class _OfficeEditorState extends State<OfficeEditor> with _CloudEditing {
   bool get excel => widget.kind == OfficeKind.xlsx;
   bool get slides => widget.kind == OfficeKind.pptx;
   late final name = TextEditingController(text: widget.filename);
@@ -176,7 +185,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
   }
 
   void changed(String _) {
-    if (!dirty) setState(() => dirty = true);
+    setState(markEdited);
   }
 
   Future<void> save({bool attach = false}) async {
@@ -231,6 +240,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
   }
 
   Future<void> leave() async {
+    _debounce?.cancel();
     final discard = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Discard unsaved edits?'),
       actions: [
@@ -238,8 +248,11 @@ class _OfficeEditorState extends State<OfficeEditor> {
         TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Discard')),
       ],
     ));
+    if (discard != true && mounted && pending && issue == null) {
+      await syncCloud();
+    }
     if (discard == true && mounted) {
-      setState(() => dirty = false);
+      setState(() {dirty = false; pending = false;});
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) Navigator.maybePop(context);
       });
@@ -256,7 +269,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
       onPressed: pages.length >= (excel ? 20 : 80) ? null : () => setState(() {
         addPage();
         select(pages.length-1);
-        dirty = true;
+        markEdited();
       })),
   ]);
 
@@ -264,7 +277,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
     key: ValueKey((index, key)), initialValue: page[key] as String,
     minLines: lines ?? 1, maxLines: lines == 1 ? 1 : null,
     decoration: InputDecoration(labelText: label, alignLabelWithHint: true),
-    onChanged: (text) => setState(() {page[key] = text; dirty = true;}),
+    onChanged: (text) => setState(() {page[key] = text; markEdited();}),
   );
 
   void editCell(String text) => setState(() {
@@ -274,7 +287,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
     } else {
       formulas.remove(cell);
     }
-    dirty = true;
+    markEdited();
     recalculate();
   });
 
@@ -326,8 +339,10 @@ class _OfficeEditorState extends State<OfficeEditor> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !dirty && !busy,
-    onPopInvokedWithResult: (popped, _) {if (!popped && !busy) leave();},
+    canPop: !dirty && !pending && !writing && !busy,
+    onPopInvokedWithResult: (popped, _) {if (!popped && !busy) {
+      if (writing) { _notice(context, 'Cloud save in progress.'); } else { leave(); }
+    }},
     child: Scaffold(
       appBar: AppBar(titleSpacing: 0, title: Text('iMail · ${widget.kind.label}',
           maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -340,6 +355,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
             if (busy) const LinearProgressIndicator(),
             TextField(controller: name, onChanged: changed, decoration: InputDecoration(
               labelText: 'File name', suffixText: '.${widget.kind.name}', helperText: 'Save downloads a copy to this device.')),
+            if (widget.cloud != null) cloudControls(),
             if (widget.onAttach != null) Align(alignment: Alignment.centerRight,
               child: FilledButton.tonalIcon(icon: const Icon(Icons.attach_email_outlined),
                 onPressed: busy ? null : () => save(attach: true),
@@ -348,7 +364,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
             if (slides) _SlideDesign(page, (theme, layout) => setState(() {
               page['theme'] = theme;
               page['layout'] = layout;
-              dirty = true;
+              markEdited();
             })),
             if (excel || slides) field('title', excel ? 'Sheet name' : 'Slide title'),
             const SizedBox(height: 12),
@@ -356,7 +372,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
               const Text('Format the current or selected paragraphs. Alignment applies to the whole document.'),
               _WordTools(words!, align, (a) => setState(() {
                 page['align'] = a;
-                dirty = true;
+                markEdited();
               }), () => changed('')),
               TextField(controller: words, minLines: 16, maxLines: null,
                 style: const TextStyle(color: Color(0xff172d29)),

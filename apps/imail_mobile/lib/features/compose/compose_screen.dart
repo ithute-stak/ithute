@@ -122,7 +122,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
       return;
     }
     final file = await Navigator.of(context).push(MaterialPageRoute<PlatformFile>(
-      builder: (_) => OfficeEditor(kind: kind, onAttach: (editor, file) async {
+      builder: (_) => OfficeEditor(kind: kind,
+          cloud: widget.api.sessionAddress == null ? null : OfficeCloud(widget.api, widget.api.sessionAddress!),
+          onAttach: (editor, file) async {
         final total = attachments.fold<int>(file.size, (sum, item) => sum + item.size);
         if (attachments.length >= 20 || total > maxBytes) {
           ScaffoldMessenger.of(editor).showSnackBar(const SnackBar(
