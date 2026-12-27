@@ -1,3 +1,4 @@
+import 'office_preview.dart' show OfficeCloud;
 import 'package:flutter/material.dart';
 import '../../core/mail_api.dart';
 import '../../core/offline_library.dart';
@@ -231,7 +232,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
             ],
             for (final attachment in (data['attachments'] as List? ?? []))
               if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder, accountId: widget.api.accountId, externalMailbox: widget.api.isExternal,
-                onAttach: officeMessage(widget.api, expected: widget.api.sessionAddress ?? '')),
+                cloud: OfficeCloud(widget.api, widget.api.sessionAddress ?? ''), onAttach: officeMessage(widget.api, expected: widget.api.sessionAddress ?? '')),
             const SizedBox(height: 20),
             Wrap(spacing: 8, runSpacing: 6, children: [
               for (final mode in ['reply', 'reply-all', 'forward'])

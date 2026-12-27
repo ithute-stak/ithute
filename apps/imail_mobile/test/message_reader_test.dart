@@ -82,7 +82,56 @@ class _PlainApi extends MailApi {
       path.endsWith('/conversation') ? {'items': []} : {'body_text': 'https://school.example/login?user=admin#invite=demo-token'};
 }
 
+class _CloudApi extends MailApi {
+  final writes = <Map<String, dynamic>>[];
+  bool conflict = false;
+
+  @override
+  Future<Map<String, dynamic>> request(String method, String path,
+      {Map<String, String>? query, Map<String, dynamic>? body}) async {
+    if (path == 'office/list') return {'scope': 'local'};
+    if (path != 'office/save') throw StateError('Unexpected request');
+    writes.add(body!);
+    if (conflict) throw const MailRequestFailed(409);
+    return {'revision': body['previous'] + 1, 'document': body['document']};
+  }
+}
+
 void main() {
+  testWidgets('private autosave opts in, coalesces edits and forks on conflict', (tester) async {
+    final api = _CloudApi();
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: OfficeEditor(kind: OfficeKind.docx,
+        cloud: OfficeCloud(api, 'test@example.invalid'))));
+    final field = find.byType(TextField).last;
+    await tester.enterText(field, 'Private');
+    await tester.pump(const Duration(seconds: 3));
+    expect(api.writes, isEmpty);
+    await tester.ensureVisible(find.text('Save to cloud'));
+    await tester.tap(find.text('Save to cloud'));
+    await tester.pumpAndSettle();
+    expect(api.writes.single['previous'], 0);
+    await tester.enterText(field, 'One');
+    await tester.enterText(field, 'Two');
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.writes.length, 1);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(api.writes.last['previous'], 1);
+    expect(api.writes.last['pages'][0]['text'], 'Two');
+    api.conflict = true;
+    await tester.enterText(field, 'Local change');
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    api.conflict = false;
+    await tester.ensureVisible(find.text('Save separate copy'));
+    await tester.tap(find.text('Save separate copy'));
+    await tester.pumpAndSettle();
+    expect(api.writes.last['document'], isNot(api.writes.first['document']));
+    expect(api.writes.last['previous'], 0);
+    expect(api.writes.last['pages'][0]['text'], 'Local change');
+  });
+
   for (final kind in OfficeKind.values) {
     testWidgets('create and protect unsaved ${kind.label} edits on narrow screens', (tester) async {
       tester.view.physicalSize = const Size(390, 850);

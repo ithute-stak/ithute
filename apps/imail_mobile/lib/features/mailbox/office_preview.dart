@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 import 'attachment_access.dart';
 import 'dart:typed_data';
+import 'dart:math' show Random;
+import '../../core/mail_api.dart';
 import 'package:file_picker/file_picker.dart';
 import 'attachment_download.dart';
 
 part 'office_editor.dart';
 part 'office_design.dart';
+part 'office_cloud.dart';
 
 enum OfficeKind {
   docx('Word', Icons.article_outlined, Color(0xff2455ac)),
@@ -30,7 +33,8 @@ enum OfficeKind {
 
 class OfficePreview extends StatefulWidget {
   const OfficePreview({super.key, required this.uri, required this.name,
-    required this.kind, this.accountId, this.onAttach});
+    required this.kind, this.accountId, this.onAttach, this.cloud});
+  final OfficeCloud? cloud;
   final AttachOffice? onAttach;
   final Uri uri;
   final String name;
@@ -116,7 +120,7 @@ class _OfficePreviewState extends State<OfficePreview> {
               : 'Text preview · Images and original layout omitted';
           return Column(children: [
             if (data['clipped'] != true)
-              TextButton.icon(onPressed: () => _editCopy(context, kind, widget.name, original, widget.onAttach),
+              TextButton.icon(onPressed: () => _editCopy(context, kind, widget.name, original, widget.onAttach, widget.cloud),
                 icon: const Icon(Icons.edit_outlined), label: const Text('Edit a copy')),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(data['clipped'] == true ? 'Partial preview · $note' : note,
