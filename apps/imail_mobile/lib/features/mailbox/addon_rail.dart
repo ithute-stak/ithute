@@ -105,9 +105,15 @@ class _Files extends StatelessWidget {
             itemCount: files.length + 1,
             itemBuilder: (_, index) {
               if (index == 0) {
-                return Text(files.isEmpty
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (kind != null) ...[
+                    OfficeActions(kind: kind!),
+                    const SizedBox(height: 20),
+                  ],
+                  Text(files.isEmpty
                     ? 'No $label attachments in the loaded messages in ${state.folder}.'
-                    : '${state.folder} · Loaded messages only');
+                    : '${state.folder} · Loaded messages only'),
+                ]);
               }
               final entry = files[index - 1];
               return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

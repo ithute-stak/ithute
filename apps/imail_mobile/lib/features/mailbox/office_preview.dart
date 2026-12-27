@@ -4,6 +4,11 @@ import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 import 'attachment_access.dart';
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
+import 'attachment_download.dart';
+
+part 'office_editor.dart';
 
 enum OfficeKind {
   docx('Word', Icons.article_outlined, Color(0xff2455ac)),
@@ -36,6 +41,7 @@ class OfficePreview extends StatefulWidget {
 }
 
 class _OfficePreviewState extends State<OfficePreview> {
+  late final Uint8List original;
   web.Worker? worker;
   final done = Completer<String>();
   late final Future<Map<String, dynamic>> result;
@@ -51,7 +57,8 @@ class _OfficePreviewState extends State<OfficePreview> {
     final bytes = await fetchAttachment(widget.uri, accountId: widget.accountId,
         limit: OfficePreview.limit);
     if (!mounted) throw StateError('Closed');
-    final engine = web.Worker('/webmail/mobile/office/preview.js'.toJS);
+    original = bytes;
+    final engine = web.Worker(_enginePath.toJS);
     worker = engine;
     try {
       engine.onmessage = ((web.MessageEvent e) {
@@ -106,6 +113,9 @@ class _OfficePreviewState extends State<OfficePreview> {
               ? 'Saved values only · Formulas are not recalculated'
               : 'Text preview · Images and original layout omitted';
           return Column(children: [
+            if (data['clipped'] != true)
+              TextButton.icon(onPressed: () => _editCopy(context, kind, widget.name, original),
+                icon: const Icon(Icons.edit_outlined), label: const Text('Edit a copy')),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(data['clipped'] == true ? 'Partial preview · $note' : note,
                   style: Theme.of(context).textTheme.bodySmall)),
