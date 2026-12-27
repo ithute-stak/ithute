@@ -36,6 +36,7 @@ from app.api.v1 import (
     external_webmail_smart,
     finance,
     finance_accounting,
+    general_ledger,
     finance_completion,
     finance_control,
     finance_documents,
@@ -152,6 +153,7 @@ api_router.include_router(finance_ops.router)
 api_router.include_router(finance_preferences.router)
 api_router.include_router(finance_reports.router)
 api_router.include_router(finance_accounting.router)
+api_router.include_router(general_ledger.router)
 api_router.include_router(finance_control.router)
 api_router.include_router(finance_governance.router)
 api_router.include_router(finance_completion.router)
