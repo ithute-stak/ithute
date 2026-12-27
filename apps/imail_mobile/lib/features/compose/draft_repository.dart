@@ -22,7 +22,13 @@ final invoiceLinks = Expando<InvoiceLink>();
 
 Map<String, dynamic> mailAttachment(PlatformFile file) => {
   'filename': file.name,
-  'content_type': file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream',
+  'content_type': switch (file.extension?.toLowerCase()) {
+    'pdf' => 'application/pdf',
+    'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    _ => 'application/octet-stream',
+  },
   'content_b64': base64Encode(file.bytes!),
   ...?invoiceLinks[file]?.toJson(),
 };
