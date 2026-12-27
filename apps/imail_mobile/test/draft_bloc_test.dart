@@ -1051,7 +1051,10 @@ void main() {
       expect(mailbox.state.folder, folder);
       expect(find.byTooltip('Expand sidebar'), findsOneWidget);
     }
-    await tester.tap(find.byTooltip('Business'));
+    final leftBusiness = find.descendant(of: find.byType(MailFolderNavigation),
+        matching: find.byTooltip('Business'));
+    expect(find.byTooltip('Business'), findsNWidgets(2));
+    await tester.tap(leftBusiness);
     await tester.pumpAndSettle();
     expect(find.byType(BusinessWorkspace), findsOneWidget);
     await tester.pageBack();
@@ -1061,7 +1064,7 @@ void main() {
     expect(find.byType(MailSettings), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Business'), findsOneWidget);
+    expect(leftBusiness, findsOneWidget);
     await tester.tap(find.byTooltip('Expand sidebar'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Letter 1'));
