@@ -7,6 +7,7 @@ import { MailIconRail } from "./mail-icon-rail";
 import Link from "next/link";
 import {
   Archive,
+  Activity,
   Building2,
   BrainCircuit,
   ArrowLeft,
@@ -1670,6 +1671,7 @@ export function HostedMailWorkspace({ initialSession }: { initialSession?: Sessi
                 </div>)}
               </section>}
             </nav>
+            <Link href="/imail/deliverability" target="_blank" rel="noopener" className="flex items-center gap-2 p-3 text-xs font-semibold"><Activity size={16} /> Deliverability (owner)</Link>
             <div className="mt-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-white/10 dark:bg-white/[.035]"><p className="truncate text-xs font-black text-slate-800 dark:text-white">{displayName || address}</p>{displayName ? <p className="mt-0.5 truncate text-[10px] font-medium text-slate-500">{address}</p> : null}<Link href="/webmail/settings" className="mt-2 inline-flex text-[10px] font-black text-[color:var(--imail-brand)] hover:underline">Full mailbox settings</Link></div>
           </div>
         </aside>
@@ -1682,6 +1684,7 @@ export function HostedMailWorkspace({ initialSession }: { initialSession?: Sessi
           shortcuts={[
             { label: "Starred", icon: <Star size={17} />, active: inboxView === "starred", open: () => openVirtualView("starred") },
             { label: "Business contacts", icon: <UsersRound size={17} />, active: !!activeBusinessContact, open: () => { setContactsExpanded(true); toggleSidebar(); } },
+            { label: "Deliverability (owner)", icon: <Activity size={17} />, active: false, open: () => { window.open("/imail/deliverability", "_blank", "noopener"); } },
             { label: "Attachments", icon: <Paperclip size={17} />, active: inboxView === "attachments", open: () => openVirtualView("attachments") },
           ]}
           settings={() => setSettingsOpen(true)}

@@ -15,6 +15,7 @@ from app.api.v1 import (
     corporate_quotations,
     customer_applications,
     deliverability,
+    deliverability_dashboard,
     dns,
     dns_phase5,
     domain_onboarding,
@@ -127,6 +128,7 @@ api_router.include_router(platform_mail_attachments.router)
 api_router.include_router(platform_mail_forwarding.router)
 api_router.include_router(professional_email.router)
 api_router.include_router(deliverability.router)
+api_router.include_router(deliverability_dashboard.router)
 api_router.include_router(mail_intelligence.router)
 api_router.include_router(mail_operations.router)
 api_router.include_router(backups.router)
