@@ -390,7 +390,10 @@ class SafeMailBody extends StatelessWidget {
               if (parent.attributes['role'] == 'presentation') return <String, String>{};
               break;
             }
-            return {'padding': '9px', 'border': '1px solid $edge',
+            // Email templates often nest unmarked tables just to position text.
+            // Keep column spacing for data without drawing a grid around the layout.
+            final single = element.parent?.children.length == 1;
+            return {'padding': single ? '3px 0' : '6px 9px',
               if (element.localName == 'th') 'background-color': panel};
           case 'table':
             return {'border-collapse': 'collapse', 'max-width': '100%'};
