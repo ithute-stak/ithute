@@ -1,8 +1,8 @@
 part of 'office_preview.dart';
 
-const _enginePath = '/webmail/mobile/office/preview.js?v=2';
+const _enginePath = '/webmail/mobile/office/preview.js?v=3';
 
-Future<JSAny> _convert(OfficeKind kind, {Uint8List? bytes, String? model}) async {
+Future<JSAny> _convert(OfficeKind kind, {Uint8List? bytes, String? model, bool calculate = false}) async {
   final engine = web.Worker(_enginePath.toJS);
   final reply = Completer<JSAny>();
   try {
@@ -13,7 +13,7 @@ Future<JSAny> _convert(OfficeKind kind, {Uint8List? bytes, String? model}) async
       if (!reply.isCompleted) reply.completeError(StateError('Worker unavailable'));
     }).toJS;
     engine.postMessage({
-      'kind': kind.name, 'action': bytes == null ? 'save' : 'edit',
+      'kind': kind.name, 'action': calculate ? 'calculate' : bytes == null ? 'save' : 'edit',
       if (bytes != null) 'bytes': bytes.toJS,
       if (model != null) 'model': model,
     }.jsify());
@@ -61,10 +61,10 @@ Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8
   final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
     title: const Text('Edit a simplified copy?'),
     content: Text('${switch (kind) {
-      OfficeKind.docx => 'Only visible text is imported. Tables become plain text.',
-      OfficeKind.xlsx => 'Only visible sheets and displayed values are imported. Formulas become saved values or a missing-value label. Numeric text may become numbers.',
-      OfficeKind.pptx => 'Only text from visible slides is imported. The first line becomes the slide title.',
-    }} Images, comments and original formatting are omitted. The original stays unchanged.'),
+      OfficeKind.docx => 'Visible text and supported paragraph styles are imported. Each paragraph uses its first text style and the document uses one alignment. Tables become plain text.',
+      OfficeKind.xlsx => 'Only visible rows and sheets are imported. Supported same-sheet formulas recalculate from these values. Other formulas become saved values or a missing-value label. Numeric text may become numbers.',
+      OfficeKind.pptx => 'Visible text and iMail slide designs are imported. The first line becomes the slide title.',
+    }} Images, comments and unsupported formatting are omitted. The original stays unchanged.'),
     actions: [
       TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
       FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create copy')),
@@ -103,6 +103,30 @@ class _OfficeEditorState extends State<OfficeEditor> {
   bool dirty = false, busy = false;
   String cell = 'A1';
   final value = TextEditingController();
+  _Paragraphs? words;
+  Timer? timer;
+  int generation = 0;
+  Map<String, dynamic> answers = {};
+  Map get formulas => (page['fx'] ??= <String, bool>{}) as Map;
+  String get align => page['align'] as String? ?? 'left';
+
+  void recalculate() {
+    final ticket = ++generation;
+    timer?.cancel();
+    answers = {};
+    if (formulas.isEmpty) return;
+    timer = Timer(const Duration(milliseconds: 220), () async {
+      try {
+        final result = await _convert(widget.kind, model: jsonEncode(page), calculate: true) as JSString;
+        if (mounted && ticket == generation) {
+          setState(() => answers = jsonDecode(result.toDart) as Map<String, dynamic>);
+        }
+      } catch (_) {
+        if (mounted && ticket == generation) _notice(context, 'Could not calculate this sheet.');
+      }
+    });
+  }
+
   final horizontal = ScrollController();
   final vertical = ScrollController();
 
@@ -111,6 +135,9 @@ class _OfficeEditorState extends State<OfficeEditor> {
     super.initState();
     if (pages.isEmpty) addPage();
     select(0);
+    if (!excel && !slides) {
+      words = _Paragraphs(page['text'] as String, (page['formats'] ??= <dynamic>[]) as List);
+    }
   }
 
   void addPage() {
@@ -122,6 +149,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
   }
 
   void select(int next, [String ref = 'A1']) {
+    final reload = index != next || generation == 0;
     if (index != next) {
       if (horizontal.hasClients) horizontal.jumpTo(0);
       if (vertical.hasClients) vertical.jumpTo(0);
@@ -129,10 +157,13 @@ class _OfficeEditorState extends State<OfficeEditor> {
     index = next;
     cell = ref;
     value.text = cells[cell] as String? ?? '';
+    if (excel && reload) recalculate();
   }
 
   @override
   void dispose() {
+    timer?.cancel();
+    words?.dispose();
     name.dispose();
     value.dispose();
     horizontal.dispose();
@@ -159,6 +190,10 @@ class _OfficeEditorState extends State<OfficeEditor> {
       _notice(context, 'Use distinct sheet names of 1–31 characters without special characters.');
       return;
     }
+    if (excel && answers.values.any((v) => v.toString().startsWith('#'))) {
+      _notice(context, 'Correct the formula errors before saving.');
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() => busy = true);
     final snapshot = jsonEncode(pages);
@@ -179,7 +214,7 @@ class _OfficeEditorState extends State<OfficeEditor> {
       setState(() => dirty = jsonEncode(pages) != snapshot);
       _notice(context, 'Download requested for $filename. Check your downloads before closing.');
     } catch (_) {
-      if (mounted) _notice(context, 'Could not export safely. Check the size and length of your text. Your edits are still here.');
+      if (mounted) _notice(context, excel ? 'Check formulas and cell lengths on every sheet. Your edits are still here.' : 'Could not export safely. Check the size and length of your text. Your edits are still here.');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -219,15 +254,35 @@ class _OfficeEditorState extends State<OfficeEditor> {
     key: ValueKey((index, key)), initialValue: page[key] as String,
     minLines: lines ?? 1, maxLines: lines == 1 ? 1 : null,
     decoration: InputDecoration(labelText: label, alignLabelWithHint: true),
-    onChanged: (text) {page[key] = text; changed(text);},
+    onChanged: (text) => setState(() {page[key] = text; dirty = true;}),
   );
+
+  void editCell(String text) => setState(() {
+    cells[cell] = text;
+    if (text.startsWith('=')) {
+      formulas[cell] = true;
+    } else {
+      formulas.remove(cell);
+    }
+    dirty = true;
+    recalculate();
+  });
 
   Widget grid() {
     final colors = Theme.of(context).colorScheme;
     return Column(children: [
       TextField(controller: value, decoration: InputDecoration(labelText: 'Cell $cell',
-        helperText: 'Values only. Formulas are stored as text.'),
-        onChanged: (text) => setState(() {cells[cell] = text; dirty = true;})),
+        helperText: formulas[cell] == true ? 'Result  ${answers[cell] ?? "…"}' : 'Try =SUM(A1:A5) in a different cell',
+        suffixIcon: PopupMenuButton<String>(tooltip: 'Insert function',
+          icon: const Icon(Icons.functions), onSelected: (fn) {
+            final text = '=$fn()';
+            value.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length-1));
+            editCell(text);
+          }, itemBuilder: (_) => [
+            for (final fn in ['SUM','AVERAGE','COUNT','MIN','MAX'])
+              PopupMenuItem(value: fn, child: Text(fn)),
+          ])),
+        onChanged: editCell),
       const SizedBox(height: 10),
       SizedBox(height: 360, child: Scrollbar(controller: horizontal, thumbVisibility: true,
         notificationPredicate: (event) => event.metrics.axis == Axis.horizontal,
@@ -253,7 +308,8 @@ class _OfficeEditorState extends State<OfficeEditor> {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(border: Border.all(
             color: selected ? colors.primary : colors.outlineVariant, width: selected ? 2 : .4)),
-          child: Text(row == 0 ? column : cells[ref] as String? ?? '',
+          child: Text(row == 0 ? column : formulas[ref] == true
+              ? answers[ref]?.toString() ?? '…' : cells[ref] as String? ?? '',
             overflow: TextOverflow.ellipsis, maxLines: 1))),
     ));
   }
@@ -275,9 +331,29 @@ class _OfficeEditorState extends State<OfficeEditor> {
             TextField(controller: name, onChanged: changed, decoration: InputDecoration(
               labelText: 'File name', suffixText: '.${widget.kind.name}', helperText: 'Save downloads a copy to this device.')),
             if (excel || slides) switcher(),
+            if (slides) _SlideDesign(page, (theme, layout) => setState(() {
+              page['theme'] = theme;
+              page['layout'] = layout;
+              dirty = true;
+            })),
             if (excel || slides) field('title', excel ? 'Sheet name' : 'Slide title'),
             const SizedBox(height: 12),
-            if (excel) grid() else field('text', slides ? 'Slide text' : 'Document text', lines: slides ? 7 : 16),
+            if (excel) grid() else if (slides) field('text', 'Slide text', lines: 7) else ...[
+              const Text('Format the current or selected paragraphs. Alignment applies to the whole document.'),
+              _WordTools(words!, align, (a) => setState(() {
+                page['align'] = a;
+                dirty = true;
+              }), () => changed('')),
+              TextField(controller: words, minLines: 16, maxLines: null,
+                style: const TextStyle(color: Color(0xff172d29)),
+                cursorColor: const Color(0xff145948),
+                textAlign: const {'left':TextAlign.left,'center':TextAlign.center,
+                  'right':TextAlign.right,'both':TextAlign.justify}[align] ?? TextAlign.left,
+                decoration: const InputDecoration(labelText: 'Document text',
+                  labelStyle: TextStyle(color: Color(0xff145948)),
+                  alignLabelWithHint: true, filled: true, fillColor: Colors.white),
+                onChanged: (text) {page['text'] = text; changed(text);}),
+            ],
           ])),
         ),
       ))),

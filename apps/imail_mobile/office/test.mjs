@@ -65,3 +65,33 @@ test('reject unsafe sheets and clipped exports',async()=>{
   }
   assert.equal(await call({kind:'docx',action:'save',model:JSON.stringify([page('','x'.repeat(4001))])}),'')
 })
+
+test('live GenOffice arithmetic, aggregate ranges, dependencies and cached Excel results',async()=>{
+  const p=page('Sales','',{A1:'10',A2:'20',B1:'=SUM(A1:A2)',B2:'=(B1+5)*2',C1:'=AVERAGE(A1:A2)',C2:'=COUNT(A1:B2)',D1:'=MIN(A1,A2)+MAX(A1:A2)',D2:'=1+1'})
+  p.fx={B1:true,B2:true,C1:true,C2:true,D1:true}
+  const stats=async()=>JSON.parse(await call({action:'calculate',model:JSON.stringify(p)}))
+  assert.deepEqual(await stats(),{B1:'30',B2:'70',C1:'15',C2:'4',D1:'30'})
+  p.cells.A2='40'
+  assert.equal((await stats()).B2,'110')
+  const bytes=await call({action:'save',kind:'xlsx',model:JSON.stringify([p])})
+  assert.ok(bytes.length>200)
+  assert.deepEqual(JSON.parse(await call({action:'edit',kind:'xlsx',bytes})),[p])
+  assert.equal(JSON.parse(await call({kind:'xlsx',bytes})).sections[0].blocks[0].rows[2][2],'110')
+})
+
+test('no unsafe, erroneous or circular Excel export',async()=>{
+  for(const f of ['=A1','=1/0','=A251','=SUM(A1:Z250)','=Book!A1','=HYPERLINK("bad")','=1+','=WEBSERVICE(A2)']){
+    const p={...page('Sales','',{A1:f}),fx:{A1:true}}
+    assert.match(JSON.parse(await call({action:'calculate',model:JSON.stringify(p)})).A1,/^#/)
+    assert.equal(await call({kind:'xlsx',action:'save',model:JSON.stringify([p])}),'')
+  }
+})
+test('Word paragraph formatting and slide-specific designs survive reopening',async()=>{
+  for(const [kind,pages] of [
+    ['docx',[{...page('','Heading\nBody'),align:'center',formats:[{size:28,color:'145948',bold:true},{italic:true,highlight:true,underline:true}]}]],
+    ['pptx',[{...page('Cover','Intro'),theme:1,layout:1},{...page('Review','Content'),theme:3,layout:2}]],
+  ]) {
+    const bytes=await call({kind,action:'save',model:JSON.stringify(pages)})
+    assert.deepEqual(JSON.parse(await call({kind,action:'edit',bytes})),pages)
+  }
+})

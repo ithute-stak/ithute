@@ -1,3 +1,4 @@
+GenOffice Phase 3 also includes packages/xlsx-gateway/src/domain/pivot-formula.ts from the same source snapshot.
 GenOffice blank DOCX, XLSX and PPTX packages from apps/shell/build/shell-new are embedded unchanged in the Office worker.
 iMail Office preview uses portions of GenOffice (zip-gate, file-parse and xlsx-gateway).
 GenOffice

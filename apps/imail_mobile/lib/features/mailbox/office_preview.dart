@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'attachment_download.dart';
 
 part 'office_editor.dart';
+part 'office_design.dart';
 
 enum OfficeKind {
   docx('Word', Icons.article_outlined, Color(0xff2455ac)),
