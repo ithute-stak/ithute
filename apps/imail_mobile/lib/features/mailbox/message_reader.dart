@@ -158,8 +158,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
     return Card(elevation: 0, clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.only(top: 10, bottom: 6),
       color: open ? colors.surfaceContainerLowest : colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: theme.colorScheme.outlineVariant)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ListTile(
           tileColor: open ? colors.surfaceContainer : null,
@@ -214,10 +213,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
               Expanded(child: Text(html.trim().isNotEmpty ? 'Safe formatted view · Remote content blocked' : 'Safe text view · Remote content blocked',
                 style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant))),
             ]),
-            const SizedBox(height: 14),
-            Container(width: 42, height: 3, decoration: BoxDecoration(color: colors.tertiary,
-              borderRadius: BorderRadius.circular(4))),
-            const SizedBox(height: 14),
+            const SizedBox(height: 18),
             if (html.trim().isNotEmpty) ...[
               SafeMailBody(html: html, plain: plain, images: data['inline_images'] as Map? ?? const {}),
               if (plain.trim().isNotEmpty) ExpansionTile(tilePadding: EdgeInsets.zero, dense: true,
@@ -235,13 +231,12 @@ class _ThreadMessageState extends State<_ThreadMessage> {
             ],
             for (final attachment in (data['attachments'] as List? ?? []))
               if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder, accountId: widget.api.accountId),
-            const Divider(height: 28),
+            const SizedBox(height: 20),
             Wrap(spacing: 8, runSpacing: 6, children: [
               for (final mode in ['reply', 'reply-all', 'forward'])
-                OutlinedButton.icon(
-                  style: mode == 'reply' ? OutlinedButton.styleFrom(
-                    foregroundColor: colors.onPrimary, backgroundColor: colors.primary,
-                    side: BorderSide.none) : null,
+                TextButton.icon(
+                  style: mode == 'reply' ? TextButton.styleFrom(
+                    foregroundColor: colors.onPrimary, backgroundColor: colors.primary) : null,
                   onPressed: () async {
                   String address = '';
                   try { address = (await widget.api.get('session'))['address']?.toString() ?? ''; } catch (_) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to verify mailbox session. Try again.'))); return; }
@@ -249,7 +244,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
                   await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ComposeScreen(api: widget.api, original: data, mode: mode, address: address)));
                 }, icon: Icon(mode == 'reply' ? Icons.reply : mode == 'reply-all' ? Icons.reply_all : Icons.forward), label: Text(mode == 'reply' ? 'Reply' : mode == 'reply-all' ? 'Reply all' : 'Forward')),
               if (widget.folder != 'Drafts' && (plain.isNotEmpty || html.isNotEmpty))
-                OutlinedButton.icon(onPressed: () => saveOffline(data,
+                TextButton.icon(onPressed: () => saveOffline(data,
                   plain.trim().isNotEmpty ? plain : parser.parseFragment(html).text ?? ''),
                   icon: const Icon(Icons.offline_pin_outlined), label: const Text('Save offline')),
             ]),

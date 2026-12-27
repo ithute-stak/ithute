@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/parser.dart' as parser;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
@@ -7,6 +8,29 @@ import 'package:imail_mobile/features/mailbox/conversation.dart';
 
 void main() {
   for (final dark in [false, true]) {
+    testWidgets('nested invoice layouts stay borderless (dark $dark)', (tester) async {
+      await tester.pumpWidget(MaterialApp(theme: dark ? ThemeData.dark() : ThemeData.light(),
+        home: const Scaffold(body: SingleChildScrollView(child: SizedBox(width: 320,
+          child: SafeMailBody(html:
+            '<table border="1"><tr><td style="border:1px solid black">'
+            '<table><tr><td><a href="https://example.org">View invoice</a></td></tr></table>'
+            '<table><tr><th>Amount</th><td>M120</td></tr></table></td></tr></table>'),
+        )))));
+      await tester.pumpAndSettle();
+      final html = tester.widget<HtmlWidget>(find.byType(HtmlWidget));
+      final fragment = parser.parseFragment(html.html);
+      expect(fragment.querySelectorAll('td, th'), hasLength(4));
+      for (final cell in fragment.querySelectorAll('td, th')) {
+        expect(cell.attributes['style'] ?? '', isNot(contains('border')));
+        final styles = html.customStylesBuilder!(cell)!;
+        expect(styles.containsKey('border'), isFalse);
+        if (cell.localName == 'th') expect(styles.containsKey('background-color'), isTrue);
+      }
+      expect(fragment.querySelector('a')?.attributes['href'], 'https://example.org');
+      expect(find.textContaining('M120', findRichText: true), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('verification mail preserves details and copy action (dark $dark)', (tester) async {
       await tester.binding.setSurfaceSize(Size(dark ? 320 : 820, 1100));
       addTearDown(() => tester.binding.setSurfaceSize(null));
