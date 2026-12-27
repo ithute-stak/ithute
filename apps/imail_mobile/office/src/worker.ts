@@ -1,3 +1,4 @@
+import {write} from './write'
 // GenOffice's archive and OPC primitives run off the UI thread. Only inert values
 // cross the worker boundary. No DOM, network, formula engine or HTML rendering.
 import { SaxesParser } from 'saxes'
@@ -54,7 +55,7 @@ function content(e:Element):string {
   return e.children.map(content).join('')
 }
 
-async function preview(bytes:Uint8Array,kind:string) {
+async function preview(bytes:Uint8Array,kind:string,editing=false) {
   check(bytes.length<=8*MB && bytes[0]===80 && bytes[1]===75)
   const parts = new Map<string, ReturnType<typeof scanParts>[number]>()
   let size = 0, budget = 24*MB, remaining=240000, clipped=false
@@ -104,11 +105,11 @@ async function preview(bytes:Uint8Array,kind:string) {
       for (const c of e.children) {
         if (!remaining||blocks.length>=1200) {clipped=true;break}
         if (c.name==='p') {
-          const text=content(c).trim()
+          const text=editing?content(c):content(c).trim()
           const props=child(c,'pPr')
           const style=val(child(props,'pStyle'))||''
-          if (text) blocks.push({kind:/^(heading|title)/i.test(style)?'heading':'paragraph',
-            text:take((child(props,'numPr')?'• ':'')+text)})
+          if (editing||text) blocks.push({kind:/^(heading|title)/i.test(style)?'heading':'paragraph',
+            text:take((!editing&&child(props,'numPr')?'• ':'')+text)})
         } else if (c.name==='tbl') {
           const rows:string[][]=[]
           for (const tr of c.children.filter(x=>x.name==='tr')) {
@@ -142,8 +143,8 @@ async function preview(bytes:Uint8Array,kind:string) {
         const blocks:Block[]=[]
         for(const p of descendants(slide,'p')) {
           if(blocks.length>=100||!remaining){clipped=true;break}
-          const s=content(p).trim()
-          if(s) blocks.push({kind:blocks.length?'paragraph':'heading',text:take(s)})
+          const s=editing?content(p):content(p).trim()
+          if(editing||s) blocks.push({kind:blocks.length?'paragraph':'heading',text:take(s)})
         }
         sections.push({label:'Slide '+number,blocks})
       }
@@ -202,7 +203,49 @@ async function preview(bytes:Uint8Array,kind:string) {
   return {sections,clipped}
 }
 
+function draft(kind:string, model:{sections:Section[],clipped:boolean}) {
+  check(!model.clipped)
+  return model.sections.map(section=>{
+    const cells:Record<string,string>={}
+    const lines:string[]=[]
+    for(const block of section.blocks) {
+      if(block.kind==='grid') {
+        for(const [row,...values] of block.rows!.slice(1)) {
+          check(/^[1-9]\d{0,2}$/.test(row) && +row<=250)
+          values.forEach((v,i)=>{
+            const key=String.fromCharCode(65+i)+row
+            if(!v) return
+            check(!(key in cells))
+            cells[key]=v
+          })
+        }
+      } else if(block.rows) {
+        for(const row of block.rows) lines.push(row.join('\t'))
+      } else lines.push(block.text??'')
+    }
+    const title=kind==='pptx'?lines.shift()??'':kind==='xlsx'?section.label:''
+    return {title,text:lines.join('\n'),cells}
+  })
+}
+
 self.onmessage=async ({data})=>{
-  try { self.postMessage(JSON.stringify(await preview(data.bytes,data.kind))) }
-  catch { self.postMessage('') }
+  try {
+    if(data.action==='save') {
+      const pages=JSON.parse(data.model)
+      check(data.model.length<=1500000)
+      const result=await write(data.kind,pages)
+      // Reject output that would be clipped or unreadable on the next edit.
+      const readBack=draft(data.kind,await preview(result,data.kind,true))
+      for(const [i,p] of readBack.entries()) {
+        const original=pages[i]
+        check(p.text===original.text && p.title===original.title)
+        for(const [ref,value] of Object.entries(original.cells)) check((p.cells[ref]??'')===value)
+      }
+      check(readBack.length===pages.length)
+      self.postMessage(result)
+    } else {
+      const model=await preview(data.bytes,data.kind,data.action==='edit')
+      self.postMessage(JSON.stringify(data.action==='edit'?draft(data.kind,model):model))
+    }
+  } catch { self.postMessage('') }
 }

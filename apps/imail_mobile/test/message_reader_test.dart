@@ -3,6 +3,7 @@
 library;
 
 import 'dart:js_interop';
+import 'package:imail_mobile/features/mailbox/office_preview.dart';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:imail_mobile/features/mailbox/addon_rail.dart';
 import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
@@ -82,6 +83,39 @@ class _PlainApi extends MailApi {
 }
 
 void main() {
+  for (final kind in OfficeKind.values) {
+    testWidgets('create and protect unsaved ${kind.label} edits on narrow screens', (tester) async {
+      tester.view.physicalSize = const Size(390, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: OfficeActions(kind: kind))));
+      await tester.tap(find.text('New ${kind.label}'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OfficeEditor), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'Office content');
+      await tester.pumpAndSettle();
+      if (kind != OfficeKind.docx) {
+        await tester.tap(find.byTooltip(kind == OfficeKind.xlsx ? 'Add sheet' : 'Add slide'));
+        await tester.pumpAndSettle();
+        expect(find.text('Office content'), findsNothing);
+        await tester.tap(find.byTooltip('Previous'));
+        await tester.pumpAndSettle();
+        expect(find.text('Office content'), findsWidgets);
+      }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Office content'), findsWidgets);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OfficeEditor), findsNothing);
+    });
+  }
+
   testWidgets('external rail shows names on hover and scopes files to folder and type', (tester) async {
     final api = MailApi.workspace(Uri.parse('https://example.test/webmail/mobile/?external=1'));
     addTearDown(api.close);
