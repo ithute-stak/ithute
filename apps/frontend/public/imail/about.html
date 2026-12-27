@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iMail Deliverability · Ithute Digital Solutions</title>
+  <meta name="description" content="How Ithute checks email authentication and uses read-only Google Postmaster Tools statistics to investigate delivery problems.">
+  <link rel="stylesheet" href="/imail/public.css">
+  <link rel="icon" href="/brand/imail-mark.webp">
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><img src="/brand/imail-mark.webp" alt="">Ithute Digital Solutions</a>
+  <a href="/imail/privacy.html">Privacy policy</a>
+</header>
+<main>
+  <div class="hero">
+    <small>Email health · Lesotho</small>
+    <h1>iMail Deliverability</h1>
+    <p>Ithute’s platform owners use this dashboard to investigate why outgoing email may be rejected, delayed or marked as spam across the domains hosted on iMail.</p>
+    <div class="actions">
+      <a class="button" href="/imail/deliverability">Open owner dashboard →</a>
+      <a href="/imail/privacy.html">How we use Google data</a>
+    </div>
+  </div>
+  <div class="grid">
+    <section>
+      <h2>Domain authentication</h2>
+      <p>Public DNS checks show whether SPF is published, whether a DKIM key matches the managed key and which DMARC policy the domain publishes.</p>
+    </section>
+    <section>
+      <h2>Gmail delivery</h2>
+      <p>With the Google account holder’s consent, iMail reads aggregate spam complaint rates, delivery errors and rejections linked to low IP reputation from Google Postmaster Tools.</p>
+    </section>
+    <section>
+      <h2>Sender reputation</h2>
+      <p>A separate SpamCop lookup checks the shared sending IP. These signals help owners investigate delivery issues. They cannot establish where an individual message landed.</p>
+    </section>
+  </div>
+  <section>
+    <h2>What Google authorisation allows</h2>
+    <p>The connector requests read-only Postmaster statistics for domains the account can access. It cannot read Gmail messages or send email. Viewing this page requires no account. Only signed-in iMail platform owners can see the private report.</p>
+  </section>
+</main>
+<footer>
+  <span>Ithute Digital Solutions · Lesotho</span>
+  <a href="mailto:thekoetlisi@ithute.co.ls">thekoetlisi@ithute.co.ls</a>
+  <a href="/imail/privacy.html">Privacy policy</a>
+</footer>
+</body>
+</html>
