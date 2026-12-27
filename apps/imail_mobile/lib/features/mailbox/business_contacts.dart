@@ -182,7 +182,8 @@ class _RelationshipState extends State<_Relationship> with _ContactSync<_Relatio
       if (rows.isEmpty) Padding(padding: const EdgeInsets.all(20), child: Text('No $title yet')),
       for (final row in rows.whereType<_Row>())
         if (title == 'documents')
-          AttachmentTile(attachment: row, uid: row['message_uid'].toString(), folder: row['folder'] ?? 'INBOX', accountId: widget.api.accountId)
+          AttachmentTile(attachment: row, uid: row['message_uid'].toString(), folder: row['folder'] ?? 'INBOX', accountId: widget.api.accountId,
+            onAttach: officeMessage(widget.api, expected: widget.address))
         else ListTile(
           title: Text((row['subject'] ?? row['text'] ?? row['name'] ?? row['email'] ?? '').toString(), maxLines: title == 'emails' ? 2 : null),
           subtitle: Text([row['email'], row['folder'], row['date'], if (action == 'chat') row['from'], row['due_at'], row['created_at']]

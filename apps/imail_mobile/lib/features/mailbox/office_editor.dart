@@ -23,8 +23,11 @@ Future<JSAny> _convert(OfficeKind kind, {Uint8List? bytes, String? model, bool c
   }
 }
 
+typedef AttachOffice = Future<void> Function(BuildContext editor, PlatformFile file);
+
 class OfficeActions extends StatelessWidget {
-  const OfficeActions({super.key, required this.kind});
+  const OfficeActions({super.key, required this.kind, this.onAttach});
+  final AttachOffice? onAttach;
   final OfficeKind kind;
 
   Future<void> _pick(BuildContext context) async {
@@ -37,7 +40,7 @@ class OfficeActions extends StatelessWidget {
           OfficeKind.detect(file.name) != kind) {
         throw const FormatException();
       }
-      await _editCopy(context, kind, file.name, file.bytes!);
+      await _editCopy(context, kind, file.name, file.bytes!, onAttach);
     } catch (_) {
       if (context.mounted) _notice(context, 'Choose a .${kind.name} file up to 8 MB.');
     }
@@ -47,7 +50,7 @@ class OfficeActions extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(spacing: 10, runSpacing: 8, children: [
     FilledButton.icon(icon: const Icon(Icons.add), label: Text('New ${kind.label}'),
       onPressed: () => Navigator.push(context, MaterialPageRoute<void>(
-        builder: (_) => OfficeEditor(kind: kind)))),
+        builder: (_) => OfficeEditor(kind: kind, onAttach: onAttach)))),
     OutlinedButton.icon(icon: const Icon(Icons.folder_open), label: const Text('Open file'),
       onPressed: () => _pick(context)),
   ]);
@@ -57,7 +60,7 @@ void _notice(BuildContext context, String text) {
   ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(text)));
 }
 
-Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8List bytes) async {
+Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8List bytes, AttachOffice? onAttach) async {
   final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
     title: const Text('Edit a simplified copy?'),
     content: Text('${switch (kind) {
@@ -77,14 +80,15 @@ Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8
     final pages = (jsonDecode(data.toDart) as List).cast<Map<String, dynamic>>();
     if (!context.mounted || route?.isCurrent != true) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) =>
-      OfficeEditor(kind: kind, initial: pages, filename: '${name.substring(0, name.lastIndexOf('.'))} copy')));
+      OfficeEditor(kind: kind, onAttach: onAttach, initial: pages, filename: '${name.substring(0, name.lastIndexOf('.'))} copy')));
   } catch (_) {
     if (context.mounted) _notice(context, 'Cannot import this file safely. It may be protected, partial or too large.');
   }
 }
 
 class OfficeEditor extends StatefulWidget {
-  const OfficeEditor({super.key, required this.kind, this.initial, this.filename = 'Untitled'});
+  const OfficeEditor({super.key, required this.kind, this.initial, this.filename = 'Untitled', this.onAttach});
+  final AttachOffice? onAttach;
   final OfficeKind kind;
   final List<Map<String, dynamic>>? initial;
   final String filename;
@@ -175,9 +179,10 @@ class _OfficeEditorState extends State<OfficeEditor> {
     if (!dirty) setState(() => dirty = true);
   }
 
-  Future<void> save() async {
+  Future<void> save({bool attach = false}) async {
+    if (busy) return;
     final title = name.text.trim().replaceFirst(RegExp('[.]' + widget.kind.name + r'$', caseSensitive: false), '');
-    if (title.isEmpty || title.length > 140 || RegExp(r'[\\/:*?"<>|]').hasMatch(title)) {
+    if (title.isEmpty || title.length > 140 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(title) || RegExp(r'[\\/:*?"<>|]').hasMatch(title)) {
       _notice(context, 'Choose a short file name without special characters.');
       return;
     }
@@ -202,12 +207,17 @@ class _OfficeEditorState extends State<OfficeEditor> {
       if (!mounted) return;
       if (!output.isA<JSUint8Array>()) throw const FormatException();
       final bytes = (output as JSUint8Array).toDart;
+      final filename = '$title.${widget.kind.name}';
+      if (attach) {
+        // Attach a snapshot. This is not a local save, so keep the unsaved-edits guard.
+        await widget.onAttach!(context, PlatformFile(name: filename, size: bytes.length, bytes: bytes));
+        return;
+      }
       final mime = switch (widget.kind) {
         OfficeKind.docx => 'wordprocessingml.document',
         OfficeKind.xlsx => 'spreadsheetml.sheet',
         OfficeKind.pptx => 'presentationml.presentation',
       };
-      final filename = '$title.${widget.kind.name}';
       await saveBytes(bytes, filename, type: 'application/vnd.openxmlformats-officedocument.$mime',
           deferCleanup: true);
       if (!mounted) return;
@@ -330,6 +340,10 @@ class _OfficeEditorState extends State<OfficeEditor> {
             if (busy) const LinearProgressIndicator(),
             TextField(controller: name, onChanged: changed, decoration: InputDecoration(
               labelText: 'File name', suffixText: '.${widget.kind.name}', helperText: 'Save downloads a copy to this device.')),
+            if (widget.onAttach != null) Align(alignment: Alignment.centerRight,
+              child: FilledButton.tonalIcon(icon: const Icon(Icons.attach_email_outlined),
+                onPressed: busy ? null : () => save(attach: true),
+                label: const Text('Attach to email'))),
             if (excel || slides) switcher(),
             if (slides) _SlideDesign(page, (theme, layout) => setState(() {
               page['theme'] = theme;

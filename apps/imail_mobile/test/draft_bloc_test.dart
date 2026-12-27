@@ -3,6 +3,8 @@
 library;
 
 import 'dart:async';
+import 'dart:typed_data';
+import 'package:imail_mobile/features/mailbox/office_preview.dart';
 import 'package:imail_mobile/core/theme_preferences.dart';
 import 'package:web/web.dart' as web;
 import 'package:imail_mobile/core/imail_brand.dart';
@@ -507,6 +509,60 @@ class _AccountsApi extends MailApi {
 }
 
 void main() {
+  test('Office attachments retain content and MIME type', () {
+    for (final entry in const {'DOCX':'wordprocessingml.document', 'xlsx':'spreadsheetml.sheet',
+        'pptx':'presentationml.presentation'}.entries) {
+      final file = PlatformFile(name: 'Report.${entry.key}', size: 3, bytes: Uint8List.fromList([1,2,3]));
+      final body = mailAttachment(file);
+      expect(body['content_type'], 'application/vnd.openxmlformats-officedocument.${entry.value}');
+      expect(body['content_b64'], 'AQID');
+      expect(body['filename'], file.name);
+    }
+  });
+
+  for (final mismatch in [false, true]) {
+    testWidgets('Office handoff validates mailbox, mismatch=$mismatch', (tester) async {
+      final api = _ResponsiveApi(address: 'qa@example.org');
+      addTearDown(api.close);
+      final file = PlatformFile(name: 'Report.docx', size: 2, bytes: Uint8List.fromList([80,75]));
+      final handoff = officeMessage(api, expected: mismatch ? 'other@example.org' : api.address);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (ctx) =>
+        TextButton(onPressed: () => handoff(ctx, file), child: const Text('Attach'))))));
+      await tester.tap(find.text('Attach'));
+      await tester.pumpAndSettle();
+      if (mismatch) {
+        expect(find.byType(ComposeScreen), findsNothing);
+        expect(find.textContaining('Could not verify'), findsOneWidget);
+      } else {
+        final compose = tester.widget<ComposeScreen>(find.byType(ComposeScreen));
+        expect(compose.api, same(api));
+        expect(compose.initialAttachment, same(file));
+        expect(compose.address, api.address);
+        expect(find.byType(InputChip), findsNothing);
+      }
+    });
+  }
+
+  testWidgets('create an Office file in compose and return to the existing draft', (tester) async {
+    final api = _ResponsiveApi(address: 'qa@example.org');
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(home: ComposeScreen(api: api,
+      businessDraft: const BusinessDraft('Original subject', 'Message', recipient: 'qa@example.org'))));
+    await tester.tap(find.text('Office'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New Word'));
+    await tester.pumpAndSettle();
+    final editor = tester.widget<OfficeEditor>(find.byType(OfficeEditor));
+    final file = PlatformFile(name: 'Summary.docx', size: 2, bytes: Uint8List.fromList([80,75]));
+    await editor.onAttach!(tester.element(find.byType(OfficeEditor)), file);
+    await tester.pumpAndSettle();
+    expect(find.byType(OfficeEditor), findsNothing);
+    expect(find.text('Original subject'), findsOneWidget);
+    expect(find.text('qa@example.org'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 3));
+  });
+
   test('invoice metadata follows the restored PDF only, never a matching filename', () {
     final draft = EditableDraft.fromJson({
       'uid': 15, 'uidvalidity': 1, 'to': [], 'cc': [], 'bcc': [], 'subject': 'Invoice',

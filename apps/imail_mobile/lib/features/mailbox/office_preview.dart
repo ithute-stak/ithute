@@ -30,7 +30,8 @@ enum OfficeKind {
 
 class OfficePreview extends StatefulWidget {
   const OfficePreview({super.key, required this.uri, required this.name,
-    required this.kind, this.accountId});
+    required this.kind, this.accountId, this.onAttach});
+  final AttachOffice? onAttach;
   final Uri uri;
   final String name;
   final OfficeKind kind;
@@ -115,7 +116,7 @@ class _OfficePreviewState extends State<OfficePreview> {
               : 'Text preview · Images and original layout omitted';
           return Column(children: [
             if (data['clipped'] != true)
-              TextButton.icon(onPressed: () => _editCopy(context, kind, widget.name, original),
+              TextButton.icon(onPressed: () => _editCopy(context, kind, widget.name, original, widget.onAttach),
                 icon: const Icon(Icons.edit_outlined), label: const Text('Edit a copy')),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(data['clipped'] == true ? 'Partial preview · $note' : note,

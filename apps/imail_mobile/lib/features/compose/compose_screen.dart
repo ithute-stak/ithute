@@ -8,6 +8,7 @@ import 'signature_editor.dart';
 import 'recipient_editor.dart';
 import 'contacts_repository.dart';
 import 'draft_repository.dart';
+import '../mailbox/office_preview.dart';
 import 'draft_bloc.dart';
 import 'document_studio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -20,9 +21,31 @@ class BusinessDraft {
   final PlatformFile? pdf;
 }
 
+// Capture the active API, including external and connected mailbox scope.
+// Never fall back to the default account when the session cannot be verified.
+AttachOffice officeMessage(MailApi api, {required String expected}) => (editor, file) async {
+  String? address;
+  try {
+    address = (await api.get('session'))['address'] as String?;
+  } catch (_) {
+    address = null;
+  }
+  if (!editor.mounted) return;
+  if (address == null || address.isEmpty ||
+      expected.trim().toLowerCase() != address.trim().toLowerCase()) {
+    ScaffoldMessenger.of(editor).showSnackBar(
+      const SnackBar(content: Text('Could not verify the active mailbox. Your document is still open.')));
+    return;
+  }
+  final sender = address;
+  await Navigator.of(editor).push(MaterialPageRoute<bool>(builder: (_) =>
+    ComposeScreen(api: api, address: sender, initialAttachment: file)));
+};
+
 class ComposeScreen extends StatefulWidget {
-  const ComposeScreen({super.key, required this.api, this.businessDraft, this.restored, this.original, this.mode = 'new', this.address = ''});
+  const ComposeScreen({super.key, required this.api, this.initialAttachment, this.businessDraft, this.restored, this.original, this.mode = 'new', this.address = ''});
   final MailApi api;
+  final PlatformFile? initialAttachment;
   final BusinessDraft? businessDraft;
   final EditableDraft? restored;
   final Map<String, dynamic>? original;
@@ -92,6 +115,28 @@ class _ComposeScreenState extends State<ComposeScreen> {
     _changed();
   }
 
+  Future<void> createOffice(OfficeKind kind) async {
+    if (busy || picking || closing) return;
+    if (attachments.length >= 20) {
+      setState(() => error = 'Remove an attachment first. The limit is 20 files.');
+      return;
+    }
+    final file = await Navigator.of(context).push(MaterialPageRoute<PlatformFile>(
+      builder: (_) => OfficeEditor(kind: kind, onAttach: (editor, file) async {
+        final total = attachments.fold<int>(file.size, (sum, item) => sum + item.size);
+        if (attachments.length >= 20 || total > maxBytes) {
+          ScaffoldMessenger.of(editor).showSnackBar(const SnackBar(
+            content: Text('Attachment limit exceeded. Save your file or reduce its size.')));
+          return;
+        }
+        Navigator.of(editor).pop(file);
+      }),
+    ));
+    if (!mounted || file == null) return;
+    setState(() {attachments.add(file); error = null;});
+    _changed();
+  }
+
   Future<void> pickAttachments() async {
     if (busy || picking) return;
     setState(() { picking = true; error = null; });
@@ -121,7 +166,12 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final draft = widget.restored;
     draftBloc = DraftBloc(initial: draft?.revision);
     final business = widget.businessDraft;
-    if (business != null) {
+    final initial = widget.initialAttachment;
+    if (initial != null) {
+      subject.text = initial.name.replaceFirst(RegExp(r'[.][^.]+$'), '');
+      attachments.add(initial);
+      edits = 1;
+    } else if (business != null) {
       to.text = business.recipient;
       subject.text = business.subject;
       body.text = business.message;
@@ -475,6 +525,19 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   Expanded(child: Text(widget.address.isEmpty ? 'iMail' : widget.address,
                     overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600))),
                 ],
+                PopupMenuButton<OfficeKind>(
+                  tooltip: 'Create Office attachment', enabled: !disabled, onSelected: createOffice,
+                  itemBuilder: (_) => [for (final kind in OfficeKind.values)
+                    PopupMenuItem(value: kind, child: Row(children: [
+                      Icon(kind.icon, color: kind.color), const SizedBox(width: 10),
+                      Text('New ${kind.label}'),
+                    ]))],
+                  child: const Padding(padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.note_add_outlined, size: 20), SizedBox(width: 4), Text('Office'),
+                      Icon(Icons.arrow_drop_down),
+                    ])),
+                ),
                 if (!widget.api.isExternal) Flexible(child: OutlinedButton.icon(
                 icon: const Icon(Icons.description_outlined),
                 onPressed: disabled ? null : openStudio,

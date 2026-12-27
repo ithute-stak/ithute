@@ -25,6 +25,7 @@ class MailApi {
   final _recent = <(String, String), (DateTime, String, String)>{};
   int _epoch = 0;
   String? _address;
+  String? get sessionAddress => _address;
   void clearRecent() {
     _recent.clear();
     _address = null;

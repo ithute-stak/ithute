@@ -4,6 +4,7 @@ import '../../core/offline_library.dart';
 import '../compose/delivery_options.dart';
 import '../compose/document_studio.dart';
 import 'attachment_tile.dart';
+import '../compose/compose_screen.dart' show officeMessage;
 import 'business_contacts.dart';
 import 'mail_link.dart' if (dart.library.js_interop) 'mail_link_web.dart';
 import 'mailbox_cubit.dart';
@@ -107,7 +108,7 @@ class _Files extends StatelessWidget {
               if (index == 0) {
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (kind != null) ...[
-                    OfficeActions(kind: kind!),
+                    OfficeActions(kind: kind!, onAttach: officeMessage(api, expected: state.address)),
                     const SizedBox(height: 20),
                   ],
                   Text(files.isEmpty
@@ -120,7 +121,8 @@ class _Files extends StatelessWidget {
                 const SizedBox(height: 20),
                 Text(entry.subject, maxLines: 2, overflow: TextOverflow.ellipsis),
                 AttachmentTile(attachment: entry.file, uid: entry.uid, folder: state.folder,
-                  accountId: api.accountId, externalMailbox: api.isExternal),
+                  accountId: api.accountId, externalMailbox: api.isExternal,
+                  onAttach: officeMessage(api, expected: state.address)),
               ]);
             },
           ),
