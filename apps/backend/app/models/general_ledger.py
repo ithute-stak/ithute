@@ -57,3 +57,23 @@ class Posting(Base):
     account: Mapped[str] = mapped_column(ForeignKey("gl_accounts.code"))
     debit_minor: Mapped[int] = mapped_column(BigInteger)
     credit_minor: Mapped[int] = mapped_column(BigInteger)
+
+
+class PostingPolicy(Base):
+    """Append one validated snapshot per configuration change."""
+
+    __tablename__ = "gl_posting_policies"
+    version: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    settings_json: Mapped[str] = mapped_column()
+    actor_id: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class SourcePosting(Base):
+    __tablename__ = "gl_source_postings"
+    event: Mapped[str] = mapped_column(String(24), primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(primary_key=True)
+    journal_id: Mapped[UUID] = mapped_column(ForeignKey("gl_journals.id"), unique=True)
+    policy_version: Mapped[int] = mapped_column(
+        ForeignKey("gl_posting_policies.version")
+    )
