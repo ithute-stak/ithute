@@ -19,12 +19,14 @@ from app.models import (
     FinanceSenderConfiguration,
     User,
 )
+from app.services import finance_posting as autopost
 from app.services.finance_delivery import send_invoice
 from app.services.finance_governance import FinanceApprovalRequiredError
 from app.services.finance_invoice_multi import render_invoice_pdf
 from app.services.finance_invoices import build_default_email_body, build_default_subject, next_invoice_number
 from app.services.finance_ledger import (
     adjusted_total_minor,
+    paid_minor,
     client_out,
     dashboard_out,
     invoice_financial_out,
@@ -113,9 +115,9 @@ class FinanceSenderUpdate(BaseModel):
     security_mode: str = Field(default="starttls", max_length=20)
 
 
-def _invoice(db: Session, invoice_id: UUID) -> FinanceInvoice:
+def _invoice(db: Session, invoice_id: UUID, *, lock=False) -> FinanceInvoice:
     invoice = db.scalar(
-        select(FinanceInvoice)
+        (select(FinanceInvoice).with_for_update() if lock else select(FinanceInvoice))
         .options(
             selectinload(FinanceInvoice.payments),
             selectinload(FinanceInvoice.items),
@@ -424,7 +426,8 @@ def get_finance_invoice(invoice_id: UUID, db: Session = Depends(get_db), current
 @router.delete("/invoices/{invoice_id}", status_code=204)
 def delete_finance_invoice(invoice_id: UUID, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
     del current
-    invoice = _invoice(db, invoice_id)
+    invoice = _invoice(db, invoice_id, lock=True)
+    autopost.protect_delete(db, "invoice", invoice)
     db.delete(invoice)
     db.commit()
     return Response(status_code=204)
@@ -432,10 +435,10 @@ def delete_finance_invoice(invoice_id: UUID, db: Session = Depends(get_db), curr
 
 @router.post("/invoices/{invoice_id}/cancel")
 def cancel_finance_invoice(invoice_id: UUID, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    del current
-    invoice = _invoice(db, invoice_id)
+    invoice = _invoice(db, invoice_id, lock=True)
     if invoice.status in {"paid", "credited"}:
         raise HTTPException(status_code=409, detail="A settled invoice cannot be cancelled; use the credit-note record and audit trail instead")
+    autopost.undo(db, "invoice", invoice, current.id)
     invoice.status = "cancelled"
     invoice.cancelled_at = datetime.now(timezone.utc)
     db.commit()
@@ -462,15 +465,17 @@ def _persist_send_failure(db: Session, invoice_id: UUID, error: Exception) -> No
 
 @router.post("/invoices/{invoice_id}/send")
 def send_finance_invoice(invoice_id: UUID, payload: SendInvoiceRequest, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    del current
-    invoice = _invoice(db, invoice_id)
+    invoice = _invoice(db, invoice_id, lock=True)
     if invoice.status in {"paid", "cancelled", "credited"}:
         raise HTTPException(status_code=409, detail=f"Invoice is {invoice.status} and cannot be sent")
     if invoice.status == "sent" and not payload.resend:
         raise HTTPException(status_code=409, detail="Invoice has already been sent; explicitly request a resend if required")
     try:
-        send_invoice(db, invoice)
+        send_invoice(db, invoice, actor=current.id)
         db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
     except FinanceApprovalRequiredError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -497,11 +502,10 @@ def record_invoice_payment(
     db: Session = Depends(get_db),
     current: User = Depends(require_platform_owner),
 ):
-    invoice = _invoice(db, invoice_id)
+    invoice = _invoice(db, invoice_id, lock=True)
     if invoice.status == "cancelled":
         raise HTTPException(status_code=409, detail="Cannot record a payment against a cancelled invoice")
-    already_paid = sum(payment.amount_minor for payment in invoice.payments)
-    outstanding = max(0, adjusted_total_minor(invoice) - already_paid)
+    outstanding = max(0, adjusted_total_minor(invoice) - paid_minor(invoice))
     if outstanding <= 0:
         raise HTTPException(status_code=409, detail="Invoice is already fully settled")
     if payload.amount_minor > outstanding:
@@ -517,6 +521,7 @@ def record_invoice_payment(
     )
     db.add(payment)
     db.flush()
+    autopost.apply_event(db, "payment", payment, current.id, invoice)
     sync_invoice_payment_status(invoice)
     db.commit()
     db.refresh(payment)
@@ -526,10 +531,11 @@ def record_invoice_payment(
 @router.delete("/payments/{payment_id}", status_code=204)
 def delete_finance_payment(payment_id: UUID, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
     del current
-    payment = db.get(FinancePayment, payment_id)
+    payment = db.get(FinancePayment, payment_id, with_for_update=True)
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found")
     invoice_id = payment.invoice_id
+    autopost.protect_delete(db, "payment", payment)
     db.delete(payment)
     db.flush()
     invoice = _invoice(db, invoice_id)

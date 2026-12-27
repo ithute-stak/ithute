@@ -14,6 +14,7 @@ from app.api.deps import require_platform_owner
 from app.db.session import get_db
 from app.models import User
 from app.models.general_ledger import Account, Journal
+from app.services import finance_posting as autopost
 from app.services import general_ledger as gl
 
 router = APIRouter(prefix="/finance/general-ledger", tags=["general-ledger"])
@@ -67,6 +68,8 @@ def edit_account(code: gl.Code, payload: gl.AccountEdit, db: DB, current: Actor)
 
 @router.post("/journals")
 def post_journal(entry: gl.Entry, db: DB, current: Actor):
+    if entry.reference.startswith(autopost.PREFIX):
+        raise HTTPException(409, "Reserved finance reference")
     with transaction(db):
         key = gl.post(db, entry, current.id)
     return {"id": key}
@@ -74,6 +77,12 @@ def post_journal(entry: gl.Entry, db: DB, current: Actor):
 
 @router.post("/journals/{key}/reverse")
 def reverse_journal(key: UUID, header: gl.Header, db: DB, current: Actor):
+    if header.reference.startswith(autopost.PREFIX) or gl.journal_for(
+        db, key
+    ).reference.startswith(autopost.PREFIX):
+        raise HTTPException(
+            409, "Correct automatic journals through their source documents"
+        )
     with transaction(db):
         reversal = gl.reverse(db, key, header, current.id)
     return {"id": reversal}
@@ -115,3 +124,15 @@ def ledger(
     limit: int = Query(100, ge=1, le=500),
 ):
     return gl.movements(db, code, start, end, offset, limit)
+
+
+@router.get("/posting-rules")
+def read_rules(db: DB, current: Actor):
+    return autopost.current_policy(db)
+
+
+@router.put("/posting-rules")
+def save_rules(policy: autopost.Policy, db: DB, current: Actor):
+    with transaction(db):
+        saved = autopost.configure(db, policy, current.id)
+    return saved

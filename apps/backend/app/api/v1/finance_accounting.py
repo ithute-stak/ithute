@@ -13,6 +13,7 @@ from app.api.deps import require_platform_owner
 from app.db.session import get_db
 from app.models import FinanceClient, FinanceInvoice, FinanceInvoiceSchedule, FinancePayment, IthuteProduct, User
 from app.models.finance_accounting import FinanceBankTransaction, FinanceExpense, FinanceServiceBillingLink
+from app.services import finance_posting as autopost
 from app.services.finance_audit import log_finance_action
 from app.services.finance_ledger import invoice_financial_out, sync_invoice_payment_status
 
@@ -134,6 +135,7 @@ def create_expense(payload: ExpenseCreate, db: Session = Depends(get_db), curren
     row = FinanceExpense(**payload.model_dump(), created_by_user_id=current.id)
     db.add(row)
     db.flush()
+    autopost.apply_event(db, "expense", row, current.id)
     log_finance_action(db, action="finance.expense.created", resource_type="finance_expense", resource_id=row.id, actor_user_id=current.id, metadata={"amount_minor": row.amount_minor, "vendor": row.vendor})
     db.commit(); db.refresh(row)
     return _expense_out(row)
@@ -141,9 +143,10 @@ def create_expense(payload: ExpenseCreate, db: Session = Depends(get_db), curren
 
 @router.patch("/expenses/{expense_id}/void")
 def void_expense(expense_id: UUID, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    row = db.get(FinanceExpense, expense_id)
+    row = db.get(FinanceExpense, expense_id, with_for_update=True)
     if row is None:
         raise HTTPException(status_code=404, detail="Expense not found")
+    autopost.undo(db, "expense", row, current.id)
     row.status = "void"
     log_finance_action(db, action="finance.expense.voided", resource_type="finance_expense", resource_id=row.id, actor_user_id=current.id)
     db.commit(); db.refresh(row)
@@ -185,14 +188,14 @@ def list_bank_rows(
 
 @router.post("/bank/{transaction_id}/reconcile")
 def reconcile_bank_row(transaction_id: UUID, payload: ReconcilePayload, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    row = db.get(FinanceBankTransaction, transaction_id)
+    row = db.get(FinanceBankTransaction, transaction_id, with_for_update=True)
     if row is None:
         raise HTTPException(status_code=404, detail="Bank transaction not found")
     if row.status == "matched":
         raise HTTPException(status_code=409, detail="Transaction already reconciled")
     if row.amount_minor <= 0:
         raise HTTPException(status_code=400, detail="Only positive bank credits can be reconciled to invoices")
-    invoice = db.scalar(select(FinanceInvoice).options(*_invoice_options()).where(FinanceInvoice.id == payload.invoice_id))
+    invoice = db.scalar(select(FinanceInvoice).with_for_update().options(*_invoice_options()).where(FinanceInvoice.id == payload.invoice_id))
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found")
     financial = invoice_financial_out(invoice)
@@ -207,6 +210,7 @@ def reconcile_bank_row(transaction_id: UUID, payload: ReconcilePayload, db: Sess
     )
     db.add(payment); db.flush()
     row.status = "matched"; row.matched_invoice_id = invoice.id; row.matched_payment_id = payment.id; row.reconciled_at = datetime.now(timezone.utc)
+    autopost.apply_event(db, "payment", payment, current.id, invoice)
     sync_invoice_payment_status(invoice)
     log_finance_action(db, action="finance.bank.reconciled", resource_type="finance_invoice", resource_id=invoice.id, actor_user_id=current.id, metadata={"transaction_id": str(row.id), "payment_id": str(payment.id), "amount_minor": amount})
     db.commit()
