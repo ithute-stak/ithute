@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/mail_api.dart';
 import 'core/offline_library.dart';
+import 'features/mailbox/addon_rail.dart';
 import 'features/mailbox/accounts_cubit.dart';
 import 'features/mailbox/accounts_screen.dart';
 import 'features/mailbox/account_workspace.dart';
@@ -355,7 +356,10 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       ]),
       actions: [
         if (canCompose && compact) IconButton(tooltip: 'Search', onPressed: () => search(context), icon: const Icon(Icons.search)),
-          if (ready && _themes != null) BlocBuilder<MailThemeCubit, ThemeMode>(
+          if (ready && !desktop) Builder(builder: (ctx) => IconButton(
+          tooltip: 'iMail add-ons', icon: const Icon(Icons.apps_rounded),
+          onPressed: () => Scaffold.of(ctx).openEndDrawer())),
+          if (ready && width >= 480 && _themes != null) BlocBuilder<MailThemeCubit, ThemeMode>(
             builder: (context, mode) => PopupMenuButton<ThemeMode>(
               tooltip: 'Appearance',
               initialValue: mode,
@@ -415,6 +419,9 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       ]),
     floatingActionButton: !desktop && canCompose && !readerOnly
       ? FloatingActionButton.extended(onPressed: compose, icon: const Icon(Icons.edit), label: const Text('Compose')) : null,
+    endDrawer: ready && !desktop && !readerOnly
+        ? Drawer(width: AddonRail.width, child: SafeArea(
+            child: AddonRail(api: api, state: state, drawer: true))) : null,
     drawer: ready && !desktop && !readerOnly
         ? Drawer(child: navigation(drawer: true)) : null,
     body: SafeArea(child: Row(children: [
@@ -553,6 +560,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       if (current != null) Expanded(key: const ValueKey('reading-pane'), flex: 6,
         child: MessageReader(key: ValueKey((state.address, state.folder, selected)),
           api: api, folder: state.folder, selected: current, rows: state.messages, onClose: closeReader, onRead: alerts.confirmedRead)),
+      if (desktop && ready) AddonRail(api: api, state: state),
     ])),
   )));
   }

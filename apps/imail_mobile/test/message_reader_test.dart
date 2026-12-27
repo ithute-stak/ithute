@@ -3,6 +3,9 @@
 library;
 
 import 'dart:js_interop';
+import 'dart:ui' show PointerDeviceKind;
+import 'package:imail_mobile/features/mailbox/addon_rail.dart';
+import 'package:imail_mobile/features/mailbox/mailbox_cubit.dart';
 import 'package:imail_mobile/features/mailbox/safe_mail_body.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:flutter/material.dart';
@@ -79,6 +82,53 @@ class _PlainApi extends MailApi {
 }
 
 void main() {
+  testWidgets('external rail shows names on hover and scopes files to folder and type', (tester) async {
+    final api = MailApi.workspace(Uri.parse('https://example.test/webmail/mobile/?external=1'));
+    addTearDown(api.close);
+    const state = MailboxState(MailboxStatus.ready, folder: 'Sent', messages: [
+      {'uid': '42', 'subject': 'Plan', 'attachments': [
+        {'index': 0, 'filename': 'Plan.DOCX'}, {'index': 1, 'filename': 'Costs.xlsx'},
+      ]},
+    ]);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Align(
+      alignment: Alignment.centerRight, child: AddonRail(api: api, state: state)))));
+    expect(find.byTooltip('Business'), findsNothing);
+    expect(find.text('iMail Office · Word'), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(find.byTooltip('iMail Office · Word')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('iMail Office · Word'), findsOneWidget);
+    await mouse.removePointer();
+    await tester.tap(find.byTooltip('iMail Office · Word'));
+    await tester.pumpAndSettle();
+    final tile = tester.widget<AttachmentTile>(find.byType(AttachmentTile));
+    expect(tile.externalMailbox, isTrue);
+    expect(tile.folder, 'Sent');
+    expect(tile.attachment['filename'], 'Plan.DOCX');
+  });
+
+  testWidgets('hosted touch drawer names shortcuts and closes on selection', (tester) async {
+    final api = MailApi();
+    addTearDown(api.close);
+    final key = GlobalKey<ScaffoldState>();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(key: key,
+      endDrawer: Drawer(width: AddonRail.width, child: AddonRail(api: api,
+        state: const MailboxState(MailboxStatus.ready), drawer: true)))));
+    key.currentState!.openEndDrawer();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Business contacts'), findsOneWidget);
+    final excel = find.byTooltip('iMail Office · Excel');
+    await tester.longPress(excel);
+    await tester.pumpAndSettle();
+    expect(find.text('iMail Office · Excel'), findsOneWidget);
+    await tester.tap(excel);
+    await tester.pumpAndSettle();
+    expect(find.text('Excel attachments'), findsOneWidget);
+    expect(key.currentState!.isEndDrawerOpen, isFalse);
+  });
+
   for (final width in [390.0, 1366.0]) {
     for (final external in [true, false]) {
       testWidgets('Office previews at $width with external=$external', (tester) async {
