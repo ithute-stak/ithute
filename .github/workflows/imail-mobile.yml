@@ -29,6 +29,16 @@ jobs:
         run: |
           sh -n stage-release.sh
           ITHUTE_IMAGE_TAG=ci docker compose -f ../../compose.production.yml --profile imail-mobile config --quiet
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the bundled iMail Office worker
+        run: |
+          cd office
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+          git diff --exit-code -- ../web/office/preview.js
       - run: flutter pub get
       - run: flutter analyze
       - name: Verify native-compatible tests

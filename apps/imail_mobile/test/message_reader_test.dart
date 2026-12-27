@@ -79,6 +79,27 @@ class _PlainApi extends MailApi {
 }
 
 void main() {
+  for (final width in [390.0, 1366.0]) {
+    for (final external in [true, false]) {
+      testWidgets('Office previews at $width with external=$external', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 840);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        for (final entry in {'DOCX': 'Word', 'xlsx': 'Excel', 'pptx': 'PowerPoint'}.entries) {
+          await tester.pumpWidget(MaterialApp(home: Scaffold(body: AttachmentTile(
+            uid: '9', folder: 'INBOX', externalMailbox: external,
+            attachment: {'index': 0, 'filename': 'Report.${entry.key}', 'size': 200},
+          ))));
+          expect(find.text('Preview · ${entry.value}'), findsOneWidget);
+          expect(find.byTooltip('Download attachment'), findsOneWidget);
+          expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNotNull);
+          expect(tester.takeException(), isNull);
+        }
+      });
+    }
+  }
+
   test('external workspace isolates session, messages and downloads', () {
     final page = Uri.parse('https://example.test/webmail/mobile/?external=1');
     final api = MailApi.workspace(page);
