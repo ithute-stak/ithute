@@ -64,6 +64,9 @@ class Settings(BaseSettings):
 
     mail_hostname: str = "mail.phase8.test"
     mail_public_ip: str | None = None
+    postmaster_client_id: str = ""
+    postmaster_client_secret: str = ""
+    postmaster_refresh_token: str = ""
     mail_tls_mode: str = "selfsigned"
     mail_data_path: str = "/srv/vmail"
     mail_ops_url: str = "http://postfix:9080"

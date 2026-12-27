@@ -83,6 +83,7 @@ const navigation: NavGroup[] = [
       { label: "Webmail", href: "/webmail", icon: Send },
       { label: "Transactional email", href: "/transactional-email", icon: Send },
       { label: "Delivery & queues", href: "/delivery", icon: Server },
+      { label: "Deliverability (owner)", href: "/imail/deliverability", icon: Activity },
     ],
   },
   {

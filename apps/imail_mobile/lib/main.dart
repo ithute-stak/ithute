@@ -1,3 +1,4 @@
+import 'features/mailbox/mail_link.dart' if (dart.library.js_interop) 'features/mailbox/mail_link_web.dart';
 import 'core/imail_brand.dart';
 import 'core/startup.dart' if (dart.library.js_interop) 'core/startup_web.dart';
 import 'core/theme_preferences.dart';
@@ -664,6 +665,18 @@ class MailFolderNavigation extends StatelessWidget {
             final nav = Navigator.of(context);
             if (closeDrawer) nav.pop();
             nav.push(MaterialPageRoute<void>(builder: (_) => BusinessContacts(api: api, address: state.address)));
+          },
+        ),
+        destination(context, Icons.monitor_heart_outlined, 'Deliverability',
+          subtitle: 'Platform owner',
+          enabled: !state.offline,
+          onTap: () async {
+            final uri = context.read<MailboxCubit>().api.base.resolve('/imail/deliverability');
+            if (!await openMailLink(uri) && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Could not open deliverability dashboard.')),
+              );
+            }
           },
         ),
         destination(context, Icons.switch_account_outlined, 'Switch account',

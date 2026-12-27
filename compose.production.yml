@@ -142,6 +142,9 @@ services:
       NAMESERVER_2: ns2.ithute.co.ls
       MAIL_HOSTNAME: mail.ithute.co.ls
       MAIL_PUBLIC_IP: ${ITHUTE_PUBLIC_IPV4:-204.12.205.224}
+      POSTMASTER_CLIENT_ID: ${ITHUTE_POSTMASTER_CLIENT_ID:-}
+      POSTMASTER_CLIENT_SECRET: ${ITHUTE_POSTMASTER_CLIENT_SECRET:-}
+      POSTMASTER_REFRESH_TOKEN: ${ITHUTE_POSTMASTER_REFRESH_TOKEN:-}
       MAIL_TLS_MODE: external
       MAIL_ACCOUNTS_FILE: /mail-accounts/postfix-accounts.cf
       MAIL_OPS_URL: https://mail.ithute.co.ls
