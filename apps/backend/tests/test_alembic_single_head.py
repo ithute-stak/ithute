@@ -4,7 +4,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 
-LATEST_MIGRATION_HEAD = "0106_imail_accounting"
+LATEST_MIGRATION_HEAD = "0107_general_ledger"
 
 
 def test_alembic_has_one_consolidated_head():

@@ -46,6 +46,7 @@ from app.models.finance import (
     FinanceSenderConfiguration,
 )
 from app.models.finance_accounting import FinanceBankTransaction, FinanceExpense, FinanceServiceBillingLink
+from app.models import general_ledger as general_ledger
 from app.models.finance_control import FinanceAccountingPeriod, FinanceRefund, FinanceTaxRate
 from app.models.finance_governance import FinanceApprovalRequest, FinanceGovernanceSetting
 from app.models.finance_completion import FinanceDeliveryEvent, FinancePortalAccess, FinanceRoleGrant
@@ -137,6 +138,7 @@ from app.models.webmail_rules import MailboxRule
 from app.models.mail_relationship import MailRelationship
 
 __all__ = [
+    "general_ledger",
     "ApiKey", "AuditLog", "Invitation", "MembershipRole", "MembershipStatus", "Tenant",
     "TenantMembership", "TenantStatus", "User", "UserRole", "UserSession", "TrustedDevice", "RecoveryCode", "PasskeyCredential", "PasswordResetToken", "Domain",
     "DomainDnsMode", "DomainEvent", "DomainStatus", "DomainVerificationAttempt", "DomainHealthMonitorState", "SecurityApprovalRequest", "Mailbox",
