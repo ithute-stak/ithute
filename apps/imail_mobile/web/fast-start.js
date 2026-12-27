@@ -2,6 +2,7 @@
 (() => {
   const pc = !document.getElementById('startup');
   const base = '/api/v1/webmail/';
+  const externalView = !pc && new URLSearchParams(location.search).get('external') === '1';
   const request = (path, body) => fetch(base + path, {
     cache: 'no-store', mode: 'same-origin', redirect: 'error',
     priority: 'high', credentials: 'same-origin',
@@ -100,7 +101,7 @@
     }, 12000);
 
     async function preview() {
-      const response = await request('messages?folder=INBOX&limit=5&offset=0');
+      const response = await request((externalView ? 'external/' : '') + 'messages?folder=INBOX&limit=5&offset=0');
       if (!dialog.open) return;
       if (response.status === 401) {
         if (!released) {
@@ -139,7 +140,7 @@
       try {
         status.textContent = 'Finding secure mail settings…';
         const external = await request('external/auto-session', credentials);
-        if (external.status === 200) return location.assign('/webmail/external');
+        if (external.status === 200) return location.replace('/webmail/mobile/?external=1');
         if (external.headers.get('X-iMail-Setup') === 'manual') {
           try { sessionStorage.setItem('imail.setup.address', credentials.address); } catch {}
           return location.assign('/webmail/external#' + (external.status === 401 ? 'password' : 'manual'));
@@ -151,6 +152,7 @@
         if (external.status !== 204) throw Error('Sign-in unavailable');
         const response = await request('session', pc ? credentials : {...credentials, remember_me:remember.checked});
         if (!response.ok) throw Error('Sign-in failed');
+        if (externalView) return location.replace('/webmail/mobile/');
         release();
         status.textContent = 'Opening your mailbox…';
         void preview().catch(() => {});

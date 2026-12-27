@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imail_mobile/core/mail_api.dart';
 import 'package:imail_mobile/features/mailbox/message_reader.dart';
+import 'package:imail_mobile/features/mailbox/attachment_tile.dart';
 
 @JS('window.open')
 external JSFunction get _browserOpen;
@@ -78,6 +79,22 @@ class _PlainApi extends MailApi {
 }
 
 void main() {
+  test('external workspace isolates session, messages and downloads', () {
+    final page = Uri.parse('https://example.test/webmail/mobile/?external=1');
+    final api = MailApi.workspace(page);
+    final hosted = MailApi.workspace(page.replace(query: ''));
+    addTearDown(api.close);
+    addTearDown(hosted.close);
+    expect(api.isExternal, isTrue);
+    expect(hosted.isExternal, isFalse);
+    expect(api.base.resolve('session').path, '/api/v1/webmail/external/session');
+    expect(api.base.resolve('messages').path, '/api/v1/webmail/external/messages');
+    expect(hosted.base.resolve('session').path, '/api/v1/webmail/session');
+    expect(() => api.forAccount('a' * 32), throwsStateError);
+    expect(AttachmentTile.downloadUri('8', 'INBOX', 0, externalMailbox: api.isExternal)?.path,
+        '/api/v1/webmail/external/messages/8/attachments/0');
+  });
+
   testWidgets('one tap opens a plain invitation in a new tab without confirmation', (tester) async {
     final tabs = captureTabs();
     final api = _PlainApi();

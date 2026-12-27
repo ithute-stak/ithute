@@ -230,7 +230,7 @@ class _ThreadMessageState extends State<_ThreadMessage> {
               Text('Attachments', style: theme.textTheme.titleMedium),
             ],
             for (final attachment in (data['attachments'] as List? ?? []))
-              if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder, accountId: widget.api.accountId),
+              if (attachment is Map) AttachmentTile(attachment: attachment, uid: uid, folder: widget.folder, accountId: widget.api.accountId, externalMailbox: widget.api.isExternal),
             const SizedBox(height: 20),
             Wrap(spacing: 8, runSpacing: 6, children: [
               for (final mode in ['reply', 'reply-all', 'forward'])

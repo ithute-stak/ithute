@@ -190,6 +190,11 @@ class _ComposeScreenState extends State<ComposeScreen> {
   void _changed() {
     if (busy || !mounted) return;
     edits++;
+    // External IMAP appends a new draft on every save and has no revision API.
+    if (widget.api.isExternal) {
+      setState(() {});
+      return;
+    }
     if (invalid || (fields.every((c) => c.text.isEmpty) && attachments.isEmpty)) {
       draftBloc.pauseWrites();
       setState(() {});
@@ -254,6 +259,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   Future<void> submit({required bool draft, bool schedule = false}) async {
     if (busy || picking) return;
+    if (draft && widget.api.isExternal && attachments.isNotEmpty) {
+      setState(() => error = 'External drafts cannot store attachments. Remove them or send the email.');
+      return;
+    }
     if (draftBloc.state.status == DraftStatus.recoveryRequired) {
       setState(() => error = 'Check Drafts before retrying or sending.');
       return;
@@ -291,7 +300,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
         return;
       }
       if (draft) {
-        if (savedEdit != edits) {
+        if (widget.api.isExternal) {
+          await _snapshot()(null);
+        } else if (savedEdit != edits) {
           draftBloc.resumeWrites();
           final completion = draftBloc.stream.firstWhere((state) =>
               state.status == DraftStatus.saved || state.status == DraftStatus.recoveryRequired);
@@ -418,9 +429,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'signature', child: Text('Mailbox signature')),
-              if (widget.api.accountId == null && widget.mode == 'new' && widget.restored == null)
+              if (!widget.api.isExternal && widget.api.accountId == null && widget.mode == 'new' && widget.restored == null)
                 const PopupMenuItem(value: 'schedule', child: Text('Schedule send')),
-              if (widget.api.accountId == null)
+              if (!widget.api.isExternal && widget.api.accountId == null)
                 const PopupMenuItem(value: 'jobs', child: Text('Scheduled mail')),
               const PopupMenuItem(value: 'draft', child: Text('Save draft')),
             ],
@@ -442,6 +453,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   if (state.status == DraftStatus.recoveryRequired) {
                     return Text('Check Drafts before retrying.', style: TextStyle(color: colors.error));
                   }
+                  if (widget.api.isExternal) return const Text('Save drafts manually');
                   if (edits > 0 && invalid) return const Text('Autosave paused. Complete the recipient address.');
                   if (edits > 0 && savedEdit != edits) return const Text('Unsaved changes');
                   if (state.status == DraftStatus.saved) return const Text('Draft saved');
@@ -463,7 +475,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   Expanded(child: Text(widget.address.isEmpty ? 'iMail' : widget.address,
                     overflow: TextOverflow.ellipsis, style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600))),
                 ],
-                Flexible(child: OutlinedButton.icon(
+                if (!widget.api.isExternal) Flexible(child: OutlinedButton.icon(
                 icon: const Icon(Icons.description_outlined),
                 onPressed: disabled ? null : openStudio,
                 label: const Text('Business documents', overflow: TextOverflow.ellipsis))),

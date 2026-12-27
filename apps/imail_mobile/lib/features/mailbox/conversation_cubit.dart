@@ -17,7 +17,7 @@ class ConversationCubit extends Cubit<ConversationState> {
   final String folder;
   final Map<String, dynamic> selected;
 
-  bool get supported => const {'INBOX', 'Sent'}.contains(folder) && tokens(selected).isNotEmpty;
+  bool get supported => !api.isExternal && const {'INBOX', 'Sent'}.contains(folder) && tokens(selected).isNotEmpty;
 
   Future<void> refresh() async {
     if (!supported || isClosed || state.status == Discovery.loading) return;
