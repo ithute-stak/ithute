@@ -1,4 +1,6 @@
 """Validate the built nginx image, encrypted storage and a fresh offline navigation."""
+from urllib.parse import urlsplit
+
 from playwright.sync_api import sync_playwright
 
 BASE = "http://127.0.0.1:18080/webmail/mobile/"
@@ -81,6 +83,41 @@ def verify_preview(browser):
     page.close()
 
 
+def verify_external_login(browser, width):
+    page = browser.new_page(service_workers="block", viewport={"width": width, "height": 800})
+    address = "test@example.invalid"
+    calls = []
+
+    def mock_mail(route):
+        path = urlsplit(route.request.url).path.removeprefix("/api/v1/webmail/")
+        calls.append(path)
+        if path == "messages":
+            return route.fulfill(status=401, json={})
+        if path in ("external/auto-session", "external/session"):
+            return route.fulfill(json={"authenticated": True, "address": address})
+        if path == "external/folders":
+            return route.fulfill(json={"items": [{"name": "INBOX"}]})
+        if path == "external/messages":
+            return route.fulfill(json={"items": [], "total": 0})
+        return route.fulfill(json={"items": []})
+
+    page.route("**/api/**", mock_mail)
+    # Keep the quick form available until the login navigates. Then boot the real app.
+    page.route("**/flutter_bootstrap.js", lambda r: r.fulfill(
+        content_type="application/javascript", body=""), times=1)
+    page.goto(BASE)
+    page.locator("input[type=email]").fill(address)
+    page.locator("input[type=password]").fill("mock-only")
+    with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v1/webmail/external/folders"):
+        page.get_by_role("button", name="Sign in", exact=True).click()
+    page.locator("#startup").wait_for(state="detached", timeout=30000)
+    assert page.url.split("#")[0] == BASE + "?external=1", page.url
+    assert calls[:2] == ["messages", "external/auto-session"], calls
+    assert all(path.startswith("external/") for path in calls[1:]), calls
+    assert "external/session" in calls and calls.count("external/messages") >= 2, calls
+    page.close()
+
+
 def verify_startup(browser):
     page = browser.new_page(service_workers="block")
     page.route("**/api/**", lambda r: r.fulfill(status=401, json={}))
@@ -102,6 +139,7 @@ with sync_playwright() as playwright:
     verify_preview(browser)
     verify_startup(browser)
     for width in (360, 1240):
+        verify_external_login(browser, width)
         verify_editor(browser, width)
     context = browser.new_context()
     context.set_default_timeout(10000)
