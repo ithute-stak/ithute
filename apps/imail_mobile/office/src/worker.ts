@@ -1,3 +1,5 @@
+import {calculate,supported} from './formulas'
+import {Format,Design,alignments} from './design'
 import {write} from './write'
 // GenOffice's archive and OPC primitives run off the UI thread. Only inert values
 // cross the worker boundary. No DOM, network, formula engine or HTML rendering.
@@ -9,8 +11,8 @@ import { decodeXlsxEscapes } from './genoffice/xlsx-escapes'
 
 const MB = 1024 * 1024
 type Element = {name:string, attrs:Record<string,string>, children:Element[], value:string}
-type Block = {kind:string, text?:string, rows?:string[][]}
-type Section = {label:string, blocks:Block[]}
+type Block = {format?:Format,align?:string,kind:string, text?:string, rows?:string[][]}
+type Section = Design & {fx?:Record<string,boolean>,label:string, blocks:Block[]}
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error('Unsupported document')
@@ -45,6 +47,21 @@ function* descendants(e:Element,name:string):Generator<Element> {
     if (c.name===name) yield c
     else yield* descendants(c,name)
   }
+}
+function paragraphStyle(p:Element) {
+  const r=child(child(p,'r'),'rPr')
+  const fmt:Format={}
+  const color=val(child(r,'color'))
+  const size=Number(val(child(r,'sz')))/2
+  const align=val(child(child(p,'pPr'),'jc'))
+  for(const [name,key] of [['b','bold'],['i','italic'],['u','underline']] as const) {
+    const flag=child(r,name)
+    if(flag && !['false','none','off','0'].includes(val(flag)??'')) fmt[key]=true
+  }
+  if(color&&/^[0-9a-f]{6}$/i.test(color)) fmt.color=color.toUpperCase()
+  if(Number.isInteger(size)&&size>=8&&size<=48) fmt.size=size
+  if(val(child(r,'highlight'))==='yellow') fmt.highlight=true
+  return {format:fmt,align:align && alignments.includes(align)?align:undefined}
 }
 function content(e:Element):string {
   if (e.name==='t') return e.value
@@ -108,7 +125,7 @@ async function preview(bytes:Uint8Array,kind:string,editing=false) {
           const text=editing?content(c):content(c).trim()
           const props=child(c,'pPr')
           const style=val(child(props,'pStyle'))||''
-          if (editing||text) blocks.push({kind:/^(heading|title)/i.test(style)?'heading':'paragraph',
+          if (editing||text) blocks.push({...paragraphStyle(c),kind:/^(heading|title)/i.test(style)?'heading':'paragraph',
             text:take((!editing&&child(props,'numPr')?'• ':'')+text)})
         } else if (c.name==='tbl') {
           const rows:string[][]=[]
@@ -146,7 +163,8 @@ async function preview(bytes:Uint8Array,kind:string,editing=false) {
           const s=editing?content(p):content(p).trim()
           if(editing||s) blocks.push({kind:blocks.length?'paragraph':'heading',text:take(s)})
         }
-        sections.push({label:'Slide '+number,blocks})
+        const marker=/^iMail-([0-3])-([0-2])$/.exec(child(slide,'cSld')?.attrs.name??'')
+        sections.push({label:'Slide '+number,blocks,...(marker?{theme:+marker[1],layout:+marker[2]}:{})})
       }
     } else {
       const strings:string[]=[]
@@ -167,6 +185,7 @@ async function preview(bytes:Uint8Array,kind:string,editing=false) {
         if(sheet.attrs.state && sheet.attrs.state!=='visible') continue
         if(sections.length>=20||!remaining){clipped=true;break}
         const ws=await read(target(sheet))
+        const fx:Record<string,boolean>={}
         const rows:string[][]=[]
         let width=0
         for(const row of child(ws,'sheetData')?.children??[]) {
@@ -187,7 +206,12 @@ async function preview(bytes:Uint8Array,kind:string,editing=false) {
               case 'n': case undefined:
                 if(date && v) value=formatSerial(Number(v),date,epoch)??v
             }
-            if(!v && child(cell,'f')) value='[No cached value]'
+            const f=child(cell,'f')
+            if(!v && f) value='[No cached value]'
+            if(editing&&f&&!f.attrs.t&&supported('='+f.value)) {
+              value='='+f.value
+              fx[String.fromCharCode(64+col)+values[0]]=true
+            }
             while(values.length<col) values.push('')
             values[col]=take(value,512)
             width=Math.max(width,col)
@@ -195,7 +219,7 @@ async function preview(bytes:Uint8Array,kind:string,editing=false) {
           if(values.length>1) rows.push(values)
         }
         if(rows.length) rows.unshift(['',...Array.from({length:width},(_,i)=>String.fromCharCode(65+i))])
-        sections.push({label:take(sheet.attrs.name||'Worksheet',80),blocks:rows.length?[{kind:'grid',rows}]:[]})
+        sections.push({...(Object.keys(fx).length?{fx}:{}),label:take(sheet.attrs.name||'Worksheet',80),blocks:rows.length?[{kind:'grid',rows}]:[]})
       }
     }
   }
@@ -208,6 +232,8 @@ function draft(kind:string, model:{sections:Section[],clipped:boolean}) {
   return model.sections.map(section=>{
     const cells:Record<string,string>={}
     const lines:string[]=[]
+    const formats:Format[]=[]
+    let align:string|undefined
     for(const block of section.blocks) {
       if(block.kind==='grid') {
         for(const [row,...values] of block.rows!.slice(1)) {
@@ -221,16 +247,27 @@ function draft(kind:string, model:{sections:Section[],clipped:boolean}) {
         }
       } else if(block.rows) {
         for(const row of block.rows) lines.push(row.join('\t'))
-      } else lines.push(block.text??'')
+      } else {
+        if(block.format) formats[lines.length]=block.format
+        align??=block.align
+        lines.push(block.text??'')
+      }
     }
     const title=kind==='pptx'?lines.shift()??'':kind==='xlsx'?section.label:''
-    return {title,text:lines.join('\n'),cells}
+    return {title,text:lines.join('\n'),cells,
+      ...(section.fx?{fx:section.fx}:{}),
+      ...(section.theme!==undefined?{theme:section.theme,layout:section.layout}:{}),
+      ...(formats.some(f=>Object.keys(f).length)?{formats:Array.from(formats,f=>f??{})}:{}),
+      ...(align?{align}:{})}
   })
 }
 
 self.onmessage=async ({data})=>{
   try {
-    if(data.action==='save') {
+    if(data.action==='calculate') {
+      check(data.model.length<=1500000)
+      self.postMessage(JSON.stringify(calculate(JSON.parse(data.model))))
+    } else if(data.action==='save') {
       const pages=JSON.parse(data.model)
       check(data.model.length<=1500000)
       const result=await write(data.kind,pages)
@@ -238,6 +275,9 @@ self.onmessage=async ({data})=>{
       const readBack=draft(data.kind,await preview(result,data.kind,true))
       for(const [i,p] of readBack.entries()) {
         const original=pages[i]
+        for(const ref of Object.keys(original.fx??{})) if(original.fx[ref]) check(p.fx?.[ref])
+        if(original.theme!==undefined) check(original.theme===p.theme)
+        if(original.layout!==undefined) check(original.layout===p.layout)
         check(p.text===original.text && p.title===original.title)
         for(const [ref,value] of Object.entries(original.cells)) check((p.cells[ref]??'')===value)
       }

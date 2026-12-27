@@ -1,3 +1,5 @@
+import {calculate,numeric,Grid} from './formulas'
+import {paragraph,Format,Design,slideDesign} from './design'
 // Only trusted GenOffice templates are used for output. Never copy uploaded ZIP
 // entries, relationships, macros, formulas, or embedded objects into a new file.
 import {scanParts, inflateRawWithinCap} from './genoffice/index'
@@ -51,8 +53,10 @@ function zip(parts:Map<string,string>) {
   return out
 }
 
-type Page={title:string,text:string,cells:Record<string,string>}
-function sheet(cells:Page['cells']) {
+type Page=Grid & Design & {title:string,text:string,formats?:Format[],align?:string}
+function sheet(page:Page) {
+  const {cells}=page
+  const results=calculate(page)
   const rows=new Map<number,string[]>()
   let right=0,bottom=1
   for(const [ref,value] of Object.entries(cells).sort()) {
@@ -64,8 +68,10 @@ function sheet(cells:Page['cells']) {
     bottom=Math.max(bottom,row)
     const parts=rows.get(row)??[]
     // Preserve leading zeros, long identifiers and formula-like text as strings.
-    const numeric=/^-?(0|[1-9]\d*)(\.\d+)?$/.test(value) && value.replace(/\D/g,'').length<=15
-    parts.push(numeric ? '<c r="'+ref+'"><v>'+value+'</v></c>' :
+    const result=results[ref]
+    if(result!==undefined) valid(!result.startsWith('#'))
+    parts.push(result!==undefined ? '<c r="'+ref+'"><f>'+xml(value.slice(1))+'</f><v>'+result+'</v></c>' :
+      numeric(value) ? '<c r="'+ref+'"><v>'+value+'</v></c>' :
       '<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+
       xml(value).replace(/_x(?=[0-9a-fA-F]{4}_)/g,'_x005F_x')+'</t></is></c>')
     rows.set(row,parts)
@@ -75,17 +81,21 @@ function sheet(cells:Page['cells']) {
     String.fromCharCode(65+right)+bottom+'"/><sheetData>'+body+'</sheetData></worksheet>'
 }
 
-function shape(title:boolean,text:string) {
+function shape(title:boolean,text:string,design:ReturnType<typeof slideDesign>) {
+  const {layout,accent,ink}=design
+  const [x,y,w,h]=layout===2
+    ? title?[550000,1850000,4250000,3500000]:[5200000,750000,6400000,5300000]
+    : layout===1
+    ? [650000,title?1800000:3350000,10800000,title?1450000:2900000]
+    : [650000,title?400000:1700000,10800000,title?1250000:4600000]
   const id=title?2:3, size=title?3400:2200
   const lines=text.split('\n')
   valid(lines.length<=99 && lines.every(x=>x.length<=4000))
-  const paragraphs=lines.map(line=>'<a:p><a:r><a:rPr lang="en-US" sz="'+size+'" b="'+(title?1:0)+
-    '"><a:solidFill><a:srgbClr val="'+(title?'145948':'243831')+'"/></a:solidFill></a:rPr><a:t>'+
+  const paragraphs=lines.map(line=>'<a:p>'+(layout===1?'<a:pPr algn="ctr"/>':'')+'<a:r><a:rPr lang="en-US" sz="'+size+'" b="'+(title?1:0)+
+    '"><a:solidFill><a:srgbClr val="'+(title?accent:ink)+'"/></a:solidFill></a:rPr><a:t>'+
     xml(line)+'</a:t></a:r></a:p>').join('')
   return '<p:sp><p:nvSpPr><p:cNvPr id="'+id+'" name="'+(title?'Title':'Body')+
-    '"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="650000" y="'+
-    (title?400000:1700000)+'"/><a:ext cx="10800000" cy="'+(title?1250000:4600000)+
-    '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'+
+    '"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="'+x+'" y="'+y+'"/><a:ext cx="'+w+'" cy="'+h+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'+
     '<p:txBody><a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/>'+paragraphs+'</p:txBody></p:sp>'
 }
 
@@ -109,8 +119,8 @@ export async function write(kind:keyof typeof templates,pages:Page[]) {
   if(kind==='docx') {
     const lines=pages[0].text.split('\n')
     valid(lines.length<=1200 && lines.every(l=>l.length<=4000))
-    replace('word/document.xml','<w:p/>',lines.map(l=>
-      '<w:p><w:r><w:t xml:space="preserve">'+xml(l)+'</w:t></w:r></w:p>').join(''))
+    replace('word/document.xml','<w:p/>',lines.map((l,i)=>
+      paragraph(pages[0].formats?.[i]??{},pages[0].align??'',xml(l))).join(''))
   } else {
     const excel=kind==='xlsx'
     const root=excel?'xl':'ppt', folder=excel?'worksheets':'slides', prefix=excel?'sheet':'slide'
@@ -126,11 +136,13 @@ export async function write(kind:keyof typeof templates,pages:Page[]) {
         valid(label.trim() && label.length<=31 && !/[\\/:?*\[\]\r\n\t]|^'|'$/.test(label) && !names.has(label.toUpperCase()))
         names.add(label.toUpperCase())
         ids.push('<sheet name="'+xml(label)+'" sheetId="'+n+'" r:id="'+id+'"/>')
-        parts.set(path,sheet(page.cells))
+        parts.set(path,sheet(page))
       } else {
         valid(!/[\r\n]/.test(page.title))
         ids.push('<p:sldId id="'+(256+i)+'" r:id="'+id+'"/>')
-        parts.set(path,blank.replace('</p:spTree>',()=>shape(true,page.title)+shape(false,page.text)+'</p:spTree>'))
+        const design=slideDesign(page)
+        const base=page.theme!==undefined || page.layout!==undefined?blank.replace('<p:cSld>',design.start):blank
+        parts.set(path,base.replace('</p:spTree>',()=>shape(true,page.title,design)+shape(false,page.text,design)+'</p:spTree>'))
         parts.set('ppt/slides/_rels/'+name+'.rels',parts.get('ppt/slides/_rels/slide1.xml.rels')!)
       }
       if(i) {
