@@ -16,7 +16,7 @@ The keys in [catalog.toml](catalog.toml) determine the directory names and CI ma
 | office | Editing, previews, conversion and document versions |
 | business_documents | Mailbox invoices, receipts, statements, payslips and reminders |
 | accounting | Corporate posting, ledger and reporting |
-| billing | Plans, subscriptions, usage and commercial invoices |
+| [billing](billing/README.md) | Plans, subscriptions, usage, commercial invoices and payment events |
 | hosting | Provisioning, builds and resource usage |
 | domains | Registration and DNS |
 | hardware | Hardware inventory and intelligence |

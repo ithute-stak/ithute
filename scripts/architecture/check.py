@@ -65,6 +65,7 @@ SEARCH_EXPORTS = {
 
 
 BRIDGES = {
+    Path("apps/backend/app/services/billing_policy.py"): ("ithute_billing.contracts", {'calculate_overage', 'verify_webhook_signature', 'invoice_out', 'LEGACY_PLAN_CODES', 'Billing', 'DEFAULT_PLANS'}),
     Path("apps/backend/app/services/security_policy.py"): ("ithute_security.policy", {
         'COMMERCIAL_SERVICE_MUTATIONS', 'RESELLER_DELEGATED_PERMISSIONS', 'SEVERITY_ORDER', 'SecurityApprovalError', 'approval_log', 'audit_health', 'audit_metadata', 'audit_security_severity', 'canonical', 'consume', 'decision', 'finance_required_role', 'parse_metadata', 'permits_finance', 'request_values', 'serialize_security_event', 'sign_entry', 'summarize', 'verify_entry'
     }),
@@ -333,6 +334,9 @@ def python_errors(file, own, names, *, uses_shared=False):
                             or file.is_relative_to("products/office/backend/tests")
                         )
                     )
+                    or (own == "billing" and root == "sqlalchemy" and (
+                        file.name in {"models.py", "service.py", "database.py"} or file.is_relative_to("products/billing/backend/tests")
+                    ))
                     or (uses_shared and module in SHARED_API)
                     or root
                     in sys.stdlib_module_names
@@ -392,6 +396,8 @@ def check_package(folder):
         if folder.name == "imail"
         else set()
     )
+    if folder.name == "billing":
+        extra = {"sqlalchemy>=2,<3", "psycopg[binary]==3.3.6"}
     if folder.name == "office":
         extra = {"sqlalchemy==2.1.1", "pydantic>=2.10,<3"}
     if folder.name == "accounting":

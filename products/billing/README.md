@@ -1,8 +1,50 @@
-# Billing
+# Billing and subscriptions
 
-This directory owns the standalone Billing packages. Existing behaviour stays in the original apps until migration.
+The Python package owns plan defaults and selection, subscriptions, grace periods,
+usage snapshots, entitlement checks, overage pricing, invoices and verified
+payment events. Amounts use integer minor units. Commercial invoices are
+separate from mailbox business documents and Accounting ledger entries.
 
-- Backend entry point — `ithute_billing:create_app`
-- Flutter entry point — `package:ithute_billing/ithute_billing.dart` (`BillingApp`)
+## Running independently
 
-See [local setup and boundaries](../README.md).
+Follow the [product setup](../README.md) with the key `billing`. Running
+`ithute_billing:create_app` without adapters exposes the session endpoint only.
+The Flutter `BillingApp` verifies the product session. Existing management
+screens, checkout, provider verification and commercial approvals stay in the host.
+
+For an isolated installation, supply a dedicated database on PostgreSQL with
+its own role. The URL must specify a host and database. Provision the empty
+database once with `ithute_billing.database.initialize(connect(url))`, importing
+both functions from that module. It creates a new `billing` schema in one
+transaction and fails if it already exists. No server startup creates tables,
+seeds plans, copies data or contacts a payment provider.
+
+Compose `create_app(verify=verify, sessions=sessions(url), meter=meter)` with
+the product token verifier, the session factory from `ithute_billing.database`
+and a callable returning `ithute_billing.usage.Usage` for the supplied tenant UUID.
+A token needs the Billing audience, matching tenant and `billing.read`.
+Under `/api/v1/billing/tenants/{tenant_id}`, GET supports `summary`,
+`entitlements/{resource}`, `invoices` and `payments`. History is limited
+to the most recent 100 rows per tenant. Payment responses exclude payloads.
+
+## Integration boundary
+
+Trusted application code constructs `Billing(usage)` from
+`ithute_billing.service` with a callback taking a session and tenant UUID
+and returning usage metrics. Use a fresh session per operation. Authorize
+writes before calling the service. Only pass payment events from a trusted
+verifier using the original body and the payload decoded from that body.
+The service records events and does not initiate transfers.
+
+The compatibility adapter in `apps/backend/app/services/billing.py` injects
+the existing model mappings and tenant meters. It keeps the existing database
+as the sole source for the host. There is no dual write or production cutover.
+
+## Regression checks
+
+Run the package tests using the product setup. For the PostgreSQL regression,
+install the shared test extra and Billing, then use an empty disposable local
+database named `billing_tmp`. Set `PGPORT` and `PGUSER` (regression or postgres)
+and run `python -I scripts/regression/billing.py` from the repository root.
+The script uses loopback, creates a new schema, exercises competing requests
+and checks tenant access with synthetic data. Use a fresh database per run.

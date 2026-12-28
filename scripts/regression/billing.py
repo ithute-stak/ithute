@@ -1,0 +1,108 @@
+"""Run against a disposable local, empty billing_tmp database with synthetic data."""
+
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select, func
+from sqlalchemy.orm import sessionmaker
+
+from ithute_shared import ProductSession
+from ithute_billing import create_app
+from ithute_billing.database import connect, initialize
+from ithute_billing.models import BillingPlan, SubscriptionStatus, UsageSnapshot
+from ithute_billing.service import Billing
+from ithute_billing.usage import Usage
+
+
+def race(operation):
+    start = Barrier(2)
+
+    def work():
+        start.wait(timeout=10)
+        return operation()
+
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(work) for _ in range(2)]
+        return [job.result(timeout=30) for job in futures]
+
+
+def run():
+    port = int(os.environ["PGPORT"])
+    user = os.environ["PGUSER"]
+    if user not in {"postgres", "regression"}:
+        raise ValueError("Expected disposable test role")
+    engine = connect(f"postgresql://{user}@127.0.0.1:{port}/billing_tmp")
+    initialize(engine)
+    sessions = sessionmaker(engine)
+    tenant, other = uuid4(), uuid4()
+
+    def meter(scope):
+        return Usage(scope, 12, 1, 0, 0, 0, 0, 0, 0, 0)
+
+    service = Billing(lambda db, tid: meter(tid).metrics())
+    with sessions() as db:
+        service.ensure_default_plans(db)
+        plan = db.scalar(select(BillingPlan).where(BillingPlan.code == "starter"))
+        service.assign_subscription(db, tenant, plan, SubscriptionStatus.active)
+
+    def bill():
+        with sessions() as db:
+            return service.generate_invoice(db, tenant).id
+
+    first, second = race(bill)
+    assert first == second
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(UsageSnapshot)) == 1
+
+    def pay():
+        with sessions() as db:
+            return service.process_payment_event(
+                db,
+                "fake",
+                "synthetic",
+                "invoice.paid",
+                {"tenant_id": str(tenant), "invoice_id": str(first)},
+                b"fixture",
+                True,
+            )[1]
+
+    assert sorted(race(pay)) == [False, True]
+
+    async def verify(token):
+        scope = other if token == "other" else tenant
+        permissions = frozenset() if token == "viewer" else frozenset({"billing.read"})
+        return ProductSession(
+            "billing", token, str(scope), permissions, int(time.time()) + 120
+        )
+
+    with TestClient(
+        create_app(verify=verify, sessions=sessions, meter=meter)
+    ) as client:
+
+        def get(path, token="reader", scope=tenant):
+            return client.get(
+                f"/api/v1/billing/tenants/{scope}/{path}",
+                headers={"Authorization": "Bearer " + token},
+            )
+
+        for route in ("summary", "invoices", "payments", "entitlements/mailbox"):
+            assert get(route, "viewer").status_code == 403
+            assert get(route, "other").status_code == 403
+            response = get(route)
+            assert response.status_code == 200, response.text
+            assert "no-store" in response.headers["cache-control"]
+        for route in ("invoices", "payments"):
+            assert len(get(route).json()["items"]) == 1
+            assert get(route, "other", other).json()["items"] == []
+        assert get("summary", "other", other).json()["subscription"] is None
+        assert get("summary").json()["subscription"]["status"] == "active"
+    engine.dispose()
+    print("Billing concurrency, replay and tenant access passed")
+
+
+if __name__ == "__main__":
+    run()
