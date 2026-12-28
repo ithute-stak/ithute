@@ -54,6 +54,7 @@ COPY --from=cpp-engine-build /libithute_cpp_native.so /opt/ithute-engines/libith
 COPY --from=cpp-engine-build /libithute_cpp_cluster.so /opt/ithute-engines/libithute_cpp_cluster.so
 COPY products/imail/backend/src/ithute_imail/ ./ithute_imail/
 COPY shared/backend/src/ithute_shared/ ./ithute_shared/
+COPY products/security/backend/src/ithute_security/ ./ithute_security/
 COPY products/identity/backend/src/ithute_identity/ ./ithute_identity/
 COPY products/office/backend/src/ithute_office/ ./ithute_office/
 COPY apps/backend/ .

@@ -33,33 +33,13 @@ from app.services.ithute_auth import (
     decode_ithute_access_token,
     ithute_auth_enabled,
 )
+from app.services.security_policy import (
+    COMMERCIAL_SERVICE_MUTATIONS, RESELLER_DELEGATED_PERMISSIONS,
+    finance_required_role, permits_finance,
+)
+
 
 bearer = HTTPBearer(auto_error=False)
-
-# A reseller may operate customer service resources, but reseller delegation is
-# deliberately narrower than becoming an actual member of the customer's
-# organization. Identity administration, API keys, audit history and customer
-# billing mutations remain customer/platform-owner responsibilities.
-RESELLER_DELEGATED_PERMISSIONS = frozenset({
-    "dns.read",
-    "dns.manage",
-    "mail.read",
-    "mail.manage",
-    "hosting.read",
-    "hosting.manage",
-    "billing.read",
-})
-
-# Commercial suspension is intentionally applied only to service-changing
-# operations. Customers keep read access plus billing/payment access so they
-# can inspect their account, export data where supported, and recover service
-# without administrator intervention.
-COMMERCIAL_SERVICE_MUTATIONS = frozenset({
-    "dns.manage",
-    "mail.manage",
-    "hosting.manage",
-    "api_keys.manage",
-})
 
 
 def _local_auth_allowed() -> bool:
@@ -186,37 +166,7 @@ def get_current_user(
 
 
 def _finance_required_role(request: Request) -> str:
-    method = request.method.upper()
-    path = request.url.path.rstrip("/")
-
-    if method in {"GET", "HEAD", "OPTIONS"}:
-        return "viewer"
-    if method == "DELETE":
-        return "admin"
-
-    admin_prefixes = (
-        "/api/v1/finance/general-ledger",
-        "/api/v1/finance/sender",
-        "/api/v1/finance/control/tax-rates",
-        "/api/v1/finance/governance/settings",
-    )
-    if path.startswith(admin_prefixes):
-        return "admin"
-    if "/finance/control/periods/" in path and (path.endswith("/lock") or path.endswith("/reopen")):
-        return "admin"
-
-    approver_paths = (
-        "/api/v1/finance/control/refunds",
-        "/api/v1/finance/completion/delivery-events",
-    )
-    if path.startswith(approver_paths):
-        return "approver"
-    if "/finance/governance/approvals/" in path and path.endswith("/decision"):
-        return "approver"
-    if "/finance/invoices/" in path and (path.endswith("/credit-notes") or path.endswith("/cancel")):
-        return "approver"
-
-    return "clerk"
+    return finance_required_role(request.method, request.url.path)
 
 
 def finance_role_for_user(db: Session, user_id: UUID) -> str | None:
@@ -233,9 +183,8 @@ def require_platform_owner(
         return current
     if request.url.path.startswith("/api/v1/finance"):
         role = finance_role_for_user(db, current.id)
-        rank = {"viewer": 1, "clerk": 2, "approver": 3, "admin": 4}
         required = _finance_required_role(request)
-        if role and rank.get(role, 0) >= rank[required]:
+        if permits_finance(role, required):
             return current
         raise HTTPException(status_code=403, detail=f"Finance role required: {required}")
     raise HTTPException(status_code=403, detail="Platform owner required")

@@ -1,8 +1,14 @@
 from fastapi import FastAPI
 from ithute_shared import ProductAccess, Verifier
+from .overview import Monitor, install_monitor
 
 
-def create_app(*, verify: Verifier | None = None) -> FastAPI:
+def create_app(
+    *, verify: Verifier | None = None, monitor: Monitor | None = None
+) -> FastAPI:
     app = FastAPI(title="Security", openapi_url=None)
-    ProductAccess("security", verify).install(app)
+    access = ProductAccess("security", verify)
+    access.install(app)
+    if monitor is not None:
+        install_monitor(app, access, monitor)
     return app

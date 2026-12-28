@@ -65,6 +65,9 @@ SEARCH_EXPORTS = {
 
 
 BRIDGES = {
+    Path("apps/backend/app/services/security_policy.py"): ("ithute_security.policy", {
+        'COMMERCIAL_SERVICE_MUTATIONS', 'RESELLER_DELEGATED_PERMISSIONS', 'SEVERITY_ORDER', 'SecurityApprovalError', 'approval_log', 'audit_health', 'audit_metadata', 'audit_security_severity', 'canonical', 'consume', 'decision', 'finance_required_role', 'parse_metadata', 'permits_finance', 'request_values', 'serialize_security_event', 'sign_entry', 'summarize', 'verify_entry'
+    }),
     Path("apps/backend/app/core/rbac.py"): (
         "ithute_identity.policy",
         {"ROLE_PERMISSIONS", "has_permission", "select_provider", "validate_local_session"},
