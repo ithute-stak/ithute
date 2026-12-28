@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · iMail Deliverability</title>
+  <meta name="description" content="How Ithute Digital Solutions handles Google data for the iMail Deliverability dashboard.">
+  <link rel="stylesheet" href="/imail/public.css">
+  <link rel="icon" href="/brand/imail-mark.webp">
+</head>
+<body>
+<header>
+  <a class="brand" href="/imail/about.html"><img src="/brand/imail-mark.webp" alt="">iMail Deliverability</a>
+  <a href="/imail/about.html">About the app</a>
+</header>
+<main>
+  <article>
+    <small>Effective 27 December 2026</small>
+    <h1>Privacy policy</h1>
+    <p>Ithute Digital Solutions operates iMail Deliverability. This policy covers the deliverability dashboard and its Google Postmaster Tools connection.</p>
+    <h2>Google data we access</h2>
+    <p>With the account holder’s permission, the connector uses Google’s read-only Postmaster traffic scope to request daily, domain-level statistics. These include spam complaint rates, delivery error counts and rejections attributed to low IP reputation. The connection grants no access to Gmail messages, attachments, contacts or individual recipients.</p>
+    <h2>How we use and share data</h2>
+    <p>We send hosted domain names to Google to request reports. We display the results to authenticated iMail platform owners so they can investigate email delivery problems. Google sign-in alone does not grant dashboard access. We do not sell Google data, use it for advertising or model training, or send Google statistics to blocklist providers.</p>
+    <p>Separate checks use DNS resolvers to look up public domain records and the SpamCop blocklist to check the sending IP. Our use and transfer of Google data follow the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
+    <h2>Storage and retention</h2>
+    <p>The connector uses HTTPS to communicate with Google. The setup tool transfers credentials over SSH to the Ithute server. We keep the OAuth client credentials and refresh token in access-restricted server configuration while the integration is active. The dashboard queries the preceding 14 days on demand and does not maintain a database of Google statistics. Reports may remain visible in an open browser tab.</p>
+    <h2>Revoke access or request deletion</h2>
+    <p>You can revoke access through <a href="https://myaccount.google.com/connections">Google Account connections</a>. To disconnect the integration and request removal of stored credentials, contact us at <a href="mailto:thekoetlisi@ithute.co.ls">thekoetlisi@ithute.co.ls</a>. We verify the request before removing the active credentials. Revocation does not delete data held by Google. Never send passwords, tokens or credential files by email.</p>
+  </article>
+</main>
+<footer>
+  <span>Ithute Digital Solutions · Lesotho</span>
+  <a href="/imail/about.html">iMail Deliverability</a>
+</footer>
+</body>
+</html>
