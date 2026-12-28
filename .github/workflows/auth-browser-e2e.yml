@@ -60,7 +60,13 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:3000/api/v1
         run: |
-          npm run dev -- -p 3000 > /tmp/ithute-auth-e2e-next.log 2>&1 &
+          # Serve the built routes so lazy compilation and hot reload cannot interrupt navigation.
+          npm run build
+          node install-start.cjs
+          cp .next/server/app/webmail.html .next/standalone/.next/server/app/
+          cp -R .next/static .next/standalone/.next/
+          cp -RL public .next/standalone/
+          HOSTNAME=127.0.0.1 PORT=3000 node .next/standalone/server.js > /tmp/ithute-auth-e2e-next.log 2>&1 &
           echo $! > /tmp/ithute-auth-e2e-next.pid
           for attempt in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:3000/login >/dev/null; then

@@ -1,3 +1,4 @@
+import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
 class MailOperationsApp extends StatelessWidget {
@@ -5,9 +6,9 @@ class MailOperationsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Directionality(
-      textDirection: TextDirection.ltr,
-      child: Center(child: Text('Mail Operations')),
+    return const ProductSessionView(
+      product: 'mail_operations',
+      title: 'Mail Operations',
     );
   }
 }

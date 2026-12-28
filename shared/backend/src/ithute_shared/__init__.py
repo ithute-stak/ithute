@@ -5,6 +5,7 @@ from .auth import Authenticator, Principal, require_tenant
 from .config import DatabaseSettings
 from .database import Database
 from .errors import AccessDenied, AccessError
+from .product_access import ProductAccess, ProductSession, Verifier
 
 __all__ = [
     "AccessDenied",
@@ -13,6 +14,7 @@ __all__ = [
     "Database",
     "DatabaseSettings",
     "Principal",
+    "ProductAccess", "ProductSession", "Verifier",
     "install_api",
     "require_tenant",
 ]

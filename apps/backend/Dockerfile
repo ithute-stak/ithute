@@ -53,6 +53,8 @@ COPY --from=rust-engine-build /src/target/release/libithute_rust_core.so /opt/it
 COPY --from=cpp-engine-build /libithute_cpp_native.so /opt/ithute-engines/libithute_cpp_native.so
 COPY --from=cpp-engine-build /libithute_cpp_cluster.so /opt/ithute-engines/libithute_cpp_cluster.so
 COPY products/imail/backend/src/ithute_imail/ ./ithute_imail/
+COPY shared/backend/src/ithute_shared/ ./ithute_shared/
+COPY products/identity/backend/src/ithute_identity/ ./ithute_identity/
 COPY products/office/backend/src/ithute_office/ ./ithute_office/
 COPY apps/backend/ .
 

@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-export PYTHONPATH="$root/products/imail/backend/src:$root/products/office/backend/src${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$root/products/identity/backend/src:$root/shared/backend/src:$root/products/imail/backend/src:$root/products/office/backend/src${PYTHONPATH:+:$PYTHONPATH}"
 work=$(mktemp -d)
 report="$work/backend.xml"
 cleanup() {

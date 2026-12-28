@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.rbac import has_permission
+from app.core.rbac import has_permission, select_provider, validate_local_session
 from app.core.security import ALGORITHM, hash_password, hash_token
 from app.db.session import get_db
 from app.models import (
@@ -83,17 +83,7 @@ def _decode_local_user(token: str, db: Session) -> User:
     except (InvalidTokenError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=401, detail="Invalid token") from exc
     user = db.get(User, user_id)
-    if not user or not user.is_active or token_version != user.session_version:
-        raise HTTPException(status_code=401, detail="Inactive, expired, or unknown user")
-    if user.central_auth_enforced:
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "CENTRAL_AUTH_REQUIRED",
-                "message": "This account requires Ithute Central Authentication.",
-            },
-        )
-    return user
+    return validate_local_session(user, token_version)
 
 
 def central_user_from_claims(claims: dict, db: Session) -> User:
@@ -175,8 +165,8 @@ def get_current_local_user(
     token = credentials.credentials if credentials else request.cookies.get(settings.access_cookie_name)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    if _token_algorithm(token) != ALGORITHM:
-        raise HTTPException(status_code=401, detail="A current Ithute application session is required")
+    select_provider(_token_algorithm(token), local_algorithm=ALGORITHM,
+                    local_only=True, central_enabled=ithute_auth_enabled)
     return _decode_local_user(token, db)
 
 
@@ -188,12 +178,11 @@ def get_current_user(
     token = credentials.credentials if credentials else request.cookies.get(settings.access_cookie_name)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    algorithm = _token_algorithm(token)
-    if algorithm == ALGORITHM:
+    provider = select_provider(_token_algorithm(token), local_algorithm=ALGORITHM,
+                               local_only=False, central_enabled=ithute_auth_enabled)
+    if provider == "local":
         return _decode_local_user(token, db)
-    if algorithm == "RS256" and ithute_auth_enabled():
-        return _decode_central_user(token, db)
-    raise HTTPException(status_code=401, detail="Invalid token")
+    return _decode_central_user(token, db)
 
 
 def _finance_required_role(request: Request) -> str:

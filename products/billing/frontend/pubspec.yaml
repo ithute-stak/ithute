@@ -4,6 +4,8 @@ version: 0.1.0-dev.0
 environment:
   sdk: ^3.8.0
 dependencies:
+  ithute_shared:
+    path: ../../../shared/frontend
   flutter:
     sdk: flutter
 dev_dependencies:

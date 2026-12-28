@@ -43,7 +43,7 @@ SHARED_API = {
         "AccessDenied",
         "AccessError",
         "Authenticator",
-        "Principal",
+        "Principal", "ProductAccess", "ProductSession", "Verifier",
         "Database",
         "DatabaseSettings",
         "install_api",
@@ -65,6 +65,10 @@ SEARCH_EXPORTS = {
 
 
 BRIDGES = {
+    Path("apps/backend/app/core/rbac.py"): (
+        "ithute_identity.policy",
+        {"ROLE_PERMISSIONS", "has_permission", "select_provider", "validate_local_session"},
+    ),
     Path("apps/backend/app/services/mail_workflows.py"): (
         "ithute_imail.workflows",
         {
