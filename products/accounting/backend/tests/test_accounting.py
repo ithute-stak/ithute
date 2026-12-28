@@ -1,0 +1,190 @@
+import json
+import secrets
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from ithute_accounting import create_app
+from ithute_accounting.access.membership import Directory
+from ithute_accounting.configuration.settings import Access, Catalog, Settings, load
+from ithute_accounting.contracts.events import SourceEvent
+
+URL = "/api/v1/accounting/companies"
+
+
+class AccountingTests(unittest.TestCase):
+    def setUp(self):
+        (self.first,) = load({}).catalog.companies
+        self.second = self.first.model_copy(
+            update={"id": uuid4(), "name": "Example", "slug": "example"}
+        )
+        self.catalog = Catalog(companies=(self.first, self.second))
+        self.token = secrets.token_urlsafe()
+        self.headers = {"Authorization": "Bearer " + self.token}
+        self.member = {
+            "subject": "test",
+            "token_sha256": sha256(self.token.encode()).hexdigest(),
+            "grants": [{"company_id": self.first.id, "role": "owner"}],
+        }
+        self.event = {
+            "version": "1",
+            "company_id": self.first.id,
+            "source": "billing",
+            "kind": "invoice",
+            "source_id": "test",
+            "occurred_at": "2026-12-01T00:00:00Z",
+            "currency": "LSL",
+            "gross_minor": 100,
+            "tax_minor": 5,
+        }
+
+    def client(self):
+        access = Access(members=[self.member])
+        return TestClient(create_app(Settings(catalog=self.catalog, access=access)))
+
+    def test_bootstrap(self):
+        self.assertEqual(self.first.name, "Ithute Digital Solutions")
+        self.assertEqual(str(self.first.id), "5724528b-0a0c-41e5-9459-8871701f3a07")
+        self.assertEqual(
+            (self.first.currency, self.first.timezone), ("LSL", "Africa/Maseru")
+        )
+        client = TestClient(create_app(load({})))
+        self.assertEqual(client.get("/health").json(), {"status": "ok"})
+        self.assertEqual(client.get(URL, headers=self.headers).status_code, 401)
+
+    def test_override_files_replace_defaults(self):
+        with TemporaryDirectory() as folder:
+            company = Path(folder) / "companies.toml"
+            company.write_text(
+                f'[[companies]]\nid="{self.second.id}"\nslug="other"\n'
+                'name="Other"\ntimezone="UTC"\ncurrency="USD"'
+            )
+            access = Path(folder) / "access.toml"
+            access.write_text(
+                f'[[members]]\nsubject="one"\ntoken_sha256="{self.member["token_sha256"]}"'
+                f'\n[[members.grants]]\ncompany_id="{self.second.id}"\nrole="viewer"'
+            )
+            settings = load(
+                {"ACCOUNTING_COMPANIES_FILE": company, "ACCOUNTING_ACCESS_FILE": access}
+            )
+            result = TestClient(create_app(settings)).get(URL, headers=self.headers)
+            self.assertEqual([c["name"] for c in result.json()], ["Other"])
+
+    def test_no_global_owner(self):
+        client = self.client()
+        response = client.get(URL, headers=self.headers)
+        self.assertEqual(response.json(), [self.first.model_dump(mode="json")])
+        self.assertIn("no-store", response.headers["cache-control"])
+        for cid in (self.second.id, uuid4()):
+            self.assertEqual(
+                client.get(f"{URL}/{cid}", headers=self.headers).status_code, 404
+            )
+        self.assertEqual(client.post(URL, headers=self.headers).status_code, 405)
+
+    def test_multi_company(self):
+        self.member["grants"].append({"company_id": self.second.id, "role": "viewer"})
+        client = self.client()
+        self.assertEqual(len(client.get(URL, headers=self.headers).json()), 2)
+        self.assertEqual(
+            client.get(f"{URL}/{self.second.id}", headers=self.headers).json()["name"],
+            "Example",
+        )
+
+    def test_no_grants(self):
+        self.member["grants"] = []
+        self.assertEqual(self.client().get(URL, headers=self.headers).json(), [])
+
+    def test_bad_auth(self):
+        for headers in (
+            {},
+            {"Authorization": "Bearer wrong"},
+            list(self.headers.items()) * 2,
+        ):
+            self.assertEqual(self.client().get(URL, headers=headers).status_code, 401)
+
+    def test_invalid_grants(self):
+        for cid in (uuid4(), self.first.id):
+            self.member["grants"] = self.member["grants"][:1] + [
+                {"company_id": cid, "role": "viewer"}
+            ]
+            with self.assertRaises(ValueError):
+                self.client()
+
+    def test_configuration(self):
+        for change in [
+            {"slug": self.first.slug},
+            {"id": self.first.id},
+            {"currency": "lsl"},
+            {"timezone": "Unknown/Zone"},
+            {"name": " "},
+            {"unexpected": True},
+        ]:
+            with self.assertRaises(ValueError):
+                Catalog(companies=[self.first, self.second.model_dump() | change])
+
+    def test_database_is_separate(self):
+        host = "postgresql://localhost/host"
+        self.assertIsNone(load({"DATABASE_URL": host}).database_url)
+        for bad in (
+            host,
+            host.replace("host/host", "host/%68ost"),
+            "sqlite:///db",
+            host + "2?dbname=host",
+            "postgresql://localhost/postgres",
+            "",
+        ):
+            with self.assertRaises(ValueError):
+                load({"DATABASE_URL": host, "ACCOUNTING_DATABASE_URL": bad})
+        settings = load(
+            {
+                "DATABASE_URL": host,
+                "ACCOUNTING_DATABASE_URL": "postgresql://a:private@localhost/books",
+            }
+        )
+        self.assertNotIn("private", repr(settings) + settings.model_dump_json())
+
+    def test_source_identity(self):
+        self.member["grants"].append({"company_id": self.second.id, "role": "viewer"})
+        scopes = Directory(
+            self.catalog.companies, Access(members=[self.member]).members
+        ).resolve(self.token)
+        keys = set()
+        for scope in scopes:
+            for kind in ("invoice", "payment", "credit_note", "expense", "refund"):
+                event = SourceEvent(
+                    **(self.event | {"company_id": scope.company.id, "kind": kind})
+                )
+                keys.add(event.key_for(scope))
+                self.assertEqual(
+                    event.key_for(scope),
+                    event.model_copy(update={"gross_minor": 200}).key_for(scope),
+                )
+        self.assertEqual(len(keys), 10)
+        for change in ({"company_id": self.second.id}, {"currency": "USD"}):
+            with self.assertRaises(ValueError):
+                SourceEvent(**(self.event | change)).key_for(scopes[0])
+
+    def test_malformed_events(self):
+        for change in [{"gross_minor": v} for v in (True, 0, -1, 1.5, "100")] + [
+            {"source": "imail"},
+            {"tax_minor": 101},
+            {"tax_minor": -1},
+            {"occurred_at": "2026-12-01T12:00:00"},
+            {"version": "2"},
+            {"source_id": " "},
+        ]:
+            with self.assertRaises(ValueError):
+                SourceEvent(**(self.event | change))
+
+    def test_contracts(self):
+        folder = Path(__file__).resolve().parents[2] / "contracts"
+        for name, actual in [
+            ("openapi", create_app(load({})).openapi()),
+            ("source-event", SourceEvent.model_json_schema()),
+        ]:
+            self.assertEqual(
+                json.loads((folder / f"{name}.v1.json").read_text()), actual
+            )

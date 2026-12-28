@@ -44,7 +44,7 @@ def _plan(code: str) -> BillingPlan:
     )
 
 
-def test_release_environment_agent_and_safe_rollback(client, db, tenant_admin, platform_owner):
+def test_release_environment_agent_and_safe_rollback(client, db, tenant_admin, platform_owner, request):
     user, tenant, _ = tenant_admin
     plan = _plan(f"hosting-ops-{uuid.uuid4().hex[:10]}")
     db.add(plan)
@@ -87,6 +87,21 @@ def test_release_environment_agent_and_safe_rollback(client, db, tenant_admin, p
     )
     assert project_response.status_code == 201, project_response.text
     project_id = uuid.UUID(project_response.json()["id"])
+
+    tenant_id, plan_id = tenant.id, plan.id
+
+    def cleanup():
+        db.rollback()
+        db.execute(delete(HostingDeployment).where(HostingDeployment.project_id == project_id))
+        db.execute(delete(HostingEnvironmentVariable).where(HostingEnvironmentVariable.project_id == project_id))
+        db.execute(delete(HostingProject).where(HostingProject.id == project_id))
+        db.execute(delete(HostingNodeAgent).where(HostingNodeAgent.node_id == node_id))
+        db.execute(delete(HostingNode).where(HostingNode.id == node_id))
+        db.execute(delete(TenantSubscription).where(TenantSubscription.tenant_id == tenant_id))
+        db.execute(delete(BillingPlan).where(BillingPlan.id == plan_id))
+        db.commit()
+
+    request.addfinalizer(cleanup)
 
     token_response = client.post(f"/api/v1/platform/hosting/nodes/{node_id}/agent-token", headers=owner_headers)
     assert token_response.status_code == 200, token_response.text
@@ -232,15 +247,6 @@ def test_release_environment_agent_and_safe_rollback(client, db, tenant_admin, p
     db.refresh(project)
     assert project.image_ref == image_ref
     assert project.status == "running"
-
-    db.execute(delete(HostingDeployment).where(HostingDeployment.project_id == project_id))
-    db.execute(delete(HostingEnvironmentVariable).where(HostingEnvironmentVariable.project_id == project_id))
-    db.execute(delete(HostingProject).where(HostingProject.id == project_id))
-    db.execute(delete(HostingNodeAgent).where(HostingNodeAgent.node_id == node_id))
-    db.execute(delete(HostingNode).where(HostingNode.id == node_id))
-    db.execute(delete(TenantSubscription).where(TenantSubscription.tenant_id == tenant.id))
-    db.execute(delete(BillingPlan).where(BillingPlan.id == plan.id))
-    db.commit()
 
 
 def test_suspended_project_rejects_late_promotion(client, db, tenant_admin, platform_owner):

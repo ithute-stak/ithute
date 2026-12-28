@@ -1,0 +1,7 @@
+name: ithute_architecture
+publish_to: none
+environment:
+  sdk: ^3.8.0
+dependencies:
+  analyzer: ^7.3.0
+  path: ^1.9.1

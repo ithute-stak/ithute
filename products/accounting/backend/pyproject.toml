@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ithute-accounting"
+version = "0.1.0.dev0"
+requires-python = ">=3.12"
+dependencies = ["psycopg[binary]==3.3.6", "pydantic>=2.10,<3", "fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["ithute_accounting", "ithute_accounting.*"]
+
+[tool.setuptools.package-data]
+ithute_accounting = ["configuration/companies.toml", "persistence/migrations/*.sql"]

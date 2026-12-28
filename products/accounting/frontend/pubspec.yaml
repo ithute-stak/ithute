@@ -1,0 +1,14 @@
+name: ithute_accounting
+publish_to: none
+version: 0.1.0-dev.0
+environment:
+  sdk: ^3.8.0
+dependencies:
+  http: ^1.3.0
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

@@ -46,7 +46,7 @@ jobs:
         working-directory: apps/backend
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check -r requirements.txt ../../products/imail/backend ../../products/office/backend
           python -m compileall -q app alembic
 
       - name: Set up Go
@@ -295,7 +295,7 @@ jobs:
           tag="$GITHUB_SHA"
           docker build --pull --target runner \
             --build-arg NEXT_PUBLIC_API_URL=/api/v1 \
-            -t "ithute-web:$tag" ./apps/frontend
+            -t "ithute-web:$tag" -f apps/frontend/Dockerfile .
           docker build --pull -f apps/backend/Dockerfile -t "ithute-app-api:$tag" .
           docker build --pull -t "ithute-java-worker:$tag" ./engines/java-worker
           docker build --pull -t "ithute-auth:$tag" ./platform/ithute-auth

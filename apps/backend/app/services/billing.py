@@ -194,13 +194,31 @@ DEFAULT_PLANS = (
 )
 
 
+# Preserve legacy subscriptions even on databases seeded after migration 0052.
+LEGACY_PLAN_CODES = tuple(plan["code"] for plan in DEFAULT_PLANS)
+
+
+def public_plan_query():
+    return (
+        select(BillingPlan)
+        .where(
+            BillingPlan.is_active.is_(True),
+            BillingPlan.customer_visible.is_(True),
+            BillingPlan.lifecycle_state == "sellable",
+            BillingPlan.code.not_in(LEGACY_PLAN_CODES),
+            ~BillingPlan.code.like("effective-%"),
+        )
+        .order_by(BillingPlan.sort_order, BillingPlan.annual_price_minor, BillingPlan.monthly_price_minor, BillingPlan.name)
+    )
+
+
 def ensure_default_plans(db: Session) -> None:
     existing = set(db.scalars(select(BillingPlan.code)).all())
     changed = False
     for values in DEFAULT_PLANS:
         if values["code"] in existing:
             continue
-        db.add(BillingPlan(**values))
+        db.add(BillingPlan(**values, lifecycle_state="legacy", customer_visible=False))
         changed = True
     if changed:
         db.commit()

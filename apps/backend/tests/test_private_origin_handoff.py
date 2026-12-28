@@ -22,7 +22,7 @@ def test_trusted_hosting_origin_rejects_public_or_untrusted(monkeypatch):
 
 
 def test_private_origin_handoff_contract_exists():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     operations = (root / "app" / "api" / "v1" / "hosting_operations.py").read_text(encoding="utf-8")
     provisioning = (root / "app" / "api" / "v1" / "hosting_provisioning.py").read_text(encoding="utf-8")
     edge = (root / "app" / "api" / "v1" / "edge_routes.py").read_text(encoding="utf-8")

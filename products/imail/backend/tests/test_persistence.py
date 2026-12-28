@@ -1,0 +1,263 @@
+"""Run only with two empty, disposable local PostgreSQL databases."""
+
+import os
+import unittest
+from datetime import UTC, datetime
+from unittest.mock import patch
+from uuid import uuid4
+
+from ithute_imail import HostedConfig, ServiceConfig
+from ithute_imail.business.accounting import Entry
+from ithute_imail.persistence import business, transfer
+from ithute_imail.persistence import models as m
+from ithute_imail.persistence.database import MailDatabase, engine_for
+from sqlalchemy import inspect, select
+from sqlalchemy.exc import IntegrityError
+
+
+def identity(value):
+    return value
+
+
+SOURCE = os.getenv("IMAIL_TEST_SOURCE_URL")
+TARGET = os.getenv("IMAIL_TEST_DATABASE_URL")
+
+
+@unittest.skipUnless(SOURCE and TARGET, "requires disposable PostgreSQL databases")
+class Persistence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from ithute_imail.persistence.migrations import migrate
+
+        cls.migrate = staticmethod(migrate)
+        cls.origin = engine_for(SOURCE)
+        cls.db = MailDatabase(
+            ServiceConfig(
+                HostedConfig("imap", "smtp", "redis://localhost", "test"), TARGET
+            )
+        )
+        cls.addClassCleanup(cls.origin.dispose)
+        cls.addClassCleanup(cls.db.close)
+        destination = engine_for(TARGET)
+        cls.addClassCleanup(destination.dispose)
+        for engine in (cls.origin, destination):
+            if (
+                engine.url.host != "127.0.0.1"
+                or not engine.url.database.endswith("_tmp")
+                or inspect(engine).get_table_names()
+            ):
+                raise RuntimeError("Use empty loopback test databases ending in _tmp")
+        migrate(TARGET)
+        migrate(TARGET)
+        migrate(TARGET, rollback_empty=True)
+        assert inspect(destination).get_table_names() == ["imail_schema_version"]
+        migrate(TARGET)
+        m.metadata.create_all(cls.origin)
+        (
+            cls.tenant,
+            cls.other,
+            cls.owner,
+            cls.peer,
+            cls.outside,
+            cls.account,
+            cls.job,
+            cls.doc,
+        ) = (uuid4() for _ in range(8))
+        now = datetime.now(UTC)
+        with cls.origin.begin() as c:
+            for name, key, tenant in (
+                ("alice", cls.owner, cls.tenant),
+                ("bob", cls.peer, cls.tenant),
+                ("eve", cls.outside, cls.other),
+            ):
+                c.execute(
+                    m.Mailbox.__table__.insert().values(
+                        id=key,
+                        tenant_id=tenant,
+                        address=name + "@example.test",
+                        local_part=name,
+                        domain_id=uuid4(),
+                        created_by_user_id=uuid4(),
+                        password_hash="opaque",
+                    )
+                )
+            c.execute(
+                m.ConnectedMailAccount.__table__.insert().values(
+                    id=cls.account,
+                    tenant_id=cls.tenant,
+                    mailbox_id=cls.owner,
+                    address="remote@example.test",
+                    imap_host="imap",
+                    smtp_host="smtp",
+                    credential_encrypted="opaque",
+                )
+            )
+            c.execute(
+                m.ScheduledMail.__table__.insert().values(
+                    id=cls.job,
+                    mailbox_id=cls.owner,
+                    connected_account_id=cls.account,
+                    source_key=str(cls.account),
+                    scheduled_at=now,
+                    attachments_json=[{"filename": "a.pdf"}],
+                )
+            )
+            c.execute(
+                m.documents.insert().values(
+                    id=cls.doc,
+                    mailbox_id=cls.owner,
+                    category="document",
+                    revision=1,
+                    caption="caption",
+                    updated=now,
+                    payload="opaque\nvalue",
+                )
+            )
+            c.execute(
+                m.receivables.insert().values(
+                    id=cls.doc,
+                    mailbox_id=cls.owner,
+                    reference_key="invoice",
+                    revision=1,
+                    payload="ledger",
+                )
+            )
+            c.execute(
+                m.reviews.insert().values(
+                    document=cls.doc, reviewer=cls.peer, revision=1, status="pending"
+                )
+            )
+            c.execute(m.checkout_jobs.insert().values(invoice=cls.doc))
+        # Fail after copying at least one table. The transaction must retain nothing.
+        export = transfer._export
+
+        def broken(cursor, query, sink=None):
+            result = export(cursor, query, sink)
+            if sink is None and "scheduled_mail" in query:
+                return (result[0], b"mismatch")
+            return result
+
+        with patch.object(transfer, "_export", broken):
+            try:
+                transfer.copy_snapshot(SOURCE, TARGET)
+            except RuntimeError as exc:
+                if "Verification failed" not in str(exc):
+                    raise
+            else:
+                raise AssertionError("Bad snapshot accepted")
+        cls.counts = transfer.copy_snapshot(SOURCE, TARGET)
+
+    def test_migration_matches_models(self):
+        from alembic.autogenerate import compare_metadata
+        from alembic.migration import MigrationContext
+
+        with self.db.engine.connect() as connection:
+            context = MigrationContext.configure(
+                connection, opts={"version_table": "imail_schema_version"}
+            )
+            self.assertEqual(compare_metadata(context, m.metadata), [])
+
+    def test_unversioned_database_cannot_receive_application_writes(self):
+        wrong = MailDatabase(
+            ServiceConfig(
+                HostedConfig("imap", "smtp", "redis://localhost", "test"), SOURCE
+            )
+        )
+        self.addCleanup(wrong.close)
+        with self.assertRaisesRegex(RuntimeError, "dedicated"), wrong.engine.connect():
+            self.fail("unversioned database opened")
+
+    def test_snapshot_and_no_overwrite(self):
+        self.assertEqual(self.counts["mailboxes"], 3)
+        self.assertEqual(self.counts["imail_ipay_jobs"], 1)
+        self.assertEqual(len(self.counts), 15)
+        with self.assertRaisesRegex(RuntimeError, "empty"):
+            transfer.copy_snapshot(SOURCE, TARGET)
+        with self.assertRaisesRegex(RuntimeError, "populated"):
+            self.migrate(TARGET, rollback_empty=True)
+        with self.origin.connect() as c:
+            self.assertEqual(c.scalar(select(m.documents.c.payload)), "opaque\nvalue")
+
+    def test_isolation_and_office_identity(self):
+        with self.db.mailbox(self.tenant, self.owner) as repo:
+            self.assertEqual(
+                repo.office_owner(identity), "office:hosted:" + str(self.owner)
+            )
+            self.assertIsNone(repo.scheduled(self.job))
+            self.assertEqual(repo.receivable(self.doc)["payload"], "ledger")
+        with self.db.mailbox(self.tenant, self.peer) as repo:
+            self.assertIsNone(repo.document(self.doc))
+        for tenant, owner, account in (
+            (self.other, self.owner, None),
+            (self.tenant, self.peer, self.account),
+            (self.tenant, self.owner, uuid4()),
+        ):
+            with (
+                self.assertRaises(PermissionError),
+                self.db.mailbox(tenant, owner, account_id=account),
+            ):
+                self.fail("scope accepted")
+        with self.db.mailbox(self.tenant, self.owner, account_id=self.account) as repo:
+            self.assertEqual(
+                repo.scheduled(self.job).attachments_json, [{"filename": "a.pdf"}]
+            )
+            with self.assertRaises(PermissionError):
+                repo.document(self.doc)
+            repo.add_rule(name="local", conditions={}, actions=[])
+        with self.db.mailbox(self.tenant, self.owner) as repo:
+            self.assertFalse(repo.rules())
+
+    def test_database_rejects_wrong_owners(self):
+        for statement in (
+            m.MailboxRule.__table__.insert().values(
+                mailbox_id=self.peer, connected_account_id=self.account, name="bad"
+            ),
+            m.reviews.update().values(reviewer=self.outside),
+            m.documents.update().values(mailbox_id=self.peer),
+            m.ConnectedMailAccount.__table__.delete(),
+            m.MailRelationship.__table__.insert().values(
+                mailbox_id=self.owner, tenant_id=self.other, peer_address="a@test"
+            ),
+        ):
+            with (
+                self.subTest(statement=str(statement)),
+                self.assertRaises(IntegrityError),
+                self.db.engine.begin() as c,
+            ):
+                c.execute(statement)
+
+    def test_accounting_posts_are_scoped(self):
+        store, accounts = business.bind(
+            encrypt_secret=identity,
+            decrypt_secret=identity,
+            hash_token=lambda _: "test",
+            render=None,
+            totals=None,
+            reports=None,
+        )
+        with self.db.sessions() as s:
+            self.assertEqual(store.owner(s, "alice@example.test"), self.owner)
+            key = accounts.post(
+                s,
+                self.owner,
+                Entry(
+                    kind="income",
+                    day=store.local_today(),
+                    amount="15.00",
+                    currency="LSL",
+                    description="test",
+                    reference="X",
+                ),
+            )["id"]
+        with self.db.mailbox(self.tenant, self.peer) as repo:
+            self.assertIsNone(repo.accounting_entry(key))
+        with self.assertRaises(IntegrityError), self.db.engine.begin() as c:
+            c.execute(
+                m.entries.insert().values(
+                    id=uuid4(),
+                    parent_id=key,
+                    mailbox_id=self.peer,
+                    payload="opaque",
+                    reference_key="other",
+                )
+            )

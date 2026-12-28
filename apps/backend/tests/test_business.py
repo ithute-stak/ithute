@@ -18,7 +18,7 @@ def test_public_pricing_is_available_without_auth(client):
     assert response.status_code == 200
     payload = response.json()
     assert payload["currency"] == "LSL"
-    assert {item["code"] for item in payload["items"]} >= {"starter", "business", "enterprise"}
+    assert {item["code"] for item in payload["items"]} >= {"ithute-start", "ithute-business", "ithute-enterprise"}
 
 
 def test_public_signup_waits_for_owner_approval_before_trial(client, db, platform_owner):

@@ -52,6 +52,8 @@ RUN mkdir -p /opt/ithute-engines
 COPY --from=rust-engine-build /src/target/release/libithute_rust_core.so /opt/ithute-engines/libithute_rust_core.so
 COPY --from=cpp-engine-build /libithute_cpp_native.so /opt/ithute-engines/libithute_cpp_native.so
 COPY --from=cpp-engine-build /libithute_cpp_cluster.so /opt/ithute-engines/libithute_cpp_cluster.so
+COPY products/imail/backend/src/ithute_imail/ ./ithute_imail/
+COPY products/office/backend/src/ithute_office/ ./ithute_office/
 COPY apps/backend/ .
 
 EXPOSE 8000

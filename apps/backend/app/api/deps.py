@@ -206,6 +206,7 @@ def _finance_required_role(request: Request) -> str:
         return "admin"
 
     admin_prefixes = (
+        "/api/v1/finance/general-ledger",
         "/api/v1/finance/sender",
         "/api/v1/finance/control/tax-rates",
         "/api/v1/finance/governance/settings",

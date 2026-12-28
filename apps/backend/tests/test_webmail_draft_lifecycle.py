@@ -9,7 +9,7 @@ import pytest
 import redis
 
 
-@pytest.mark.skipif(os.getenv("IMAIL_DOVECOT_TEST") != "1", reason="requires CI Dovecot image")
+@pytest.mark.skipif(os.getenv("IMAIL_DOVECOT_TEST") != "1", reason="requires a disposable Dovecot setup")
 def test_draft_lifecycle(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -18,11 +18,19 @@ def test_draft_lifecycle(tmp_path, monkeypatch):
 
     account = "author@example.com"
     client_redis = redis.Redis.from_url(os.environ["DRAFT_TEST_REDIS_URL"])
-    command = shlex.join([
-        "docker", "run", "--rm", "--network=none", "-i",
-        "--user", f"{os.getuid()}:{os.getgid()}",
-        "-v", f"{tmp_path}:/mail", "imail-test-dovecot",
-    ])
+    # The same stdio protocol can run without Docker on a disposable test host.
+    native = os.environ.get("DOVECOT_IMAP_BIN")
+    if native:
+        command = shlex.join([
+            "env", "USER=mailtest", f"HOME={tmp_path}", native, "-O",
+            "-o", f"mail_location=maildir:{tmp_path}/Maildir",
+        ])
+    else:
+        command = shlex.join([
+            "docker", "run", "--rm", "--network=none", "-i",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "-v", f"{tmp_path}:/mail", "imail-test-dovecot",
+        ])
 
     def connect(address, password):
         assert address == account

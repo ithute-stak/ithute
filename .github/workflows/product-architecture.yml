@@ -1,0 +1,198 @@
+name: Product architecture
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  boundaries:
+    runs-on: ubuntu-latest
+    outputs:
+      products: ${{ steps.check.outputs.products }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - run: python -m pip install -r scripts/architecture/requirements.txt
+      - run: dart pub get --enforce-lockfile
+        working-directory: scripts/architecture
+      - id: check
+        run: scripts/architecture/check.sh "$GITHUB_OUTPUT"
+
+  shared:
+    needs: boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: shared
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - name: Test installed shared package and API contract
+        run: |
+          python -m pip install './shared/backend[test]'
+          python -I -m unittest discover -s shared/backend/tests
+      - name: Analyze and test Flutter components and API contract
+        working-directory: shared/frontend
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+
+  standalone:
+    needs: boundaries
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: ${{ fromJSON(needs.boundaries.outputs.products) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            shared
+            products/${{ matrix.product }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - name: Install and test standalone API
+        working-directory: products/${{ matrix.product }}/backend
+        run: |
+          if grep -q 'ithute-shared==0.1.0' pyproject.toml; then
+            python -m pip install ../../../shared/backend .
+          else
+            python -m pip install .
+          fi
+          if [ "${{ matrix.product }}" = accounting ]; then python -m pip install httpx==0.28.1; fi
+          python -I -m unittest discover -s tests
+      - name: Check Accounting migrations and company isolation
+        if: matrix.product == 'accounting'
+        working-directory: products/accounting/backend
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          tests/postgres.sh
+      - name: Analyze, test and build standalone Flutter web
+        working-directory: products/${{ matrix.product }}/frontend
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter build web --no-pub --release
+      - name: Test iMail authentication, inbox, notifications, settings and business documents in Chrome
+        if: matrix.product == 'imail'
+        working-directory: products/imail/frontend
+        run: flutter test --no-pub --platform chrome test/application_web_test.dart test/inbox_web_test.dart test/auth_web_test.dart test/business_web_test.dart test/notifications_web_test.dart test/settings_web_test.dart
+      - name: Test standalone Office editors in Chrome
+        if: matrix.product == 'office'
+        working-directory: products/office/frontend
+        run: flutter test --no-pub --platform chrome test/editor_web_test.dart
+
+  imail-desktop:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: products/imail/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: products/imail/desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm test
+      - run: npm run build
+
+  imail-persistence:
+    needs: boundaries
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 127.0.0.1:6379:6379
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: imail_tmp
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d imail_tmp"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            products/imail/backend
+            products/office/backend
+            products/accounting/backend
+            apps/imail_backend
+            scripts/regression
+            engines/java-worker
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install './products/imail/backend[postgres]'
+      - name: Check isolated migrations, snapshot integrity and mailbox scope
+        env:
+          PGPASSWORD: disposable
+          IMAIL_TEST_SOURCE_URL: postgresql://postgres@127.0.0.1:5432/platform_tmp
+          IMAIL_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/imail_tmp
+        run: |
+          createdb -h 127.0.0.1 -U postgres platform_tmp
+          python -I -m unittest discover -s products/imail/backend/tests -p test_persistence.py
+
+      - name: Check independent authentication and account isolation
+        env:
+          PGPASSWORD: disposable
+          IMAIL_TEST_IDENTITY_URL: postgresql://postgres@127.0.0.1:5432/identity_tmp
+          IMAIL_TEST_REDIS_URL: redis://127.0.0.1:6379/8
+        run: |
+          createdb -h 127.0.0.1 -U postgres identity_tmp
+          python -I -m unittest discover -s products/imail/backend/tests -p test_identity.py
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify Business and Office with independent databases
+        env:
+          PGPASSWORD: disposable
+          IMAIL_TEST_BUSINESS_URL: postgresql://postgres@127.0.0.1:5432/business_tmp
+          IMAIL_TEST_OFFICE_URL: postgresql://postgres@127.0.0.1:5432/office_tmp
+          IMAIL_TEST_REDIS_URL: redis://127.0.0.1:6379/9
+          IMAIL_TEST_TOTALS_URL: http://127.0.0.1:8080
+        run: |
+          createdb -h 127.0.0.1 -U postgres business_tmp
+          createdb -h 127.0.0.1 -U postgres office_tmp
+          python -m pip install ./products/office/backend ./products/accounting/backend
+          mkdir -p "$RUNNER_TEMP/classes"
+          find engines/java-worker/src -name '*.java' -print0 | xargs -0 javac --release 21 --add-modules jdk.httpserver -d "$RUNNER_TEMP/classes"
+          java --add-modules jdk.httpserver -cp "$RUNNER_TEMP/classes" com.ithute.engine.Main &
+          worker=$!
+          trap 'kill "$worker"' EXIT
+          curl --retry 5 --retry-connrefused -fsS "$IMAIL_TEST_TOTALS_URL/healthz"
+          python -m scripts.regression.imail_business
+          python -m scripts.regression.accounting_imail

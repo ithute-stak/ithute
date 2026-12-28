@@ -9,7 +9,7 @@ def test_server_agent_roles_remain_scoped():
 
 
 def test_server_agent_contract_and_packaging_exist():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "infrastructure_servers.py").read_text(encoding="utf-8")
     model = (root / "app" / "models" / "infrastructure.py").read_text(encoding="utf-8")
     frontend = (root.parent / "frontend" / "app" / "infrastructure" / "servers" / "page.tsx").read_text(encoding="utf-8")
@@ -54,7 +54,7 @@ def test_structured_agent_commands_are_allowlisted_and_guarded():
 
 
 def test_agent_operations_and_container_drift_contract_exist():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "infrastructure_servers.py").read_text(encoding="utf-8")
     model = (root / "app" / "models" / "infrastructure.py").read_text(encoding="utf-8")
     migration = (root / "alembic" / "versions" / "0072_infrastructure_agent_ops.py").read_text(encoding="utf-8")
@@ -103,7 +103,7 @@ def test_missing_v3_security_telemetry_fails_closed():
 
 
 def test_security_readiness_donor_contract_exists():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "infrastructure_servers.py").read_text(encoding="utf-8")
     model = (root / "app" / "models" / "infrastructure.py").read_text(encoding="utf-8")
     migration = (root / "alembic" / "versions" / "0073_infrastructure_security.py").read_text(encoding="utf-8")
@@ -125,7 +125,7 @@ def test_security_readiness_donor_contract_exists():
 
 
 def test_cluster_awareness_contract_exists_and_remains_read_only():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "infrastructure_servers.py").read_text(encoding="utf-8")
     repo = root.parents[1]
     agent = (repo / "infrastructure" / "server-agent" / "agent.py").read_text(encoding="utf-8")
@@ -160,7 +160,7 @@ def test_cluster_awareness_contract_exists_and_remains_read_only():
 
 
 def test_cluster_awareness_production_go_worker_contract():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     repo = root.parents[1]
     compose = (repo / "compose.production.yml").read_text(encoding="utf-8")
     manual = (repo / "scripts" / "deploy-production-manual.sh").read_text(encoding="utf-8")
@@ -169,7 +169,7 @@ def test_cluster_awareness_production_go_worker_contract():
 
     assert "ithute-go-worker:" in compose
     assert "ITHUTE_GO_WORKER_URL: http://ithute-go-worker:8080" in compose
-    assert "CANDIDATE_ONLY_IMAGES=(ithute-go-worker ithute-java-worker)" in manual
+    assert "CANDIDATE_ONLY_IMAGES=(ithute-go-worker ithute-java-worker ithute-imail-mobile)" in manual
     assert 'docker image inspect "ithute-go-worker:$tag"' in deploy
     assert 'wait_service ithute-go-worker' in deploy
     assert "Go network engine is running" in readiness

@@ -23,7 +23,7 @@ def test_infrastructure_server_heartbeat_freshness():
 
 
 def test_infrastructure_server_contract_and_navigation_exist():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api_source = (root / "app" / "api" / "v1" / "infrastructure_servers.py").read_text(encoding="utf-8")
     model_source = (root / "app" / "models" / "infrastructure.py").read_text(encoding="utf-8")
     ui_root = root.parent / "frontend"

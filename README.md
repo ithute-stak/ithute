@@ -620,6 +620,12 @@ npm run build
 npm run dev
 ```
 
+For local API and worker development, install the [iMail](products/imail/README.md) and [Office](products/office/README.md) packages with the backend dependencies from the repository root in a Python 3.12 virtual environment.
+
+```bash
+python -m pip install -r apps/backend/requirements.txt -e ./products/imail/backend -e ./products/office/backend
+```
+
 Backend and platform services have their own requirements, migrations and component-specific documentation under `apps/backend`, `platform/` and `engines/`.
 
 ## Production configuration

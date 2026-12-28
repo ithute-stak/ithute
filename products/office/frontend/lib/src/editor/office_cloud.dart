@@ -1,0 +1,247 @@
+part of 'office_preview.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+class OfficeSessionExpired implements Exception {
+  const OfficeSessionExpired();
+}
+
+class OfficeRequestFailed implements Exception {
+  const OfficeRequestFailed(this.status);
+  final int status;
+}
+
+class OfficeCloud {
+  OfficeCloud(this.post, this.address);
+  final Future<_Json> Function(String action, _Json body) post;
+  final String address;
+
+  Future<_Json> request(OfficeKind kind, String action, [_Json data = const {}]) =>
+      post(action, {
+        ...data, 'address': address, 'kind': kind.name,
+      }).timeout(const Duration(seconds: 15));
+}
+
+String _cloudId() {
+  final random = Random.secure();
+  return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
+}
+
+String _cloudError(Object e) {
+  if (e is OfficeSessionExpired) return 'Sign in again to access your files.';
+  if (e is OfficeRequestFailed) {
+    return switch (e.status) {
+      403 => 'Mailbox changed. Reopen Office from the correct account.',
+      404 => 'This version is no longer available.',
+      409 => 'The cloud version changed. Refresh to see the latest copy.',
+      413 => 'Document too large for cloud storage.',
+      422 => 'Check the filename, document size and formatting.',
+      507 => 'Cloud library full. Remove an unused document.',
+      _ => 'Cloud unavailable. Try again.',
+    };
+  }
+  return 'Cloud unavailable. Try again.';
+}
+
+class OfficeLibrary extends StatefulWidget {
+  const OfficeLibrary({super.key, required this.cloud, required this.kind, this.onAttach});
+  final OfficeCloud cloud;
+  final OfficeKind kind;
+  final AttachOffice? onAttach;
+
+  @override
+  State<OfficeLibrary> createState() => _OfficeLibraryState();
+}
+
+class _OfficeLibraryState extends State<OfficeLibrary> {
+  late Future<_Json> list = widget.cloud.request(widget.kind, 'list');
+  bool working = false;
+  void refresh() => setState(() => list = widget.cloud.request(widget.kind, 'list'));
+
+  String stamp(Map row) {
+    final time = DateTime.parse(row['updated'] as String).toLocal().toString().substring(0,16);
+    return 'Version ${row['revision']} · $time';
+  }
+
+  Future<void> action(String mode, String scope, Map row) async {
+    if (working) return;
+    setState(() => working = true);
+    final identity = {'scope':scope, 'document':row['document']};
+    try {
+      var revision = row['revision'] as int;
+      if (mode == 'remove') {
+        final yes = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('Delete cloud document?'),
+          content: Text('Permanently delete “${row['title']}” and all its cloud versions?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx,true), child: const Text('Delete permanently')),
+          ],
+        ));
+        if (yes != true || !mounted) return;
+        await widget.cloud.request(widget.kind,'remove',{...identity,'revision':revision});
+        if (mounted) refresh();
+        return;
+      }
+      final recovering = mode == 'history';
+      if (recovering) {
+        final data = await widget.cloud.request(widget.kind,'history',identity);
+        if (!mounted) return;
+        final choice = await showDialog<int>(context: context, builder: (ctx) => SimpleDialog(
+          title: const Text('Recover a separate copy'),
+          children: [
+            const Padding(padding: EdgeInsets.symmetric(horizontal: 24),
+              child: Text('Choose a version to open. Save it to cloud to keep it separately.')),
+            for (final version in (data['items'] as List).cast<Map>())
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, version['revision'] as int),
+                child: Text(stamp(version))),
+          ],
+        ));
+        if (choice == null || !mounted) return;
+        revision = choice;
+      }
+      final data = await widget.cloud.request(widget.kind,'open',{...identity,'revision':revision});
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) =>
+        OfficeEditor(kind: widget.kind, cloud: widget.cloud, onAttach: widget.onAttach,
+          initial: (data['pages'] as List).cast<_Json>(),
+          filename: (data['title'] as String) + (recovering ? ' recovered' : ''),
+          scope: scope, document: recovering ? null : row['document'] as String,
+          revision: recovering ? 0 : revision)));
+      if (mounted) refresh();
+    } catch (e) {
+      if (mounted) _notice(context,_cloudError(e));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text('${widget.kind.label} cloud files'), actions: [
+      IconButton(tooltip: 'Refresh', onPressed: working ? null : refresh, icon: const Icon(Icons.refresh)),
+    ]),
+    body: SafeArea(child: FutureBuilder<_Json>(future: list, builder: (_, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+      if (snapshot.hasError) return Center(child: Text(_cloudError(snapshot.error!)));
+      final data = snapshot.requireData;
+      final rows = (data['items'] as List).cast<Map>();
+      if (rows.isEmpty) return const Center(child: Text('No private documents yet. Use Save to cloud in the editor.'));
+      return Column(children: [
+        if (working) const LinearProgressIndicator(),
+        Expanded(child: ListView.builder(itemCount: rows.length, itemBuilder: (_, index) {
+          final row = rows[index];
+          void choose(String mode) => action(mode, data['scope'] as String, row);
+          return ListTile(
+            enabled: !working,
+            leading: Icon(widget.kind.icon),
+            title: Text(row['title'] as String, maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text(stamp(row)), onTap: () => choose('open'),
+            trailing: PopupMenuButton<String>(tooltip: 'Document options', enabled: !working,
+              onSelected: choose, itemBuilder: (_) => const [
+                PopupMenuItem(value:'history', child: Text('Version history')),
+                PopupMenuItem(value:'remove', child: Text('Delete from cloud')),
+              ]),
+          );
+        })),
+      ]);
+    })),
+  );
+}
+
+mixin _CloudEditing on State<OfficeEditor> {
+  TextEditingController get name;
+  List<_Json> get pages;
+  bool get dirty;
+  set dirty(bool value);
+  late String? scope = widget.scope;
+  late String doc = widget.document ?? _cloudId();
+  late int revision = widget.revision;
+  Timer? _debounce;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onHide: () {
+      if (pending && !writing && !conflict && issue == null) syncCloud();
+    });
+  }
+
+  bool writing = false, pending = false, conflict = false;
+  String? issue;
+  int changes = 0;
+
+  void markEdited() {
+    dirty = true;
+    changes++;
+    if (revision == 0 && !writing && !pending) return;
+    pending = true;
+    _debounce?.cancel();
+    if (!writing && !conflict) {
+      _debounce = Timer(const Duration(seconds: 2), syncCloud);
+    }
+  }
+
+  Future<void> syncCloud() async {
+    if (!mounted || writing || widget.cloud == null) return;
+    _debounce?.cancel();
+    final title = name.text.trim();
+    final ticket = changes;
+    final snapshot = jsonDecode(jsonEncode(pages));
+    setState(() {
+      if (conflict) {
+        doc = _cloudId();
+        revision = 0;
+        conflict = false;
+      }
+      writing = true;
+      issue = null;
+      pending = true;
+    });
+    try {
+      final cloud = widget.cloud!;
+      scope ??= (await cloud.request(widget.kind,'list'))['scope'] as String;
+      if (!mounted) return;
+      final result = await cloud.request(widget.kind,'save',{
+        'scope':scope, 'document':doc, 'previous':revision,
+        'title':title, 'pages':snapshot,
+      });
+      if (!mounted) return;
+      if (result['document'] != doc || result['revision'] != revision+1) throw const FormatException();
+      revision++;
+      pending = changes != ticket;
+      if (!pending) dirty = false;
+    } catch (e) {
+      conflict = e is OfficeRequestFailed && e.status == 409;
+      issue = conflict ? 'A newer change or deletion exists. Keep these edits as a new file.' : _cloudError(e);
+    } finally {
+      if (mounted) {
+        setState(() => writing = false);
+        if (pending && !conflict && ticket != changes) {
+          _debounce = Timer(const Duration(seconds: 2), syncCloud);
+        }
+      }
+    }
+  }
+
+  Widget cloudControls() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    TextButton.icon(
+      icon: Icon(writing ? Icons.sync : pending ? Icons.cloud_upload_outlined : Icons.cloud_outlined),
+      onPressed: writing ? null : syncCloud,
+      label: Text(writing ? 'Saving…' : conflict ? 'Save separate copy' :
+        issue != null ? 'Retry cloud save' : pending ? 'Save now' :
+        revision > 0 ? 'Autosaved · v$revision' : 'Save to cloud'),
+    ),
+    if (issue != null) Text(issue!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+    if (revision == 0 && !pending)
+      const Text('Enables private autosave and keeps the last five versions.'),
+  ]);
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+}

@@ -1,0 +1,182 @@
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from check import check_package, python_errors
+
+
+class Boundaries(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        shutil.copytree(
+            "products/imail",
+            Path(tmp.name, "products/imail"),
+            ignore=shutil.ignore_patterns(".dart_tool", "build", "*.egg-info", ".venv"),
+        )
+        os.chdir(tmp.name)
+        self.root = Path("products/imail")
+        self.source = self.root / "backend/src/ithute_imail/main.py"
+
+    def errors(self, path, code, own="imail"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(code)
+        return list(python_errors(path, own, {"ithute_imail", "ithute_office"}))
+
+    def test_forbidden_dependencies(self):
+        for code in (
+            "from ithute_office import create_app",
+            "import app.models",
+            "from .. import sibling",
+            "importlib.import_module('ithute_office.db')",
+            "import products.accounting",
+            "import sqlalchemy",
+        ):
+            with self.subTest(code=code):
+                self.assertTrue(self.errors(self.source, code))
+
+    def test_notification_dependencies(self):
+        push = self.source.parent / "notifications/push.py"
+        for module in ("httpx", "jwt", "cryptography"):
+            self.assertFalse(self.errors(push, f"import {module}"))
+            self.assertTrue(self.errors(self.source, f"import {module}"))
+        self.assertTrue(self.errors(push, "from app.core.security import hash_token"))
+        self.assertTrue(
+            self.errors(
+                Path("apps/backend/app/services/mail_notifications.py"),
+                "from ithute_imail.notifications.push import PushService",
+                None,
+            )
+        )
+
+    def test_settings_use_only_the_product_bridge(self):
+        settings = self.source.parent / "settings/storage.py"
+        self.assertTrue(
+            self.errors(settings, "from app.services.webmail import _redis")
+        )
+        self.assertTrue(
+            self.errors(
+                Path("apps/backend/app/services/mail_settings.py"),
+                "from ithute_imail.settings.storage import DisplayNames",
+                None,
+            )
+        )
+        self.assertFalse(
+            self.errors(
+                Path("apps/backend/app/services/mail_settings.py"),
+                "from ithute_imail.settings import personalisation, preferences, routes, storage",
+                None,
+            )
+        )
+
+    def test_office_boundaries(self):
+        cloud = Path("products/office/backend/src/ithute_office/cloud/store.py")
+        self.assertFalse(self.errors(cloud, "from sqlalchemy import Table", "office"))
+        for code in ("from app.db import session", "import ithute_imail"):
+            self.assertTrue(self.errors(cloud, code, "office"))
+        self.assertTrue(
+            self.errors(
+                Path("apps/backend/app/services/mail_office.py"),
+                "from ithute_office.cloud.store import VersionStore",
+                None,
+            )
+        )
+
+    def test_business_dependencies(self):
+        workspace = self.source.parent / "business/workspace.py"
+        self.assertFalse(self.errors(workspace, "import sqlalchemy"))
+        test = self.root / "backend/tests/test_business.py"
+        self.assertFalse(self.errors(test, "from sqlalchemy import MetaData"))
+        self.assertTrue(self.errors(test, "from sqlalchemy import create_engine"))
+        for code in ("import app.models", "from ithute_accounting import ledger"):
+            self.assertTrue(self.errors(workspace, code))
+        self.assertTrue(
+            self.errors(self.source.parent / "auth/login.py", "import sqlalchemy")
+        )
+        self.assertTrue(
+            self.errors(
+                Path("apps/backend/app/services/mail_business.py"),
+                "from ithute_imail.business.workspace import Workspace",
+                None,
+            )
+        )
+
+    def test_local_imports(self):
+        self.assertFalse(
+            self.errors(self.source, "from . import service\nimport fastapi")
+        )
+
+    def test_shared_imports(self):
+        self.source.write_text("from ithute_shared import Database")
+        self.assertTrue(list(python_errors(self.source, "imail", set())))
+        self.assertFalse(
+            list(python_errors(self.source, "imail", set(), uses_shared=True))
+        )
+        self.source.write_text("from ithute_shared.database import Database")
+        self.assertTrue(
+            list(python_errors(self.source, "imail", set(), uses_shared=True))
+        )
+        self.assertTrue(
+            self.errors(Path("shared/backend/helper.py"), "import app.models", None)
+        )
+
+    def test_search_bridge(self):
+        bridge = Path("apps/backend/app/services/mail_search.py")
+        code = (
+            "from ithute_imail.search import MailSearchPlan, filter_attachment_rows, "
+            "literal_search_args, message_timestamp, parse_mail_search, search_args"
+        )
+        self.assertFalse(self.errors(bridge, code, None))
+        self.assertTrue(
+            self.errors(bridge, code + "\ndef search_args(q): return q", None)
+        )
+        self.assertTrue(
+            self.errors(
+                bridge, "from ithute_imail.search.criteria import search_args", None
+            )
+        )
+        self.assertTrue(self.errors(bridge.with_name("other.py"), code, None))
+
+    def test_contacts_bridge(self):
+        bridge = Path("apps/backend/app/services/mail_contacts.py")
+        self.assertTrue(
+            self.errors(
+                bridge, "from ithute_imail.contacts.store import ContactStore", None
+            )
+        )
+        self.assertTrue(
+            self.errors(
+                bridge.with_name("other.py"),
+                "from ithute_imail.contacts import ContactStore",
+                None,
+            )
+        )
+        self.assertFalse(self.errors(self.source, "import redis\nimport pydantic"))
+        self.assertTrue(self.errors(self.source, "import redis", "office"))
+
+    def test_composition(self):
+        api = "from ithute_imail import create_app"
+        main = Path("apps/backend/app/main.py")
+        self.assertFalse(self.errors(main, api, None))
+        self.assertTrue(
+            self.errors(main, "from ithute_imail.main import create_app", None)
+        )
+        for path in ("apps/backend/app/api.py", "shared/backend/utils.py"):
+            self.assertTrue(self.errors(Path(path), api, None))
+
+    def test_manifests(self):
+        self.assertFalse(list(check_package(self.root)))
+        with (self.root / "backend/pyproject.toml").open("a") as f:
+            f.write('\ntest = ["ithute-office"]\n')
+        with (self.root / "frontend/pubspec.yaml").open("a") as f:
+            f.write(
+                "dependency_overrides:\n  ithute_office:\n    path: ../../office/frontend\n"
+            )
+        self.assertEqual(len(list(check_package(self.root))), 2)
+
+    def test_incomplete_pair(self):
+        self.source.unlink()
+        self.assertIn(f"missing {self.source}", check_package(self.root))

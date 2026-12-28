@@ -13,6 +13,12 @@ on:
       - "apps/backend/app/services/corporate_quotation.py"
       - "apps/backend/tests/test_finance_*.py"
       - "apps/backend/app/services/imail_archive.py"
+      - "products/imail/backend/src/ithute_imail/business/**"
+      - "apps/backend/app/services/mail_business.py"
+      - "apps/backend/app/api/imail_schema.py"
+      - "apps/backend/app/services/imail_reminders.py"
+      - "apps/backend/app/services/imail_payroll_report.py"
+      - "apps/backend/tests/test_imail_business_schema.py"
       - "apps/backend/app/services/imail_accounting.py"
       - "apps/backend/alembic/versions/0106_imail_accounting.py"
       - "apps/backend/tests/test_imail_accounting.py"
@@ -265,7 +271,7 @@ jobs:
             fi
             sleep 1
           done
-          (cd apps/backend && ITHUTE_JAVA_WORKER_URL=http://127.0.0.1:18081 python -m pytest -q tests/test_ithute_docs.py)
+          (cd apps/backend && ITHUTE_JAVA_WORKER_URL=http://127.0.0.1:18081 python -m pytest -q tests/test_ithute_docs.py tests/test_imail_accounting.py tests/test_imail_business_schema.py)
           curl -fsS http://127.0.0.1:18081/v1/capabilities > /tmp/java-capabilities.json
           python3 - <<'PY'
           import json

@@ -61,3 +61,20 @@ def test_small_evaluation_set_is_never_promotable():
     assert result["candidate"]["sample_count"] == 16
     assert result["promotion"]["gates"]["sample_count"] is False
     assert result["promotion"]["eligible_for_shadow"] is False
+
+
+def test_zero_error_rates_are_valid_but_missing_rates_do_not_pass():
+    from app.services.hardware_model_evaluation import promotion_decision
+    from app.services.hardware_model_registry import model_quality_score
+    from app.services.hardware_shadow_validation import rollback_decision
+
+    perfect = dict(sample_count=100, precision=1, recall=1, f1=1, false_positive_rate=0,
+                   brier_score=0, expected_calibration_error=0, population_stability_index=0)
+    assert promotion_decision(perfect, perfect)["eligible_for_shadow"]
+    assert model_quality_score(perfect) == 100
+    assert not rollback_decision(perfect)["rollback_required"]
+
+    missing = dict(perfect, false_positive_rate=None)
+    assert not promotion_decision(missing, perfect)["eligible_for_shadow"]
+    assert model_quality_score(missing) < 100
+    assert rollback_decision(missing)["rollback_required"]

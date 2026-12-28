@@ -4,7 +4,7 @@ from math import isfinite
 from statistics import mean
 from typing import Any, Iterable
 
-from app.services.hardware_model_evaluation import classification_metrics
+from app.services.hardware_model_evaluation import classification_metrics, error_metric
 
 MIN_SHADOW_SAMPLES = 50
 MIN_SHADOW_PRECISION = 0.82
@@ -162,11 +162,11 @@ def rollback_decision(
     reasons: list[str] = []
     if float(live_metrics.get("recall") or 0.0) < ROLLBACK_MIN_RECALL:
         reasons.append("recall_below_floor")
-    if float(live_metrics.get("false_positive_rate") or 1.0) > ROLLBACK_MAX_FPR:
+    if error_metric(live_metrics, "false_positive_rate") > ROLLBACK_MAX_FPR:
         reasons.append("false_positive_rate_above_limit")
-    if float(live_metrics.get("expected_calibration_error") or 1.0) > ROLLBACK_MAX_ECE:
+    if error_metric(live_metrics, "expected_calibration_error") > ROLLBACK_MAX_ECE:
         reasons.append("calibration_error_above_limit")
-    if float(live_metrics.get("population_stability_index") or 1.0) > ROLLBACK_MAX_PSI:
+    if error_metric(live_metrics, "population_stability_index") > ROLLBACK_MAX_PSI:
         reasons.append("population_drift_above_limit")
     if latency_ms is not None and float(latency_ms) > ROLLBACK_MAX_LATENCY_MS:
         reasons.append("latency_above_limit")

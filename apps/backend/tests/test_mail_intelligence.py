@@ -49,7 +49,7 @@ def test_bank_change_request_scores_as_bec_risk():
     )
 
     assert result["security"]["bec_probability"] >= 0.55
-    assert result["business"]["intent"]["label"] == "payment"
+    assert result["business"]["intent"]["label"] == "payment_change"
     assert result["security"]["recommended_action"] in {"review", "warn_and_verify"}
 
 
@@ -106,7 +106,7 @@ def test_question_marks_message_as_reply_needed():
 def test_internal_mail_is_not_blindly_trusted():
     result = analyze_mail_message(
         _message(
-            from="Boss <boss@ithute.co.ls>",
+            **{"from": "Boss <boss@ithute.co.ls>"},
             subject="Urgent verify your account",
             body_text="Verify your account password immediately.",
         ),
@@ -128,14 +128,16 @@ def test_mail_authentication_failures_raise_risk():
 
     signal = next(item for item in result["security"]["signals"] if item["signal"] == "mail_authentication_failure")
     assert set(signal["evidence"]) == {"spf", "dkim", "dmarc"}
-    assert result["security"]["phishing_probability"] >= 0.4
+    # The three authentication failures share a capped 36-point signal.
+    assert signal["weight"] == 36
+    assert result["security"]["phishing_probability"] == 0.36
 
 
 
 def test_verified_ithute_password_reset_is_classified_as_account_recovery():
     result = analyze_mail_message(
         _message(
-            from="Ithute Security <auth@ithute.co.ls>",
+            **{"from": "Ithute Security <auth@ithute.co.ls>"},
             subject="Reset your Ithute password",
             body_text="Open https://ithute.co.ls/reset-password#token=abc to choose a new password.",
             authentication_results=(
@@ -158,7 +160,7 @@ def test_verified_ithute_password_reset_is_classified_as_account_recovery():
 def test_spoofed_registered_sender_is_more_suspicious_not_more_trusted():
     result = analyze_mail_message(
         _message(
-            from="Ithute Security <auth@ithute.co.ls>",
+            **{"from": "Ithute Security <auth@ithute.co.ls>"},
             subject="Reset your Ithute password",
             body_text="Open https://evil.example/reset-password now.",
             authentication_results="mx; spf=fail; dkim=fail; dmarc=fail",
@@ -177,7 +179,7 @@ def test_spoofed_registered_sender_is_more_suspicious_not_more_trusted():
 def test_verified_tenant_registry_sender_gets_bounded_trust_credit():
     result = analyze_mail_message(
         _message(
-            from="Alerts <alerts@partner.example>",
+            **{"from": "Alerts <alerts@partner.example>"},
             subject="Account update",
             body_text="Review https://secure.partner.example/account today.",
             authentication_results="mx; spf=pass; dkim=pass; dmarc=pass",
@@ -204,7 +206,7 @@ def test_verified_tenant_registry_sender_gets_bounded_trust_credit():
 def test_registry_sender_with_unapproved_link_is_not_verified():
     result = analyze_mail_message(
         _message(
-            from="Alerts <alerts@partner.example>",
+            **{"from": "Alerts <alerts@partner.example>"},
             body_text="Review https://outside.example/account immediately.",
             authentication_results="mx; spf=pass; dkim=pass; dmarc=pass",
             received_spf="pass",

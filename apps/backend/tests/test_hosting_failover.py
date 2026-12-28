@@ -92,7 +92,7 @@ def _drained_state(db, source: HostingNode) -> HostingNodeHealthState:
     return state
 
 
-def test_stateless_project_stages_replacement_then_cuts_over(db, tenant_admin, platform_owner, monkeypatch):
+def test_stateless_project_stages_replacement_then_cuts_over(db, tenant_admin, platform_owner, monkeypatch, request):
     user, tenant, _ = tenant_admin
     source = _node(db, platform_owner, "source", active=False)
     target = _node(db, platform_owner, "target", active=True)
@@ -111,6 +111,21 @@ def test_stateless_project_stages_replacement_then_cuts_over(db, tenant_admin, p
     )
     db.add(agent)
     db.flush()
+
+    project_id, source_id, target_id = project.id, source.id, target.id
+
+    def cleanup():
+        db.rollback()
+        db.execute(delete(HostingProjectOperation).where(HostingProjectOperation.project_id == project_id))
+        db.execute(delete(HostingFailoverAttempt).where(HostingFailoverAttempt.project_id == project_id))
+        db.execute(delete(HostingDeployment).where(HostingDeployment.project_id == project_id))
+        db.execute(delete(HostingNodeHealthState).where(HostingNodeHealthState.node_id == source_id))
+        db.execute(delete(HostingNodeAgent).where(HostingNodeAgent.node_id == target_id))
+        db.execute(delete(HostingProject).where(HostingProject.id == project_id))
+        db.execute(delete(HostingNode).where(HostingNode.id.in_([source_id, target_id])))
+        db.commit()
+
+    request.addfinalizer(cleanup)
 
     monkeypatch.setattr(
         hosting_failover,
@@ -154,14 +169,6 @@ def test_stateless_project_stages_replacement_then_cuts_over(db, tenant_admin, p
     )
     assert retirement is not None
     assert retirement.status == "queued"
-
-    db.execute(delete(HostingFailoverAttempt).where(HostingFailoverAttempt.project_id == project.id))
-    db.execute(delete(HostingDeployment).where(HostingDeployment.project_id == project.id))
-    db.execute(delete(HostingNodeHealthState).where(HostingNodeHealthState.node_id == source.id))
-    db.execute(delete(HostingNodeAgent).where(HostingNodeAgent.node_id == target.id))
-    db.execute(delete(HostingProject).where(HostingProject.id == project.id))
-    db.execute(delete(HostingNode).where(HostingNode.id.in_([source.id, target.id])))
-    db.commit()
 
 
 def test_stateful_default_never_auto_relocates(db, tenant_admin, platform_owner, monkeypatch):

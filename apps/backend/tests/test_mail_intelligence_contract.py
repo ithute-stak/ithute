@@ -1,17 +1,25 @@
 from pathlib import Path
 
 
-def test_imail_intelligence_v1_contract():
+INBOX = Path(__file__).resolve().parents[3] / "products" / "imail" / "backend" / "src" / "ithute_imail" / "inbox"
+
+
+def hosted_api_source():
+    return "\n".join((INBOX.parent / "hosted" / name).read_text(encoding="utf-8")
+                     for name in ("session.py", "intelligence.py", "reputation.py"))
+
+
+def test_imail_intelligence_v2_contract():
     backend = Path(__file__).resolve().parents[1]
     repo = Path(__file__).resolve().parents[3]
 
     service = (backend / "app" / "services" / "mail_intelligence.py").read_text(encoding="utf-8")
-    api = (backend / "app" / "api" / "v1" / "webmail.py").read_text(encoding="utf-8")
+    api = hosted_api_source()
     webmail_service = (backend / "app" / "services" / "webmail.py").read_text(encoding="utf-8")
     ui = (repo / "apps" / "frontend" / "app" / "webmail" / "hosted-workspace.tsx").read_text(encoding="utf-8")
 
     assert "def analyze_mail_message" in service
-    assert '"model": "ithute-mail-intelligence-v1"' in service
+    assert '"model": "ithute-mail-intelligence-v2"' in service
     assert '"automatic_blocking": False' in service
     assert '"training_use": False' in service
     assert "reply_to_domain_mismatch" in service
@@ -20,11 +28,17 @@ def test_imail_intelligence_v1_contract():
     assert '@router.get("/messages/{uid}/intelligence")' in api
     assert '@router.get("/intelligence")' in api
     assert 'limit: int = Query(default=20, ge=1, le=25)' in api
-    assert 'payload["intelligence"] = analyze_mail_message' in api
+    assert "baseline = analyze_mail_message(" in api
+    assert "intelligence = _analyze_with_reputation(" in api
+    assert "inbox_routes.register_reads(" in api
+    routes = (INBOX / "routes.py").read_text(encoding="utf-8")
+    assert 'payload["intelligence"] = intelligence' in routes
     assert "messages_with_bodies" in api
-    assert "def messages_with_bodies" in webmail_service
-    assert 'mark_seen=False' in webmail_service
-    assert 'readonly=True' in webmail_service
+    assert "messages_with_bodies = _mailbox.messages_with_bodies" in webmail_service
+    hosted = (INBOX / "hosted.py").read_text(encoding="utf-8")
+    assert "def messages_with_bodies" in hosted
+    assert 'mark_seen=False' in hosted
+    assert 'readonly=True' in hosted
 
     assert "Ithute Mail Intelligence" in ui
     assert "phishing_probability" in ui
@@ -38,7 +52,7 @@ def test_imail_intelligence_learning_contract():
     backend = Path(__file__).resolve().parents[1]
     repo = Path(__file__).resolve().parents[3]
 
-    api = (backend / "app" / "api" / "v1" / "webmail.py").read_text(encoding="utf-8")
+    api = hosted_api_source()
     learning = (backend / "app" / "services" / "mail_intelligence_learning.py").read_text(encoding="utf-8")
     ui = (repo / "apps" / "frontend" / "app" / "webmail" / "hosted-workspace.tsx").read_text(encoding="utf-8")
 
@@ -90,7 +104,7 @@ def test_imail_live_shadow_contract():
     backend = Path(__file__).resolve().parents[1]
 
     service = (backend / "app" / "services" / "mail_threat_shadow.py").read_text(encoding="utf-8")
-    webmail_api = (backend / "app" / "api" / "v1" / "webmail.py").read_text(encoding="utf-8")
+    webmail_api = hosted_api_source()
     mail_api = (backend / "app" / "api" / "v1" / "mail_intelligence.py").read_text(encoding="utf-8")
     models = (backend / "app" / "models" / "mail_intelligence.py").read_text(encoding="utf-8")
     migration = (backend / "alembic" / "versions" / "0090_mail_threat_shadow.py").read_text(encoding="utf-8")
@@ -103,9 +117,11 @@ def test_imail_live_shadow_contract():
     assert '"canary_fraction": 0.05' in service
 
     assert "def _shadow_score_message" in webmail_api
-    assert "supervised_shadow" in webmail_api
+    assert "shadow_score_message=lambda" in webmail_api
+    routes = (INBOX / "routes.py").read_text(encoding="utf-8")
+    assert "supervised_shadow" in routes
     assert "def _resolve_shadow_predictions" in webmail_api
-    assert "fallback" in webmail_api
+    assert '"fallback": "ithute-mail-intelligence-v1"' in routes
 
     assert '@router.get("/tenants/{tenant_id}/threat-models/{model_id}/shadow-status")' in mail_api
     assert '@router.post("/tenants/{tenant_id}/threat-models/{model_id}/qualify")' in mail_api
@@ -122,7 +138,7 @@ def test_imail_sender_behaviour_contract():
     behavior = (backend / "app" / "services" / "mail_sender_behavior.py").read_text(encoding="utf-8")
     learning = (backend / "app" / "services" / "mail_intelligence_learning.py").read_text(encoding="utf-8")
     model = (backend / "app" / "services" / "mail_threat_model.py").read_text(encoding="utf-8")
-    api = (backend / "app" / "api" / "v1" / "webmail.py").read_text(encoding="utf-8")
+    api = hosted_api_source()
 
     assert "first_seen_sender" in behavior
     assert "unusual_sending_hour" in behavior
@@ -138,7 +154,9 @@ def test_imail_sender_behaviour_contract():
     assert '"sender_reply_domain_changed"' in model
 
     assert "observe_sender_behavior" in api
-    assert 'intelligence["behavior"] = behavior' in api
+    routes = (INBOX / "routes.py").read_text(encoding="utf-8")
+    assert "behavior = observe_sender_behavior(address, payload)" in routes
+    assert 'intelligence["behavior"] = behavior' in routes
 
 
 
@@ -147,7 +165,7 @@ def test_imail_shadow_and_behavior_ui_contract():
     ui = (repo / "apps" / "frontend" / "app" / "webmail" / "hosted-workspace.tsx").read_text(encoding="utf-8")
 
     assert "Sender behaviour" in ui
-    assert "Supervised threat model · shadow" in ui
+    assert 'Supervised threat model · {selectedIntelligence.supervised_shadow.lifecycle_state || "shadow"}' in ui
     assert "does not control mail delivery" in ui
     assert "heuristic fallback remains active" in ui
     assert "supervised_shadow" in ui
@@ -160,7 +178,7 @@ def test_imail_canary_activation_and_rollback_contract():
     repo = Path(__file__).resolve().parents[3]
 
     service = (backend / "app" / "services" / "mail_threat_canary.py").read_text(encoding="utf-8")
-    webmail_api = (backend / "app" / "api" / "v1" / "webmail.py").read_text(encoding="utf-8")
+    webmail_api = hosted_api_source()
     mail_api = (backend / "app" / "api" / "v1" / "mail_intelligence.py").read_text(encoding="utf-8")
     ui = (repo / "apps" / "frontend" / "app" / "webmail" / "hosted-workspace.tsx").read_text(encoding="utf-8")
     migration = (backend / "alembic" / "versions" / "0091_mail_threat_canary.py").read_text(encoding="utf-8")

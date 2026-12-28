@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/frontend/**"
+      - "products/imail/desktop/**"
       - "apps/backend/app/api/v1/auth.py"
       - "apps/backend/app/api/v1/ithute_auth.py"
       - "apps/backend/app/services/ithute_auth.py"
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "apps/frontend/**"
+      - "products/imail/desktop/**"
       - "apps/backend/app/api/v1/auth.py"
       - "apps/backend/app/api/v1/ithute_auth.py"
       - "apps/backend/app/services/ithute_auth.py"

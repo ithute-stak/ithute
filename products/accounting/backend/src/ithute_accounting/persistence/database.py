@@ -1,0 +1,57 @@
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+
+import psycopg
+from psycopg.rows import dict_row
+
+from ..configuration.settings import database
+
+MIGRATIONS = Path(__file__).with_name("migrations")
+
+
+def revisions():
+    return [
+        (p.name, sha256(p.read_bytes()).hexdigest())
+        for p in sorted(MIGRATIONS.glob("*.sql"))
+    ]
+
+
+def verify(conn):
+    rows = conn.execute(
+        "SELECT revision, digest FROM accounting.revisions ORDER BY revision"
+    )
+    actual = [(r["revision"], r["digest"]) for r in rows]
+    if not actual or actual != revisions()[: len(actual)]:
+        raise ValueError("Unexpected Accounting migration history")
+    return len(actual)
+
+
+@contextmanager
+def connect(url, *, maintenance=False):
+    raw = url.get_secret_value()
+    database({"ACCOUNTING_DATABASE_URL": raw})
+    with psycopg.connect(
+        raw.replace("postgresql+psycopg://", "postgresql://", 1),
+        connect_timeout=5,
+        row_factory=dict_row,
+    ) as conn:
+        conn.execute("SET LOCAL search_path = pg_catalog")
+        role = conn.execute("""
+            SELECT current_user = pg_get_userbyid(datdba) AS owner,
+                   rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication
+                   OR EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid) AS elevated
+            FROM pg_roles r, pg_database WHERE rolname = current_user AND datname = current_database()
+        """).fetchone()
+        if role["elevated"] or role["owner"] != maintenance:
+            raise PermissionError(
+                "Accounting requires separate unprivileged runtime and migration logins"
+            )
+        if not maintenance:
+            if verify(conn) != len(revisions()):
+                raise ValueError("Accounting migrations required")
+            if conn.execute(
+                "SELECT FROM accounting.revisions WHERE runtime<>current_user"
+            ).fetchone():
+                raise PermissionError("Unexpected Accounting runtime role")
+        yield conn

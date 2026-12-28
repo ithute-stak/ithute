@@ -107,17 +107,28 @@ def test_internal_chat_rejects_external_domains(monkeypatch):
 
 def test_business_contact_routes_and_workspace_contract_exist():
     root = Path(__file__).parents[1]
-    api_source = (root / "app" / "api" / "v1" / "webmail.py").read_text(encoding="utf-8")
+    from app.main import app
+
+    paths = app.openapi()["paths"]
     ui_source = (root.parent / "frontend" / "app" / "webmail" / "hosted-workspace.tsx").read_text(encoding="utf-8")
     workspace_source = (root.parent / "frontend" / "app" / "webmail" / "business-contact-workspace.tsx").read_text(encoding="utf-8")
 
-    assert '@router.get("/business-contacts")' in api_source
-    assert '@router.get("/business-conversation")' in api_source
-    assert '@router.get("/business-workspace")' in api_source
-    assert '@router.put("/business-contacts/pin")' in api_source
-    assert '@router.post("/business-notes"' in api_source
-    assert '@router.post("/business-tasks"' in api_source
-    assert '@router.post("/business-chat"' in api_source
+    for route, method, status in (
+        ("business-contacts", "get", "200"),
+        ("business-conversation", "get", "200"),
+        ("business-workspace", "get", "200"),
+        ("business-contacts/pin", "put", "200"),
+        ("business-notes", "post", "201"),
+        ("business-tasks", "post", "201"),
+        ("business-chat", "post", "201"),
+        ("business-chat", "get", "200"),
+        ("business-changes", "get", "200"),
+        ("contacts", "get", "200"),
+        ("contacts", "post", "201"),
+        ("external/contacts", "get", "200"),
+        ("external/contacts", "post", "201"),
+    ):
+        assert status in paths[f"/api/v1/webmail/{route}"][method]["responses"]
     assert "Business contacts" in ui_source
     assert "contactGroups.map(" in ui_source
     assert "onClick={() => openBusinessContact(contact)}" in ui_source
@@ -186,3 +197,36 @@ def test_relationship_sync_is_lightweight_and_scoped(monkeypatch):
         assert not other["notes"] and not other["tasks"] and not other["pinned"]
     webmail_polish.set_contact_pinned(owner, peer, False)
     assert read(state["revision"])["pinned"] is False
+
+
+def test_contact_http_contract_and_mailbox_scope(client, monkeypatch):
+    from app.api.v1 import external_webmail_preferences as external
+    from app.api.v1 import webmail
+
+    fake = _FakeRedis()
+    monkeypatch.setattr(webmail_polish, "_redis", lambda: fake)
+    monkeypatch.setattr(webmail, "_scoped_credentials", lambda *_: ("owner@company.org", "test"))
+    monkeypatch.setattr(external, "_address", lambda _: "other@company.org")
+    monkeypatch.setattr(webmail, "_business_conversation_rows", lambda *_: [])
+    base = "/api/v1/webmail"
+    peer = "person@example.org"
+    payload = {"name": "Customer", "email": peer}
+    for prefix in ("", "/external"):
+        url = f"{base}{prefix}/contacts"
+        assert client.get(url).json() == {"items": []}
+        assert client.post(url, json=payload).status_code == 201
+        assert client.get(url, params={"q": "CUSTOM"}).json()["items"][0]["email"] == peer
+        assert client.get(url, params={"q": "x" * 256}).status_code == 422
+    assert client.put(f"{base}/business-contacts/pin", json={"email": peer}).status_code == 200
+    assert client.get(f"{base}/external/contacts").json()["items"][0]["pinned"] is False
+    assert client.get(f"{base}/business-contacts").json()["items"][0]["pinned"] is True
+    for kind in ("notes", "tasks"):
+        result = client.post(f"{base}/business-{kind}", json={"email": peer, "text": kind})
+        assert result.status_code == 201
+    changes = client.get(f"{base}/business-changes", params={"email": peer})
+    assert changes.headers["cache-control"] == "private, no-store"
+    workspace = client.get(f"{base}/business-workspace", params={"email": peer}).json()
+    for kind in ("notes", "tasks"):
+        assert workspace[kind] == changes.json()[kind]
+        assert workspace[kind][0]["text"] == kind
+    assert client.post(f"{base}/business-chat", json={"email": peer, "text": "test"}).status_code == 422

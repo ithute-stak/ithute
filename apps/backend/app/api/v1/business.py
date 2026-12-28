@@ -107,13 +107,6 @@ class ManualPayment(BaseModel):
     reference: str = Field(min_length=2, max_length=160)
 
 
-@router.get("/public/pricing")
-def public_pricing(db: Session = Depends(get_db)):
-    ensure_default_plans(db)
-    plans = db.scalars(select(BillingPlan).where(BillingPlan.is_active.is_(True)).order_by(BillingPlan.monthly_price_minor)).all()
-    return {"currency": "LSL", "items": [{"code": p.code, "name": p.name, "monthly_price_minor": p.monthly_price_minor, "included_mailboxes": p.included_mailboxes, "included_domains": p.included_domains, "included_storage_mb": p.included_storage_mb, "max_api_keys": p.max_api_keys} for p in plans]}
-
-
 @router.post("/public/signup", status_code=201)
 def public_signup(payload: PublicSignup, db: Session = Depends(get_db)):
     if not payload.terms_accepted:

@@ -1,0 +1,45 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from ..access.membership import Directory, Scope
+from ..companies.model import Company
+from ..persistence.repository import DatabaseDirectory
+
+
+def routes(directory: Directory | DatabaseDirectory) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/accounting")
+
+    def memberships(
+        request: Request,
+        auth: Annotated[
+            HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+        ],
+    ) -> tuple[Scope, ...]:
+        scopes = (
+            directory.resolve(auth.credentials)
+            if auth and len(request.headers.getlist("authorization")) == 1
+            else None
+        )
+        if scopes is None:
+            raise HTTPException(
+                401, "Authentication required", headers={"WWW-Authenticate": "Bearer"}
+            )
+        return scopes
+
+    @router.get("/companies")
+    def companies(scopes: tuple[Scope, ...] = Depends(memberships)) -> list[Company]:
+        return [scope.company for scope in scopes]
+
+    @router.get("/companies/{company_id}")
+    def company(
+        company_id: UUID, scopes: tuple[Scope, ...] = Depends(memberships)
+    ) -> Company:
+        for scope in scopes:
+            if scope.company.id == company_id:
+                return scope.company
+        raise HTTPException(404, "Company unavailable")
+
+    return router

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.hardware_model_evaluation import error_metric
+
 LIFECYCLE_ORDER = (
     "candidate",
     "shadow",
@@ -39,10 +41,10 @@ def model_quality_score(metrics: dict[str, Any]) -> float:
     precision = max(0.0, min(1.0, float(metrics.get("precision") or 0.0)))
     recall = max(0.0, min(1.0, float(metrics.get("recall") or 0.0)))
     f1 = max(0.0, min(1.0, float(metrics.get("f1") or 0.0)))
-    brier = max(0.0, min(1.0, float(metrics.get("brier_score") or 1.0)))
-    ece = max(0.0, min(1.0, float(metrics.get("expected_calibration_error") or 1.0)))
-    fpr = max(0.0, min(1.0, float(metrics.get("false_positive_rate") or 1.0)))
-    psi = max(0.0, min(1.0, float(metrics.get("population_stability_index") or 1.0)))
+    brier = max(0.0, min(1.0, error_metric(metrics, "brier_score")))
+    ece = max(0.0, min(1.0, error_metric(metrics, "expected_calibration_error")))
+    fpr = max(0.0, min(1.0, error_metric(metrics, "false_positive_rate")))
+    psi = max(0.0, min(1.0, error_metric(metrics, "population_stability_index")))
 
     # Safety-weighted score. Recall and false-positive control are deliberately
     # weighted more heavily than raw accuracy for hardware-failure prediction.

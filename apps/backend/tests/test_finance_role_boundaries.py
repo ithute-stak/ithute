@@ -40,3 +40,11 @@ def test_finance_configuration_and_deletes_require_admin():
     assert _finance_required_role(request("POST", "/api/v1/finance/control/tax-rates")) == "admin"
     assert _finance_required_role(request("POST", "/api/v1/finance/control/periods/2026/9/lock")) == "admin"
     assert _finance_required_role(request("DELETE", f"/api/v1/finance/invoices/{invoice}")) == "admin"
+
+
+def test_corporate_ledger_permissions():
+    path = "/api/v1/finance/general-ledger"
+    assert _finance_required_role(request("GET", path + "/accounts")) == "viewer"
+    for method, suffix in [("POST", "/accounts"), ("PUT", "/accounts/A"),
+                           ("POST", "/journals"), ("POST", "/journals/key/reverse")]:
+        assert _finance_required_role(request(method, path + suffix)) == "admin"

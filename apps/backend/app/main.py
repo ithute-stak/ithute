@@ -10,6 +10,7 @@ from redis import Redis
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
+from app.api.imail_schema import preserve_business_schema
 from app.api.mail_discovery import router as mail_discovery_router
 from app.api.v1.router import api_router
 from app.core.config import settings
@@ -17,16 +18,14 @@ from app.db.session import engine
 from app.services.auth_security import request_is_https, trusted_proxy_peer
 from app.services.audit_integrity import install_audit_integrity
 from app.services.mail_account_sync import install_mailbox_runtime_sync
-from app.services.mail_events import publish_mail_event
-from app.services.imail_ipay import lifespan as business_lifespan
+from app.services.mail_runtime import lifespan as mail_lifespan, after_response
 from app.services.metrics import HTTP_LATENCY, HTTP_REQUESTS, READINESS, normalized_route
 from app.services.signup_security import enforce_signup_rate_limit, ensure_public_signup_open
-from app.services.webmail import WebmailError, session_credentials
 
 install_audit_integrity()
 install_mailbox_runtime_sync()
 
-app = FastAPI(lifespan=business_lifespan, title=settings.app_name, version="0.6.0", docs_url="/docs", redoc_url="/redoc")
+app = FastAPI(lifespan=mail_lifespan, title=settings.app_name, version="0.6.0", docs_url="/docs", redoc_url="/redoc")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_url],
@@ -35,12 +34,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-WEBMAIL_REALTIME_MUTATION_PREFIXES = (
-    "/api/v1/webmail/messages/",
-    "/api/v1/webmail/drafts",
-    "/api/v1/webmail/send",
-    "/api/v1/webmail/send-rich",
-)
 _PROXY_ONLY_HEADERS = {
     b"x-forwarded-for",
     b"x-forwarded-host",
@@ -106,33 +99,6 @@ def _secure_headers(response: Response, request_id: str) -> None:
     response.headers["Cross-Origin-Resource-Policy"] = "same-site"
 
 
-def _should_publish_webmail_event(request: Request, response: Response) -> bool:
-    return (
-        request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
-        and 200 <= response.status_code < 400
-        and any(request.url.path.startswith(prefix) for prefix in WEBMAIL_REALTIME_MUTATION_PREFIXES)
-    )
-
-
-def _publish_webmail_mutation(request: Request) -> None:
-    token = request.cookies.get(settings.webmail_session_cookie_name)
-    if not token:
-        return
-    try:
-        address, _ = session_credentials(token)
-    except WebmailError:
-        return
-    publish_mail_event(
-        address,
-        "mailbox.changed",
-        {
-            "source": "webmail",
-            "method": request.method.upper(),
-            "path": request.url.path.removeprefix("/api/v1/webmail"),
-        },
-    )
-
-
 @app.middleware("http")
 async def security_middleware(request: Request, call_next):
     _strip_untrusted_proxy_headers(request)
@@ -153,8 +119,7 @@ async def security_middleware(request: Request, call_next):
     except HTTPException as exc:
         response = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
-    if _should_publish_webmail_event(request, response):
-        await run_in_threadpool(_publish_webmail_mutation, request)
+    await after_response(request, response)
 
     _secure_headers(response, request_id)
     if request.url.path.startswith(("/api/", "/health")):
@@ -171,6 +136,7 @@ async def security_middleware(request: Request, call_next):
 
 app.include_router(mail_discovery_router)
 app.include_router(api_router, prefix="/api/v1")
+preserve_business_schema(app)
 
 
 @app.get("/metrics", include_in_schema=False)

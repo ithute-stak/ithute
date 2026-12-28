@@ -19,7 +19,7 @@ def test_placement_heartbeat_freshness():
 
 
 def test_automatic_placement_contract_exists():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     placement = (root / "app" / "services" / "hosting_placement.py").read_text(encoding="utf-8")
     applications = (root / "app" / "api" / "v1" / "application_hosting.py").read_text(encoding="utf-8")
     databases = (root / "app" / "api" / "v1" / "shared_hosting.py").read_text(encoding="utf-8")
@@ -54,7 +54,7 @@ def test_automatic_placement_contract_exists():
 
 
 def test_infrastructure_control_centre_exposes_placement_planner():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     infrastructure_page = (root.parent / "frontend" / "app" / "infrastructure" / "servers" / "page.tsx").read_text(encoding="utf-8")
     applications = (root / "app" / "api" / "v1" / "application_hosting.py").read_text(encoding="utf-8")
 
@@ -179,7 +179,7 @@ def test_placement_sync_creates_commercial_allocation_from_actual_project(db, te
 
 
 def test_placement_contract_includes_security_and_commercial_scoring():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     placement = (root / "app" / "services" / "hosting_placement.py").read_text(encoding="utf-8")
     provisioning = (root / "app" / "api" / "v1" / "hosting_provisioning.py").read_text(encoding="utf-8")
     planner = (root.parent / "frontend" / "app" / "infrastructure" / "servers" / "page.tsx").read_text(encoding="utf-8")

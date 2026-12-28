@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
+from io import BytesIO
 from types import SimpleNamespace
+
+from pypdf import PdfReader
 
 from app.services import corporate_quotation, finance_documents, finance_invoice_multi, finance_invoice_v2
 from app.services.corporate_quotation import pack_metadata, render_corporate_quote_pdf, unpack_metadata
@@ -50,4 +53,4 @@ def test_corporate_quote_pdf_is_two_page_document():
     )
     pdf = render_corporate_quote_pdf(document)
     assert pdf.startswith(b"%PDF")
-    assert b"/Count 2" in pdf
+    assert len(PdfReader(BytesIO(pdf)).pages) == 2

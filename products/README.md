@@ -1,0 +1,67 @@
+# Product packages
+
+Phase 2 added standalone shells. Phase 4 moved the [iMail search implementation](imail/README.md) into its backend package. Phase 5 moved [Contacts](imail/README.md#contacts) into the iMail Python and Flutter packages. The existing applications supply authenticated sessions and mount the feature through narrow adapters. The empty FastAPI app returns 404 for all paths. The Flutter web app displays its product name.
+
+## Ownership
+
+The keys in [catalog.toml](catalog.toml) determine the directory names and CI matrix. Each folder has its own Python distribution, Dart package, entry points and tests. Add both halves and the catalog entry together.
+
+| Folder | Future responsibility |
+| --- | --- |
+| imail | Mailboxes, search, compose, sync, contacts and reader UI |
+| mail_operations | Routing, delivery, mail nodes and reputation |
+| office | Editing, previews, conversion and document versions |
+| business_documents | Mailbox invoices, receipts, statements, payslips and reminders |
+| accounting | Corporate posting, ledger and reporting |
+| billing | Plans, subscriptions, usage and commercial invoices |
+| hosting | Provisioning, builds and resource usage |
+| domains | Registration and DNS |
+| hardware | Hardware inventory and intelligence |
+| customer_operations | Customer profiles, support, onboarding and incidents |
+| developer | Developer registration, portal and documentation |
+| identity | Tenant membership and sign-in integration |
+| security | Permissions, approvals and audit |
+| operations | Monitoring, network, backups and infrastructure operations |
+
+## Run one product
+
+Use Python 3.12 and Flutter 3.32.8. From the repository root, run the following in separate terminals. Substitute the product key for imail in both the folder and package names. Keep virtual environments outside the checkout.
+
+```sh
+cd products/imail/backend
+python3.12 -m venv /tmp/ithute-imail
+source /tmp/ithute-imail/bin/activate
+python -m pip install .
+python -I -m unittest discover -s tests
+python -m uvicorn ithute_imail:create_app --factory --host 127.0.0.1
+```
+
+```sh
+cd products/imail/frontend
+flutter pub get
+flutter analyze --no-pub
+flutter test --no-pub
+flutter build web --no-pub --release
+flutter run -d chrome
+```
+
+## Dependency rules
+
+- A product may import its own code and approved dependencies. Phase 2 allows Python's standard library, FastAPI and Uvicorn, plus the Dart SDK, Flutter and flutter_test in tests. Review policy changes alongside any new dependencies.
+- Keep every product independent of its siblings and the legacy apps. Do not import another product's models or access its tables. Future integration goes through explicit contracts. Phase 3 provides opt-in [backend](../shared/backend/README.md) and [Flutter](../shared/frontend/README.md) infrastructure and a [v1 contract](../shared/contracts/README.md). Declare the shared package before importing its public interface.
+- Only `apps/backend/app/main.py` and `apps/imail_mobile/lib/main.dart` may assemble products in their respective runtime. Import the Python package root for `create_app` or the public Dart library `package:ithute_<key>/ithute_<key>.dart`. Keep internal implementation imports within each package. The temporary iMail search and Contacts adapters may only re-export their approved public interfaces.
+- Static checks cover product manifests, Python imports, literal dynamic imports, Dart directives including conditional URIs, and product references from shared code and the two application source trees. They cannot guarantee database ownership or detect arbitrary runtime lookups. Review these when moving code. Existing dependencies within the legacy applications remain outside the migration gate.
+
+## Check boundaries
+
+Run from the root in a Python 3.12 environment with Dart from Flutter 3.32.8 on PATH.
+
+```sh
+python -m pip install -r scripts/architecture/requirements.txt
+(cd scripts/architecture && dart pub get --enforce-lockfile)
+scripts/architecture/check.sh
+```
+
+The [workflow](../.github/workflows/product-architecture.yml) runs the policy tests and checks before testing each product in a separate sparse checkout. It has read-only repository permissions and no deployment steps. The existing regression suites remain separate.
+
+When migrating a feature, replace the empty-shell assertions for that product with behaviour tests, preserve the existing entry points and run both regression suites. Roll back migrated features and their host adapters together before removing any package.

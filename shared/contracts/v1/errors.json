@@ -1,0 +1,4 @@
+[
+  {"status":401,"body":{"detail":"Authentication required","code":"unauthenticated","request_id":"0123456789abcdef0123456789abcdef"}},
+  {"status":403,"body":{"detail":"Access denied","code":"forbidden","request_id":"0123456789abcdef0123456789abcdef"}}
+]

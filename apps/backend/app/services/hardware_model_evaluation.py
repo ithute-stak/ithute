@@ -66,15 +66,21 @@ def classification_metrics(rows: Iterable[dict[str, Any]], *, probability_key: s
     }
 
 
+def error_metric(metrics: dict[str, Any], name: str) -> float:
+    """Zero is an observed perfect score. Missing errors must remain conservative."""
+    value = metrics.get(name)
+    return 1.0 if value is None or value == "" else float(value)
+
+
 def promotion_decision(candidate: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     gates = {
         "sample_count": int(candidate.get("sample_count") or 0) >= MIN_EVALUATION_SAMPLES,
         "precision": float(candidate.get("precision") or 0.0) >= MIN_PRECISION,
         "recall": float(candidate.get("recall") or 0.0) >= MIN_RECALL,
-        "false_positive_rate": float(candidate.get("false_positive_rate") or 1.0) <= MAX_FALSE_POSITIVE_RATE,
-        "brier_score": float(candidate.get("brier_score") or 1.0) <= MAX_BRIER_SCORE,
+        "false_positive_rate": error_metric(candidate, "false_positive_rate") <= MAX_FALSE_POSITIVE_RATE,
+        "brier_score": error_metric(candidate, "brier_score") <= MAX_BRIER_SCORE,
         "f1_no_regression": float(candidate.get("f1") or 0.0) >= float(baseline.get("f1") or 0.0) - MAX_F1_REGRESSION,
-        "brier_no_regression": float(candidate.get("brier_score") or 1.0) <= float(baseline.get("brier_score") or 1.0) + MAX_BRIER_REGRESSION,
+        "brier_no_regression": error_metric(candidate, "brier_score") <= error_metric(baseline, "brier_score") + MAX_BRIER_REGRESSION,
     }
     blockers: list[str] = []
     if not gates["sample_count"]:

@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 from app.services.hosting_node_bootstrap import render_hosting_node_bootstrap
@@ -13,8 +14,11 @@ def test_rendered_bootstrap_installs_both_agents_without_public_origin():
         backup_remote=None,
     )
 
-    assert "ITHUTE_HOSTING_AGENT_TOKEN=ith_host_example" in script
-    assert "ITHUTE_SERVER_AGENT_TOKEN=ith_srv_example" in script
+    subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+    assert "HOSTING_TOKEN=ith_host_example" in script
+    assert "SERVER_TOKEN=ith_srv_example" in script
+    assert "ITHUTE_HOSTING_AGENT_TOKEN=$HOSTING_TOKEN" in script
+    assert "ITHUTE_SERVER_AGENT_TOKEN=$SERVER_TOKEN" in script
     assert "/api/v1/hosting/agent/network/enroll" in script
     assert "wg genkey" in script
     assert "systemctl enable --now wg-quick@ithute0" in script
@@ -26,7 +30,7 @@ def test_rendered_bootstrap_installs_both_agents_without_public_origin():
 
 
 def test_secure_onboarding_contract_exists():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "hosting_operations.py").read_text(encoding="utf-8")
     model = (root / "app" / "models" / "hosting_operations.py").read_text(encoding="utf-8")
     agent = (root.parents[1] / "infrastructure" / "hosting-agent" / "agent.py").read_text(encoding="utf-8")
@@ -42,8 +46,11 @@ def test_secure_onboarding_contract_exists():
     assert '@router.post("/platform/hosting/nodes/{node_id}/activate")' in api
     assert "origin_bind_ip" in agent
     assert "managed_private_network" in api
-    assert "managed_network_connected" in api
+    assert "node_health_snapshot(db, node)" in api
+    health = (root / "app/services/hosting_node_health.py").read_text()
+    assert "managed_network_connected" in health
     assert "Generate secure installer" in frontend
     assert "Copy safe install command" in frontend
-    assert "Activate node" in frontend
+    assert "activateNode(node)" in frontend
+    assert "Activate now" in frontend
     assert "does not enter shell history" in frontend
