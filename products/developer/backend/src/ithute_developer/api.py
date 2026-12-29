@@ -1,0 +1,244 @@
+from functools import partial
+from types import SimpleNamespace
+from uuid import UUID
+from typing import Annotated, Literal
+from fastapi import Depends, HTTPException, Response
+from ithute_shared import ProductSession
+from pydantic import BaseModel, Field, ConfigDict, HttpUrl, model_validator
+from sqlalchemy import select, update
+from . import storage as m
+from .service import (
+    owned,
+    save,
+    submit,
+    decide,
+    generate,
+    Reference,
+    enforce_limit,
+    audit,
+)
+from .keys import key_fields, issue_key, owned_keys, revoke_key
+
+Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_.:-]{0,99}$")]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Request(Input):
+    product: Name
+    justification: str = Field(min_length=15, max_length=1000)
+
+
+class Decision(Input):
+    decision: Literal["approved", "rejected"]
+
+
+class Resource(Input):
+    product: Name
+    scopes: list[Name] = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=2, max_length=100)
+
+
+class Client(Resource):
+    owner_user_id: UUID
+    client_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]{1,159}$")
+
+
+class Key(Resource):
+    expires_in_days: int = Field(ge=1, le=3650)
+
+
+class Hook(Input):
+    client: UUID
+    event: Name
+    target: HttpUrl
+    reference_id: UUID
+
+    @model_validator(mode="after")
+    def address(self):
+        url = self.target
+        if url.scheme != "https" or any(
+            v is not None for v in (url.username, url.password, url.fragment, url.query)
+        ):
+            raise ValueError(
+                "Use an HTTPS endpoint without credentials, query or fragment"
+            )
+        return self
+
+
+def install(app, access, service):
+    root = "/api/v1/developer/tenants/{tenant_id}"
+
+    def scoped(permission, *, write=False, admin=False):
+        def session(
+            response: Response,
+            grant: ProductSession = Depends(access.require(permission)),
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+            if (
+                admin
+                and not {"platform.owner", "developer.step_up"} <= grant.permissions
+            ):
+                raise HTTPException(403, "Elevated owner session required")
+            try:
+                tenant = UUID(grant.tenant)
+                actor = SimpleNamespace(id=UUID(grant.subject))
+            except ValueError:
+                raise HTTPException(403, "Invalid identity") from None
+            with service.sessions() as db:
+                query = select(m.Account).where(m.Account.tenant_id == tenant)
+                if write:
+                    query = query.with_for_update()
+                if not db.scalar(query):
+                    raise HTTPException(403, "Developer account required")
+                yield db, tenant, actor
+
+        return Depends(session)
+
+    read = scoped("developer.read")
+    keys = scoped("developer.keys", write=True)
+    clients = scoped("developer.clients", write=True, admin=True)
+    hooks = scoped("developer.webhooks", write=True, admin=True)
+
+    @app.post(root + "/requests", status_code=201)
+    def apply(payload: Request, scope=scoped("developer.request", write=True)):
+        return submit(service, scope, payload)
+
+    @app.get(root + "/requests")
+    def requests(scope=read):
+        return list(
+            scope[0].scalars(
+                owned(scope, m.Request).order_by(m.Request.created_at.desc()).limit(50)
+            )
+        )
+
+    @app.get(root + "/reviews")
+    def queue(scope=scoped("developer.review", admin=True)):
+        return list(
+            scope[0].scalars(
+                select(m.Request).where(
+                    m.Request.tenant_id == scope[1], m.Request.status == "pending"
+                )
+            )
+        )
+
+    @app.post(root + "/requests/{key}/decision")
+    def review(
+        key: UUID,
+        payload: Decision,
+        scope=scoped("developer.review", write=True, admin=True),
+    ):
+        return decide(service, scope, key, payload.decision)
+
+    @app.get(root + "/keys")
+    def listing(scope=read):
+        db, tenant, actor = scope
+        return [
+            dict(**key_fields(row), product=row.product)
+            for row in owned_keys(db, actor, tenant, m.ApiKey)
+        ]
+
+    @app.post(root + "/keys", status_code=201)
+    def create(payload: Key, scope=keys):
+        db, tenant, actor = scope
+        grant = service.authorize(db, tenant, actor.id, payload.product, payload.scopes)
+        row, raw = issue_key(
+            SimpleNamespace(tenant_id=tenant, **payload.model_dump()),
+            db,
+            actor,
+            partial(m.ApiKey, product=payload.product),
+            m.AuditLog,
+            generate,
+            lambda db, t, kind: enforce_limit(db, t, grant.key_limit),
+        )
+        return dict(**key_fields(row, raw), product=row.product)
+
+    @app.delete(root + "/keys/{key}", status_code=204)
+    def revoke(key: UUID, scope=keys):
+        db, tenant, actor = scope
+        revoke_key(key, db, actor, m.ApiKey, m.AuditLog, tenant)
+
+    @app.post(root + "/clients", status_code=201)
+    def register(payload: Client, scope=clients):
+        db, tenant, actor = scope
+        service.authorize(
+            db, tenant, payload.owner_user_id, payload.product, payload.scopes
+        )
+        row = m.Client(
+            tenant_id=tenant,
+            owner_user_id=payload.owner_user_id,
+            client_id=payload.client_id,
+            name=payload.name,
+            product=payload.product,
+            scopes=sorted(set(payload.scopes)),
+        )
+        return {"id": save(scope, row, "client.create")}
+
+    @app.get(root + "/clients")
+    def client_list(scope=read):
+        return list(scope[0].scalars(owned(scope, m.Client)))
+
+    @app.delete(root + "/clients/{key}", status_code=204)
+    def disable(key: UUID, scope=clients):
+        db, tenant, actor = scope
+        row = db.scalar(
+            select(m.Client).where(m.Client.tenant_id == tenant, m.Client.id == key)
+        )
+        if not row:
+            raise HTTPException(404, "Unknown client")
+        if row.active:
+            row.active = False
+            db.execute(
+                update(m.Subscription)
+                .where(
+                    m.Subscription.client == row.id, m.Subscription.tenant_id == tenant
+                )
+                .values(active=False)
+            )
+            audit(scope, row, "client.disable")
+            db.commit()
+
+    @app.post(root + "/webhooks", status_code=201)
+    def subscribe(payload: Hook, scope=hooks):
+        db, tenant, actor = scope
+        client = db.scalar(
+            select(m.Client).where(
+                m.Client.tenant_id == tenant,
+                m.Client.id == payload.client,
+                m.Client.active.is_(True),
+            )
+        )
+        if not client:
+            raise HTTPException(404, "Unknown client")
+        permission = "events:" + payload.event
+        if permission not in client.scopes:
+            raise HTTPException(403, "Event not authorized")
+        service.authorize(
+            db, tenant, client.owner_user_id, client.product, [permission]
+        )
+        expected = Reference(
+            tenant, client.owner_user_id, client.product, payload.reference_id
+        )
+        if (
+            service.reference(
+                tenant, client.owner_user_id, client.product, payload.reference_id
+            )
+            != expected
+        ):
+            raise HTTPException(404, "Unknown signing reference")
+        row = m.Subscription(
+            tenant_id=tenant,
+            owner_user_id=client.owner_user_id,
+            product=client.product,
+            client=client.id,
+            event=payload.event,
+            target=str(payload.target),
+            reference_id=payload.reference_id,
+        )
+        return {"id": save(scope, row, "webhook.register"), "active": False}
+
+    @app.get(root + "/webhooks")
+    def subscriptions(scope=read):
+        return list(scope[0].scalars(owned(scope, m.Subscription)))

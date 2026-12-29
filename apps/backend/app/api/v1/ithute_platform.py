@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.developer_product import review_queue, review_decision
 from app.api.deps import require_platform_owner
 from app.core.config import settings as app_settings
 from app.db.session import get_db
@@ -400,10 +401,7 @@ def list_developer_access_requests(
     current: User = Depends(require_platform_owner),
 ):
     token = _elevated_token(request, current)
-    return _upstream(
-        auth_request("GET", "/v1/admin/developer/access-requests", token=token),
-        service="!thute Auth",
-    )
+    return review_queue(auth_request, token, _upstream)
 
 
 @router.post("/developer/access-requests/{request_id}/decision")
@@ -415,11 +413,7 @@ def decide_developer_request(
     current: User = Depends(require_platform_owner),
 ):
     token = _elevated_token(request, current)
-    result = _upstream(
-        auth_request("POST", f"/v1/admin/developer/access-requests/{request_id}/decision",
-                     token=token, json_body=payload.model_dump()),
-        service="!thute Auth",
-    )
+    result = review_decision(auth_request, token, _upstream, request_id, payload)
     db.add(AuditLog(actor_user_id=current.id, action="ithute.developer.access.decision",
                     resource_type="developer_access_request", resource_id=str(request_id)))
     db.commit()

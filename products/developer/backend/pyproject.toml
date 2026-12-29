@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ithute-developer"
 version = "0.1.0.dev0"
 requires-python = ">=3.12"
-dependencies = ["ithute-shared==0.1.0", "fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+dependencies = ["sqlalchemy>=2,<3", "pydantic>=2.10,<3", "psycopg[binary]==3.3.6", "httpx==0.28.1", "ithute-shared==0.1.0", "fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

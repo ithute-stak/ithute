@@ -21,7 +21,7 @@ The keys in [catalog.toml](catalog.toml) determine the directory names and CI ma
 | domains | Ownership, registration requests, DNS drafts, mail defaults and certificate review |
 | hardware | Hardware inventory and intelligence |
 | customer_operations | Applications, profiles, support, product links, notifications and service incidents |
-| developer | Developer registration, portal and documentation |
+| developer | Access reviews, API keys, clients, secret references and webhook registrations |
 | identity | Tenant membership and sign-in integration |
 | security | Permissions, approvals and audit |
 | operations | Server inventory, monitoring, network readiness, backups, incidents and reporting |

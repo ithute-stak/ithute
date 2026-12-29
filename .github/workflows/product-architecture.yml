@@ -168,6 +168,7 @@ jobs:
             products/mail_operations/backend
             products/operations/backend
             products/customer_operations/backend
+            products/developer/backend
             apps/imail_backend
             scripts/regression
             engines/java-worker
@@ -229,6 +230,15 @@ jobs:
           createdb -h 127.0.0.1 customer_operations_tmp
           python -m pip install ./products/customer_operations/backend
           python -I scripts/regression/customer_operations.py
+      - name: Check isolated Developer approval, quota and revocation races
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 developer_tmp
+          python -m pip install ./products/developer/backend
+          python -I scripts/regression/developer.py
       - name: Check standalone document ownership and concurrent numbering
         env:
           PGUSER: postgres

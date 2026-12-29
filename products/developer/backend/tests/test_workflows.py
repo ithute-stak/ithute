@@ -1,0 +1,283 @@
+from dataclasses import replace
+from datetime import datetime, timezone, timedelta
+from unittest import TestCase
+from types import SimpleNamespace
+from uuid import uuid4
+from time import time
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from ithute_shared import ProductSession
+from ithute_developer import create_app
+from ithute_developer.service import Developer, Entitlement, Reference, digest
+from ithute_developer.storage import (
+    Base,
+    Account,
+    AuditLog,
+    ApiKey,
+    Client,
+    Subscription,
+)
+from ithute_developer.access import request_history, request_access
+
+
+class DeveloperCases(TestCase):
+    def setUp(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+            execution_options={"schema_translate_map": {"developer": None}},
+        )
+        Base.metadata.create_all(engine)
+        self.sessions = sessionmaker(engine)
+        self.tenant, self.other, self.user, self.owner = (
+            uuid4(),
+            uuid4(),
+            uuid4(),
+            uuid4(),
+        )
+        with self.sessions.begin() as db:
+            db.add_all(Account(tenant_id=t) for t in (self.tenant, self.other))
+        self.grant = Entitlement(
+            self.tenant,
+            self.user,
+            "email",
+            True,
+            True,
+            frozenset({"mail.read", "events:mail.received"}),
+            1,
+        )
+        self.ref = Reference(self.tenant, self.user, "email", uuid4())
+        self.service = Developer(
+            self.sessions, lambda *_: self.grant, lambda *_: self.ref
+        )
+
+        async def verify(token):
+            if token not in ("user", "self", "owner", "other", "low", "reader"):
+                return None
+            tenant = self.other if token == "other" else self.tenant
+            subject = self.owner if token in ("owner", "low") else self.user
+            rights = (
+                {"developer.read", "developer.request", "developer.keys"}
+                if token != "reader"
+                else {"developer.read"}
+            )
+            if token in ("owner", "self", "low", "other"):
+                rights.update(
+                    {
+                        "developer.review",
+                        "platform.owner",
+                        "developer.clients",
+                        "developer.webhooks",
+                    }
+                )
+                if token != "low":
+                    rights.add("developer.step_up")
+            return ProductSession(
+                "developer",
+                str(subject),
+                str(tenant),
+                frozenset(rights),
+                int(time()) + 120,
+            )
+
+        self.c = self.enterContext(
+            TestClient(create_app(verify=verify, service=self.service))
+        )
+        self.login("user")
+        self.root = f"/api/v1/developer/tenants/{self.tenant}"
+        self.req = self.root + "/requests"
+        self.keys = self.root + "/keys"
+        self.apply = dict(
+            product="email", justification="Synthetic service integration"
+        )
+        self.payload = dict(
+            product="email", scopes=["mail.read"], name="Fixture", expires_in_days=1
+        )
+
+    def login(self, token):
+        self.c.headers["Authorization"] = "Bearer " + token
+
+    def submit(self):
+        result = self.c.post(self.req, json=self.apply)
+        self.assertEqual(result.status_code, 201, result.text)
+        return self.req + "/" + result.json()["id"] + "/decision"
+
+    def approved(self):
+        path = self.submit()
+        self.login("owner")
+        self.assertEqual(
+            self.c.post(path, json={"decision": "approved"}).status_code, 200
+        )
+        self.login("user")
+
+    def issue(self):
+        self.approved()
+        result = self.c.post(self.keys, json=self.payload)
+        self.assertEqual(result.status_code, 201)
+        self.assertIn("no-store", result.headers["Cache-Control"])
+        return result.json()
+
+    def test_approval(self):
+        path = self.submit()
+        self.assertEqual(self.c.post(self.req, json=self.apply).status_code, 409)
+        self.assertEqual(self.c.post(self.keys, json=self.payload).status_code, 403)
+        for actor in ("user", "low", "self"):
+            self.login(actor)
+            self.assertEqual(
+                self.c.post(path, json={"decision": "approved"}).status_code, 403
+            )
+        self.login("owner")
+        self.assertEqual(
+            self.c.post(path, json={"decision": "approved"}).status_code, 200
+        )
+        self.assertEqual(
+            self.c.post(path, json={"decision": "rejected"}).status_code, 409
+        )
+        with self.sessions() as db:
+            for table in (ApiKey, Client, Subscription):
+                self.assertIsNone(db.scalar(select(table)))
+
+    def test_identity(self):
+        initial = self.grant
+        for self.grant in (
+            None,
+            replace(initial, tenant=self.other),
+            replace(initial, subject=self.owner),
+            replace(initial, verified_email=False),
+            replace(initial, active=False),
+        ):
+            self.assertEqual(self.c.post(self.req, json=self.apply).status_code, 403)
+
+    def test_daily(self):
+        for _ in range(5):
+            path = self.submit()
+            self.login("owner")
+            self.assertEqual(
+                self.c.post(path, json={"decision": "rejected"}).status_code, 200
+            )
+            self.login("user")
+        self.assertEqual(self.c.post(self.req, json=self.apply).status_code, 429)
+
+    def test_disclosure_and_revocation(self):
+        result = self.issue()
+        raw = result["key"]
+        listing = self.c.get(self.keys)
+        self.assertNotIn(raw, listing.text)
+        self.assertNotIn(digest(raw), listing.text)
+        self.assertIsNone(listing.json()[0]["key"])
+        with self.sessions() as db:
+            key = db.scalars(select(ApiKey)).one()
+            self.assertEqual(key.key_hash, digest(raw))
+            self.assertEqual(key.prefix, raw[:12])
+        self.assertEqual(
+            self.service.authenticate(raw, self.tenant, "email", "mail.read"), self.user
+        )
+        self.assertEqual(self.c.post(self.keys, json=self.payload).status_code, 409)
+        for _ in range(2):
+            self.assertEqual(
+                self.c.delete(self.keys + "/" + result["id"]).status_code, 204
+            )
+        with self.assertRaises(HTTPException):
+            self.service.authenticate(raw, self.tenant, "email", "mail.read")
+        with self.sessions() as db:
+            self.assertEqual(
+                list(db.scalars(select(AuditLog.action))).count("api_key.revoke"), 1
+            )
+
+    def test_scope_and_expiry(self):
+        raw = self.issue()["key"]
+        for args in [
+            (self.other, "email", "mail.read"),
+            (self.tenant, "dns", "mail.read"),
+            (self.tenant, "email", "mail.write"),
+        ]:
+            with self.assertRaises(HTTPException):
+                self.service.authenticate(raw, *args)
+        initial = self.grant
+        self.grant = replace(initial, scopes=frozenset())
+        with self.assertRaises(HTTPException):
+            self.service.authenticate(raw, self.tenant, "email", "mail.read")
+        self.grant = initial
+        with self.sessions.begin() as db:
+            db.scalar(select(ApiKey)).expires_at = datetime.now(
+                timezone.utc
+            ) - timedelta(seconds=1)
+        with self.assertRaises(HTTPException):
+            self.service.authenticate(raw, self.tenant, "email", "mail.read")
+
+    def test_isolation(self):
+        result = self.issue()
+        self.login("owner")
+        path = self.keys + "/" + result["id"]
+        self.assertEqual(self.c.delete(path).status_code, 404)
+        self.login("other")
+        self.assertEqual(self.c.delete(path).status_code, 403)
+        self.assertEqual(
+            self.c.delete(path.replace(str(self.tenant), str(self.other))).status_code,
+            404,
+        )
+        self.login("user")
+        self.assertFalse(self.c.get(self.keys).json()[0]["revoked"])
+
+    def test_webhook(self):
+        self.approved()
+        path = self.root + "/clients"
+        client = dict(
+            product="email",
+            client_id="fixture",
+            name="Fixture",
+            scopes=["events:mail.received"],
+            owner_user_id=str(self.user),
+        )
+        self.assertEqual(self.c.post(path, json=client).status_code, 403)
+        self.login("owner")
+        self.assertEqual(
+            self.c.post(path, json=dict(client, scopes=["mail.write"])).status_code, 403
+        )
+        key = self.c.post(path, json=client).json()["id"]
+        hooks = self.root + "/webhooks"
+        row = dict(
+            client=key,
+            event="mail.received",
+            target="https://hooks.example.invalid/events",
+            reference_id=str(self.ref.id),
+        )
+        for changes, status in [
+            (dict(event="mail.sent"), 403),
+            (dict(reference_id=str(uuid4())), 404),
+            (dict(target="http://example.invalid"), 422),
+        ]:
+            self.assertEqual(
+                self.c.post(hooks, json=dict(row, **changes)).status_code, status
+            )
+        self.assertFalse(self.c.post(hooks, json=row).json()["active"])
+        self.assertEqual(self.c.post(hooks, json=row).status_code, 409)
+        self.assertEqual(self.c.delete(path + "/" + key).status_code, 204)
+        self.assertEqual(self.c.post(hooks, json=row).status_code, 404)
+        self.login("user")
+        self.assertEqual(len(self.c.get(hooks).json()), 1)
+
+    def test_host_proxy(self):
+        for status in (401, 403, 409, 422, 429, 500):
+
+            def upstream(*args, **kwargs):
+                return SimpleNamespace(status_code=status)
+
+            with self.assertRaises(HTTPException) as caught:
+                request_access(
+                    upstream, "fixture", SimpleNamespace(model_dump=lambda: {})
+                )
+            self.assertEqual(
+                caught.exception.status_code, 502 if status == 500 else status
+            )
+
+        def unavailable(*args, **kwargs):
+            raise TimeoutError
+
+        with self.assertRaises(HTTPException) as caught:
+            request_history(unavailable, "fixture")
+        self.assertEqual(caught.exception.status_code, 503)

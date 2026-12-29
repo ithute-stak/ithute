@@ -9,6 +9,7 @@ from jwt.exceptions import InvalidTokenError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.developer_product import live_key
 from app.core.config import settings
 from app.core.rbac import has_permission, select_provider, validate_local_session
 from app.core.security import ALGORITHM, hash_password, hash_token
@@ -328,10 +329,7 @@ def require_tenant_permission(tenant_id: UUID, permission: str, db: Session, cur
 
 
 def authenticate_api_key(raw_key: str, db: Session) -> ApiKey:
-    key = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_token(raw_key)))
-    now = datetime.now(timezone.utc)
-    if not key or key.revoked_at is not None or (key.expires_at is not None and key.expires_at <= now):
-        raise HTTPException(status_code=401, detail="Invalid or expired API key")
+    key = live_key(raw_key, db, ApiKey, hash_token)
     if key.tenant_id is not None:
         tenant = db.get(Tenant, key.tenant_id)
         if tenant is None:
