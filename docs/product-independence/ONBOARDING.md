@@ -101,3 +101,11 @@ With Operations read and management permissions, enter the registered hostname a
 ## Sign out other Identity sessions
 
 In the standalone Identity client with local session security enabled, choose **Review other sessions**. Check each device, sign-in method and UTC sign-in time. **Cancel** leaves all sessions unchanged. **Confirm sign-out** ends the reviewed sessions for this account and keeps the current session open. Other products and pending sign-in attempts are outside this operation. If the list changes or a reply cannot be confirmed, refresh the list before making another decision. Single-device sign-out remains available separately.
+
+## Cancel an unclaimed Hosting database reservation
+
+Use **Check reservation** to find the unique request ID. Sign in as the original requester with an active hosting package and both read and management permissions. Under **Cancel a pending reservation**, paste the ID, then choose **Review cancellation**. Confirm the database name, engine, node, project and reserved storage. **Keep reservation** makes no change. **Confirm cancellation** releases the local slot and storage quota. The original name and history stay reserved. Use a different name for a future request. If the result is uncertain, check the reservation again. A claimed or completed request requires separate reconciliation. This workflow never connects to a database server to remove a hosted resource.
+
+## Request a Mail Operations review
+
+With queue read and review permissions, enter an item ID from a trusted deferred queue snapshot and choose **Check queue ID**. Choose **Request retry review** or **Request deletion review**, check the ID and snapshot, then choose **Confirm request**. **Cancel request** discards the proposal. A different operator with approval permission decides. A review decision never sends a queue command. For an outage, conflict or missing receipt, check the snapshot and existing review before retrying.

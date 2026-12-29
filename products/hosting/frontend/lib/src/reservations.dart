@@ -22,10 +22,15 @@ Widget reservationPanel(ProductRead read) => StatusLookup(
     final status = row['status'];
     final outcome = switch (status) {
       'queued' => 'Waiting for a receipt. Check this request again before creating another.',
+      'cancelled' => 'Reservation cancelled. The request history and name remain reserved.',
       'ready' => 'Provisioning confirmed. No connection test was run.',
       'failed' => 'Provisioning failed. Give support the request ID before retrying.',
       _ => 'Outcome unconfirmed. Reconcile the request before retrying.',
     };
+    if (status == 'cancelled' && (row['host'] != null || row['claimed_at'] != null ||
+        row['completed_at'] is! String || DateTime.tryParse(row['completed_at'] as String) == null)) {
+      throw const FormatException();
+    }
     if (status == 'ready' && (row['host'] is! String ||
         (row['host'] as String).trim().isEmpty || row['completed_at'] is! String ||
         DateTime.tryParse(row['completed_at'] as String) == null)) {

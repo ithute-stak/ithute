@@ -254,6 +254,46 @@ void main() {
     });
   }
 
+  testWidgets('separate request editor uses only its grant and configured endpoint', (tester) async {
+    ProductSave? submitRequest;
+    final writes = <http.Request>[];
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/session')) {
+        final data = jsonDecode(grant('sample').body) as Map<String, dynamic>;
+        data['permissions'] = ['request'];
+        return http.Response(jsonEncode(data), 200);
+      }
+      writes.add(request);
+      return http.Response('{}', 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProductSessionView(
+      product: 'sample', title: 'Sample',
+      origin: Uri.parse('https://example.test'), client: client,
+      editor: ProductEditor('queue', (read, send) => const Text('Decide'),
+          path: const ['reviews', 'decision'], permission: 'approve'),
+      additionalEditors: [
+        ProductEditor('queue', (read, send) {
+          submitRequest = send;
+          return const Text('Request review');
+        }, path: const ['reviews', 'request'], permission: 'request'),
+        ProductEditor('other', (read, send) => const Text('Restricted'), permission: 'admin'),
+      ],
+    ));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Request review'), findsOneWidget);
+    expect(find.text('Restricted'), findsNothing);
+    expect(find.text('Decide'), findsNothing);
+    await submitRequest!({'action': 'retry'});
+    expect(writes.single.url.path, '/api/v1/sample/tenants/a/queue/reviews/request');
+    expect(writes.single.followRedirects, isFalse);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+    await expectLater(submitRequest!({}), throwsFormatException);
+    expect(writes, hasLength(1));
+  });
+
   testWidgets('tenant validation covers every row of product lists', (tester) async {
     late ProductRead read;
     var calls = 0;

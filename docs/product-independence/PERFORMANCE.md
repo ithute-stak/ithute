@@ -52,3 +52,22 @@ Run `python -m scripts.independence.measure_workflows` with the same PostgreSQL 
 | Hardware equipment list | 25.98 | 39.49 | 94.89 | 223.58 |
 
 Each organisation had one application, 25 access requests or 25 devices in its respective test. Login, fixture creation and session revocation were outside the timed interval. FastAPI TestClient and loopback PostgreSQL exclude network and browser delays. This small sample cannot establish a service objective or support a change to the existing readiness scores. Repeat under representative data volumes before capacity planning.
+
+## Eight product workflows after a522077
+
+The expanded `python -m scripts.independence.measure_workflows` run requires the same packages plus the Identity, Security, Billing, Operations and Hosting backends. These are milliseconds from the rerun after Billing provider validation changed. All 560 timed reads passed the scoped response and no-store checks. Every product also rejected the wrong tenant and the revoked session outside the timing interval.
+
+| Workflow | Serial median | Serial p95 | Four-client median | Four-client p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Customer Operations application | 15.52 | 24.96 | 54.90 | 91.42 |
+| Developer pending review list | 24.20 | 36.35 | 69.63 | 184.20 |
+| Hardware equipment list | 14.08 | 21.92 | 54.72 | 95.75 |
+| Identity active sessions | 33.36 | 51.84 | 98.79 | 234.63 |
+| Security summary | 10.94 | 15.98 | 31.33 | 73.10 |
+| Billing summary | 21.94 | 30.34 | 67.67 | 130.79 |
+| Operations threshold lookup | 22.91 | 35.64 | 65.18 | 115.74 |
+| Hosting usage | 39.72 | 145.40 | 86.30 | 233.31 |
+
+This run kept the same 30 serial and 40 concurrent reads, four warm-ups per product and one new database per product. The first three operations used the earlier fixture sizes. Identity listed two active sessions and excluded a second tenant. Security summarized a simulated 25-signal window. Billing checked a local synthetic subscription and simulated meter. Operations looked up one of 25 servers with identical hostnames in two tenants and different thresholds. Hosting counted 24 pending reservations and excluded one cancelled request. No other local test suite ran alongside the timings. No production latency, throughput or readiness score follows from these measurements.
+
+Dedicated workflow timings remain outstanding for Accounting, Business Documents, Domains, iMail, Mail Operations and Office.

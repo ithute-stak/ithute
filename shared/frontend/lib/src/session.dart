@@ -40,6 +40,7 @@ class ProductSessionView extends StatefulWidget {
   final ProductOverview? overview;
   final Widget Function(ProductRead read)? workspace;
   final ProductEditor? editor;
+  final List<ProductEditor> additionalEditors;
   final http.Client? client;
   final Uri? origin;
   const ProductSessionView({
@@ -49,6 +50,7 @@ class ProductSessionView extends StatefulWidget {
     this.overview,
     this.workspace,
     this.editor,
+    this.additionalEditors = const [],
     this.client,
     this.origin,
   });
@@ -326,7 +328,7 @@ class _ProductSessionState extends State<ProductSessionView> {
         final rights = body['permissions'];
         permissions = rights is List ? rights.whereType<String>().toSet() : const {};
         if (permissions.contains('guard.review')) reviewer = subject;
-        if (reviewer != null || widget.overview != null || widget.workspace != null || widget.editor != null || (showSessions && issued != null)) {
+        if (reviewer != null || widget.overview != null || widget.workspace != null || widget.editor != null || widget.additionalEditors.isNotEmpty || (showSessions && issued != null)) {
           verifiedToken = token;
           verifiedTenant = tenant;
         }
@@ -453,6 +455,13 @@ class _ProductSessionState extends State<ProductSessionView> {
                           scopedReader(generation), scopedSave(generation, widget.editor!),
                         ),
                       ),
+                    if (verifiedToken != null)
+                      for (final editor in widget.additionalEditors)
+                        if (editor.permission == null || permissions.contains(editor.permission))
+                          KeyedSubtree(
+                            key: ValueKey((generation, editor.resource, editor.path.join('/'))),
+                            child: editor.build(scopedReader(generation), scopedSave(generation, editor)),
+                          ),
                     if (widget.workspace != null && verifiedToken != null)
                       KeyedSubtree(
                         key: ValueKey('workspace-$generation'),

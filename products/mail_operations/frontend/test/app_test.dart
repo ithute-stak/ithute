@@ -1,3 +1,4 @@
+import 'package:ithute_mail_operations/src/queue_request.dart';
 import 'package:flutter/material.dart';
 import 'package:ithute_mail_operations/src/queue_review.dart';
 import 'package:ithute_shared/ithute_shared.dart';
@@ -117,4 +118,67 @@ void main() {
     expect(find.textContaining('No queue requests'), findsOneWidget);
     expect(find.text('Next'), findsNothing);
   });
+
+  Future<void> prepare(WidgetTester tester, ProductSave save, {bool duplicate = false}) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: requestPanel((path, query) async {
+        expect(path, ['queue']);
+        return {
+          'snapshot_id': row['snapshot_id'],
+          'deferred': ['AB123', if (duplicate) 'AB123'],
+        };
+      }, save),
+    ))));
+    await tester.enterText(find.byType(TextField), 'ab123');
+    await press(tester, 'Check queue ID');
+  }
+
+  testWidgets('requester checks the snapshot before a separate operator review', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final requests = <Map<String, dynamic>>[];
+    await prepare(tester, (payload) async {
+      requests.add(payload);
+      return {...payload, 'status': 'pending', 'dispatched': false};
+    });
+    await press(tester, 'Request deletion review');
+    await press(tester, 'Cancel request');
+    expect(requests, isEmpty);
+    await press(tester, 'Check queue ID');
+    await press(tester, 'Request retry review');
+    await tester.enterText(find.byType(TextField), 'AB124');
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm request'), findsNothing);
+    await press(tester, 'Check queue ID');
+    expect(find.textContaining('absent'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'AB123');
+    await press(tester, 'Check queue ID');
+    await press(tester, 'Request retry review');
+    await press(tester, 'Confirm request');
+    expect(requests.single, row);
+    expect(find.textContaining('Review pending'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ambiguous queue items prevent confirmation', (tester) async {
+    await prepare(tester, (_) async => throw StateError('unexpected submit'), duplicate: true);
+    expect(find.textContaining('Unable to verify'), findsOneWidget);
+    expect(find.text('Request retry review'), findsNothing);
+  });
+
+  for (final conflict in [false, true]) {
+    testWidgets('unrelated queue receipt or stale snapshot $conflict', (tester) async {
+      var calls = 0;
+      await prepare(tester, (payload) async {
+        calls++;
+        if (conflict) throw const ProductRejected(409);
+        return {...payload, 'queue_id': 'CD345', 'status': 'pending', 'dispatched': false};
+      });
+      await press(tester, 'Request deletion review');
+      await press(tester, 'Confirm request');
+      expect(find.textContaining(conflict ? 'changed' : 'unconfirmed'), findsOneWidget);
+      expect(calls, 1);
+      expect(find.text('Confirm request'), findsNothing);
+    });
+  }
 }

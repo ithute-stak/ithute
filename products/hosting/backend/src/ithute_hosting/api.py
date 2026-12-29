@@ -8,8 +8,17 @@ from sqlalchemy import select
 from .databases import HostingDatabaseCreate, _db_out
 from .deployments import _validate_image_ref, _validate_source_commit
 from .projects import HostingProjectCreate, HostingProjectUpdate, _normalize_hostname
-from .service import Actor, check_source, project, usage
+from .service import Actor, cancel_reservation, check_source, project, usage
 from .storage import Account, HostingDatabase
+
+
+class ReservationReview(BaseModel, extra="forbid"):
+    id: UUID
+    node_id: UUID
+    project_id: UUID | None
+    engine: str = Field(min_length=1, max_length=24)
+    database_name: str = Field(min_length=1, max_length=63)
+    storage_mb: int = Field(strict=True, gt=0)
 
 
 class DeploymentPreview(BaseModel):
@@ -77,6 +86,14 @@ def install(app, access, service):
     def reserve(payload: HostingDatabaseCreate, scope=manage):
         db, tenant, actor = scope
         return service.databases().create(db, tenant, payload, actor)
+
+    @app.post(prefix + "/databases/cancel")
+    def cancel(payload: ReservationReview, scope=manage):
+        db, tenant, actor = scope
+        service._package(tenant)
+        result = cancel_reservation(db, tenant, actor, payload)
+        db.commit()
+        return result
 
     @app.get(prefix + "/databases")
     def databases(scope=read):

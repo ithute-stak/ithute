@@ -6,7 +6,7 @@ from dataclasses import replace
 from fastapi import HTTPException
 from threading import Barrier
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -208,6 +208,54 @@ def run():
         assert len(events) == 3
         assert sum(e.action == "hosting.database.ready" for e in events) == 1
         assert all("fixture-only" not in e.details for e in events)
+    # Leave the completed reservation intact. Use a separate slot for each race.
+    plan = replace(plan, hosting_database_limit=2, hosting_database_storage_mb=2048)
+    with TestClient(create_app(verify=verify, service=service)) as client:
+        client.headers["Authorization"] = "Bearer synthetic"
+        url = f"/api/v1/hosting/tenants/{tenant}/databases"
+        def queue(name):
+            response = client.post(url, json={
+                "engine": "postgresql", "project_id": str(key), "name": name,
+            })
+            assert response.status_code == 201
+            return {k: response.json()[k] for k in (
+                "id", "project_id", "node_id", "database_name", "engine", "storage_mb",
+            )}
+        def cancel(change):
+            return client.post(url + "/cancel", json=change).status_code
+
+        change = queue("cancelme")
+        assert sorted(race(lambda _: cancel(change))) == [200, 409]
+        late = replace(receipt, database_id=UUID(change["id"]), name="cancelme")
+        try:
+            record(late)
+        except HTTPException as exc:
+            assert exc.status_code == 409
+        else:
+            raise AssertionError("A late receipt revived a cancelled reservation")
+
+        change = queue("racing")
+        pending = replace(receipt, database_id=UUID(change["id"]), name="racing")
+        def compete(lane):
+            if lane == 1:
+                return cancel(change)
+            try:
+                assert record(pending) == "ready"
+                return 200
+            except HTTPException as exc:
+                return exc.status_code
+        assert sorted(race(compete)) == [200, 409]
+        assert cancel(change) == 409
+    with sessions() as db:
+        original = db.get(HostingDatabase, receipt.database_id)
+        assert original.status == "ready" and original.internal_host == receipt.hostname
+        assert db.get(HostingDatabase, late.database_id).status == "cancelled"
+        final = db.get(HostingDatabase, pending.database_id)
+        assert final.status in ("cancelled", "ready")
+        actions = list(db.scalars(select(Audit.action).where(Audit.resource_id == final.id)))
+        assert actions.count("hosting.database." + final.status) == 1
+        assert len(actions) == 2
+    print("Hosting cancellation, quota release and competing receipt passed")
     engine.dispose()
     print(
         "Hosting limit races, tenant references, audit and schema preservation passed"

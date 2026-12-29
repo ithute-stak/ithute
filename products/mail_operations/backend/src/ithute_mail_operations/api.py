@@ -32,6 +32,10 @@ class Review(BaseModel):
     action: Literal["retry", "delete"]
 
 
+class RequestedReview(Review, extra="forbid"):
+    queue_id: str = Field(pattern=r"^[0-9A-F]{5,32}$")
+
+
 class Decision(Review):
     decision: Literal["approved", "rejected"]
 
@@ -154,6 +158,12 @@ def install(app, access, service):
             or not all(isinstance(q, str) for q in row.deferred)
         ):
             raise HTTPException(503, "Scoped queue unavailable")
+        try:
+            keys = [_queue_id(q) for q in row.deferred]
+        except HTTPException:
+            raise HTTPException(503, "Scoped queue unavailable") from None
+        if len(set(keys)) != len(keys):
+            raise HTTPException(503, "Scoped queue unavailable")
         return row
 
     @app.get(prefix + "/queue", response_model=None)
@@ -187,6 +197,22 @@ def install(app, access, service):
             db.commit()
         status = prior_decision(db, tenant, previous)[1] if previous else "pending"
         return dict(status=status, dispatched=False)
+
+    @app.post(prefix + "/queue/reviews/request")
+    def request_review(
+        payload: RequestedReview,
+        reader: ProductSession = Depends(access.require("mail.queue.read")),
+        scope=scoped("mail.queue.review"),
+    ):
+        db, tenant, actor = scope
+        if reader.subject != str(actor.id):
+            raise HTTPException(403, "Queue session changed")
+        existing = db.get(m.QueueReview, (tenant, payload.snapshot_id, payload.queue_id))
+        if existing and existing.actor != actor.id:
+            raise HTTPException(409, "Another operator requested this review")
+        # The existing 202 contract remains intact. No queue operation is invoked.
+        result = review(payload, scope)
+        return {**payload.model_dump(), **result, "tenant_id": tenant}
 
     def prior_decision(db, tenant, request):
         resource = f"{request.snapshot_id}/{request.queue_id}/{request.action}"

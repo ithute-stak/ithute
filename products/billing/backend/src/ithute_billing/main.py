@@ -5,6 +5,7 @@ from ithute_shared import ProductAccess, ProductSession, Verifier
 
 from .database import invoices, payments
 from .service import Billing
+from .usage import Usage
 
 
 def create_app(*, verify: Verifier | None = None, sessions=None, meter=None) -> FastAPI:
@@ -17,10 +18,16 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None) -> 
         raise ValueError("Both billing storage and usage provider are required")
 
     def usage(db, tenant):
-        reading = meter(tenant)
-        if reading.tenant != tenant:
-            raise HTTPException(503, "Billing usage unavailable")
-        return reading.metrics()
+        try:
+            reading = meter(tenant)
+            if reading.tenant != tenant:
+                raise ValueError("Usage scope changed")
+            # Apply the same completeness and integer checks to custom providers.
+            return Usage(tenant=tenant, **reading.metrics()).metrics()
+        except (OSError, AttributeError, TypeError, ValueError, KeyError):
+            raise HTTPException(
+                503, "Billing usage unavailable", headers={"Cache-Control": "private, no-store"}
+            ) from None
 
     service = Billing(usage)
     prefix = "/api/v1/billing/tenants/{tenant_id}"

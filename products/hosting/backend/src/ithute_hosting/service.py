@@ -69,7 +69,7 @@ class Placement:
 
 def usage(db, tenant_id):
     count, mb = project_usage(db, tenant_id, HostingProject)
-    shared = hosting_usage(db, tenant_id, HostingDatabase, Source)
+    shared = hosting_usage(db, tenant_id, HostingDatabase, Source, exclude_cancelled=True)
     return dict(
         hosted_projects=count,
         hosting_storage_bytes=mb * 1024 * 1024,
@@ -158,7 +158,10 @@ class Hosting:
         )
 
     def _package(self, tenant):
-        plan = self.billing(tenant)
+        try:
+            plan = self.billing(tenant)
+        except (OSError, TimeoutError) as exc:
+            raise HTTPException(503, "Hosting package unavailable") from exc
         if not isinstance(plan, Package) or plan.tenant_id != tenant:
             raise HTTPException(503, "Hosting package unavailable")
         if plan.hosting_enabled is not True:
@@ -205,7 +208,7 @@ class Hosting:
     def databases(self):
         def allowed(db, tenant, mb):
             plan = self._package(tenant)
-            reading = hosting_usage(db, tenant, HostingDatabase, Source)
+            reading = hosting_usage(db, tenant, HostingDatabase, Source, exclude_cancelled=True)
             return database_decision(plan_meter(reading, plan, "active"), mb)
 
         def protected(password):
@@ -223,6 +226,34 @@ class Hosting:
             self._local_only,
             database_audit,
         )
+
+
+def cancel_reservation(db, tenant, actor, change):
+    """Cancel a local, unclaimed initial request under the account and row locks."""
+    row = db.scalar(
+        select(HostingDatabase)
+        .where(HostingDatabase.tenant_id == tenant, HostingDatabase.id == change.id,
+               HostingDatabase.created_by_user_id == actor.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(404, "Unknown reservation")
+    if (row.operation != "provision" or row.status != "queued"
+            or row.claimed_at is not None or row.completed_at is not None
+            or row.internal_host is not None or row.pending_encrypted_password is not None
+            or row.failure_message is not None
+            or any(getattr(row, key) != value for key, value in change.model_dump().items())):
+        raise HTTPException(409, "Reservation no longer available")
+    if row.project_id and project(db, tenant, row.project_id).node_id != row.node_id:
+        raise HTTPException(409, "Project placement changed")
+    row.status = "cancelled"
+    row.completed_at = datetime.now(timezone.utc)
+    database_audit(db, actor, tenant, "hosting.database.cancelled", "hosting_database",
+                   row.id, {"storage_mb": row.storage_mb, "engine": row.engine})
+    db.flush()
+    return {"id": row.id, "tenant_id": tenant, "status": row.status,
+            "database_name": row.database_name, "storage_mb": row.storage_mb}
 
 
 @dataclass(frozen=True)

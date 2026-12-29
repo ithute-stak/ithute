@@ -195,6 +195,25 @@ def run():
         )
         assert decide("first").status_code == 409
         assert len(requests) == 1
+
+        current = QueueSnapshot(tenant, uuid4(), ("EFA52",))
+        data = dict(snapshot_id=str(current.id), queue_id="EFA52", action="retry")
+        barrier = Barrier(2)
+        def submit(name):
+            barrier.wait(timeout=10)
+            return client.post(
+                path + "/request", json=data, headers={"Authorization": f"Bearer {name}"},
+            )
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(pool.map(submit, ("first", "second")))
+        assert sorted(r.status_code for r in responses) == [200, 409]
+        winner = "first" if responses[0].status_code == 200 else "second"
+        assert next(r.json() for r in responses if r.status_code == 200) == dict(
+            data, dispatched=False, status="pending", tenant_id=str(tenant),
+        )
+        assert decide(winner).status_code == 403
+        assert len(requests) == 1
+        print("Queue request ownership, replay and separation passed without dispatch")
     try:
         initialize(engine)
     except ProgrammingError as exc:
@@ -212,6 +231,7 @@ def run():
             "queue.approved",
             "queue.rejected",
             "queue.review.delete",
+            "queue.review.retry",
             "queue.review.retry",
         ]
         assert all(e.tenant_id == tenant for e in events)

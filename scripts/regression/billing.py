@@ -40,7 +40,20 @@ def run():
     sessions = sessionmaker(engine)
     tenant, other = uuid4(), uuid4()
 
+    failure = None
+
     def meter(scope):
+        if failure == "timeout":
+            raise TimeoutError("private fixture")
+        if failure == "missing":
+            return None
+        if failure == "wrong":
+            scope = other
+        if failure == "negative":
+            return Usage(scope, -1, 1, 0, 0, 0, 0, 0, 0, 0)
+        if failure == "partial":
+            from types import SimpleNamespace
+            return SimpleNamespace(tenant=scope, metrics=lambda: {"mailboxes": 1})
         return Usage(scope, 12, 1, 0, 0, 0, 0, 0, 0, 0)
 
     service = Billing(lambda db, tid: meter(tid).metrics())
@@ -96,6 +109,19 @@ def run():
             assert response.status_code == 200, response.text
             assert "no-store" in response.headers["cache-control"]
         baseline = get("summary").json()
+        for failure in ("timeout", "missing", "wrong", "negative", "partial"):
+            for path in ("summary", "entitlements/mailbox"):
+                assert get(path, "viewer").status_code == 403
+                assert get(path, "other").status_code == 403
+                result = get(path)
+                assert result.status_code == 503
+                assert "no-store" in result.headers["cache-control"]
+                assert result.json() == {"detail": "Billing usage unavailable"}
+            assert len(get("invoices").json()["items"]) == 1
+            assert len(get("payments").json()["items"]) == 1
+        failure = None
+        assert get("summary").json() == baseline
+        print("Billing meter failures contained and historical reads preserved")
         resources = (
             "domain", "mailbox", "storage", "api_key", "hosting_project",
             "hosting_storage", "hosting_database", "hosting_database_storage",

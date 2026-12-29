@@ -2,6 +2,7 @@ import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
 import 'src/reservations.dart';
+import 'src/cancel.dart';
 
 class HostingApp extends StatelessWidget {
   const HostingApp({super.key});
@@ -11,6 +12,8 @@ class HostingApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'hosting',
       title: 'Hosting',
+      editor: ProductEditor('databases', cancelPanel,
+        path: ['cancel'], permission: 'hosting.manage'),
       workspace: reservationPanel,
       overview: ProductOverview('Hosting usage', 'usage', {
         'hosted_projects': 'Hosted projects',

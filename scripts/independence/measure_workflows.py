@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from importlib import import_module
 import json
 import secrets
@@ -23,8 +24,53 @@ def unused(*_):
 
 def fixture(product, engine, tenant, other):
     module = "ithute_" + product
-    m = import_module(module + ".storage")
     api = import_module(module)
+    if product == "identity":
+        return api.create_app, "security/sessions", {}, ["identity.read"]
+    if product == "security":
+        from ithute_security.overview import Signal, Snapshot
+
+        at = datetime.now(timezone.utc)
+        sources = {
+            str(org): Snapshot(
+                str(org),
+                True,
+                tuple(Signal(str(org), "medium", at) for _ in range(count)),
+            )
+            for org, count in ((tenant, 25), (other, 2))
+        }
+        return (
+            api.create_app,
+            "summary",
+            {"monitor": lambda org, start: sources[org]},
+            ["security.read"],
+        )
+    if product == "billing":
+        from ithute_billing.database import initialize as schema
+        from ithute_billing.models import BillingPlan, SubscriptionStatus
+        from ithute_billing.service import Billing
+        from ithute_billing.usage import Usage
+        from sqlalchemy import select
+
+        schema(engine)
+        sessions = sessionmaker(engine)
+        billing = Billing(unused)
+        with sessions() as db:
+            billing.ensure_default_plans(db)
+            for org, code in ((tenant, "starter"), (other, "grow")):
+                plan = db.scalar(select(BillingPlan).where(BillingPlan.code == code))
+                billing.assign_subscription(db, org, plan, SubscriptionStatus.active)
+
+        def meter(org):
+            return Usage(org, 2 if org == tenant else 4, 1, 0, 0, 0, 0, 0, 0, 0)
+
+        return (
+            api.create_app,
+            "summary",
+            {"sessions": sessions, "meter": meter},
+            ["billing.read"],
+        )
+    m = import_module(module + ".storage")
     logic = import_module(module + ".service")
     m.initialize(engine)
     sessions = sessionmaker(engine)
@@ -60,6 +106,52 @@ def fixture(product, engine, tenant, other):
                             server_id=uuid4(),
                         )
                     )
+        elif product == "operations":
+            path = "thresholds?hostname=test-0.example.invalid"
+            permissions = ["operations.read"]
+            service = logic.Operations(
+                sessions,
+                unused,
+                logic.Policy(
+                    backup_max_age_seconds=3600,
+                    backup_offsite_max_age_seconds=3600,
+                    backup_require_offsite=True,
+                    operations_slo_target=0.99,
+                ),
+            )
+            for org in (tenant, other):
+                for n in range(25):
+                    db.add(
+                        m.Server(
+                            tenant_id=org,
+                            name="Synthetic",
+                            hostname=f"test-{n}.example.invalid",
+                            roles_json='["application"]',
+                            region="test",
+                            disk_alert_percent=71 if org == tenant else 87,
+                        )
+                    )
+        elif product == "hosting":
+            path = "usage"
+            permissions = ["hosting.read"]
+            service = logic.Hosting(sessions, unused, unused, unused, unused)
+            for org, count in ((tenant, 25), (other, 9)):
+                for n in range(count):
+                    db.add(
+                        m.HostingDatabase(
+                            tenant_id=org,
+                            database_name=f"fixture{n}",
+                            engine="postgresql",
+                            node_id=uuid4(),
+                            username=uuid4().hex,
+                            internal_port=5432,
+                            encrypted_password="fixture-only",
+                            created_by_user_id=uuid4(),
+                            status="queued" if n else "cancelled",
+                            storage_mb=256,
+                            completed_at=None if n else datetime.now(timezone.utc),
+                        )
+                    )
         elif product == "developer":
             path = "reviews/pending"
             service = logic.Developer(sessions, unused, unused)
@@ -76,18 +168,28 @@ def fixture(product, engine, tenant, other):
                     )
         else:
             raise ValueError("Unknown product")
-    return api.create_app, path, service, permissions
+    return api.create_app, path, {"service": service}, permissions
 
 
 def measure(product, engine):
     tenant, other = uuid4(), uuid4()
     initialize(engine, product)
-    login = ProductLogin(product, engine)
-    create, resource, service, permissions = fixture(product, engine, tenant, other)
-    app = create(verify=login, service=service)
+    security = None
+    if product == "identity":
+        from ithute_shared.security import ProductSecurity, initialize as controls
+
+        controls(engine, product)
+        security = ProductSecurity(product, engine)
+    login = ProductLogin(product, engine, security=security)
+    create, resource, options, permissions = fixture(product, engine, tenant, other)
+    app = create(verify=login, **options)
     password = secrets.token_urlsafe(28)
     name = "reviewer@example.invalid"
     login.provision(str(tenant), str(uuid4()), name, permissions, password=password)
+    if product == "identity":
+        login.provision(str(other), str(uuid4()), name, permissions, password=password)
+        login.local(str(other), name, password)
+        login.local(str(tenant), name, password)
     root = "/api/v1/" + product
     path = f"{root}/tenants/{tenant}/{resource}"
     with ExitStack() as stack:
@@ -109,7 +211,24 @@ def measure(product, engine):
                 and "no-store" in response.headers["cache-control"]
             )
             data = response.json()
-            if product == "hardware":
+            if product == "identity":
+                assert len(data) == 2 and sum(x["current"] for x in data) == 1
+                assert all(
+                    x["method"] == "password" and "fingerprint" not in x for x in data
+                )
+            elif product == "security":
+                assert data["events_total"] == data["unresolved_actionable"] == 25
+                assert data["posture"] == "attention"
+            elif product == "billing":
+                assert data["subscription"]["plan_code"] == "starter"
+                assert data["usage"]["mailboxes"] == 2 and data["within_plan"]
+            elif product == "hosting":
+                assert data["hosting_database_count"] == 24
+                assert data["hosting_database_storage_bytes"] == 24 * 256 * 1024**2
+            elif product == "operations":
+                assert data["tenant_id"] == str(tenant) and data["revision"] == 0
+                assert data["limits"]["disk_alert_percent"] == 71
+            elif product == "hardware":
                 assert len(data) == 25 and all(
                     item["name"] == str(tenant) for item in data
                 )
@@ -153,7 +272,16 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     with disposable() as (fresh, _):
-        for product in ("customer_operations", "developer", "hardware"):
+        for product in (
+            "customer_operations",
+            "developer",
+            "hardware",
+            "identity",
+            "security",
+            "billing",
+            "operations",
+            "hosting",
+        ):
             engine = fresh("workflow_" + product)
             try:
                 print(json.dumps(measure(product, engine)), flush=True)

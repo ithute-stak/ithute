@@ -73,6 +73,7 @@ class HostingCases(TestCase):
                 int(time.time()) + 120,
             )
 
+        self.verify = verify
         self.client = self.enterContext(
             TestClient(create_app(verify=verify, service=self.service))
         )
@@ -207,6 +208,66 @@ class HostingCases(TestCase):
         self.assertEqual(
             self.call("databases", dict(request, name="orders2")).status_code, 201
         )
+
+    def test_cancel_unclaimed_request_only(self):
+        request = dict(engine="postgresql", project_id=self.create(), name="pending")
+        result = self.call("databases", request)
+        self.assertEqual(result.status_code, 201)
+        row = self.call("databases").json()["items"][0]
+        change = {k: row[k] for k in (
+            "id", "node_id", "project_id", "engine", "database_name", "storage_mb"
+        )}
+        path = "databases/cancel"
+        self.assertEqual(self.call(path, change, "reader").status_code, 403)
+        # An unrelated package fails closed before lookup. With a valid second
+        # package the original reservation must still be invisible.
+        self.assertEqual(self.call(path, change, "second", self.other).status_code, 503)
+        self.plan = replace(self.plan, tenant_id=self.other)
+        self.assertEqual(self.call(path, change, "second", self.other).status_code, 404)
+        self.plan = replace(self.plan, tenant_id=self.first)
+        with TestClient(create_app(
+            verify=self.verify,
+            service=replace(self.service, billing=Mock(side_effect=TimeoutError("private fixture"))),
+        )) as offline:
+            denied = offline.post(
+                f"/api/v1/hosting/tenants/{self.first}/databases/cancel",
+                headers={"Authorization": "Bearer owner"}, json=change,
+            )
+            self.assertEqual(denied.status_code, 503)
+            self.assertNotIn("private fixture", denied.text)
+        owner = self.user
+        self.user = uuid4()
+        self.assertEqual(self.call(path, change).status_code, 404)
+        self.user = owner
+        for stale in (dict(project_id=None), dict(node_id=str(uuid4())), dict(engine="mysql"),
+                      dict(storage_mb=2048), dict(database_name="other")):
+            self.assertEqual(self.call(path, {**change, **stale}).status_code, 409)
+        self.assertEqual(self.call(path, dict(change, status="cancelled")).status_code, 422)
+        self.plan = replace(self.plan, hosting_enabled=False)
+        self.assertEqual(self.call(path, change).status_code, 402)
+        self.plan = replace(self.plan, hosting_enabled=True)
+        from datetime import datetime, timezone
+        with self.sessions.begin() as db:
+            db.scalar(select(HostingDatabase)).claimed_at = datetime.now(timezone.utc)
+        self.assertEqual(self.call(path, change).status_code, 409)
+        with self.sessions.begin() as db:
+            db.scalar(select(HostingDatabase)).claimed_at = None
+        self.assertEqual(self.call("usage").json()["hosting_database_count"], 1)
+        receipt = self.call(path, change)
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        self.assertEqual(receipt.json()["status"], "cancelled")
+        self.assertEqual(receipt.json()["id"], change["id"])
+        self.assertNotIn(result.json()["password"], receipt.text)
+        self.assertEqual(self.call(path, change).status_code, 409)
+        totals = self.call("usage").json()
+        self.assertEqual(totals["hosting_database_count"], 0)
+        self.assertEqual(totals["hosting_database_storage_bytes"], 0)
+        with self.sessions.begin() as db:
+            self.assertEqual(db.scalar(select(HostingDatabase)).status, "cancelled")
+            actions = list(db.scalars(select(Audit.action)))
+            self.assertEqual(actions.count("hosting.database.cancelled"), 1)
+        self.assertEqual(self.call("databases", request).status_code, 409)
+        self.assertEqual(self.call("databases", dict(request, name="replacement")).status_code, 201)
 
     def test_preview_only(self):
         key = self.create()

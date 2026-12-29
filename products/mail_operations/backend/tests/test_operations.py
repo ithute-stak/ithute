@@ -197,6 +197,33 @@ class OperationsTest(TestCase):
         with self.sessions() as db:
             self.assertEqual(len(db.scalars(select(QueueReview)).all()), 1)
 
+    def test_review_request_confirmation(self):
+        path = self.prefix + "/queue/reviews/request"
+        data = dict(snapshot_id=str(self.queue.id), queue_id="AB123", action="retry")
+        for token in ("reader", "other"):
+            self.assertEqual(self.client.post(
+                path, json=data, headers={"Authorization": "Bearer " + token}
+            ).status_code, 403)
+        for update in (dict(queue_id="AB123!"), dict(action="flush"), dict(decision="approved")):
+            self.assertEqual(self.client.post(path, json={**data, **update}).status_code, 422)
+        source = self.queue
+        for keys in (("ab123", "AB123!"), ("bad id",)):
+            self.queue = replace(source, deferred=keys)
+            self.assertEqual(self.client.get(self.prefix + "/queue").status_code, 503)
+            self.assertEqual(self.client.post(path, json=data).status_code, 503)
+        self.queue = source
+        for _ in range(2):
+            receipt = self.client.post(path, json=data)
+            self.assertEqual(receipt.status_code, 200)
+            self.assertEqual(receipt.json(), dict(
+                data, tenant_id=str(self.tenant), status="pending", dispatched=False,
+            ))
+        self.assertEqual(self.client.post(path, json=dict(data, action="delete")).status_code, 409)
+        self.queue = replace(source, id=uuid4())
+        self.assertEqual(self.client.post(path, json=data).status_code, 409)
+        with self.sessions() as db:
+            self.assertEqual(len(db.scalars(select(QueueReview)).all()), 1)
+
     def test_delivery_adapter(self):
         queue = DeliveryQueue(lambda *args: args)
         self.assertEqual(queue.queue_retry("AB123"), ("/queue/items/AB123", "POST"))

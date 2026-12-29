@@ -29,21 +29,21 @@ def _effective_limits(plan) -> dict[str, int]:
 
 
 def hosting_usage(
-    db: Session, tenant_id: UUID, HostingDatabase, HostingSource
+    db: Session, tenant_id: UUID, HostingDatabase, HostingSource, *, exclude_cancelled=False
 ) -> dict[str, int]:
+    # Keep legacy adapters unchanged. Only the standalone queue supports cancellation.
+    billable = [HostingDatabase.tenant_id == tenant_id]
+    if exclude_cancelled:
+        billable.append(HostingDatabase.status != "cancelled")
     database_count = (
         db.scalar(
-            select(func.count(HostingDatabase.id)).where(
-                HostingDatabase.tenant_id == tenant_id
-            )
+            select(func.count(HostingDatabase.id)).where(*billable)
         )
         or 0
     )
     database_storage_mb = (
         db.scalar(
-            select(func.coalesce(func.sum(HostingDatabase.storage_mb), 0)).where(
-                HostingDatabase.tenant_id == tenant_id
-            )
+            select(func.coalesce(func.sum(HostingDatabase.storage_mb), 0)).where(*billable)
         )
         or 0
     )
