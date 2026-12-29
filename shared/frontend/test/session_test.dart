@@ -247,6 +247,82 @@ void main() {
     expect(calls, 3);
   });
 
+  for (final decision in ['approved', 'rejected', 'stale']) {
+    testWidgets('independent role decision requires confirmation: $decision', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final writes = <http.Request>[];
+      const root = '/api/v1/security/tenants/a/security/requests';
+      const key = '1234567890abcdef1234567890abcdef';
+      final request = {
+        'id': key, 'tenant': 'a', 'status': 'pending', 'target': 'candidate',
+        'requester': 'maker', 'role': 'observer', 'permissions': ['security.read'],
+        'expires': now + 600,
+      };
+      final client = MockClient((message) async {
+        if (message.url.path.endsWith('/session')) {
+          return http.Response(jsonEncode({
+            'product': 'security', 'subject': 'member', 'tenant': 'a',
+            'permissions': ['guard.review'], 'expires_at': now + 600,
+          }), 200);
+        }
+        if (message.method == 'GET' && message.url.path == root) {
+          return http.Response(jsonEncode([
+            request,
+            {...request, 'id': 'a' * 32, 'requester': 'member'},
+            {...request, 'id': 'b' * 32, 'target': 'member'},
+            {...request, 'id': 'c' * 32, 'expires': now - 1},
+          ]), 200);
+        }
+        writes.add(message);
+        if (decision == 'stale') return http.Response('{"detail":"private"}', 409);
+        return http.Response(jsonEncode({'status': decision}), 200);
+      });
+      addTearDown(client.close);
+      await tester.pumpWidget(view(client, 'security'));
+      await submit(tester);
+      await tester.pumpAndSettle();
+      Future<void> press(String label) async {
+        final item = find.text(label);
+        await tester.ensureVisible(item);
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+      await press('Review role requests');
+      expect(find.text('Approve'), findsOneWidget);
+      expect(find.text('Account · candidate'), findsOneWidget);
+      await press('Approve');
+      await press('Cancel decision');
+      expect(writes, isEmpty);
+      final approve = decision != 'rejected';
+      await press(approve ? 'Approve' : 'Reject');
+      expect(writes, isEmpty);
+      await press(approve ? 'Confirm approval' : 'Confirm rejection');
+      final sent = writes.single;
+      expect(sent.method, 'POST');
+      expect(sent.url.path, '$root/$key/decision');
+      expect(sent.followRedirects, isFalse);
+      expect(sent.headers['Authorization'], 'Bearer test-token');
+      expect(jsonDecode(sent.body), {'approve': approve});
+      expect(find.text('Account · candidate'), findsNothing);
+      expect(find.textContaining('private'), findsNothing);
+      expect(find.textContaining(decision == 'stale'
+          ? 'Decision unconfirmed' : 'Role request $decision.'), findsOneWidget);
+      await press('Clear session');
+      expect(find.text('Review role requests'), findsNothing);
+    });
+  }
+
+  testWidgets('ordinary sessions have no role management control', (tester) async {
+    final client = MockClient((_) async => grant('billing'));
+    addTearDown(client.close);
+    await tester.pumpWidget(view(client));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Review role requests'), findsNothing);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('workspace reads stay with the verified tenant and session', (tester) async {
     late ProductRead read;
     var requests = 0;

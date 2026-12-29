@@ -129,6 +129,16 @@ The product login service now supports targeted issuer logout and explicit unlin
 
 A combined local native restore run passed across the 13 products supported by this PostgreSQL installation. The iMail drill exercised a seven-row fixture across 15 tables, with synthetic credentials, two simulated delivery paths, copied authorization rejection and an interrupted queue item. Production IMAP, SMTP and provider key recovery remain untested. The scorecard arithmetic passes. All products remain below 152 points. Check CI on the resulting head before progressing.
 
+## Verified at ca81e9b
+
+All 16 workflows and 20 architecture jobs passed. The two authentication runs covered 14 sign-out and unlink checks and both 196-pair matrices. The security run also verified 14 MFA flows. Shared backend passed 58 tests, shared Flutter passed 19, native and Chrome passed 18 and 117. Host backend passed 1,168 with three warnings.
+
+## Phase 70 review, failure handling and performance
+
+The shared client offers independent role review to sessions with guard.review. It filters the requester and target, checks expiry, requires confirmation and does not retry uncertain decisions. The isolated PostgreSQL Hardware security exercise passed pending-list permissions, removal, rejection and a two-reviewer race. The new Flutter cases passed local syntax checks only. Confirm execution in CI.
+
+The first simulated equipment provider timeout returned HTTP 500. Hardware now translates operating system connection and timeout failures to 503. The Hardware and Operations reruns passed validation, incident retention and restore checks on disposable PostgreSQL, with no remote agents. [Three timing runs](PERFORMANCE.md) cover 210 sign-ins and 2,940 account reads. These are shared service measurements, with product-specific performance still open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

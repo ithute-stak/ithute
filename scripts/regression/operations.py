@@ -58,7 +58,13 @@ def run():
         backup_require_offsite=False,
         operations_slo_target=0.99,
     )
-    service = Operations(sessions, lambda *_: sample, policy)
+
+    def observe(*_):
+        if isinstance(sample, Exception):
+            raise sample
+        return sample
+
+    service = Operations(sessions, observe, policy)
     root = "/api/v1/operations/tenants/"
     path = root + str(tenant) + "/servers"
 
@@ -102,6 +108,30 @@ def run():
         )
         problems = client.get(url + "/incidents").json()
         assert len(problems) == 1 and problems[0]["code"] == "disk_pressure"
+        original = sample
+        for sample, expected in [
+            (TimeoutError("fixture endpoint"), 503),
+            (original.model_copy(update={"tenant_id": other}), 503),
+            (original.model_copy(update={"server_id": uuid4()}), 503),
+            (
+                original.model_copy(update={"observed_at": now() + timedelta(days=1)}),
+                409,
+            ),
+            (
+                original.model_copy(
+                    update={"observed_at": stamp - timedelta(seconds=1)}
+                ),
+                409,
+            ),
+            (original.model_copy(update={"disks": [20]}), 409),
+        ]:
+            failed = client.post(url + "/refresh")
+            assert (
+                failed.status_code == expected and "fixture endpoint" not in failed.text
+            )
+            assert client.get(url + "/incidents").json() == problems
+        sample = original
+        print("Operations failed observations preserved the active incident")
         ack = url + "/incidents/" + problems[0]["id"] + "/acknowledge"
         assert all(r.status_code == 200 for r in race(lambda: client.post(ack)))
         request = url + "/reviews/" + str(uuid4())

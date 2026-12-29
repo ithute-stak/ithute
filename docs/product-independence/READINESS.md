@@ -14,9 +14,9 @@
 | [customer_operations](../../products/customer_operations/README.md) | 120 | 75.0% | 32 | Company profiles, applications and approval history are scoped. Exercise support assignment, tenant plan rules and approval from the standalone client. |
 | [developer](../../products/developer/README.md) | 119 | 74.4% | 33 | The package owns access requests and revocation. The broader developer portal remains hosted. Verify standalone client-registration review without issuing real tokens. |
 | [security](../../products/security/README.md) | 122 | 76.3% | 30 | Local controls and optional aggregate oversight preserve product ownership. Scoped audit recovery passed locally. The paginated history viewer passed CI. Exercise a separate reviewer workflow. |
-| [operations](../../products/operations/README.md) | 119 | 74.4% | 33 | Server inventory, incidents and review history are local. The incident view passed shared widget tests. Simulate collection failures without remote commands. |
-| [hardware](../../products/hardware/README.md) | 118 | 73.8% | 34 | Equipment and telemetry are product-owned. Embedded incident history passed shared widget tests. Test the agent interface with synthetic readings. |
-| [hosting](../../products/hosting/README.md) | 117 | 73.1% | 35 | The service stores project and database requests and checks quotas. Rehearse fulfilment with a disposable agent simulator and repeat the slow login measurement without contention. |
+| [operations](../../products/operations/README.md) | 119 | 74.4% | 33 | Server inventory, incidents and review history are local. The incident view passed shared widget tests. Local simulated failures retained incident state. Verify CI and test scoped monitoring policies. |
+| [hardware](../../products/hardware/README.md) | 118 | 73.8% | 34 | Equipment and telemetry are product-owned. Embedded incident history passed shared widget tests. Synthetic failed and mismatched readings passed local checks. Verify CI and exercise the maintenance window. |
+| [hosting](../../products/hosting/README.md) | 117 | 73.1% | 35 | The service stores project and database requests and checks quotas. The earlier login delay did not recur across 15 timed logins. Rehearse fulfilment with a disposable agent simulator. |
 | [domains](../../products/domains/README.md) | 117 | 73.1% | 35 | Claims and zone validation are local. Verify the independent request lifecycle using simulated registration and authoritative DNS adapters. Do not publish records. |
 | [mail_operations](../../products/mail_operations/README.md) | 117 | 73.1% | 35 | Mailboxes and routing reviews are scoped. Verify queue approval and simulated transport outcomes independently. Never flush a live queue or install live keys. |
 | [identity](../../products/identity/README.md) | 118 | 73.8% | 34 | The product owns session and policy checks. Recovery covered scoped audit history, MFA and revoked tokens locally. Trusted logout and unlink hooks passed local checks with a simulated issuer. A production event adapter is still outside the evidence boundary. |
@@ -79,6 +79,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 16. **Documentation** — 9 for extensive native setup, migration and workflow guidance. 8 for product-specific setup plus the common operations and evaluation guides. There is no signed operator acceptance.
 
 ## Verification record
+
+- [ca81e9b](https://github.com/ithute-stak/ithute/commit/ca81e9b7d136cc3ed4be9755cf177a8dd6b92cda) passed all 16 workflows, including the targeted issuer logout and unlink checks. No live logout adapter was exercised. [Repeat measurements](PERFORMANCE.md) cover the common HTTP login and account paths. The existing performance points still reference the original post-restore test. The new HTTP samples have different setup and scope, so no performance score has been raised on their basis.
 
 - [84df185](https://github.com/ithute-stak/ithute/commit/84df1852901750118cc987514ea4a702c4122b19) passed 16 workflows and 20 architecture jobs. Evidence for product UI and recovery adjustments is recorded below. The maximum is 131/160. No product is cleared for rollout.
 

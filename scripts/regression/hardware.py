@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import os
+from dataclasses import replace
 from threading import Barrier
 from time import time
 from uuid import uuid4
@@ -55,8 +56,16 @@ def run():
             "memory": {"total_kb": 20, "available_kb": 3},
         },
     )
+    source = Binding(tenant, server, "Synthetic")
+    observation = value
+
+    def provide(item):
+        if isinstance(item, Exception):
+            raise item
+        return item
+
     service = Hardware(
-        sessions, lambda *_: Binding(tenant, server, "Synthetic"), lambda *_: value
+        sessions, lambda *_: provide(source), lambda *_: provide(observation)
     )
     app = create_app(verify=verify, service=service)
 
@@ -77,7 +86,35 @@ def run():
 
     url = f"/api/v1/hardware/tenants/{tenant}/equipment"
     row = race(url, 201, json={"tag": "test", "server_id": str(server)})
-    race(url + "/" + row["id"] + "/collect", 200)
+    collect = url + "/" + row["id"] + "/collect"
+    race(collect, 200)
+    headers = {"Authorization": "Bearer synthetic"}
+    with TestClient(app, raise_server_exceptions=False) as client:
+        fresh = replace(value, nonce=uuid4().hex, issued=value.issued + 1)
+        for observation, expected in [
+            (TimeoutError("fixture endpoint"), 503),
+            (None, 403),
+            (replace(fresh, tenant_id=uuid4()), 403),
+            (replace(fresh, server_id=uuid4()), 403),
+            (replace(fresh, agent_id="other"), 403),
+            (replace(fresh, issued=int(time()) + 600), 409),
+            (replace(fresh, nonce=value.nonce), 409),
+            (replace(fresh, payload={"schema_version": False}), 422),
+        ]:
+            response = client.post(collect, headers=headers)
+            assert response.status_code == expected, (response.status_code, expected)
+            assert "fixture endpoint" not in response.text
+        observation = fresh
+        for source, expected in [
+            (ConnectionError("fixture endpoint"), 503),
+            (Binding(uuid4(), server, "Wrong tenant"), 404),
+        ]:
+            response = client.post(collect, headers=headers)
+            assert (
+                response.status_code == expected
+                and "fixture endpoint" not in response.text
+            )
+    print("Hardware failure isolation and observation validation passed")
     try:
         initialize(engine)
     except ProgrammingError as exc:

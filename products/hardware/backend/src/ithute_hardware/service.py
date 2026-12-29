@@ -37,7 +37,10 @@ class Hardware:
     observe: Callable[[UUID, UUID], VerifiedReading | None]
 
     def binding(self, tenant, server):
-        row = self.lookup(tenant, server)
+        try:
+            row = self.lookup(tenant, server)
+        except OSError:
+            raise HTTPException(503, "Equipment directory unavailable") from None
         if (
             not isinstance(row, Binding)
             or (row.tenant_id, row.server_id) != (tenant, server)
@@ -50,7 +53,10 @@ class Hardware:
 
     def collect(self, db, row):
         self.binding(row.tenant_id, row.server_id)
-        value = self.observe(row.tenant_id, row.server_id)
+        try:
+            value = self.observe(row.tenant_id, row.server_id)
+        except OSError:
+            raise HTTPException(503, "Equipment observation unavailable") from None
         if not isinstance(value, VerifiedReading) or (
             value.tenant_id,
             value.server_id,

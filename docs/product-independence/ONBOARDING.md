@@ -56,6 +56,12 @@ Use a local, MFA-verified Security session with the `guard.audit` permission on 
 
 In standalone Accounting, use the trial credential, select an assigned company and choose **Chart of accounts**. The view lists codes, account names and types. It cannot post entries or change balances. An empty chart means the request succeeded with no accounts. If no Accounting database is configured, the company directory remains available and shows an unavailable message for the chart. Switch companies or sign out to clear the list.
 
+## Reviewing a proposed role change
+
+Use only a synthetic tenant in a disposable trial. In a client with the shared session screen, a reviewer with the `guard.review` grant can choose **Review role requests**. The service requires an MFA-verified session. The requester, reviewer and affected account must be distinct. The list omits your own requests and changes to your account.
+
+Check the target, requester, role, individual permissions and expiry before choosing **Approve** or **Reject**. This first selection only opens the confirmation step. **Cancel decision** makes no change. Confirming approval replaces the assigned role and ends the target's sessions. Confirming rejection leaves the previous role in place. Removing an assigned role does not erase the account's original permissions. After an uncertain result, refresh the queue and review the audit record before deciding whether further work is needed.
+
 ## Handoff and exit
 
 Record the evaluated commit, product and tenant, tested tasks, provider assumptions, unresolved gaps, exact licence scope and who owns support and recovery. Before any commercial handoff, agree on retention, export format, access revocation, service levels and escalation channels. A trial may end by disabling its grants and revoking its synthetic sessions. Preserve records and audit history. Never remove customer data as part of the exercise.

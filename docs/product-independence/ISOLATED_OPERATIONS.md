@@ -108,3 +108,11 @@ Each product owns its sessions. After a trusted integration authenticates and va
 A trusted operator can use `unlink_identity(tenant, subject, issuer, external_id)` after validating the request and confirming the customer can use product-local credentials and required MFA. The method compares the local and remote subjects, requires a local password credential and detaches only that binding. It does not change roles or erase audit history. A successful operation returns true. A mismatched or absent binding returns false. An Identity-only account must first establish local credentials through the authorized lifecycle procedure.
 
 Tests use a simulated issuer. The hooks do not subscribe to a provider or verify remote logout tokens. An operator must separately configure an authenticated event adapter to propagate provider logout. Without it, use local product revocation or wait for expiry.
+
+## Repeatable local measurements
+
+[Performance results](PERFORMANCE.md) cover in-process login and account access, including four-client reads. They supplement the original database restore measurements. Use a quiet disposable runner and preserve the supplied test account and hashing configuration when comparing environments. Do not relax password hashing to improve timings.
+
+## Role review checks
+
+The shared session interface only offers review to a session reporting the guard.review permission. Every list and decision still requires a matching local tenant session and MFA verification in the service. The reviewer must be independent of both parties. The server rechecks pending status, expiry, roles and the target version before granting a change. Repeat the Hardware fixture in `scripts/regression/product_security.py` with a disposable security_tmp database as in the architecture job. It tests competing decisions, rejection and removal, including the pending list after each decision. Use the shared Flutter tests to verify selection, cancellation and confirmation.

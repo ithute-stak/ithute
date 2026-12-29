@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'product_overview.dart';
 import 'session_devices.dart';
+import 'role_review.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 
 /// Reads one JSON object from the verified tenant. The caller never receives a token.
@@ -81,6 +82,7 @@ class _ProductSessionState extends State<ProductSessionView> {
   }
   int generation = 0;
   String? account;
+  String? reviewer;
   String? error;
   bool busy = false;
 
@@ -98,7 +100,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     challenge = security = false;
     issued = verifiedToken = verifiedTenant = null;
     local = sso = false;
-    account = error = null;
+    reviewer = account = error = null;
     busy = false;
   }
 
@@ -184,6 +186,22 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (widget.client == null) client.close();
     }
   }
+
+  Widget reviewPanel(int scope, String subject, String tenantId) => RoleReview(
+    key: ValueKey('review-$scope'),
+    reviewer: subject,
+    tenant: tenantId,
+    pending: () async {
+      final result = await exchange(scope, ['security', 'requests'], {});
+      return result['items'] as List;
+    },
+    decide: (id, approve) async {
+      final result = await exchange(
+        scope, ['security', 'requests', id, 'decision'], {}, {'approve': approve},
+      );
+      return result['status'] == (approve ? 'approved' : 'rejected');
+    },
+  );
 
   Future<void> inspect({String? action}) async {
     final showSessions = security || challenge;
@@ -298,7 +316,9 @@ class _ProductSessionState extends State<ProductSessionView> {
       setState(() {
         if (action != null) issued = token;
         security = showSessions;
-        if (widget.overview != null || widget.workspace != null || widget.editor != null || (showSessions && issued != null)) {
+        final rights = body['permissions'];
+        if (rights is List && rights.contains('guard.review')) reviewer = subject;
+        if (reviewer != null || widget.overview != null || widget.workspace != null || widget.editor != null || (showSessions && issued != null)) {
           verifiedToken = token;
           verifiedTenant = tenant;
         }
@@ -439,6 +459,8 @@ class _ProductSessionState extends State<ProductSessionView> {
                         client: widget.client,
                         onExpired: () => setState(clear),
                       ),
+                    if (reviewer != null && verifiedTenant != null)
+                      reviewPanel(generation, reviewer!, verifiedTenant!),
                     if (security && issued != null && verifiedTenant != null)
                       SessionDevices(
                         key: ValueKey('devices-$generation'),

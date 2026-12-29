@@ -100,7 +100,27 @@ def run():
 
     assert request("platform.owner").status_code == 422
     key = request("operator").json()["id"]
+    queue = path + "/requests"
+    assert client.get(queue, headers=member).status_code == 403
+    assert client.get(queue, headers=other).status_code == 403
+    listing = client.get(queue, headers=checker)
+    assert listing.status_code == 200 and "no-store" in listing.headers["cache-control"]
+    (pending,) = listing.json()
+    assert pending["id"] == key and len(key) == 32
+    assert pending["tenant"] == "a" and pending["status"] == "pending"
+    assert pending["target"] == "member" and pending["requester"] == "maker"
+    assert pending["role"] == "operator" and pending["permissions"] == [
+        "hardware.collect"
+    ]
+    assert pending["expires"] > int(time())
     decision = path + "/requests/" + key + "/decision"
+    assert (
+        client.post(decision, json={"approve": True}, headers=member).status_code == 403
+    )
+    assert (
+        client.post(decision, json={"approve": "true"}, headers=checker).status_code
+        == 422
+    )
     assert (
         client.post(decision, json={"approve": True}, headers=maker).status_code == 403
     )
@@ -111,6 +131,7 @@ def run():
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(approve, range(2))) == [200, 409]
+    assert client.get(queue, headers=checker).json() == []
     assert client.get(base + "/session", headers=member).status_code == 401
     member = headers(authorize("member"))
     assert set(client.get(base + "/session", headers=member).json()["permissions"]) == {
@@ -124,6 +145,12 @@ def run():
     assert client.delete(url, headers=member).status_code == 200
     assert client.get(base + "/session", headers=member).status_code == 401
     rejected = request("").json()["id"]
+    (removal,) = client.get(queue, headers=checker).json()
+    assert (
+        removal["id"] == rejected
+        and removal["role"] == ""
+        and removal["permissions"] == []
+    )
     assert (
         client.post(
             path + "/requests/" + rejected + "/decision",
@@ -132,6 +159,7 @@ def run():
         ).json()["status"]
         == "rejected"
     )
+    assert client.get(queue, headers=checker).json() == []
     revoke = request("").json()["id"]
     assert (
         client.post(
@@ -141,6 +169,7 @@ def run():
         ).status_code
         == 200
     )
+    assert client.get(queue, headers=checker).json() == []
     assert login.resolve(authorize("member").json()["token"]).permissions == {
         "hardware.read"
     }
