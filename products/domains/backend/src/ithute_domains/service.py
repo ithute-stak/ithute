@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 import json
+import re
+from .registrar import _out
 from typing import Callable
 from uuid import UUID
 from fastapi import HTTPException
@@ -34,7 +36,10 @@ class Domains:
     certificate: Callable[[UUID, UUID], Certificate | None] | None = None
 
     def subscription(self, tenant):
-        plan = self.package(tenant)
+        try:
+            plan = self.package(tenant)
+        except OSError:
+            raise HTTPException(503, "Domain package unavailable") from None
         if (
             not plan
             or plan.tenant_id != tenant
@@ -124,3 +129,89 @@ def zone(db, row):
             for r in records
         ],
     }
+
+
+@dataclass(frozen=True)
+class RegistrarReceipt:
+    tenant_id: UUID
+    order_id: UUID
+    domain_name: str
+    operation: str
+    years: int
+    provider: str
+    reference: str
+    status: str
+
+
+def reconcile_order(db, tenant, operator, receipt: RegistrarReceipt):
+    """Accept a verified adapter receipt only. Never submit an order or alter DNS."""
+    if receipt.tenant_id != tenant:
+        raise HTTPException(404, "Unknown domain order")
+    if (
+        db.scalar(
+            select(m.Account).where(m.Account.tenant_id == tenant).with_for_update()
+        )
+        is None
+    ):
+        raise HTTPException(404, "Unknown domain order")
+    row = db.scalar(
+        select(m.DomainOrder)
+        .where(
+            m.DomainOrder.tenant_id == tenant,
+            m.DomainOrder.id == receipt.order_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if not row:
+        raise HTTPException(404, "Unknown domain order")
+    if (row.domain_name, row.operation, row.years) != (
+        receipt.domain_name,
+        receipt.operation,
+        receipt.years,
+    ):
+        raise HTTPException(409, "Registrar order mismatch")
+    if (
+        not isinstance(receipt.reference, str)
+        or not isinstance(receipt.provider, str)
+        or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", receipt.provider)
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", receipt.reference)
+        or receipt.status not in ("processing", "completed", "failed", "canceled")
+    ):
+        raise HTTPException(422, "Invalid registrar receipt")
+    reused = db.scalar(
+        select(m.DomainOrder.id).where(
+            m.DomainOrder.tenant_id == tenant,
+            m.DomainOrder.provider == receipt.provider,
+            m.DomainOrder.provider_order_id == receipt.reference,
+            m.DomainOrder.id != row.id,
+        )
+    )
+    if reused:
+        raise HTTPException(409, "Registrar reference already recorded")
+    if row.provider_order_id:
+        if (row.provider, row.provider_order_id) != (
+            receipt.provider,
+            receipt.reference,
+        ):
+            raise HTTPException(409, "Registrar reference changed")
+        if row.status == receipt.status:
+            return _out(row)
+    if row.status not in ("pending", "processing"):
+        raise HTTPException(409, "Final order cannot be changed")
+    row.status = receipt.status
+    row.provider = receipt.provider
+    row.provider_order_id = receipt.reference
+    row.response_json = json.dumps(
+        {"registrar_automation": False, "receipt_recorded": True}
+    )
+    audit(
+        db,
+        tenant,
+        operator,
+        "domain.order.status",
+        row,
+        {"status": row.status, "provider": row.provider},
+    )
+    db.flush()
+    return _out(row)

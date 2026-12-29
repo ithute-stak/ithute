@@ -116,3 +116,14 @@ Tests use a simulated issuer. The hooks do not subscribe to a provider or verify
 ## Role review checks
 
 The shared session interface only offers review to a session reporting the guard.review permission. Every list and decision still requires a matching local tenant session and MFA verification in the service. The reviewer must be independent of both parties. The server rechecks pending status, expiry, roles and the target version before granting a change. Repeat the Hardware fixture in `scripts/regression/product_security.py` with a disposable security_tmp database as in the architecture job. It tests competing decisions, rejection and removal, including the pending list after each decision. Use the shared Flutter tests to verify selection, cancellation and confirmation.
+
+## Scoped provider rehearsals
+
+With the shared package, PostgreSQL tools and product dependencies installed, run `python -I scripts/independence/rehearse.py --native hosting domains mail_operations`. Only the built-in disposable cluster and synthetic fixtures are used.
+
+- Hosting requires a verified adapter to supply an initial database provision result. Match tenant, database, project, node, engine and name before accepting an outcome. Replaying the same result produces no additional audit. A different result, including a different host, is a conflict. A failed placement leaves the reservation untouched. No agent runs.
+- Domains records a scoped registrar result independently of ownership. Only a matching order in the expected tenant can advance. A final decision cannot be reopened. Confirm the ownership challenge separately with a simulated resolver. The API continues to report unpublished DNS drafts. No registration, renewal or payment occurs.
+- Both receipt functions are internal to trusted callers. Call them inside a transaction after authenticating the operator, provider and receipt. The tests exercise rollback and concurrent duplicate delivery. Neither function fetches provider data, verifies a signature or accepts public requests.
+- Mail Operations needs a fresh tenant queue snapshot. A user with `mail.queue.review` can request an action. Another user with `mail.queue.approve` lists pending requests at `GET /queue/reviews` under the tenant prefix and posts the exact snapshot, queue ID, action and decision (approved or rejected) to `/queue/reviews/decision`. The tenant account lock serializes decisions. The audit entry is the decision record. Retain audit history with the requests. The service never dispatches from an approval. A separate fixture simulates a lost transport reply. Treat an uncertain outcome as unresolved and reconcile before retrying.
+
+The placement, package and queue callbacks translate operating system connectivity failures to 503. Restore checks compare native table contents, including the resulting audit records. They do not restore provider state.

@@ -2,6 +2,8 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import os
+from dataclasses import replace
+from fastapi import HTTPException
 from threading import Barrier
 import time
 from uuid import uuid4
@@ -13,7 +15,14 @@ from sqlalchemy.orm import sessionmaker
 
 from ithute_shared import ProductSession
 from ithute_hosting import create_app
-from ithute_hosting.service import Hosting, Package, Placement
+from ithute_hosting.service import (
+    Hosting,
+    Package,
+    Placement,
+    Actor,
+    ProvisionReceipt,
+    reconcile_provision,
+)
 from ithute_hosting.storage import (
     initialize,
     Account,
@@ -48,11 +57,18 @@ def run():
     plan = Package(
         tenant, uuid4(), "test", "Sample", True, 1024, 1000, 512, 1, 1024, 1, 1024, 1024
     )
+
+    def placement(**request):
+        assert request["tenant_id"] == tenant
+        if unavailable:
+            raise TimeoutError("synthetic agent outage")
+        return Placement(tenant, node, "test", 1)
+
     service = Hosting(
         sessions,
         lambda org: plan,
         lambda org, domain: None,
-        lambda **kwargs: Placement(tenant, node, "test", 1),
+        placement,
         lambda token: "fixture-only",
     )
 
@@ -74,6 +90,17 @@ def run():
                 headers={"Authorization": "Bearer synthetic"},
             ).status_code
 
+        unavailable = True
+        assert (
+            create(
+                "projects", name="attempt", runtime="static", accept_hosting_rules=True
+            )
+            == 503
+        )
+        with sessions() as db:
+            assert db.scalar(select(HostingProject)) is None
+            assert db.scalar(select(Audit)) is None
+        unavailable = False
         assert sorted(
             race(
                 lambda n: create(
@@ -86,6 +113,17 @@ def run():
         ) == [201, 402]
         with sessions() as db:
             key = db.scalar(select(HostingProject.id))
+        unavailable = True
+        assert (
+            create(
+                "databases", name="attempt", engine="postgresql", project_id=str(key)
+            )
+            == 503
+        )
+        with sessions() as db:
+            assert db.scalar(select(HostingDatabase)) is None
+            assert len(db.scalars(select(Audit)).all()) == 1
+        unavailable = False
         assert sorted(
             race(
                 lambda n: create(
@@ -114,6 +152,62 @@ def run():
         assert db.scalar(select(HostingDatabase.tenant_id)) == tenant
         assert db.scalar(select(HostingProject.id)) == key
         assert len(list(db.scalars(select(Audit)))) == 2
+
+    with sessions() as db:
+        row = db.scalars(select(HostingDatabase)).one()
+        assert row.status == "queued" and row.internal_host is None
+        receipt = ProvisionReceipt(
+            tenant,
+            row.id,
+            key,
+            node,
+            "postgresql",
+            row.database_name,
+            True,
+            "db.fixture.invalid",
+        )
+    operator = Actor(uuid4())
+
+    def record(outcome):
+        with sessions.begin() as db:
+            return reconcile_provision(db, tenant, operator, outcome)
+
+    for code, change in [
+        (404, dict(tenant_id=second)),
+        (409, dict(node_id=uuid4())),
+        (409, dict(project_id=None)),
+        (409, dict(engine="mysql")),
+        (422, dict(hostname="invalid/host")),
+    ]:
+        try:
+            record(replace(receipt, **change))
+        except HTTPException as exc:
+            assert exc.status_code == code
+        else:
+            raise AssertionError("Accepted invalid provision receipt")
+    with sessions() as db:
+        assert (
+            reconcile_provision(
+                db, tenant, operator, replace(receipt, ready=False, hostname=None)
+            )
+            == "failed"
+        )
+        db.rollback()
+    assert race(lambda _: record(receipt)) == ["ready", "ready"]
+    try:
+        record(replace(receipt, ready=False, hostname=None))
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    else:
+        raise AssertionError("Replaced a completed provision")
+    with sessions() as db:
+        row = db.scalars(select(HostingDatabase)).one()
+        assert row.internal_host == receipt.hostname and row.status == "ready"
+        assert row.completed_at is not None and row.encrypted_password == "fixture-only"
+        events = db.scalars(select(Audit)).all()
+        assert len(events) == 3
+        assert sum(e.action == "hosting.database.ready" for e in events) == 1
+        assert all("fixture-only" not in e.details for e in events)
     engine.dispose()
     print(
         "Hosting limit races, tenant references, audit and schema preservation passed"

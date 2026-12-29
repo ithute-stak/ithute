@@ -139,6 +139,18 @@ The shared client offers independent role review to sessions with guard.review. 
 
 The first simulated equipment provider timeout returned HTTP 500. Hardware now translates operating system connection and timeout failures to 503. The Hardware and Operations reruns passed validation, incident retention and restore checks on disposable PostgreSQL, with no remote agents. [Three timing runs](PERFORMANCE.md) cover 210 sign-ins and 2,940 account reads. These are shared service measurements, with product-specific performance still open.
 
+## Verified at a428df6
+
+All 16 workflows and 20 architecture jobs passed on the same commit. Shared backend passed 58, shared Flutter 23, native 18, Chrome 117 and host backend 1,168 with three warnings. Both login modes passed 196 audience checks and 14 issuer sign-out and unlink checks each. The security run passed 14 independent MFA flows. The role review cases ran in shared Flutter.
+
+## Phase 70 provider and approval checks
+
+Placement, package and queue simulations initially raised unhandled connection errors. The three targeted paths now return 503. Local unit suites passed 7 Hosting, 8 Domains and 11 Mail Operations tests. The [three disposable restore comparisons](ISOLATED_OPERATIONS.md) passed with 5 tables and 7 rows, 8 tables and 20 rows, and 9 tables and 12 rows respectively. These covered scoped receipts, rollback, concurrent replay, TXT ownership, separate reviewers and a simulated lost reply. They did not connect to providers or dispatch actions. Check exact-head CI before accepting this increment.
+
+## Phase 71 Customer Operations profiles v1
+
+The [explicit profile rehearsal](PHASE_71_SEEDS.md) passed locally on isolated PostgreSQL with two approved synthetic tenant and profile pairs out of three. Wrong product, missing inactive organisation or account, owner and field conflicts, rollback, concurrent replay, separate restore and matching audit counts were exercised. The existing directory importer was used as a dependency and remains unchanged. No account was activated. Run this module explicitly because the packaging job only discovers unit tests.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

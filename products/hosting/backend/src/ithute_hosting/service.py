@@ -1,6 +1,8 @@
 """Independent composition. Only tenant-scoped callbacks cross product boundaries."""
 
 import json
+import re
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Callable
 from uuid import UUID
@@ -134,7 +136,10 @@ class Hosting:
         return row
 
     def _place(self, db, *, tenant_id, **request):
-        result = self.placement(tenant_id=tenant_id, **request)
+        try:
+            result = self.placement(tenant_id=tenant_id, **request)
+        except OSError:
+            raise HTTPException(503, "Hosting placement unavailable") from None
         preferred = request.get("preferred_node_id")
         if (
             not isinstance(result, Placement)
@@ -218,3 +223,78 @@ class Hosting:
             self._local_only,
             database_audit,
         )
+
+
+@dataclass(frozen=True)
+class ProvisionReceipt:
+    tenant_id: UUID
+    database_id: UUID
+    project_id: UUID | None
+    node_id: UUID
+    engine: str
+    name: str
+    ready: bool
+    hostname: str | None = None
+
+
+def reconcile_provision(db, tenant, actor, receipt: ProvisionReceipt):
+    """Record a verified initial provision receipt in the caller's transaction."""
+    if receipt.tenant_id != tenant:
+        raise HTTPException(404, "Unknown hosting database")
+    row = db.scalar(
+        select(HostingDatabase)
+        .where(
+            HostingDatabase.tenant_id == tenant,
+            HostingDatabase.id == receipt.database_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(404, "Unknown hosting database")
+    if (
+        row.operation != "provision"
+        or not receipt.node_id
+        or row.node_id != receipt.node_id
+        or row.project_id != receipt.project_id
+        or row.engine != receipt.engine
+        or row.database_name != receipt.name
+    ):
+        raise HTTPException(409, "Provision scope changed")
+    host = receipt.hostname
+    if (
+        type(receipt.ready) is not bool
+        or (
+            receipt.ready
+            and (
+                not isinstance(host, str)
+                or len(host) > 253
+                or not all(
+                    re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                    for part in host.split(".")
+                )
+            )
+        )
+        or (not receipt.ready and host is not None)
+    ):
+        raise HTTPException(422, "Invalid provision receipt")
+    outcome = "ready" if receipt.ready else "failed"
+    if row.status == outcome and row.internal_host == host:
+        return outcome
+    if row.status != "queued":
+        raise HTTPException(409, "Provision outcome already recorded")
+    row.status = outcome
+    row.internal_host = host
+    row.completed_at = datetime.now(timezone.utc)
+    row.failure_message = None if receipt.ready else "Provisioning failed"
+    database_audit(
+        db,
+        actor,
+        tenant,
+        "hosting.database." + outcome,
+        "hosting_database",
+        row.id,
+        {"node_id": str(receipt.node_id)},
+    )
+    db.flush()
+    return outcome

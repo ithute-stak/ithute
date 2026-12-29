@@ -6,7 +6,7 @@ from ithute_shared import ProductSession
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 from . import storage as m
-from .service import audit, serialize, mailbox
+from .service import QueueSnapshot, audit, serialize, mailbox
 from .authentication import recommended_records, normalize_selector
 from .queue import _queue_id
 
@@ -32,6 +32,10 @@ class Review(BaseModel):
     action: Literal["retry", "delete"]
 
 
+class Decision(Review):
+    decision: Literal["approved", "rejected"]
+
+
 def install(app, access, service):
     prefix = "/api/v1/mail_operations/tenants/{tenant_id}"
     item = prefix + "/mailboxes/{mailbox_id}"
@@ -49,7 +53,11 @@ def install(app, access, service):
                 raise HTTPException(403, "Invalid identity") from None
             with service.sessions() as db:
                 stmt = select(m.Account).where(m.Account.tenant_id == tenant)
-                if permission in ("mail.manage", "mail.queue.review"):
+                if permission in (
+                    "mail.manage",
+                    "mail.queue.review",
+                    "mail.queue.approve",
+                ):
                     stmt = stmt.with_for_update()
                 if db.scalar(stmt) is None:
                     raise HTTPException(403, "Mail Operations account required")
@@ -134,8 +142,17 @@ def install(app, access, service):
         )
 
     def snapshot(tenant):
-        row = service.queue(tenant) if service.queue else None
-        if not row or row.tenant_id != tenant:
+        try:
+            row = service.queue(tenant) if service.queue else None
+        except OSError:
+            raise HTTPException(503, "Scoped queue unavailable") from None
+        if (
+            not isinstance(row, QueueSnapshot)
+            or row.tenant_id != tenant
+            or not isinstance(row.id, UUID)
+            or not isinstance(row.deferred, (tuple, list))
+            or not all(isinstance(q, str) for q in row.deferred)
+        ):
             raise HTTPException(503, "Scoped queue unavailable")
         return row
 
@@ -168,4 +185,71 @@ def install(app, access, service):
             )
             audit(*scope, "queue.review." + payload.action, "queue", key)
             db.commit()
-        return dict(status="pending", dispatched=False)
+        status = prior_decision(db, tenant, previous)[1] if previous else "pending"
+        return dict(status=status, dispatched=False)
+
+    def prior_decision(db, tenant, request):
+        resource = f"{request.snapshot_id}/{request.queue_id}/{request.action}"
+        action = db.scalar(
+            select(m.Audit.action).where(
+                m.Audit.tenant_id == tenant,
+                m.Audit.resource == resource,
+                m.Audit.action.in_(("queue.approved", "queue.rejected")),
+            )
+        )
+        return resource, action.split(".")[1] if action else "pending"
+
+    @app.get(prefix + "/queue/reviews")
+    def pending(scope=scoped("mail.queue.approve")):
+        db, tenant, actor = scope
+        current = snapshot(tenant)
+        keys = {_queue_id(q) for q in current.deferred}
+        rows = db.scalars(
+            select(m.QueueReview)
+            .where(
+                m.QueueReview.tenant_id == tenant,
+                m.QueueReview.snapshot_id == current.id,
+                m.QueueReview.actor != actor.id,
+            )
+            .order_by(m.QueueReview.queue_id)
+        ).all()
+        completed = set(
+            db.scalars(
+                select(m.Audit.resource).where(
+                    m.Audit.tenant_id == tenant,
+                    m.Audit.action.in_(("queue.approved", "queue.rejected")),
+                    m.Audit.resource.like(f"{current.id}/%"),
+                )
+            )
+        )
+        return [
+            dict(snapshot_id=current.id, queue_id=row.queue_id, action=row.action)
+            for row in rows
+            if row.queue_id in keys
+            and f"{current.id}/{row.queue_id}/{row.action}" not in completed
+        ]
+
+    @app.post(prefix + "/queue/reviews/decision")
+    def decide(payload: Decision, scope=scoped("mail.queue.approve")):
+        db, tenant, actor = scope
+        key = _queue_id(payload.queue_id)
+        request = db.get(m.QueueReview, (tenant, payload.snapshot_id, key))
+        if not request:
+            raise HTTPException(404, "Unknown queue review")
+        if request.actor == actor.id:
+            raise HTTPException(403, "Separate reviewer required")
+        if request.action != payload.action:
+            raise HTTPException(409, "Conflicting review")
+        resource, state = prior_decision(db, tenant, request)
+        if state == "pending":
+            current = snapshot(tenant)
+            if current.id != request.snapshot_id or key not in {
+                _queue_id(q) for q in current.deferred
+            }:
+                raise HTTPException(409, "Queue snapshot changed")
+            state = payload.decision
+            audit(*scope, "queue." + state, "queue", resource)
+            db.commit()
+        elif state != payload.decision:
+            raise HTTPException(409, "Decision already recorded")
+        return dict(status=state, dispatched=False)

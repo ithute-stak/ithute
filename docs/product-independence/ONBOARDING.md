@@ -67,3 +67,11 @@ Check the target, requester, role, individual permissions and expiry before choo
 Record the evaluated commit, product and tenant, tested tasks, provider assumptions, unresolved gaps, exact licence scope and who owns support and recovery. Before any commercial handoff, agree on retention, export format, access revocation, service levels and escalation channels. A trial may end by disabling its grants and revoking its synthetic sessions. Preserve records and audit history. Never remove customer data as part of the exercise.
 
 Use the [16-category audit](MASTER_PLAN.md) to assess each product separately. A missing critical control blocks rollout even when the numeric target is met.
+
+## Provider review in a standalone installation
+
+- For a hosting database request, keep the initial request ID with its assigned node. Check the resulting state after the trusted adapter records a receipt. Escalate a conflicting result without creating a second request.
+- For a domain order, check registrar progress separately from the TXT challenge. A completed order does not prove domain control. Check the draft zone only after verification.
+- For a deferred mail item, use separate requester and approver accounts. Assign `mail.queue.approve` explicitly to a designated reviewer. Approval records intent only. It does not send or delete messages. If the snapshot changes, collect a fresh review.
+
+These are API and operator workflows. The simulated adapters cannot provision infrastructure or establish provider readiness.

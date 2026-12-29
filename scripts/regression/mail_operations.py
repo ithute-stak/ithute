@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
+from dataclasses import replace
 import os
 import time
 from uuid import uuid4
@@ -13,12 +14,14 @@ from sqlalchemy.orm import sessionmaker
 from ithute_shared import ProductSession
 from ithute_mail_operations import create_app
 from ithute_mail_operations.addresses import utcnow
-from ithute_mail_operations.service import Domain, Package, Operations
+from ithute_mail_operations.service import Domain, Package, Operations, QueueSnapshot
+from ithute_mail_operations.queue import DeliveryQueue
 from ithute_mail_operations.storage import (
     initialize,
     Account,
     MailNode,
     PendingSync,
+    QueueReview,
     Audit,
     Mailbox,
 )
@@ -51,14 +54,25 @@ def run():
             )
         )
 
+    reviewers = {name: uuid4() for name in ("first", "second", "reader")}
+
     async def verify(token):
+        rights = {"mail.manage", "mail.read", "mail.queue.read", "mail.queue.review"}
+        if token != "reader":
+            rights.add("mail.queue.approve")
         return ProductSession(
             "mail_operations",
-            str(user),
+            str(reviewers.get(token, user)),
             str(tenant),
-            frozenset({"mail.manage", "mail.read"}),
+            frozenset(rights),
             int(time.time()) + 120,
         )
+
+    def snapshot(org):
+        assert org == tenant
+        if unavailable:
+            raise TimeoutError("synthetic queue outage")
+        return current
 
     service = Operations(
         sessions,
@@ -67,6 +81,7 @@ def run():
         lambda p: "fixture-only",
         "gateway.invalid",
         "mail.example.invalid",
+        queue=snapshot,
     )
     prefix = f"/api/v1/mail_operations/tenants/{tenant}"
     with TestClient(create_app(service=service, verify=verify)) as client:
@@ -84,6 +99,9 @@ def run():
                 ),
             ).status_code
 
+        unavailable = True
+        assert client.get(prefix + "/queue").status_code == 503
+        unavailable = False
         assert create("cross") == 409
         with sessions.begin() as db:
             db.get(MailNode, node).tenant_id = tenant
@@ -104,6 +122,79 @@ def run():
             db.get(MailNode, node).last_heartbeat_at = utcnow() - timedelta(hours=1)
         assert client.get(url).status_code == 409
         assert client.get(prefix + "/nodes/health").json()["status"] == "critical"
+        path = prefix + "/queue/reviews"
+        original = current = QueueSnapshot(tenant, uuid4(), ("AB123*", "CD456"))
+        data = dict(snapshot_id=str(current.id), queue_id="ab123", action="retry")
+        assert client.post(path, json=data).json() == dict(
+            status="pending", dispatched=False
+        )
+
+        def decide(token, decision="approved", **changes):
+            return client.post(
+                path + "/decision",
+                json=dict(data, decision=decision, **changes),
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        reviewer = {"Authorization": "Bearer first"}
+        assert client.get(path).json() == []
+        assert client.get(path, headers=reviewer).json() == [
+            dict(data, queue_id="AB123")
+        ]
+        assert decide("fixture").status_code == 403
+        assert decide("reader").status_code == 403
+        assert decide("first", queue_id="CD456").status_code == 404
+        assert decide("first", action="delete").status_code == 409
+        unavailable = True
+        assert decide("first").status_code == 503
+        unavailable = False
+        for current, code in [
+            (replace(original, tenant_id=other), 503),
+            (replace(original, id=uuid4()), 409),
+            (replace(original, deferred=("CD456",)), 409),
+        ]:
+            assert decide("first").status_code == code
+        current = original
+        with sessions() as db:
+            assert len(db.scalars(select(Audit)).all()) == 2
+        barrier = Barrier(2)
+
+        def approve(name):
+            barrier.wait(timeout=10)
+            return decide(name).json()
+
+        approved = dict(status="approved", dispatched=False)
+        with ThreadPoolExecutor(2) as pool:
+            assert list(pool.map(approve, ["first", "second"])) == [approved] * 2
+        assert client.get(path, headers=reviewer).json() == []
+        assert decide("first", "rejected").status_code == 409
+        assert client.post(path, json=data).json() == approved
+
+        # Deliberately separate from the approval API. No mail node is contacted.
+        requests = []
+
+        def simulate(path, method):
+            requests.append((path, method))
+            raise TimeoutError("unknown outcome")
+
+        with sessions() as db:
+            reviewed = db.scalars(select(QueueReview)).one()
+            assert reviewed.actor == user and reviewed.action == "retry"
+            try:
+                DeliveryQueue(simulate).queue_retry(reviewed.queue_id)
+            except TimeoutError:
+                pass
+            else:
+                raise AssertionError("Expected a simulated timeout")
+        assert requests == [("/queue/items/AB123", "POST")]
+        assert decide("second").json() == approved
+        data.update(queue_id="CD456", action="delete")
+        assert client.post(path, json=data).status_code == 202
+        assert decide("second", "rejected").json() == dict(
+            status="rejected", dispatched=False
+        )
+        assert decide("first").status_code == 409
+        assert len(requests) == 1
     try:
         initialize(engine)
     except ProgrammingError as exc:
@@ -115,7 +206,18 @@ def run():
             db.scalars(select(Mailbox)).one().id
             == db.scalars(select(PendingSync)).one().mailbox_id
         )
-        assert db.scalars(select(Audit)).one().action == "mailbox.create"
+        events = db.scalars(select(Audit)).all()
+        assert sorted(e.action for e in events) == [
+            "mailbox.create",
+            "queue.approved",
+            "queue.rejected",
+            "queue.review.delete",
+            "queue.review.retry",
+        ]
+        assert all(e.tenant_id == tenant for e in events)
+        decision = next(e for e in events if e.action == "queue.approved")
+        assert decision.actor in {reviewers["first"], reviewers["second"]}
+        assert decision.resource == f"{original.id}/AB123/retry"
     print(
         "Mail Operations tenant scope, quota race, external routing and schema retention passed"
     )

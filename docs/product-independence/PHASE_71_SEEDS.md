@@ -42,6 +42,37 @@ checks audit counts, rejects conflicting names and verifies all rows are inactiv
    separately approved cutover. Rehearse recovery of a committed target from
    backup before live use. Never delete original source records.
 
-Still pending are versioned mappings for each product's business data, account
-and membership references, encrypted content, audit history, balances and
-incremental changes. No production export or production migration is authorised.
+## Customer Operations profiles v1
+
+Run `python -m scripts.independence.test_customer_profile_seed` from the repository root with the shared and Customer Operations backends installed and PostgreSQL tools on PATH. Run this separately from unittest discovery. It creates a disposable cluster and never takes a source URL. Local checks used two selected synthetic profiles out of three. The test exercises dry-run, missing dependencies, scope and owner mismatch, conflicts, identical replay, concurrent insert, explicit rollback and restoration of a committed database into a separate target. It rechecks every profile column, inactive status and two audit records after restore.
+
+The source contract is `CustomerProfile` in `apps/backend/app/models/business.py`. The target is `customer_operations.customer_profiles` in the standalone storage module. Both have one profile per tenant. The source references tenants while the target requires a separate local account.
+
+1. Freeze an approved offline source. Use an independently approved list of pairs of tenant UUID and profile UUID. Never infer membership or ownership from an email address, company name or matching tax number. Reject missing, duplicate and mismatched pairs.
+2. The operator module `scripts.independence.customer_profile_seed` exposes `snapshot(source, approved)`. It reads the selected profiles joined to existing host tenants in one read-only, repeatable-read transaction. Keep the approved scope, snapshot and comparison data private. Disable SQL parameter logging. A profile contains private fields even when its representation hides them.
+3. Use the same frozen source for the organisation rehearsal. Establish each pre-approved product account separately. The profile module neither creates nor activates accounts. Confirm that the correct product is selected and each organisation is inactive. The caller is responsible for operator authentication, source approval and entitlement review.
+4. Call `stage(connection, batch, approved)` in a caller-owned target transaction. Reconcile counts, IDs, ownership, billing address, contacts, registration and tax strings including leading zeros, null values and both original timestamps. Only exact matches are retained. A conflict blocks the batch.
+5. In a disposable rehearsal, repeat with `apply=True` and an explicit operator UUID. The module locks the target deployment, organisations, accounts and matching profiles. It inserts missing profiles and local audit entries within a savepoint. Reconcile all fields before accepting the transaction. Roll back if counts or permissions differ. Restore to a separate clean target to verify recovery after commit. Never remove source records.
+
+## Remaining mappings
+
+The directory rehearsal applies to 14 products. The profile mapping covers one entity in one product. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
+
+| Product | Outstanding source relationships |
+| --- | --- |
+| Customer Operations | Applications, support ticket actors and message threads |
+| Accounting | Companies, posting periods, accounts, journals and reconciled balances |
+| Billing | Plan versions, subscriptions, invoice lines and usage history |
+| Business Documents | Issuers, document numbering, revisions and encrypted assets |
+| iMail | Mailbox owners, messages, folders, attachment references and queue decisions |
+| Office | Owners, encrypted revisions, key references and access history |
+| Hosting | Tenant projects, placements, databases and pending operations |
+| Domains | Verified claims, order history and zone drafts |
+| Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
+| Hardware | Devices, site ownership and ordered telemetry |
+| Operations | Infrastructure inventory, incidents and linked review history |
+| Developer | Application owners, reviewed scopes and revocation history |
+| Security | Local role bindings, reviewer history and policy versions |
+| Identity | Account references, linkage consent and revocation history |
+
+No production export or production migration is authorised.

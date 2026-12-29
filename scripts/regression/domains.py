@@ -4,14 +4,17 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import os
 import time
-from uuid import uuid4
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+from dataclasses import replace
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import sessionmaker
 from ithute_shared import ProductSession
 from ithute_domains import create_app
-from ithute_domains.service import Domains, Package
+from ithute_domains.service import Domains, Package, RegistrarReceipt, reconcile_order
 from ithute_domains.storage import initialize, Account, Domain, Audit
 
 
@@ -33,13 +36,23 @@ def run():
             "domains",
             str(user),
             token,
-            frozenset({"dns.manage"}),
+            frozenset({"dns.manage", "dns.read"}),
             int(time.time()) + 120,
         )
 
-    service = Domains(
-        sessions, lambda t: Package(t, True, 1, 1), lambda n: [], "mail.example.invalid"
-    )
+    def package(tenant):
+        if unavailable:
+            raise ConnectionError("synthetic package outage")
+        return Package(tenant, True, 1, 1)
+
+    records = {}
+
+    def resolve(name):
+        if name not in records:
+            raise TimeoutError("synthetic authoritative lookup")
+        return records[name]
+
+    service = Domains(sessions, package, resolve, "mail.example.invalid")
     with TestClient(create_app(service=service, verify=verify)) as client:
 
         def race(requests):
@@ -57,6 +70,19 @@ def run():
             with ThreadPoolExecutor(2) as pool:
                 return sorted(pool.map(claim, requests))
 
+        unavailable = True
+        assert (
+            client.post(
+                f"/api/v1/domains/tenants/{tenants[0]}/claims",
+                json={"name": "attempt.invalid"},
+                headers={"Authorization": f"Bearer {tenants[0]}"},
+            ).status_code
+            == 503
+        )
+        with sessions() as db:
+            assert db.scalar(select(Domain)) is None
+            assert db.scalar(select(Audit)) is None
+        unavailable = False
         assert race(
             [(tenants[0], "example.invalid"), (tenants[1], "Example.Invalid.")]
         ) == [201, 409]
@@ -76,6 +102,73 @@ def run():
             == len(db.scalars(select(Audit)).all())
             == 2
         )
+    with sessions() as db:
+        claimed = set(db.scalars(select(Domain.tenant_id)))
+    (tenant,) = set(tenants) - claimed
+    prefix = f"/api/v1/domains/tenants/{tenant}"
+    with TestClient(create_app(service=service, verify=verify)) as client:
+        client.headers["Authorization"] = f"Bearer {tenant}"
+        orders = prefix + "/orders"
+        request = {"domain_name": "disposable.invalid"}
+        result = client.post(orders, json=request)
+        assert result.status_code == 202 and result.json()["status"] == "pending"
+        assert client.post(orders, json=request).status_code == 409
+        receipt = RegistrarReceipt(
+            tenant,
+            UUID(result.json()["id"]),
+            "disposable.invalid",
+            "register",
+            1,
+            "fixture",
+            "sample-1",
+            "processing",
+        )
+        operator = SimpleNamespace(id=uuid4())
+
+        def apply(item):
+            with sessions.begin() as db:
+                return reconcile_order(db, tenant, operator, item)["status"]
+
+        def refuse(code, **changes):
+            try:
+                apply(replace(receipt, **changes))
+            except HTTPException as exc:
+                assert exc.status_code == code
+            else:
+                raise AssertionError("Accepted mismatched or stale receipt")
+
+        refuse(404, tenant_id=tenants[2])
+        refuse(409, domain_name="other.invalid")
+        refuse(409, operation="renew")
+        refuse(422, reference="bad reference")
+        with sessions() as db:
+            assert (
+                reconcile_order(db, tenant, operator, receipt)["status"] == "processing"
+            )
+            db.rollback()
+        assert client.get(orders).json()[0]["status"] == "pending"
+        assert apply(receipt) == "processing"
+        refuse(409, reference="sample-2")
+        receipt = replace(receipt, status="completed")
+        with ThreadPoolExecutor(2) as pool:
+            assert list(pool.map(apply, [receipt] * 2)) == ["completed"] * 2
+        refuse(409, status="failed")
+        assert client.get(orders).json()[0]["status"] == "completed"
+        assert client.get(prefix + "/claims").json() == []
+        result = client.post(prefix + "/claims", json={"name": receipt.domain_name})
+        assert result.status_code == 201
+        claim = result.json()
+        path = prefix + "/claims/" + claim["id"]
+        assert not client.post(path + "/verify").json()["verified"]
+        assert client.get(path + "/zone").status_code == 409
+        records[claim["verification_record_name"]] = [claim["verification_value"]]
+        assert client.post(path + "/verify").json()["verified"]
+        assert client.post(path + "/verify").status_code == 409
+        assert client.get(path + "/zone").json()["published"] is False
+    with sessions() as db:
+        events = db.scalars(select(Audit).where(Audit.tenant_id == tenant)).all()
+        assert sum(e.action == "domain.order.status" for e in events) == 2
+        assert claim["verification_value"] not in str([e.details for e in events])
     print("Domains ownership, quota races and existing schema protection passed")
 
 
