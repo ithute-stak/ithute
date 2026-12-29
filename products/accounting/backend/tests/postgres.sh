@@ -23,6 +23,25 @@ psql -X -v ON_ERROR_STOP=1 -d other_tmp -c 'CREATE TABLE unrelated (id integer)'
 export ACCOUNTING_TEST_CLUSTER="$work"
 python -m unittest discover -s tests -v
 
+# Add two synthetic grants to the same posted company used by the statement check.
+# One is revoked before capture. Revoke the other only in the restored copy.
+RECOVERY_SUBJECT=$(python -c 'from uuid import uuid4; print("restore-" + uuid4().hex)')
+export RECOVERY_SUBJECT
+psql -X -q -v ON_ERROR_STOP=1 -d books_tmp -v fixture="$RECOVERY_SUBJECT" <<'SQL'
+WITH sample AS (
+  SELECT m.company_id
+  FROM accounting.memberships m
+  JOIN accounting.journals j USING (company_id)
+  WHERE m.active AND m.role='viewer' AND j.status='posted'
+  GROUP BY m.company_id, m.subject
+  ORDER BY count(*) DESC, m.company_id, m.subject LIMIT 1
+)
+INSERT INTO accounting.memberships(company_id, subject, role)
+SELECT company_id, :'fixture' || '-' || r, r
+FROM sample CROSS JOIN (VALUES ('clerk'), ('viewer')) roles(r);
+UPDATE accounting.memberships SET active=false WHERE subject=:'fixture' || '-viewer';
+SQL
+
 # Rehearse recovery of the same synthetic accounting records in a separate database.
 snapshot_books() {
   psql -X -qAt -v ON_ERROR_STOP=1 -d "$1" <<'SQL'
@@ -116,16 +135,21 @@ with psycopg.connect(dbname="books_tmp", row_factory=dict_row) as admin:
         GROUP BY c.company_id,c.slug,c.name,c.currency,c.timezone,m.subject
         ORDER BY count(*) DESC, c.company_id, m.subject LIMIT 1
     """).fetchone()
-assert sample
+    assert sample
+    other = admin.execute("""
+        SELECT company_id AS id, slug, name, currency, timezone
+        FROM accounting.companies WHERE company_id<>%s ORDER BY company_id LIMIT 1
+    """, (sample["id"],)).fetchone()
+    assert other
 dates = Dates(starts=sample.pop("starts"), ends=sample.pop("ends"))
 subject = sample.pop("subject")
 company = Company(**sample)
 scope = Scope(company=company, subject=subject, grant=Grant(company_id=company.id,role="viewer"))
 
-def read(name):
+def read(name, access=scope):
     url = database({"ACCOUNTING_DATABASE_URL":
         f"postgresql://books_api@127.0.0.1:{os.environ['PGPORT']}/{name}"})
-    with transaction(url,scope) as books:
+    with transaction(url, access) as books:
         reports = books.ledger.reports
         result = reports.statements(dates, company.currency)
         expected = {**reports.income_statement(dates), **reports.balance_sheet(dates.ends)}
@@ -134,6 +158,44 @@ def read(name):
         assert books.audit() == []
         return result
 
-assert read("books_tmp") == read("recovery_tmp")
+expected = read("books_tmp")
+assert expected == read("recovery_tmp")
 print("Restricted viewer statement totals and company scope matched after restore")
+
+def fixture(suffix, role, target=company):
+    return Scope(
+        company=target, subject=os.environ["RECOVERY_SUBJECT"] + "-" + suffix,
+        grant=Grant(company_id=target.id, role=role),
+    )
+
+def denied(name, access):
+    try:
+        read(name, access)
+    except PermissionError as error:
+        assert str(error) == "Company unavailable"
+    else:
+        raise AssertionError("Unexpected access through stale or mismatched grant")
+
+clerk = fixture("clerk", "clerk")
+revoked = fixture("viewer", "viewer")
+for name in ("books_tmp", "recovery_tmp"):
+    with psycopg.connect(dbname=name) as admin:
+        assert admin.execute("""
+            SELECT role, active FROM accounting.memberships
+            WHERE company_id=%s AND subject=%s
+        """, (company.id, revoked.subject)).fetchone() == ("viewer", False)
+    assert read(name, clerk) == expected
+    denied(name, revoked)
+    denied(name, fixture("clerk", "owner"))
+    denied(name, fixture("clerk", "clerk", Company(**other)))
+
+with psycopg.connect(dbname="recovery_tmp") as admin:
+    changed = admin.execute("""
+        UPDATE accounting.memberships SET active=false
+        WHERE company_id=%s AND subject=%s AND role='clerk' AND active
+    """, (company.id, clerk.subject))
+    assert changed.rowcount == 1
+denied("recovery_tmp", clerk)
+assert read("recovery_tmp") == expected == read("books_tmp", clerk)
+print("Clerk statements, role and company isolation and both revocation boundaries passed")
 PY

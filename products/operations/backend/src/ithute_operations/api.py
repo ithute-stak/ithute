@@ -2,18 +2,61 @@ from types import SimpleNamespace
 from uuid import UUID
 from fastapi import Depends, HTTPException, Response, Query
 from ithute_shared import ProductSession
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from . import storage as m
 from .servers import (
     InfrastructureServerCreate,
     InfrastructureServerUpdate,
     InfrastructureAgentCommandCreate,
+    _hostname,
     registration,
     apply_update,
     _validated_agent_command,
 )
 from .service import include_incidents, server, summary, latest, report, refresh, audit
+
+
+class Limits(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cpu_alert_percent: int = Field(ge=50, le=100)
+    memory_alert_percent: int = Field(ge=50, le=100)
+    disk_alert_percent: int = Field(ge=50, le=100)
+    offline_alert_minutes: int = Field(ge=2, le=1440)
+
+
+class ThresholdChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    server_id: UUID
+    hostname: str = Field(min_length=3, max_length=253)
+    revision: int = Field(strict=True, ge=0)
+    previous: Limits
+    limits: Limits
+
+
+def threshold_snapshot(scope, hostname):
+    db, tenant, _ = scope
+    # Include legacy PATCH events. A change followed by a reversal still
+    # invalidates a review. Read both versions and values in one statement.
+    revision = (
+        select(func.count(m.Audit.id))
+        .where(m.Audit.server_id == m.Server.id,
+               m.Audit.action.in_(("server.update", "thresholds.update")))
+        .scalar_subquery()
+    )
+    found = db.execute(
+        select(m.Server, revision).where(
+            m.Server.tenant_id == tenant, m.Server.hostname == hostname
+        )
+    ).one_or_none()
+    if found is None:
+        raise HTTPException(404, "Unknown server")
+    row, version = found
+    return row, dict(
+        server_id=row.id, hostname=row.hostname, tenant_id=tenant,
+        revision=version, limits=Limits.model_validate(row, from_attributes=True),
+    )
 
 
 def install(app, access, service):
@@ -43,6 +86,26 @@ def install(app, access, service):
 
     read = scoped("operations.read")
     manage = scoped("operations.manage")
+
+    @app.get(prefix + "/thresholds")
+    def thresholds(hostname: str = Query(min_length=3, max_length=253), scope=read):
+        return threshold_snapshot(scope, _hostname(hostname))[1]
+
+    @app.post(prefix + "/thresholds")
+    def change_thresholds(payload: ThresholdChange, scope=manage):
+        # All management paths hold the tenant account lock until commit.
+        row, current = threshold_snapshot(scope, payload.hostname)
+        if (payload.server_id != row.id or payload.revision != current["revision"]
+                or payload.previous != current["limits"]):
+            raise HTTPException(409, "Reload this server before editing")
+        if payload.previous == payload.limits:
+            raise HTTPException(422, "Thresholds unchanged")
+        apply_update(row, InfrastructureServerUpdate(**payload.limits.model_dump()))
+        audit(scope, row, "thresholds.update", row.id)
+        scope[0].flush()
+        result = threshold_snapshot(scope, payload.hostname)[1]
+        scope[0].commit()
+        return result
 
     @app.post(prefix + "/servers", status_code=201)
     def create(payload: InfrastructureServerCreate, scope=manage):

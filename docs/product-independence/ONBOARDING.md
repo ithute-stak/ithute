@@ -93,3 +93,7 @@ Use a separate authorised owner account. Choose **Load application** and verify 
 ## Set an equipment maintenance window
 
 An authorised hardware owner with read and management permissions can enter the exact tag and choose **Check equipment**. Verify the equipment name, server ID and previous deadline. Enter the end time in UTC using YYYY-MM-DD HH:mm and choose **Review deadline**. Confirm only after checking the UTC value. The stored window suppresses the open incident indication while readings continue. It does not resolve the incident, contact a server or perform maintenance. To end the window, check the tag again, choose **Clear window** and confirm. A stale response or concurrent edit requires a new lookup.
+
+## Review Operations alert thresholds
+
+With Operations read and management permissions, enter the registered hostname and choose **Load thresholds**. Compare the server ID with your inventory. Enter CPU, memory and disk thresholds as whole percentages from 50 to 100. Set the offline alert interval in minutes from 2 to 1440. Choose **Review changes** and check each previous and proposed value. **Cancel** lets you revise the proposal. **Confirm thresholds** updates the local policy only. A new successful observation reconciles incidents. If another edit intervenes or the response is unclear, load the current values and compare them with your proposal before deciding whether to try again. No agent command is sent.

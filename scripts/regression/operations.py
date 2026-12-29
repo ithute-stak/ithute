@@ -146,6 +146,18 @@ def run():
             ).status_code
             == 404
         )
+        thresholds = root + str(tenant) + "/thresholds"
+        query = {"hostname": "node.example.invalid"}
+        before = client.get(thresholds, params=query).json()
+        change = dict(
+            server_id=str(key), hostname=query["hostname"], revision=before["revision"],
+            previous=before["limits"], limits=dict(before["limits"], cpu_alert_percent=75),
+        )
+        responses = race(lambda: client.post(thresholds, json=change))
+        assert sorted(r.status_code for r in responses) == [200, 409]
+        after = client.get(thresholds, params=query).json()
+        assert after == {**before, "limits": change["limits"], "revision": before["revision"] + 1}
+        assert client.get(url + "/incidents").json()[0]["status"] == "acknowledged"
         sample = sample.model_copy(update={"observed_at": now(), "disks": [20]})
         assert client.post(url + "/refresh").json()["status"] == "healthy"
     try:
@@ -164,6 +176,7 @@ def run():
             actions.count(action) == 1
             for action in [
                 "server.register",
+                "thresholds.update",
                 "incident.open",
                 "incident.acknowledge",
                 "incident.resolve",

@@ -89,6 +89,40 @@ class Cases(TestCase):
     def incidents(self):
         return self.client.get(self.url + "/incidents").json()
 
+    def test_thresholds(self):
+        path = self.prefix.removesuffix("/servers") + "/thresholds"
+        params = {"hostname": self.payload["hostname"]}
+        before = self.client.get(path, params=params).json()
+        self.assertEqual(before["revision"], 0)
+        changes = dict(
+            server_id=before["server_id"], hostname=before["hostname"], revision=0,
+            previous=before["limits"], limits=dict(before["limits"], disk_alert_percent=60),
+        )
+        for extra in ({"disk_alert_percent": True}, {"offline_alert_minutes": 1},
+                      {"disk_alert_percent": 101}, {"status": "disabled"}):
+            invalid = dict(changes, limits={**changes["limits"], **extra})
+            self.assertEqual(self.client.post(path, json=invalid).status_code, 422)
+        for change in ({"server_id": str(uuid4())}, {"previous": changes["limits"]}):
+            self.assertEqual(self.client.post(path, json={**changes, **change}).status_code, 409)
+        for token, target, status in (
+            ("reader", path, 403), ("other", path, 403),
+            ("other", path.replace(str(self.tenant), str(self.other)), 404),
+        ):
+            response = self.client.post(target, json=changes, headers={"Authorization": "Bearer " + token})
+            self.assertEqual(response.status_code, status)
+        self.assertEqual(self.client.get(path, params=params).json(), before)
+        saved = self.client.post(path, json=changes)
+        self.assertEqual(saved.json(), {**before, "revision": 1, "limits": changes["limits"]})
+        self.assertEqual(self.client.post(path, json=changes).status_code, 409)
+        self.assertEqual(self.incidents(), [])
+        self.assertEqual(self.collect().status_code, 200)
+        self.assertIn("disk_pressure", [i["code"] for i in self.incidents()])
+        self.assertEqual(self.client.patch(self.url, json=before["limits"]).status_code, 200)
+        self.assertEqual(self.client.post(path, json=changes).status_code, 409)
+        self.assertEqual(self.client.get(path, params=params).json()["revision"], 2)
+        with self.sessions() as db:
+            self.assertEqual(list(db.scalars(select(Audit.action))).count("thresholds.update"), 1)
+
     def test_registration(self):
         self.assertEqual(self.client.get(self.url).json()["status"], "unknown")
         self.assertEqual(
