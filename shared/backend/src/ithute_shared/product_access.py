@@ -93,6 +93,9 @@ class ProductAccess:
             raise HTTPException(503, "Authentication unavailable", headers={"Cache-Control":"no-store"}) from None
         if not isinstance(session, ProductSession) or session.product != self.product or session.expires_at <= time.time():
             raise denied
+        if isinstance(self._verify,ProductLogin) and self._verify.security and not token.startswith("local."):
+            if await run_in_threadpool(self._verify.security.enrolled,session.tenant,session.subject):
+                raise denied
         return session
 
     def require(self, permission: str):

@@ -29,6 +29,9 @@ class _ProductSessionState extends State<ProductSessionView> {
   final tenant = TextEditingController();
   final username = TextEditingController();
   final password = TextEditingController();
+  final otp = TextEditingController();
+  bool security = false;
+  bool challenge = false;
   bool local = false;
   bool sso = false;
   String? issued;
@@ -55,6 +58,8 @@ class _ProductSessionState extends State<ProductSessionView> {
     tenant.clear();
     username.clear();
     password.clear();
+    otp.clear();
+    challenge = security = false;
     issued = null;
     local = sso = false;
     account = error = null;
@@ -77,12 +82,15 @@ class _ProductSessionState extends State<ProductSessionView> {
     tenant.dispose();
     username.dispose();
     password.dispose();
+    otp.dispose();
     super.dispose();
   }
 
   Future<void> inspect({String? action}) async {
     var token = issued ?? input.text;
     final data = {'tenant': tenant.text.trim(), 'username': username.text.trim(), 'password': password.text};
+    final code = otp.text.trim();
+    if (code.isNotEmpty) data['code'] = code;
     final product = widget.product;
     setState(() {
       clear();
@@ -113,14 +121,27 @@ class _ProductSessionState extends State<ProductSessionView> {
           call.headers['Content-Type'] = 'application/json';
           call.body = jsonEncode(data);
         }
+        if (action == 'sso/finish' && code.isNotEmpty) {
+          call.headers['X-Product-OTP'] = code;
+        }
         if (action == 'logout') call.headers['Authorization'] = 'Bearer $token';
         final response = await client.send(call).then(http.Response.fromStream)
             .timeout(const Duration(seconds: 15));
         if (!mounted || generation != attempt) return;
+        if (action == 'sso/finish' && response.statusCode == 401 &&
+            jsonDecode(response.body)['mfa_required'] == true) {
+          setState(() {
+            busy = false;
+            challenge = true;
+            error = code.isEmpty ? null : 'Code unavailable or invalid. Try a new code.';
+          });
+          return;
+        }
         if (response.statusCode != 200) throw const FormatException();
         final payload = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
         if (action == 'methods') {
           setState(() {
+            security = payload['security'] == true;
             local = payload['local'] == true;
             sso = browserAvailable && payload['sso'] == true && base.origin == Uri.base.origin;
             busy = false;
@@ -201,12 +222,22 @@ class _ProductSessionState extends State<ProductSessionView> {
                 ),
                 const SizedBox(height: 20),
                 if (account != null) Text(account!),
-                if (local && !busy) ...[
+                if (challenge && !busy) ...[
+                  TextField(controller: otp, obscureText: true, keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: 'Authenticator code', errorText: error),
+                    onSubmitted: (_) => inspect(action: 'sso/finish')),
+                  FilledButton(onPressed: () => inspect(action: 'sso/finish'), child: const Text('Verify code')),
+                  TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
+                ] else if (local && !busy) ...[
                   TextField(controller: tenant, decoration: const InputDecoration(labelText: 'Tenant ID')),
                   TextField(controller: username, autocorrect: false, decoration: const InputDecoration(labelText: 'Username')),
                   TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
                     decoration: const InputDecoration(labelText: 'Password'),
                     onSubmitted: (_) => inspect(action: 'login')),
+                  if (security)
+                    TextField(controller: otp, obscureText: true, keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Authenticator code if enrolled'),
+                      onSubmitted: (_) => inspect(action: 'login')),
                   const SizedBox(height: 16),
                   FilledButton(onPressed: () => inspect(action: 'login'), child: const Text('Sign in')),
                   if (sso) Builder(builder: (context) => TextButton(onPressed: () {

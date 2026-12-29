@@ -186,8 +186,11 @@ jobs:
           PGPASSWORD: disposable
         run: |
           createdb -h 127.0.0.1 login_tmp
-          python -m pip install './shared/backend[sso]'
-          python -I scripts/regression/product_login.py
+          createdb -h 127.0.0.1 guard_login_tmp
+          createdb -h 127.0.0.1 security_tmp
+          python -m pip install './shared/backend[sso,security]'
+          python -I scripts/regression/product_login.py --security
+          python -I scripts/regression/product_security.py
       - name: Check standalone Billing concurrency and tenant access
         env:
           PGUSER: postgres

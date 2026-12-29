@@ -1,0 +1,247 @@
+"""Account self-service and two-person product role changes."""
+
+import secrets
+from time import time
+from fastapi import Depends, HTTPException, Request, Response
+from sqlalchemy import select
+from ..login import fingerprint
+from ..login.storage import accounts as a, sessions as s
+from . import record
+from .storage import devices as d, events, members, requests as r
+
+
+def install(app, access, login):
+    policy = login.security
+    base = f"/api/v1/{login.product}/tenants/{{tenant_id}}/security"
+
+    def scope(
+        request: Request,
+        response: Response,
+        tenant_id: str,
+        grant=Depends(access.authenticate),
+    ):
+        response.headers["Cache-Control"] = "private, no-store"
+        token = request.headers["authorization"].partition(" ")[2]
+        if grant.tenant != tenant_id or not token.startswith(login.prefix):
+            raise HTTPException(403, "Local product session required")
+        return grant, fingerprint(token)
+
+    def authorize(db, ctx, permission=None):
+        grant, digest = ctx
+        account = db.execute(
+            select(a)
+            .filter_by(tenant=grant.tenant, subject=grant.subject, active=True)
+            .with_for_update()
+        ).first()
+        if not account or not db.scalar(
+            select(s.c.account).where(
+                s.c.account == account.id,
+                s.c.fingerprint == digest,
+                s.c.expires > int(time()),
+                s.c.pending_until.is_(None),
+            )
+        ):
+            raise HTTPException(401, "Session unavailable")
+        if permission:
+            trusted = db.scalar(
+                select(d.c.verified).filter_by(account=account.id, fingerprint=digest)
+            )
+            if permission not in account.permissions or not trusted:
+                raise HTTPException(403, "Verified security operator required")
+        return account
+
+    @app.get(base + "/sessions")
+    def sessions(ctx=Depends(scope)):
+        with policy.engine.begin() as db:
+            actor = authorize(db, ctx)
+            rows = db.execute(
+                select(d, s.c.expires)
+                .join(s, s.c.fingerprint == d.c.fingerprint)
+                .where(d.c.account == actor.id, s.c.expires > int(time()))
+                .order_by(d.c.issued.desc())
+            )
+            return [
+                dict(
+                    id=x.id,
+                    device=x.device,
+                    method=x.method,
+                    issued=x.issued,
+                    expires=x.expires,
+                    current=x.fingerprint == ctx[1],
+                    mfa=bool(x.verified),
+                )
+                for x in rows
+            ]
+
+    @app.delete(base + "/sessions/{session_id}")
+    def revoke(session_id: str, ctx=Depends(scope)):
+        with policy.engine.begin() as db:
+            actor = authorize(db, ctx)
+            digest = db.scalar(
+                select(d.c.fingerprint).filter_by(account=actor.id, id=session_id)
+            )
+            if not digest:
+                raise HTTPException(404, "Unknown session")
+            db.execute(s.delete().where(s.c.fingerprint == digest))
+            db.execute(d.delete().where(d.c.id == session_id))
+            record(
+                db, actor.tenant, "session.revoked", actor.subject, reference=session_id
+            )
+        return {"revoked": True}
+
+    @app.get(base + "/audit")
+    def audit(before: int | None = None, ctx=Depends(scope)):
+        with policy.engine.begin() as db:
+            actor = authorize(db, ctx, "guard.audit")
+            query = select(events).filter_by(tenant=actor.tenant)
+            if before is not None:
+                query = query.where(events.c.id < before)
+            return [
+                dict(x)
+                for x in db.execute(
+                    query.order_by(events.c.id.desc()).limit(100)
+                ).mappings()
+            ]
+
+    @app.get(base + "/roles")
+    def roles(ctx=Depends(scope)):
+        with policy.engine.begin() as db:
+            actor = authorize(db, ctx, "guard.audit")
+            rows = db.execute(
+                select(a.c.subject, members.c.role, members.c.permissions)
+                .join(members, members.c.account == a.c.id)
+                .where(
+                    a.c.tenant == actor.tenant,
+                    a.c.active.is_(True),
+                    members.c.role != "",
+                )
+            )
+            return {
+                "catalog": policy.roles,
+                "assignments": [dict(x) for x in rows.mappings()],
+            }
+
+    @app.get(base + "/requests")
+    def pending(ctx=Depends(scope)):
+        with policy.engine.begin() as db:
+            actor = authorize(db, ctx, "guard.review")
+            return [
+                dict(x)
+                for x in db.execute(
+                    select(r)
+                    .filter_by(tenant=actor.tenant, status="pending")
+                    .where(r.c.expires > int(time()))
+                ).mappings()
+            ]
+
+    @app.post(base + "/requests", status_code=201)
+    def propose(payload: dict, ctx=Depends(scope)):
+        target = payload.get("subject")
+        role = payload.get("role")
+        if (
+            set(payload) != {"subject", "role"}
+            or not isinstance(target, str)
+            or not isinstance(role, str)
+            or (role and role not in policy.roles)
+        ):
+            raise HTTPException(422, "Unknown role or target")
+        with policy.engine.begin() as db:
+            actor = authorize(db, ctx, "guard.request")
+            if actor.subject == target:
+                raise HTTPException(403, "Independent requester required")
+            key = db.scalar(
+                select(a.c.id).filter_by(
+                    tenant=actor.tenant, subject=target, active=True
+                )
+            )
+            if not key:
+                raise HTTPException(404, "Unknown subject")
+            version = db.scalar(select(members.c.version).filter_by(account=key)) or 0
+            ref = secrets.token_hex(16)
+            db.execute(
+                r.insert().values(
+                    id=ref,
+                    tenant=actor.tenant,
+                    requester=actor.subject,
+                    target=target,
+                    role=role,
+                    permissions=policy.roles.get(role, []),
+                    version=version,
+                    expires=int(time()) + 900,
+                    status="pending",
+                )
+            )
+            record(db, actor.tenant, "role.requested", actor.subject, target, ref)
+            return {"id": ref}
+
+    @app.post(base + "/requests/{key}/decision")
+    def decide(key: str, payload: dict, ctx=Depends(scope)):
+        if set(payload) != {"approve"} or type(payload["approve"]) != bool:
+            raise HTTPException(422, "Decision required")
+        with policy.engine.begin() as db:
+            grant = ctx[0]
+            pending = db.execute(
+                select(r).filter_by(id=key, tenant=grant.tenant)
+            ).first()
+            if not pending:
+                raise HTTPException(404, "Unknown request")
+            if grant.subject in (pending.requester, pending.target):
+                raise HTTPException(403, "Independent reviewer required")
+            # Lock all principals in a stable order before rechecking the decision.
+            people = {
+                x.subject: x
+                for x in db.execute(
+                    select(a)
+                    .where(
+                        a.c.tenant == grant.tenant,
+                        a.c.subject.in_(
+                            [grant.subject, pending.requester, pending.target]
+                        ),
+                    )
+                    .order_by(a.c.id)
+                    .with_for_update()
+                )
+            }
+            actor = authorize(db, ctx, "guard.review")
+            row = db.execute(
+                select(r).filter_by(id=key, tenant=actor.tenant).with_for_update()
+            ).one()
+            if row.status != "pending" or row.expires <= int(time()):
+                raise HTTPException(409, "Request no longer pending")
+            status = "rejected"
+            if payload["approve"]:
+                target = people.get(row.target)
+                maker = people.get(row.requester)
+                if (
+                    not target
+                    or not target.active
+                    or not maker
+                    or not maker.active
+                    or "guard.request" not in maker.permissions
+                ):
+                    raise HTTPException(409, "Membership changed")
+                version = (
+                    db.scalar(select(members.c.version).filter_by(account=target.id))
+                    or 0
+                )
+                if (
+                    version != row.version
+                    or policy.roles.get(row.role, [] if not row.role else None)
+                    != row.permissions
+                ):
+                    raise HTTPException(409, "Role changed")
+                db.execute(members.delete().where(members.c.account == target.id))
+                db.execute(
+                    members.insert().values(
+                        account=target.id,
+                        role=row.role,
+                        permissions=row.permissions,
+                        version=version + 1,
+                    )
+                )
+                status = "approved"
+            db.execute(r.update().where(r.c.id == key).values(status=status))
+            if status == "approved":
+                policy.invalidate(db, target)
+            record(db, actor.tenant, "role." + status, actor.subject, row.target, key)
+            return {"status": status}

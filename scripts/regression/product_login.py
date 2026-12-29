@@ -40,7 +40,7 @@ public = (
 )
 
 
-def authenticate(client, product, **changes):
+def authenticate(client, product, *, factor=None, **changes):
     base = "/api/v1/" + product + "/auth/sso"
     start = client.get(base + "/start", params={"tenant": tenant})
     url = urlsplit(start.headers["location"])
@@ -96,6 +96,16 @@ def authenticate(client, product, **changes):
         == 401
     )
     response = client.post(base + "/finish", headers={"Origin": origin})
+    if factor:
+        import pyotp
+
+        assert response.status_code == 401 and response.json() == {"mfa_required": True}
+        now = int(time())
+        with patch("ithute_shared.security.time", return_value=now):
+            response = client.post(
+                base + "/finish",
+                headers={"Origin": origin, "X-Product-OTP": pyotp.TOTP(factor).at(now)},
+            )
     assert response.status_code == 200, response.text
     assert client.post(base + "/finish", headers={"Origin": origin}).status_code == 401
     return response.json()["token"]
@@ -171,15 +181,17 @@ def native(name, login):
     return app
 
 
-def run():
+def run(secured=False):
+    database = "guard_login_tmp" if secured else "login_tmp"
     port = int(os.environ["PGPORT"])
     engine = create_engine(
-        f"postgresql+psycopg://postgres@127.0.0.1:{port}/login_tmp",
+        f"postgresql+psycopg://postgres@127.0.0.1:{port}/{database}",
         hide_parameters=True,
     )
     assert len(PRODUCTS) == 14
     clients = {}
     tokens = {}
+    controls = {}
     for i, product in enumerate(PRODUCTS):
         if not i:
             initialize(engine, product)
@@ -193,8 +205,23 @@ def run():
                 conn.execute(CreateSchema(schema))
                 metadata.create_all(conn)
                 conn.execute(deployment.insert().values(product=product))
+        security = None
+        if secured:
+            from ithute_shared.security import (
+                ProductSecurity,
+                initialize as install_security,
+            )
+            import pyotp
+
+            seed = pyotp.random_base32()
+            install_security(db, product)
+            security = ProductSecurity(product, db, secret=lambda *_, value=seed: value)
+            controls[product] = (security, seed)
         login = ProductLogin(
-            product, db, identity=Identity(issuer, product, public, origin)
+            product,
+            db,
+            security=security,
+            identity=Identity(issuer, product, public, origin),
         )
         rights = {
             "accounting": "accounting.read",
@@ -285,6 +312,18 @@ def run():
                 headers={"Authorization": "Bearer " + token},
             ).status_code
             assert status == (200 if name == source else 401), (name, source, status)
+        if secured:
+            policy, seed = controls[name]
+            url = "/api/v1/" + name + "/tenants/" + tenant + "/security/sessions"
+            headers = {"Authorization": "Bearer " + tokens[name]}
+            assert client.get(url, headers=headers).json()[0]["method"] == "password"
+            policy.enroll(tenant, local, "fixture")
+            assert client.get(url, headers=headers).status_code == 401
+            verified = authenticate(client, name, factor=seed)
+            (entry,) = client.get(
+                url, headers={"Authorization": "Bearer " + verified}
+            ).json()
+            assert entry["mfa"] and entry["method"] == "sso"
         client.close()
     try:
         initialize(engine, PRODUCTS[0])
@@ -293,8 +332,12 @@ def run():
     else:
         raise AssertionError("Existing login schema overwritten")
     engine.dispose()
+    if secured:
+        print("14 independent security, revocation and SSO MFA flows passed")
     print("14 local and federated product flows and 196 audience checks passed")
 
 
 if __name__ == "__main__":
     run()
+    if "--security" in sys.argv:
+        run(secured=True)

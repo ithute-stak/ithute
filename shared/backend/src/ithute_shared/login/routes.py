@@ -3,6 +3,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.concurrency import run_in_threadpool
 from . import ProductLogin
+from ..security import device_type
 
 
 def install(app, access, login: ProductLogin):
@@ -12,10 +13,20 @@ def install(app, access, login: ProductLogin):
     headers = {"Cache-Control": "private, no-store"}
     capacity = BoundedSemaphore(2)
 
+    if login.security:
+        from ..security.routes import install as install_controls
+
+        install_controls(app, access, login)
+
     @app.get(prefix + "/methods")
     def methods():
         return JSONResponse(
-            {"local": True, "sso": login.identity is not None}, headers=headers
+            {
+                "local": True,
+                "security": login.security is not None,
+                "sso": login.identity is not None,
+            },
+            headers=headers,
         )
 
     @app.post(prefix + "/login")
@@ -36,7 +47,7 @@ def install(app, access, login: ProductLogin):
             data = json.loads(raw)
             if (
                 not isinstance(data, dict)
-                or set(data) != {"tenant", "username", "password"}
+                or (set(data) - {"code"}) != {"tenant", "username", "password"}
                 or not all(
                     isinstance(v, str) and 0 < len(v) <= 256 and "\x00" not in v
                     for v in data.values()
@@ -44,7 +55,12 @@ def install(app, access, login: ProductLogin):
             ):
                 raise ValueError()
             result = await run_in_threadpool(
-                login.local, data["tenant"], data["username"], data["password"]
+                login.local,
+                data["tenant"],
+                data["username"],
+                data["password"],
+                code=data.get("code"),
+                device=device_type(request),
             )
         except (ValueError, TypeError, RecursionError):
             result = None

@@ -44,7 +44,9 @@ def username(value):
 
 
 class ProductLogin:
-    def __init__(self, product, engine, *, identity=None, ttl=1800, legacy=None):
+    def __init__(
+        self, product, engine, *, identity=None, ttl=1800, legacy=None, security=None
+    ):
         if (
             not re.fullmatch("[a-z][a-z_]*", product)
             or type(ttl) != int
@@ -52,6 +54,17 @@ class ProductLogin:
         ):
             raise ValueError("Invalid login configuration")
         check(engine, product)
+        from ..security.storage import enabled
+
+        if (
+            enabled(engine) != (security is not None)
+            or security is not None
+            and (security.product != product or security.engine is not engine)
+        ):
+            raise ValueError(
+                "Security configuration does not match this product database"
+            )
+        self.security = security
         self.product = product
         self.engine = engine
         self.identity = identity
@@ -97,6 +110,11 @@ class ProductLogin:
                 )
             )
 
+            if self.security:
+                from ..security import record
+
+                record(db, tenant, "account.provisioned", target=subject)
+
     def change(self, tenant, subject, *, password=None, permissions=None, active=None):
         fields = {}
         if password is not None:
@@ -119,7 +137,15 @@ class ProductLogin:
             ).scalar_one()
             if fields:
                 db.execute(a.update().where(a.c.id == key).values(**fields))
-            db.execute(s.delete().where(s.c.account == key))
+            if self.security:
+                from ..security import record
+
+                self.security.invalidate(
+                    db, db.execute(select(a).filter_by(id=key)).one()
+                )
+                record(db, tenant, "account.changed", target=subject)
+            else:
+                db.execute(s.delete().where(s.c.account == key))
 
     def _issue(self, db, row, until=None):
         now = int(time())
@@ -142,7 +168,9 @@ class ProductLogin:
         )
         return {"token": token, "expires_at": expires}
 
-    def local(self, tenant, name, password):
+    def local(self, tenant, name, password, *, code=None, device="other"):
+        from ..security import record
+
         with self.engine.begin() as db:
             row = db.execute(
                 select(a)
@@ -154,10 +182,19 @@ class ProductLogin:
                 return None
             candidate = derive(password, row.salt if row and row.salt else "00" * 16)
             if not row or not row.active or not row.digest:
+                if self.security and row:
+                    record(db, tenant, "login.failed", row.subject)
                 return None
             update = a.update().where(a.c.id == row.id)
             if not compare_digest(candidate, row.digest):
                 count = row.failures + 1
+                if self.security:
+                    record(
+                        db,
+                        tenant,
+                        "login.blocked" if count >= 5 else "login.failed",
+                        row.subject,
+                    )
                 db.execute(
                     update.values(
                         failures=count,
@@ -168,7 +205,16 @@ class ProductLogin:
                 )
                 return None
             db.execute(update.values(failures=0, retry=0))
-            return self._issue(db, row)
+            if self.security:
+                verified = self.security.factor(db, row, code)
+                if verified is None:
+                    return None
+            issued = self._issue(db, row)
+            if self.security and issued:
+                self.security.track(
+                    db, row, fingerprint(issued["token"]), device, "password", verified
+                )
+            return issued
 
     def federated(self, tenant, issuer, subject, expires):
         if not self.identity or issuer != self.identity.issuer:
@@ -216,7 +262,12 @@ class ProductLogin:
                 self.product,
                 row.subject,
                 row.tenant,
-                frozenset(row.permissions),
+                frozenset(row.permissions)
+                | (
+                    self.security.role_permissions(db, row.id)
+                    if self.security
+                    else frozenset()
+                ),
                 row.expires,
             )
 
@@ -230,4 +281,20 @@ class ProductLogin:
 
     def logout(self, token):
         with self.engine.begin() as db:
+            if self.security:
+                from ..security import record, devices
+
+                row = db.execute(
+                    select(a)
+                    .join(s)
+                    .where(s.c.fingerprint == fingerprint(token))
+                    .with_for_update(of=a)
+                ).first()
+                if row:
+                    record(db, row.tenant, "session.logout", row.subject)
+                    db.execute(
+                        devices.delete().where(
+                            devices.c.fingerprint == fingerprint(token)
+                        )
+                    )
             db.execute(s.delete().where(s.c.fingerprint == fingerprint(token)))

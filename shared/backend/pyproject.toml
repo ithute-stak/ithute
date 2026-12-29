@@ -11,6 +11,7 @@ dependencies = ["fastapi>=0.115,<1", "sqlalchemy>=2,<3"]
 [project.optional-dependencies]
 test = ["httpx>=0.27,<0.29"]
 sso = ["PyJWT[crypto]>=2.10,<3", "httpx>=0.27,<0.29"]
+security = ["pyotp==2.9.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

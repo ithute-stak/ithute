@@ -12,7 +12,9 @@ import jwt
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
 from . import fingerprint
-from .storage import flows, sessions
+from .storage import flows, sessions, accounts
+from sqlalchemy import select
+from ..security import device_type
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,29 @@ def install(app, login, prefix):
             denied()
         fresh = login.prefix + token_urlsafe(32)
         with login.engine.begin() as db:
+            if login.security:
+                row = db.execute(
+                    select(accounts)
+                    .join(sessions)
+                    .where(
+                        sessions.c.fingerprint == fingerprint(token),
+                        sessions.c.issuer == provider.issuer,
+                        sessions.c.pending_until > int(time()),
+                        sessions.c.expires > int(time()),
+                        accounts.c.active.is_(True),
+                        accounts.c.issuer == provider.issuer,
+                        accounts.c.external_id == sessions.c.external_id,
+                    )
+                    .with_for_update(of=accounts)
+                ).first()
+                if not row:
+                    denied()
+                code = request.headers.get("x-product-otp")
+                verified = login.security.factor(db, row, code)
+                if verified is None:
+                    return JSONResponse(
+                        {"mfa_required": True}, status_code=401, headers=headers
+                    )
             expiry = db.execute(
                 sessions.update()
                 .where(
@@ -187,6 +212,10 @@ def install(app, login, prefix):
                 .values(fingerprint=fingerprint(fresh), pending_until=None)
                 .returning(sessions.c.expires)
             ).scalar_one_or_none()
+            if login.security and expiry:
+                login.security.track(
+                    db, row, fingerprint(fresh), device_type(request), "sso", verified
+                )
         if not expiry:
             denied()
         response = JSONResponse({"token": fresh, "expires_at": expiry}, headers=headers)

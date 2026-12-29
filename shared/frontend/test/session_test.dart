@@ -74,11 +74,12 @@ void main() {
     final client = MockClient((request) async {
       expect(request.followRedirects, isFalse);
       if (request.url.path.endsWith('/methods')) {
-        return http.Response('{"local":true,"sso":false}', 200);
+        return http.Response('{"local":true,"sso":false,"security":true}', 200);
       }
       if (request.url.path.endsWith('/login')) {
         expect(request.method, 'POST');
         expect(jsonDecode(request.body)['tenant'], 'a');
+        expect(jsonDecode(request.body)['code'], '123456');
         return http.Response('{"token":"local.billing.example"}', 200);
       }
       expect(request.headers['Authorization'], 'Bearer local.billing.example');
@@ -92,7 +93,7 @@ void main() {
     await tester.tap(find.text('Sign in to this product'));
     await tester.pumpAndSettle();
     expect(find.text('Continue with Ithute Identity'), findsNothing);
-    for (final entry in ['a', 'member', 'synthetic password'].asMap().entries) {
+    for (final entry in ['a', 'member', 'synthetic password', '123456'].asMap().entries) {
       await tester.enterText(find.byType(TextField).at(entry.key), entry.value);
     }
     await tester.tap(find.text('Sign in'));
