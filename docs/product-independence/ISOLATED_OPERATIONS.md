@@ -70,10 +70,10 @@ With PostgreSQL's btree_gist extension available, each backend's dependencies an
 | Hosting | 5 | 13 | Project, cancellation, quota release and competing database receipts |
 | Mail Operations | 9 | 14 | Mail routing, concurrent requests and independent review |
 | Operations | 6 | 15 | Incidents, thresholds and audit records |
-| iMail | 15 | 7 | Two mailboxes, a provider account and four scheduled jobs |
+| iMail | 15 | 9 | Two mailboxes, a provider account and six scheduled jobs |
 | Office | 1 | 9 | Encrypted revisions, concurrent edits and owner isolation |
 | Identity | 9 | 117 | MFA, local login, scoped audit pagination and revocation |
-| Security | 9 | 117 | MFA, local login, scoped audit pagination and revocation |
+| Security | 9 | 129 | MFA, audit pagination, pending request recovery and independent reviewer race |
 
 The table records the latest successful local fixtures for each product. To exercise a subset, supply distinct catalog names after --native. The Office drill uses a disposable Fernet key retained outside the dump and reopens every revision through the native VersionStore. A different owner and an unrelated key are rejected. This does not demonstrate recovery from an external key service. 
 
@@ -199,3 +199,15 @@ Include mail_operations in the native restore run. The queue snapshot provider i
 Run `python -I scripts/independence/rehearse.py --native domains` with the disposable prerequisites above. The simulated resolver verifies the synthetic claim. A package outage must leave the zone unchanged. Two cache lifetime edits for one revision must yield one success and one conflict. A stale full-zone update must fail too. Check that the address stays unchanged, publication remains false and the audit excludes record contents. Then compare all tables after restore.
 
 In products/domains/frontend run `flutter test test/app_test.dart` with the locked dependencies. Check the narrow layout, invalid input, cancellation, conflict, unavailable package, uncertain response, wrong domain ID and incorrect publication flag. Verify permissions with the backend suite as well. The metadata endpoint pages 25 records at a time. Refresh from the first page if another editor changes the list. Never apply these fixtures to a public zone.
+
+## Verify a restored role request
+
+Run `python -I scripts/independence/rehearse.py --native security identity` in the disposable harness. Security creates an MFA-protected requester and two independent reviewers. Restore a pending change after requester logout. Reject the obsolete session, requester, target, tenant mismatch and simulated expiry. In the valid window, race two different verified reviewers. Confirm one approval, one conflict, correct audit attribution, unchanged direct grants and invalidation of the old target session. Verify the assigned permission only after signing in again. A restored decision queue is a snapshot. Reconcile newer decisions, revocations and MFA events before considering any future operational use.
+
+## Compare an older iMail queue with newer acceptance records
+
+Keep all workers offline. The internal `ithute_imail.workers.recovery.reconcile_acceptance` function has no route, scheduler or startup binding. An independently authorized caller must first verify the transport acceptance, original tenant, mailbox, optional provider account, job UUID and exact sent timestamp against a trusted newer snapshot. The function cannot authenticate the receipt issuer. A read notification or an ambiguous timeout is insufficient.
+
+Run `python -I scripts/independence/rehearse.py --native imail` with disposable fixtures. The two new cases simulate a queued hosted job and an in-flight connected job already accepted after backup. Compare exact message bodies, recipients, sender scope, attachments and schedule. Preview inside a caller-owned transaction. Only the explicit apply rehearsal marks a matching restored row sent and clears its transient delivery secret. Roll back on discrepancies. Repeated or competing application must reconcile once. No message should reach a transport for these jobs. The original ambiguous job must remain unresolved. A matching local sent row records acceptance, without proving recipient delivery.
+
+Keep mismatches, invoices, draft-linked sends, copied credentials, missing receipts, post-snapshot changes and unsupported sources offline for separate review. Do not restart workers on the strength of one receipt. Reconcile the complete queue and verify external evidence independently. No external provider, key service or production data was used.

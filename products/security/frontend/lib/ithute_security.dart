@@ -2,6 +2,7 @@ import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
 import 'src/audit.dart';
+import 'src/propose.dart';
 
 class SecurityApp extends StatelessWidget {
   const SecurityApp({super.key});
@@ -12,6 +13,10 @@ class SecurityApp extends StatelessWidget {
       product: 'security',
       title: 'Security',
       workspace: auditPanel,
+      editor: ProductEditor(
+        'security', proposalPanel,
+        path: ['role-proposals'], permission: 'guard.request',
+      ),
       overview: ProductOverview('Security overview', 'summary', {
         'posture': 'Posture',
         'events_total': 'Events in 24 hours',

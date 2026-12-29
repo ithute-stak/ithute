@@ -3,7 +3,7 @@
 import secrets
 from time import time
 from fastapi import Depends, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from ..login import fingerprint
 from ..login.storage import accounts as a, sessions as s
 from . import record
@@ -74,32 +74,48 @@ def install(app, access, login):
             ]
 
     if access.review_other_sessions:
+
         @app.post(base + "/sign-out-others")
         def end_others(payload: dict, ctx=Depends(scope)):
             # Only opaque device IDs from the self-service listing are accepted.
             ids = payload.get("sessions")
-            if (set(payload) != {"sessions"} or not isinstance(ids, list)
-                    or not 1 <= len(ids) <= 256
-                    or any(not isinstance(key, str) or len(key) != 32 for key in ids)
-                    or len(set(ids)) != len(ids)):
+            if (
+                set(payload) != {"sessions"}
+                or not isinstance(ids, list)
+                or not 1 <= len(ids) <= 256
+                or any(not isinstance(key, str) or len(key) != 32 for key in ids)
+                or len(set(ids)) != len(ids)
+            ):
                 raise HTTPException(422, "Select distinct active sessions")
             with policy.engine.begin() as db:
                 actor = authorize(db, ctx)
                 rows = db.execute(
                     select(d.c.id, s.c.fingerprint)
-                    .select_from(s.outerjoin(d, (d.c.fingerprint == s.c.fingerprint)
-                                                & (d.c.account == s.c.account)))
-                    .where(s.c.account == actor.id, s.c.expires > int(time()),
-                           s.c.pending_until.is_(None))
+                    .select_from(
+                        s.outerjoin(
+                            d,
+                            (d.c.fingerprint == s.c.fingerprint)
+                            & (d.c.account == s.c.account),
+                        )
+                    )
+                    .where(
+                        s.c.account == actor.id,
+                        s.c.expires > int(time()),
+                        s.c.pending_until.is_(None),
+                    )
                 ).all()
                 current = [row for row in rows if row.fingerprint == ctx[1]]
                 others = [row for row in rows if row.fingerprint != ctx[1]]
-                if (len(current) != 1 or not current[0].id
-                        or {row.id for row in others} != set(ids)):
+                if (
+                    len(current) != 1
+                    or not current[0].id
+                    or {row.id for row in others} != set(ids)
+                ):
                     raise HTTPException(409, "Reload active sessions")
                 removed = db.execute(
                     s.delete().where(
-                        s.c.account == actor.id, s.c.fingerprint != ctx[1],
+                        s.c.account == actor.id,
+                        s.c.fingerprint != ctx[1],
                         s.c.fingerprint.in_([row.fingerprint for row in others]),
                     )
                 )
@@ -109,8 +125,18 @@ def install(app, access, login):
                 if removed.rowcount != len(ids) or cleared.rowcount != len(ids):
                     raise HTTPException(409, "Reload active sessions")
                 for key in ids:
-                    record(db, actor.tenant, "session.revoked", actor.subject, reference=key)
-            return {"product": login.product, "tenant": actor.tenant, "revoked": sorted(ids)}
+                    record(
+                        db,
+                        actor.tenant,
+                        "session.revoked",
+                        actor.subject,
+                        reference=key,
+                    )
+            return {
+                "product": login.product,
+                "tenant": actor.tenant,
+                "revoked": sorted(ids),
+            }
 
     @app.delete(base + "/sessions/{session_id}")
     def revoke(session_id: str, ctx=Depends(scope)):
@@ -196,22 +222,109 @@ def install(app, access, login):
             if not key:
                 raise HTTPException(404, "Unknown subject")
             version = db.scalar(select(members.c.version).filter_by(account=key)) or 0
-            ref = secrets.token_hex(16)
-            db.execute(
-                r.insert().values(
-                    id=ref,
-                    tenant=actor.tenant,
-                    requester=actor.subject,
-                    target=target,
-                    role=role,
-                    permissions=policy.roles.get(role, []),
-                    version=version,
-                    expires=int(time()) + 900,
-                    status="pending",
-                )
+            return {"id": enqueue(db, actor, target, role, version)}
+
+    def enqueue(db, actor, target, role, version):
+        ref = secrets.token_hex(16)
+        db.execute(
+            r.insert().values(
+                id=ref,
+                tenant=actor.tenant,
+                requester=actor.subject,
+                target=target,
+                role=role,
+                permissions=policy.roles.get(role, []),
+                version=version,
+                expires=int(time()) + 900,
+                status="pending",
             )
-            record(db, actor.tenant, "role.requested", actor.subject, target, ref)
-            return {"id": ref}
+        )
+        record(db, actor.tenant, "role.requested", actor.subject, target, ref)
+        return ref
+
+    @app.post(base + "/role-proposals")
+    def proposal(payload: dict, ctx=Depends(scope)):
+        """Review the current assignment first. Only enqueue an exact confirmation."""
+        target = payload.get("subject")
+        if (
+            not isinstance(target, str)
+            or not target
+            or not target.isprintable()
+            or target != target.strip()
+            or len(target) > 256
+        ):
+            raise HTTPException(422, "Expected a local subject")
+        preview = set(payload) == {"subject"}
+        if not preview and (
+            set(payload)
+            != {
+                "product",
+                "tenant",
+                "requester",
+                "subject",
+                "current",
+                "version",
+                "history",
+                "role",
+                "permissions",
+            }
+            or type(payload["version"]) is not int
+            or type(payload["history"]) is not int
+            or not isinstance(payload["role"], str)
+            or not isinstance(payload["permissions"], list)
+        ):
+            raise HTTPException(422, "Review the role and permissions first")
+        with policy.engine.begin() as db:
+            grant = ctx[0]
+            # Use the same principal ordering as decisions, including reciprocal requests.
+            people = dict(
+                db.execute(
+                    select(a.c.subject, a.c.id)
+                    .where(
+                        a.c.tenant == grant.tenant,
+                        a.c.active.is_(True),
+                        a.c.subject.in_([grant.subject, target]),
+                    )
+                    .order_by(a.c.id)
+                    .with_for_update()
+                )
+                .tuples()
+                .all()
+            )
+            actor = authorize(db, ctx, "guard.request")
+            if actor.subject == target:
+                raise HTTPException(403, "Independent requester required")
+            if target not in people:
+                raise HTTPException(404, "Unknown subject")
+            member = db.execute(
+                select(members).filter_by(account=people[target])
+            ).first()
+            history = select(r).filter_by(tenant=actor.tenant, target=target)
+            if db.execute(
+                history.where(r.c.status == "pending", r.c.expires > int(time()))
+            ).first():
+                raise HTTPException(409, "Another request is pending")
+            view = dict(
+                product=login.product,
+                tenant=actor.tenant,
+                requester=actor.subject,
+                subject=target,
+                current=member.role if member else "",
+                version=member.version if member else 0,
+                history=db.scalar(select(func.count()).select_from(history.subquery())),
+            )
+            if preview:
+                return dict(view, catalog=policy.roles)
+            role = payload["role"]
+            rights = policy.roles.get(role) if role else []
+            if (
+                rights is None
+                or role == view["current"]
+                or payload != dict(view, role=role, permissions=rights)
+            ):
+                raise HTTPException(409, "Role or account changed. Review again")
+            key = enqueue(db, actor, target, role, view["version"])
+            return dict(payload, id=key, status="pending")
 
     @app.post(base + "/requests/{key}/decision")
     def decide(key: str, payload: dict, ctx=Depends(scope)):

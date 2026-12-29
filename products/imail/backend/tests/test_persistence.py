@@ -147,6 +147,64 @@ class Persistence(unittest.TestCase):
                 raise AssertionError("Bad snapshot accepted")
         cls.counts = transfer.copy_snapshot(SOURCE, TARGET)
 
+    def test_restored_queue_acceptance_requires_the_exact_newer_message(self):
+        from dataclasses import replace
+        from ithute_imail.workers.delivery import Authority
+        from ithute_imail.workers.recovery import AcceptanceV1, reconcile_acceptance
+
+        now = datetime.now(UTC)
+        receipt = AcceptanceV1(self.tenant, self.owner, self.account, uuid4(), now)
+        fields = dict(
+            id=receipt.job,
+            mailbox_id=self.owner,
+            connected_account_id=self.account,
+            scheduled_at=now,
+            created_at=now,
+            source_key=str(self.account),
+            to_json=["example@example.invalid"],
+            attachments_json=[{"filename": "fixture"}],
+            body_text="Synthetic message",
+        )
+        with self.origin.begin() as connection:
+            connection.execute(
+                m.ScheduledMail.__table__.insert().values(
+                    **fields, status="sent", sent_at=now
+                )
+            )
+        policy = Authority(identity, identity)
+        with self.db.sessions() as db, db.begin():
+            item = m.ScheduledMail(**fields, status="queued")
+            policy.seal(item, db.get(m.Mailbox, self.owner), None)
+            db.add(item)
+            db.flush()
+
+            def check(value=receipt, apply=True):
+                return reconcile_acceptance(db, self.origin, value, policy, apply=apply)
+
+            self.assertEqual(check(apply=False), "would_reconcile")
+            self.assertEqual(item.status, "queued")
+            for mismatch in (
+                replace(receipt, tenant=self.other),
+                replace(receipt, account=None),
+                replace(receipt, mailbox=self.peer),
+                replace(receipt, job=self.job),
+            ):
+                with self.assertRaises(ValueError):
+                    check(mismatch)
+            item.attachments_json = []
+            with self.assertRaises(ValueError):
+                check()
+            self.assertEqual(item.status, "queued")
+            self.assertIsNotNone(item.auth_secret_encrypted)
+            item.attachments_json = fields["attachments_json"]
+            self.assertEqual(check(), "reconciled")
+            self.assertEqual(check(), "matched")
+            self.assertEqual(item.sent_at, now)
+            self.assertIsNone(item.auth_secret_encrypted)
+            db.rollback()
+        with self.db.sessions() as db:
+            self.assertIsNone(db.get(m.ScheduledMail, receipt.job))
+
     def test_migration_matches_models(self):
         from alembic.autogenerate import compare_metadata
         from alembic.migration import MigrationContext

@@ -174,6 +174,63 @@ def run():
         "hardware.read"
     }
     assert client.get(base + "/session", headers=other).status_code == 200
+    # A verified requester can preview a change without gaining review rights.
+    proposals = path + "/role-proposals"
+
+    def preview(name="member", auth=maker):
+        return client.post(proposals, json={"subject": name}, headers=auth)
+
+    assert preview(auth=member).status_code == 401
+    assert preview(auth=other).status_code == 403
+    assert preview("maker").status_code == 403
+    assert preview("absent").status_code == 404
+    result = preview()
+    assert result.status_code == 200, result.text
+    assert "no-store" in result.headers["cache-control"]
+    view = result.json()
+    assert view.pop("catalog") == {"operator": ["hardware.collect"]}
+    assert view["subject"] == "member" and view["current"] == ""
+    assert view["version"] == 2 and view["history"] == 3
+    assert client.get(queue, headers=checker).json() == []
+    change = dict(view, role="operator", permissions=["hardware.collect"])
+    for wrong, code_expected in (
+        (dict(version=True), 422),
+        (dict(version=0), 409),
+        (dict(permissions=["hardware.read"]), 409),
+        (dict(tenant="b"), 409),
+        (dict(requester="checker"), 409),
+        (dict(approve=True), 422),
+        (dict(role="unknown"), 409),
+        (dict(role="", permissions=[]), 409),
+    ):
+        assert (
+            client.post(proposals, json={**change, **wrong}, headers=maker).status_code
+            == code_expected
+        )
+
+    def submit(_):
+        with TestClient(app) as c:
+            return c.post(proposals, json=change, headers=maker)
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(submit, range(2)))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    saved = next(r.json() for r in responses if r.status_code == 200)
+    (pending,) = client.get(queue, headers=checker).json()
+    assert saved == dict(change, id=pending["id"], status="pending")
+    review = queue + "/" + saved["id"] + "/decision"
+    assert (
+        client.post(review, json=dict(approve=True), headers=maker).status_code == 403
+    )
+    assert (
+        client.post(review, json=dict(approve=False), headers=checker).status_code
+        == 200
+    )
+    assert submit(None).status_code == 409
+    assert client.get(queue, headers=checker).json() == []
+    print(
+        "Scoped role preview, concurrent submission, rejection and stale replay passed"
+    )
     for _ in range(5):
         assert (
             client.post(

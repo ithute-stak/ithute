@@ -532,6 +532,7 @@ def seed_mail(engine):
     from ithute_imail.persistence.repositories import MailboxRepository
     from ithute_imail.productivity.scheduler import bind
     from ithute_imail.workers.delivery import Authority
+    from ithute_imail.workers.recovery import AcceptanceV1, reconcile_acceptance
 
     key = Fernet.generate_key()
     hosted_secret, provider_secret = secrets.token_hex(20), secrets.token_hex(20)
@@ -560,6 +561,7 @@ def seed_mail(engine):
         ],
     }
     ids = {label: uuid4() for label in ("hosted", "connected", "uncertain", "copy")}
+    accepted_ids = {None: uuid4(), account: uuid4()}
     past = datetime.now(timezone.utc) - timedelta(hours=1)
     m.Base.metadata.create_all(engine)
     with sessionmaker(engine).begin() as db:
@@ -606,6 +608,14 @@ def seed_mail(engine):
             rows[name] = job
             db.add(job)
         rows["copy"].auth_secret_encrypted = rows["hosted"].auth_secret_encrypted
+        for linked_id, ident in accepted_ids.items():
+            item = m.ScheduledMail(
+                id=ident, mailbox_id=owner, connected_account_id=linked_id,
+                source_key=str(linked_id) if linked_id else "hosted",
+                scheduled_at=past, status="sending" if linked_id else "queued", **payload,
+            )
+            original.seal(item, box, hosted_secret)
+            db.add(item)
 
     def reopen(restored):
         sessions = sessionmaker(restored)
@@ -638,6 +648,68 @@ def seed_mail(engine):
                 pass
             else:
                 raise AssertionError("Unrelated key accepted")
+
+        # Simulate two independently confirmed acceptances AFTER the backup.
+        # Only the synthetic newer store is advanced. No transport is contacted.
+        from dataclasses import replace
+        from threading import Barrier
+        from concurrent.futures import ThreadPoolExecutor
+
+        sent_at = datetime.now(timezone.utc)
+        receipts = [AcceptanceV1(tenant, owner, linked_id, ident, sent_at)
+                    for linked_id, ident in accepted_ids.items()]
+
+        def reject(receipt):
+            with sessions.begin() as db:
+                try:
+                    reconcile_acceptance(db, engine, receipt, policy, apply=True)
+                except ValueError:
+                    return
+                raise AssertionError("Unmatched receipt accepted")
+
+        reject(receipts[0])
+        with sessionmaker(engine).begin() as db:
+            for receipt in receipts:
+                source = db.get(m.ScheduledMail, receipt.job)
+                source.status, source.sent_at, source.auth_secret_encrypted = "sent", sent_at, None
+        for receipt in receipts:
+            for wrong in (
+                dict(tenant=uuid4()), dict(mailbox=other), dict(account=uuid4()),
+                dict(job=uuid4()), dict(sent_at=sent_at + timedelta(seconds=1)),
+            ):
+                reject(replace(receipt, **wrong))
+            for field, changed in (
+                ("attachments_json", []), ("body_html", "<p>Changed</p>"),
+                ("to_json", ["outsider@example.invalid"]), ("status", "cancelled"),
+            ):
+                with sessions.begin() as db:
+                    setattr(db.get(m.ScheduledMail, receipt.job), field, changed)
+                    db.flush()
+                    try:
+                        reconcile_acceptance(db, engine, receipt, policy, apply=True)
+                    except ValueError:
+                        db.rollback()
+                    else:
+                        raise AssertionError("Receipt overwrote a changed message")
+            with sessions.begin() as db:
+                assert reconcile_acceptance(db, engine, receipt, policy) == "would_reconcile"
+                assert reconcile_acceptance(db, engine, receipt, policy, apply=True) == "reconciled"
+                db.rollback()
+            ready = Barrier(2)
+
+            def reconcile(_):
+                with sessions.begin() as db:
+                    ready.wait(timeout=15)
+                    return reconcile_acceptance(db, engine, receipt, policy, apply=True)
+
+            with ThreadPoolExecutor(2) as pool:
+                assert sorted(pool.map(reconcile, range(2))) == ["matched", "reconciled"]
+            with sessions.begin() as db:
+                assert reconcile_acceptance(db, engine, receipt, policy, apply=True) == "matched"
+                job = db.get(m.ScheduledMail, receipt.job)
+                assert job.status == "sent" and job.sent_at == sent_at
+                assert job.auth_secret_encrypted is None
+                assert job.attachments_json == payload["attachments_json"]
 
         attempts = []
 
@@ -835,14 +907,29 @@ def seed_other(product, engine):
         import pyotp
 
         seed = pyotp.random_base32()
+        maker_seed = pyotp.random_base32()
+        reviewer_seed = pyotp.random_base32()
 
         def policy(database):
             def lookup(tenant, subject, reference):
                 if (tenant, subject, reference) == ("synthetic", "auditor", "fixture"):
                     return seed
+                if product == "security" and (tenant, subject, reference) == (
+                    "synthetic",
+                    "maker",
+                    "maker-factor",
+                ):
+                    return maker_seed
+                if product == "security" and (tenant, subject, reference) == (
+                    "synthetic",
+                    "reviewer",
+                    "review-factor",
+                ):
+                    return reviewer_seed
                 return None
 
-            return ProductSecurity(product, database, secret=lookup)
+            roles = {"observer": ["security.inspect"]} if product == "security" else {}
+            return ProductSecurity(product, database, secret=lookup, roles=roles)
 
         operator = ProductLogin(product, engine, security=policy(engine))
         password = uuid4().hex
@@ -850,7 +937,11 @@ def seed_other(product, engine):
             "synthetic",
             "auditor",
             "audit@example.org",
-            ["guard.audit"],
+            (
+                ["guard.audit", "guard.review"]
+                if product == "security"
+                else ["guard.audit"]
+            ),
             password=password,
         )
         operator.security.enroll("synthetic", "auditor", "fixture")
@@ -869,6 +960,51 @@ def seed_other(product, engine):
             password=secret,
         )
         operator.logout(operator.local("second", "second@example.org", secret)["token"])
+        if product == "security":
+            reviewer_password = uuid4().hex
+            operator.provision(
+                "synthetic",
+                "reviewer",
+                "reviewer@example.org",
+                ["guard.review"],
+                password=reviewer_password,
+            )
+            operator.security.enroll("synthetic", "reviewer", "review-factor")
+            maker_password = uuid4().hex
+            operator.provision(
+                "synthetic",
+                "maker",
+                "maker@example.org",
+                ["guard.request", "guard.review"],
+                password=maker_password,
+            )
+            operator.security.enroll("synthetic", "maker", "maker-factor")
+            source_app = import_module("ithute_security").create_app(verify=operator)
+            endpoint = "/api/v1/security/tenants/synthetic/security"
+            from time import time as current_time
+            from unittest.mock import patch as fixed
+
+            issued = int(current_time())
+            with fixed("ithute_shared.security.time", return_value=issued):
+                maker_token = operator.local(
+                    "synthetic",
+                    "maker@example.org",
+                    maker_password,
+                    code=pyotp.TOTP(maker_seed).at(issued),
+                )["token"]
+            maker = {"Authorization": "Bearer " + maker_token}
+            with TestClient(source_app) as source_client:
+                proposal_url = endpoint + "/role-proposals"
+                view = source_client.post(
+                    proposal_url, headers=maker, json={"subject": "subject"}
+                ).json()
+                catalog = view.pop("catalog")
+                proposal = dict(view, role="observer", permissions=catalog["observer"])
+                saved = source_client.post(proposal_url, headers=maker, json=proposal)
+                assert saved.status_code == 200 and saved.json()["status"] == "pending"
+                request_id = saved.json()["id"]
+                assert operator.resolve(maker_token).tenant == "synthetic"
+                operator.logout(maker_token)
 
         def reopen(restored):
             from unittest.mock import patch
@@ -931,6 +1067,99 @@ def seed_other(product, engine):
                     for row in history
                 )
                 assert seed not in response.text and auditor not in response.text
+                if product == "security":
+                    from concurrent.futures import ThreadPoolExecutor
+                    from threading import Barrier
+                    from ithute_shared.security.storage import events
+
+                    queue = "/api/v1/security/tenants/synthetic/security/requests"
+                    pending = client.get(queue, headers=grant).json()
+                    assert [row["id"] for row in pending] == [request_id]
+                    assert pending[0]["permissions"] == ["security.inspect"]
+                    assert recovered.resolve(ordinary).permissions == {"security.read"}
+                    decision = queue + "/" + request_id + "/decision"
+
+                    def review(who):
+                        return client.post(
+                            decision, json={"approve": True}, headers=who
+                        )
+
+                    assert review(maker).status_code == 401
+                    step = max(now, issued + 30)
+                    with patch("ithute_shared.security.time", return_value=step):
+                        fresh_maker = recovered.local(
+                            "synthetic",
+                            "maker@example.org",
+                            maker_password,
+                            code=pyotp.TOTP(maker_seed).at(step),
+                        )["token"]
+                    assert review(headers(fresh_maker)).status_code == 403
+                    with patch(
+                        "ithute_shared.security.routes.time",
+                        return_value=pending[0]["expires"],
+                    ):
+                        assert client.get(queue, headers=grant).json() == []
+                        assert review(grant).status_code == 409
+                    assert review(headers(ordinary)).status_code == 403
+                    assert (
+                        client.get(
+                            queue.replace("/synthetic/", "/second/"), headers=grant
+                        ).status_code
+                        == 403
+                    )
+                    barrier = Barrier(2)
+
+                    with patch("ithute_shared.security.time", return_value=now):
+                        reviewer = recovered.local(
+                            "synthetic",
+                            "reviewer@example.org",
+                            reviewer_password,
+                            code=pyotp.TOTP(reviewer_seed).at(now),
+                        )["token"]
+                    assert (
+                        client.post(
+                            queue.replace("/requests", "/role-proposals"),
+                            json={"subject": "subject"},
+                            headers=headers(reviewer),
+                        ).status_code
+                        == 403
+                    )
+
+                    def confirm_role(who):
+                        barrier.wait(timeout=15)
+                        return review(who).status_code
+
+                    with ThreadPoolExecutor(2) as pool:
+                        decisions = list(
+                            pool.map(confirm_role, [grant, headers(reviewer)])
+                        )
+                        assert sorted(decisions) == [200, 409]
+                        winner = ("auditor", "reviewer")[decisions.index(200)]
+                    assert review(grant).status_code == 409
+                    assert client.get(queue, headers=grant).json() == []
+                    assert recovered.resolve(ordinary) is None
+                    ordinary = recovered.local(
+                        "synthetic", "fixture@example.org", secret
+                    )["token"]
+                    assert recovered.resolve(ordinary).permissions == {
+                        "security.read",
+                        "security.inspect",
+                    }
+                    with restored.connect() as db:
+                        actions = db.execute(
+                            select(events.c.action, events.c.actor)
+                            .where(
+                                events.c.tenant == "synthetic",
+                                events.c.reference == request_id,
+                            )
+                            .order_by(events.c.id)
+                        ).all()
+                        assert actions == [
+                            ("role.requested", "maker"),
+                            ("role.approved", winner),
+                        ]
+                    recovered.logout(fresh_maker)
+                    recovered.logout(reviewer)
                 recovered.logout(auditor)
                 assert client.get(path, headers=grant).status_code == 401
                 if product == "identity":
@@ -940,10 +1169,14 @@ def seed_other(product, engine):
                     endpoint = root + "/synthetic/security/"
                     active = headers(ordinary)
                     others = [
-                        recovered.local("synthetic", "fixture@example.org", secret)["token"]
+                        recovered.local("synthetic", "fixture@example.org", secret)[
+                            "token"
+                        ]
                         for _ in range(2)
                     ]
-                    second = recovered.local("second", "second@example.org", secret)["token"]
+                    second = recovered.local("second", "second@example.org", secret)[
+                        "token"
+                    ]
                     rows = client.get(endpoint + "sessions", headers=active).json()
                     reviewed = sorted(x["id"] for x in rows if not x["current"])
                     assert len(rows) == 3 and len(reviewed) == 2
@@ -952,7 +1185,8 @@ def seed_other(product, engine):
                     def confirm(_):
                         barrier.wait(timeout=15)
                         return client.post(
-                            endpoint + "sign-out-others", headers=active,
+                            endpoint + "sign-out-others",
+                            headers=active,
                             json={"sessions": reviewed},
                         )
 
@@ -961,18 +1195,24 @@ def seed_other(product, engine):
                     assert sorted(x.status_code for x in replies) == [200, 409]
                     receipt = next(x.json() for x in replies if x.status_code == 200)
                     assert receipt == {
-                        "product": product, "tenant": "synthetic", "revoked": reviewed,
+                        "product": product,
+                        "tenant": "synthetic",
+                        "revoked": reviewed,
                     }
                     assert all(recovered.resolve(value) is None for value in others)
                     assert recovered.resolve(ordinary).tenant == "synthetic"
                     assert recovered.resolve(second).tenant == "second"
                     recovered.logout(second)
                     from ithute_shared.security.storage import events
+
                     with restored.connect() as db:
-                        refs = db.scalars(select(events.c.reference).where(
-                            events.c.tenant == "synthetic", events.c.actor == "subject",
-                            events.c.action == "session.revoked",
-                        ))
+                        refs = db.scalars(
+                            select(events.c.reference).where(
+                                events.c.tenant == "synthetic",
+                                events.c.actor == "subject",
+                                events.c.action == "session.revoked",
+                            )
+                        )
                         assert sorted(refs) == reviewed
                 recovered.logout(ordinary)
 

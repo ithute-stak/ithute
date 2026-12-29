@@ -115,3 +115,9 @@ With queue read and review permissions, enter an item ID from a trusted deferred
 ## Edit a Domains draft
 
 Use a synthetic tenant with DNS read and management permissions and an active Domains package. Choose **Load draft records**, then select an existing record from a verified managed zone. Check the zone, name, record type, revision and current cache lifetime. Enter a different whole number of seconds from 60 to 86400. Choose **Cancel draft edit** to discard it or **Save draft lifetime** to update only that draft field. No DNS record is published. If the revision changed or confirmation is missing, reload and compare the saved value before trying again.
+
+## Propose a Security role change
+
+Use a disposable tenant with an MFA-verified local requester who has `guard.request`. Choose **Request a role change** and enter the exact **Local subject ID**. Select **Check assignment**. Compare the tenant, requester, target and current assignment. Choose a configured role and review the permissions, or choose **Remove assigned role**. Direct permissions remain in place. Cancel to discard or select **Submit for review**.
+
+A pending request grants no access. A separate MFA-verified reviewer with `guard.review` can inspect it under **Review role requests**. The requester and target cannot decide. Recheck the assignment after an approval using a fresh session. After an uncertain submission, ask the independent reviewer to check the queue before retrying. A conflict requires a fresh preview. No shared administrator or central service is required.

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:ithute_security/src/audit.dart';
+import 'package:ithute_security/src/propose.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ithute_security/ithute_security.dart';
@@ -63,4 +64,67 @@ void main() {
     expect(find.textContaining('Unable to verify'), findsOneWidget);
     expect(find.text('out-of-order'), findsNothing);
   });
+
+  for (final mode in ['new', 'remove', 'stale', 'mismatch', 'foreign', 'wrongSubject']) {
+    testWidgets('role proposal at 320px $mode', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final sent = <Map<String, dynamic>>[];
+      final snapshot = {
+        'product': 'security', 'tenant': 'local', 'requester': 'maker',
+        'subject': 'staff', 'version': 2, 'history': 3,
+        'current': mode == 'remove' ? 'observer' : '',
+      };
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: SingleChildScrollView(child: proposalPanel(
+          (path, query) async => throw StateError('Unexpected read'),
+          (fields) async {
+            sent.add(fields);
+            if (fields.length == 1) {
+              return {
+                ...snapshot,
+                if (mode == 'wrongSubject') 'subject': 'different',
+                'catalog': {'observer': [mode == 'foreign' ? 'billing.inspect' : 'security.inspect']},
+              };
+            }
+            if (mode == 'stale') throw const ProductRejected(409);
+            return {
+              ...fields, 'status': 'pending', 'id': '0123456789abcdef0123456789abcdef',
+              if (mode == 'mismatch') 'permissions': ['security.unrelated'],
+            };
+          },
+        )),
+      )));
+      Future<void> press(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      await press('Request a role change');
+      await press('Cancel role request');
+      expect(sent, isEmpty);
+      await press('Request a role change');
+      await tester.enterText(find.byType(TextField), 'staff');
+      await press('Check assignment');
+      expect(sent, [{'subject': 'staff'}]);
+      if (mode == 'foreign' || mode == 'wrongSubject') {
+        expect(find.textContaining('Cannot review'), findsOneWidget);
+        expect(find.text('Submit for review'), findsNothing);
+        return;
+      }
+      await press(mode == 'remove' ? 'Remove assigned role' : 'Choose observer');
+      if (mode != 'remove') expect(find.text('security.inspect'), findsOneWidget);
+      expect(sent.length, 1);
+      await press('Submit for review');
+      expect(sent.last, {
+        ...snapshot, 'role': mode == 'remove' ? '' : 'observer',
+        'permissions': mode == 'remove' ? [] : ['security.inspect'],
+      });
+      final status = mode == 'stale' ? 'Review the account again'
+          : mode == 'mismatch' ? 'Submission unconfirmed' : 'Pending independent review';
+      expect(find.textContaining(status), findsOneWidget);
+      expect(find.text('Submit for review'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
