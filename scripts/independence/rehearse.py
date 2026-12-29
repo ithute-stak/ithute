@@ -626,22 +626,27 @@ def seed_mail(engine):
         def forbidden(*args, **kwargs):
             raise AssertionError("Unexpected external operation")
 
-        scheduler = bind(
-            ConnectedMailAccount=m.ConnectedMailAccount,
-            ConnectedMailError=RuntimeError,
-            Mailbox=m.Mailbox,
-            MailboxStatus=m.MailboxStatus,
-            ScheduledMail=m.ScheduledMail,
-            SessionLocal=sessions,
-            authority=policy,
-            decrypt_secret=policy.decrypt,
-            config_for_account=lambda row, db: policy.decrypt(row.credential_encrypted),
-            send_connected=connected,
-            send_rich_message=hosted,
-            stage_invoices=lambda *args: None,
-            retire_sent_draft=forbidden,
-            start_worker=forbidden,
-        )
+        def worker(transport):
+            return bind(
+                ConnectedMailAccount=m.ConnectedMailAccount,
+                ConnectedMailError=RuntimeError,
+                Mailbox=m.Mailbox,
+                MailboxStatus=m.MailboxStatus,
+                ScheduledMail=m.ScheduledMail,
+                SessionLocal=sessionmaker(restored),
+                authority=authority(key),
+                decrypt_secret=policy.decrypt,
+                config_for_account=lambda row, db: policy.decrypt(
+                    row.credential_encrypted
+                ),
+                send_connected=connected,
+                send_rich_message=transport,
+                stage_invoices=lambda *args: None,
+                retire_sent_draft=forbidden,
+                start_worker=forbidden,
+            )
+
+        scheduler = worker(hosted)
         assert scheduler.process_due_scheduled_mail() == 3
         assert scheduler.process_due_scheduled_mail() == 0
         assert sorted(attempts) == ["connected", "hosted"]
@@ -654,6 +659,64 @@ def seed_mail(engine):
                     assert row.status == ("failed" if label == "copy" else "sent")
                     assert row.auth_secret_encrypted is None
                     assert (row.sent_at is None) == (label == "copy")
+
+        # Simulate a process exiting after transport acceptance, before the
+        # sender can record a receipt. The same job must never be auto-replayed.
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        class InterruptedAfterAcceptance(BaseException):
+            pass
+
+        accepted, release = Event(), Event()
+        interrupted = uuid4()
+        with sessions.begin() as db:
+            job = m.ScheduledMail(
+                id=interrupted,
+                mailbox_id=owner,
+                source_key="hosted",
+                scheduled_at=past,
+                status="queued",
+                **payload,
+            )
+            policy.seal(job, db.get(m.Mailbox, owner), hosted_secret)
+            db.add(job)
+
+        def lose_receipt(*args, **kwargs):
+            assert hosted(*args, **kwargs) == {"sent": True}
+            accepted.set()
+            if not release.wait(timeout=10):
+                raise AssertionError("Competing worker did not finish")
+            raise InterruptedAfterAcceptance()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(worker(lose_receipt).process_due_scheduled_mail)
+            try:
+                assert accepted.wait(timeout=10)
+                assert worker(hosted).process_due_scheduled_mail() == 0
+            finally:
+                release.set()
+            try:
+                first.result(timeout=10)
+            except InterruptedAfterAcceptance:
+                pass
+            else:
+                raise AssertionError("Expected interruption at the receipt boundary")
+
+        # Age only this disposable fixture past the legacy reclaim window.
+        with sessions.begin() as db:
+            job = db.get(m.ScheduledMail, interrupted)
+            assert job.status == "sending" and job.sent_at is None
+            job.updated_at = past
+        restored.dispose()
+        assert worker(hosted).process_due_scheduled_mail() == 0
+        assert sorted(attempts) == ["connected", "hosted", "hosted"]
+        with sessions() as db:
+            job = db.get(m.ScheduledMail, interrupted)
+            assert job.status == "sending" and job.sent_at is None
+            assert job.attachments_json == payload["attachments_json"]
+            assert db.get(m.ScheduledMail, ids["hosted"]).status == "sent"
+            assert db.get(m.ScheduledMail, ids["connected"]).status == "sent"
 
     return reopen
 

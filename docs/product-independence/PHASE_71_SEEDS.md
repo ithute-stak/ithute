@@ -62,13 +62,26 @@ The host support tables in `apps/backend/app/models/business.py` map to `Support
 
 Use `snapshot(source, scope)` and review `stage(connection, batch, scope)` in a target transaction. Compare status, priority, ticket number, assignment, timestamps, text and message counts privately. Require explicit operator authorisation before the apply option. Exact replay inserts nothing. A partial target, mismatched child, changed field or collision stops the import. The parent, children and one audit record share a savepoint. An injected child constraint failure left all three tables empty. Preserve the original source and target backup. This test does not cover real attachments, production data, changing source snapshots or staff identity mapping.
 
+## Customer Operations pending applications v1
+
+Run `python -m scripts.independence.test_application_seed` with the same isolated PostgreSQL and package prerequisites as the profile rehearsal. The fixture uses the synthetic company and plan from scripts/regression/customer_operations.py. No real application, membership or credential is included.
+
+The host records the application on public.tenants. See apps/backend/app/models/entities.py and the host flow in products/customer_operations/backend/src/ithute_customer_operations/applications.py. For a future reviewed migration, use a frozen offline copy consistent with the profile import. Obtain explicit approval of the tenant, the one applicant and their membership ID, profile ID, company name, plan code and original creation time. Independently confirm terms evidence and local plan mapping before admitting a row. No assent or licence can be inferred from membership. Never place that review file or the snapshot in Git.
+
+1. Pass the approved PendingV1 to `application_seed.snapshot(source, approved)`. The read-only query selects one active tenant requiring approval, with no previous decision or rejection metadata, one active tenant administrator and one matching profile. Multiple administrators block staging even when one is inactive. The projection excludes user credentials and profile contact fields.
+2. Compare the frozen snapshot with the approved record. Call `stage(connection, batch, approved)` in a transaction for a dry run. The standalone organisation and local applicant must be inactive. The product account and profile must already exist. There must be no trial. Tenant and applicant UUIDs remain intact. The membership ID verifies source ownership and is never imported as a grant.
+3. Only a separately authorised operator may request `apply=True` with an operator UUID. The operator owns commit or rollback. A savepoint pairs the pending application and one audit row. A replay accepts an exact match without a new event. A conflicting decision, plan, profile or applicant blocks the import. No plan is assigned and no notification is generated.
+4. Compare every mapped column, applicant visibility, trial and notification counts, audit actor, permissions and inactive state. Abort on drift. Restore the target into an isolated copy and repeat the checks. Keep the pre-import backup. Never delete existing rows to reverse a rehearsal.
+
+The synthetic run included a failed audit insert, full transaction rollback, overlapping imports, exact replay, owner and tenant denial, a different product database and a separate restore. Approved, rejected and ambiguous applications, terms history, incremental updates and staff identity links still require independent mappings.
+
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Profiles and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
-| Customer Operations | Applications, verified staff identity links, attachments and changes after the snapshot |
+| Customer Operations | Decided and ambiguous applications, terms history, verified staff identity links, attachments and changes after the snapshot |
 | Accounting | Companies, posting periods, accounts, journals and reconciled balances |
 | Billing | Plan versions, subscriptions, invoice lines and usage history |
 | Business Documents | Issuers, document numbering, revisions and encrypted assets |

@@ -85,3 +85,11 @@ Select a company in Accounting, open **Financial statements** and enter both dat
 ## Review Developer access
 
 With an elevated owner session and review permission, choose **Load access requests**. The list shows up to 50 of the oldest pending requests from other applicants in your tenant. Check the product, applicant ID, request ID and stated reason. Choose **Approve** or **Reject** and review the choice before confirming. **Cancel** leaves the request pending. The decision creates no key. Reload after a decision to see the next batch. If confirmation is missing, check the current review and audit record before retrying.
+
+## Review an application in Customer Operations
+
+Use a separate authorised owner account. Choose **Load application** and verify the company, applicant ID, submission time, plan code and trial duration against the application. If the plan is unavailable, reload after the provider recovers. Approval is disabled until the current tenant is eligible. Choose **Approve** and **Confirm approval** to record a local trial request, or **Reject**, enter the reason and confirm. Cancel to return without recording a decision. A plan change requires a fresh review. If the reply is lost, read the application again and inspect the audit history before taking further action. No money moves through this screen.
+
+## Set an equipment maintenance window
+
+An authorised hardware owner with read and management permissions can enter the exact tag and choose **Check equipment**. Verify the equipment name, server ID and previous deadline. Enter the end time in UTC using YYYY-MM-DD HH:mm and choose **Review deadline**. Confirm only after checking the UTC value. The stored window suppresses the open incident indication while readings continue. It does not resolve the incident, contact a server or perform maintenance. To end the window, check the tag again, choose **Clear window** and confirm. A stale response or concurrent edit requires a new lookup.

@@ -36,7 +36,7 @@ def run():
         db.add_all(Account(tenant_id=t) for t in (tenant, other))
 
     async def verify(token):
-        staff = token != "customer"
+        staff = token not in ("customer", "second_customer")
         rights = (
             {"customer.read", "platform.owner"}
             if staff
@@ -45,14 +45,21 @@ def run():
         return ProductSession(
             "customer_operations",
             str(owner if staff else user),
-            str(other if token == "other" else tenant),
+            str(other if token in ("other", "second_customer") else tenant),
             frozenset(rights),
             int(time.time()) + 120,
         )
 
+    offline = False
+
+    def plan(t, c):
+        if offline:
+            raise TimeoutError("Synthetic plan service outage")
+        return Plan(t, c, True, False)
+
     service = Customers(
         sessions,
-        lambda t, c: Plan(t, c, True, False),
+        plan,
         lambda *_: None,
         lambda *_: False,
     )
@@ -130,6 +137,54 @@ def run():
             == actions.count("customer.application.create")
             == 1
         )
+    # A different tenant exercises the reviewed POST path from pending state.
+    with TestClient(create_app(service=service, verify=verify)) as client:
+        root = f"/api/v1/customer_operations/tenants/{other}"
+        client.headers["Authorization"] = "Bearer second_customer"
+        assert (
+            client.post(
+                root + "/application",
+                json=dict(
+                    company_name="Another", plan_code="test", terms_accepted=True
+                ),
+            ).status_code
+            == 201
+        )
+        client.headers["Authorization"] = "Bearer other"
+        review = root + "/application/review"
+        decision = dict(client.get(review).json(), status="approved")
+        assert decision["trial_days"] == 14
+        offline = True
+        assert client.get(review).json()["trial_days"] is None
+        assert client.post(review, json=decision).status_code == 503
+        with sessions() as db:
+            assert (
+                db.scalar(select(TrialRequest).where(TrialRequest.tenant_id == other))
+                is None
+            )
+            assert (
+                "customer.application.approved"
+                not in db.scalars(
+                    select(AuditLog.action).where(AuditLog.tenant_id == other)
+                ).all()
+            )
+        offline = False
+        assert race(lambda i: client.post(review, json=decision)) == [200, 200]
+        assert client.get(review).json()["status"] == "approved"
+
+    with sessions() as db:
+        for org in (tenant, other):
+            trial = db.scalars(
+                select(TrialRequest).where(TrialRequest.tenant_id == org)
+            ).one()
+            assert trial.period_days == 14
+            assert (
+                list(
+                    db.scalars(select(AuditLog.action).where(AuditLog.tenant_id == org))
+                ).count("customer.application.approved")
+                == 1
+            )
+    print("Customer Operations reviewed decision race and provider outage passed")
     print(
         "Customer Operations profile retention, ticket isolation and concurrent approvals passed"
     )

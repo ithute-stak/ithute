@@ -145,3 +145,62 @@ class Workflows(unittest.TestCase):
         self.assertEqual(len(detail["readings"]), 3)
         self.assertEqual(detail["incidents"][0]["resolved"], self.sample.issued)
         self.assertTrue(detail["retired"])
+
+    def test_checked_maintenance_deadline_and_expiry(self):
+        from unittest.mock import patch
+
+        path = self.base + "/maintenance"
+        row = self.client.get(self.item).json()
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        deadline = int(time()) + 300
+        change = dict(
+            equipment_id=row["id"],
+            server_id=row["server_id"],
+            tag=row["tag"],
+            previous=None,
+            until=deadline,
+        )
+
+        def suppressed():
+            (incident,) = self.client.get(self.item).json()["incidents"]
+            self.assertIsNone(incident["resolved"])
+            return incident["suppressed"]
+
+        self.assertFalse(suppressed())
+        for values, code in [
+            ({"tag": "OTHER"}, 409),
+            ({"server_id": str(uuid4())}, 409),
+            ({"previous": deadline}, 409),
+            ({"until": False}, 422),
+            ({"until": 0}, 422),
+            ({"until": 2147483648}, 422),
+            ({"until": None}, 409),
+        ]:
+            self.assertEqual(
+                self.client.post(path, json=change | values).status_code, code
+            )
+        self.rights.remove("hardware.manage")
+        self.assertEqual(self.client.post(path, json=change).status_code, 403)
+        self.rights.add("hardware.manage")
+        response = self.client.post(
+            path.replace(str(self.tenant), str(self.other)),
+            headers={"Authorization": f"Bearer {self.other}"},
+            json=change,
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.client.post(path, json=change).status_code, 200)
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
+        self.assertTrue(suppressed())
+        with patch("ithute_hardware.api.time", return_value=deadline):
+            self.assertFalse(suppressed())
+        self.assertEqual(
+            self.client.post(
+                path, json=change | dict(previous=deadline, until=None)
+            ).status_code,
+            200,
+        )
+        self.assertFalse(suppressed())
+        with self.sessions() as db:
+            self.assertEqual(
+                list(db.scalars(select(Audit.action))).count("maintenance"), 2
+            )

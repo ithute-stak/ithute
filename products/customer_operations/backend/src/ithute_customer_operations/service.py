@@ -7,6 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 from . import storage as m
 
+# Compatibility default for existing plan adapters that omit the duration.
+DEFAULT_TRIAL_DAYS = 14
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -14,6 +17,7 @@ class Plan:
     code: str
     active: bool
     subscribed: bool
+    trial_days: int = DEFAULT_TRIAL_DAYS
 
 
 @dataclass(frozen=True)
@@ -31,14 +35,21 @@ class Customers:
     staff: Callable[[UUID, UUID], bool]
 
     def available(self, tenant, code):
-        plan = self.plan(tenant, code)
+        try:
+            plan = self.plan(tenant, code)
+        except OSError:
+            raise HTTPException(503, "Plan provider unavailable") from None
+        days = getattr(plan, "trial_days", DEFAULT_TRIAL_DAYS)
         if (
             not plan
             or (plan.tenant_id, plan.code) != (tenant, code)
             or plan.active is not True
             or plan.subscribed is not False
+            or type(days) is not int
+            or not 1 <= days <= 2147483647
         ):
             raise HTTPException(409, "Requested plan unavailable or already subscribed")
+        return days
 
 
 def scoped_row(scope, model, key):
@@ -90,19 +101,42 @@ def application(scope):
     return row
 
 
-def decide(service, scope, payload):
+def decide(service, scope, payload, *, expected=None):
     db, tenant, actor = scope
     row = application(scope)
     if row.applicant == actor.id:
         raise HTTPException(403, "Independent reviewer required")
+    if expected is not None and (
+        tenant,
+        row.applicant,
+        row.company_name,
+        row.plan_code,
+        row.created_at,
+    ) != (
+        expected.tenant_id,
+        expected.applicant,
+        expected.company_name,
+        expected.plan_code,
+        expected.created_at,
+    ):
+        raise HTTPException(409, "Application details changed")
     if row.status != "pending":
         if (row.status, row.reason) != (payload.status, payload.reason):
             raise HTTPException(409, "Application already decided")
+        if expected is not None and row.status == "approved":
+            trial = db.get(m.TrialRequest, tenant)
+            if not trial or (trial.period_days, trial.plan_code) != (
+                expected.trial_days,
+                row.plan_code,
+            ):
+                raise HTTPException(409, "Trial terms changed")
         return {"status": row.status}
     if payload.status == "approved":
-        service.available(tenant, row.plan_code)
+        days = service.available(tenant, row.plan_code)
+        if expected is not None and expected.trial_days != days:
+            raise HTTPException(409, "Trial terms changed")
         db.add(
-            m.TrialRequest(tenant_id=tenant, plan_code=row.plan_code, period_days=14)
+            m.TrialRequest(tenant_id=tenant, plan_code=row.plan_code, period_days=days)
         )
     row.status = payload.status
     row.reason = payload.reason

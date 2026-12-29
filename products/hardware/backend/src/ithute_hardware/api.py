@@ -19,6 +19,13 @@ class Maintenance(BaseModel):
     until: int | None = Field(strict=True)
 
 
+class Window(Maintenance):
+    equipment_id: UUID
+    server_id: UUID
+    tag: str = Field(pattern="^[A-Z0-9._-]{1,80}$")
+    previous: int | None = Field(strict=True)
+
+
 def inventory(row):
     return dict(
         id=row.id,
@@ -137,6 +144,7 @@ def install(app, access, service):
             .order_by(m.Incident.opened.desc())
             .limit(96)
         )
+        maintenance_active = (row.maintenance_until or 0) > int(time())
         return dict(
             **inventory(row),
             readings=[report(x) for x in samples],
@@ -147,7 +155,9 @@ def install(app, access, service):
                     resolved=x.resolved,
                     severity=x.severity,
                     summary=x.summary,
-                    suppressed=x.suppressed,
+                    suppressed=(
+                        x.suppressed if x.resolved is not None else maintenance_active
+                    ),
                     acknowledged_by=x.acknowledged_by,
                 )
                 for x in incidents
@@ -178,8 +188,31 @@ def install(app, access, service):
         if payload.until is not None and not int(time()) < payload.until <= 2147483647:
             raise HTTPException(422, "Invalid maintenance deadline")
         row.maintenance_until = payload.until
+        incident = open_incident(scope[0], row)
+        if incident is not None:
+            incident.suppressed = payload.until is not None
         save(scope, row, "maintenance", equipment_id)
         return {"until": payload.until}
+
+    @app.post(prefix + "/maintenance")
+    def review_window(payload: Window, scope=manage):
+        row = equipment(scope, payload.equipment_id, True)
+        if (row.tag, row.server_id, row.maintenance_until) != (
+            payload.tag,
+            payload.server_id,
+            payload.previous,
+        ):
+            raise HTTPException(409, "Equipment or maintenance window changed")
+        if payload.until == payload.previous:
+            raise HTTPException(409, "Window unchanged")
+        result = maintenance(payload.equipment_id, payload, scope)
+        return dict(
+            **result,
+            tenant_id=scope[1],
+            equipment_id=payload.equipment_id,
+            server_id=payload.server_id,
+            tag=payload.tag,
+        )
 
     @app.post(item + "/retire")
     def retire(equipment_id: UUID, scope=manage):

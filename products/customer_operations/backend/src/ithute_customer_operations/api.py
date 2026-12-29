@@ -1,3 +1,4 @@
+from datetime import datetime
 from types import SimpleNamespace
 from uuid import UUID
 from typing import Literal
@@ -35,6 +36,21 @@ class Decision(Input):
     def reason_required(self):
         if (self.status == "rejected") != (self.reason is not None):
             raise ValueError("A reason is required only for rejection")
+        return self
+
+
+class ReviewedDecision(Decision):
+    tenant_id: UUID
+    applicant: UUID
+    company_name: str = Field(min_length=2, max_length=150)
+    plan_code: str = Field(min_length=2, max_length=50)
+    created_at: datetime
+    trial_days: int | None = Field(default=None, strict=True, ge=1, le=2147483647)
+
+    @model_validator(mode="after")
+    def check_duration(self):
+        if (self.status == "approved") != (self.trial_days is not None):
+            raise ValueError("Confirm the current trial length only for approval")
         return self
 
 
@@ -117,6 +133,42 @@ def install(app, access, service):
     @app.put(root + "/application/decision")
     def decision(payload: Decision, scope=owner):
         return decide(service, scope, payload)
+
+    @app.get(root + "/application/review")
+    def review(scope=read):
+        if not scope[2].is_platform_owner:
+            raise HTTPException(403, "Owner review required")
+        row = application(scope)
+        if row.applicant == scope[2].id:
+            raise HTTPException(403, "Independent reviewer required")
+        if row.status != "pending":
+            return {"status": row.status, "tenant_id": scope[1]}
+        try:
+            days = service.available(scope[1], row.plan_code)
+        except HTTPException as exc:
+            if exc.status_code not in (409, 503):
+                raise
+            days = None
+        return dict(
+            status=row.status,
+            tenant_id=scope[1],
+            applicant=row.applicant,
+            company_name=row.company_name,
+            plan_code=row.plan_code,
+            created_at=row.created_at,
+            trial_days=days,
+        )
+
+    @app.post(root + "/application/review")
+    def reviewed(payload: ReviewedDecision, scope=owner):
+        result = decide(service, scope, payload, expected=payload)
+        return dict(
+            **result,
+            tenant_id=scope[1],
+            applicant=payload.applicant,
+            plan_code=payload.plan_code,
+            trial_days=payload.trial_days,
+        )
 
     @app.get(root + "/profile")
     def profile(scope=read):

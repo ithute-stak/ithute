@@ -241,3 +241,59 @@ class CustomerCases(TestCase):
         self.assertEqual(
             self.c.get(self.root + "/status").json()["status"], "operational"
         )
+
+    def test_reviewed_terms_and_owner_match(self):
+        self.login("applicant")
+        self.assertEqual(self.c.post(self.app, json=self.data).status_code, 201)
+        path = self.app + "/review"
+        for token in ("member", "self"):
+            self.login(token)
+            self.assertEqual(self.c.get(path).status_code, 403)
+        self.login("owner")
+        self.plan = Plan(self.tenant, "business", True, False, 21)
+        response = self.c.get(path)
+        self.assertIn("no-store", response.headers["cache-control"])
+        decision = dict(response.json(), status="approved")
+        self.assertEqual(decision["trial_days"], 21)
+        for field, value in [
+            ("tenant_id", str(self.other)),
+            ("applicant", str(self.staff)),
+            ("company_name", "Wrong"),
+            ("plan_code", "another"),
+            ("trial_days", 17),
+            ("created_at", "2001-01-01T00:00:00Z"),
+        ]:
+            self.assertEqual(
+                self.c.post(path, json={**decision, field: value}).status_code, 409
+            )
+        for days in (False, -1, 0, 2**31):
+            self.plan = Plan(self.tenant, "business", True, False, days)
+            self.assertIsNone(self.c.get(path).json()["trial_days"])
+            self.assertEqual(self.c.post(path, json=decision).status_code, 409)
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(TrialRequest)))
+        self.plan = Plan(self.tenant, "business", True, False, 21)
+        for _ in range(2):
+            self.assertEqual(
+                self.c.post(path, json=decision).json()["status"], "approved"
+            )
+        self.assertEqual(
+            self.c.post(path, json=dict(decision, trial_days=14)).status_code, 409
+        )
+        with self.sessions() as db:
+            self.assertEqual(db.scalars(select(TrialRequest)).one().period_days, 21)
+
+    def test_reject_when_plan_is_no_longer_available(self):
+        self.login("applicant")
+        self.c.post(self.app, json=self.data)
+        self.login("owner")
+        self.plan = None
+        path = self.app + "/review"
+        review = self.c.get(path).json()
+        self.assertIsNone(review["trial_days"])
+        review["status"] = "rejected"
+        self.assertEqual(self.c.post(path, json=review).status_code, 422)
+        review["reason"] = "Plan retired"
+        self.assertEqual(self.c.post(path, json=review).status_code, 200)
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(TrialRequest)))

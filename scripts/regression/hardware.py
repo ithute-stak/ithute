@@ -126,6 +126,30 @@ def run():
         assert db.scalars(select(Reading.nonce)).one() == value.nonce
         assert db.scalars(select(Incident.severity)).one() == "critical"
         assert sorted(db.scalars(select(Audit.action))) == ["collect", "register"]
+    # Four reviewers see the same prior window. Only one can change it.
+    window = dict(
+        equipment_id=row["id"],
+        server_id=str(server),
+        tag=row["tag"],
+        previous=None,
+        until=int(time()) + 180,
+    )
+    result = race(url + "/maintenance", 200, json=window)
+    assert result["until"] == window["until"] and result["equipment_id"] == row["id"]
+    with sessions() as db:
+        assert db.scalars(select(Incident)).one().suppressed
+        assert db.scalars(select(Equipment)).one().maintenance_until == window["until"]
+        assert list(db.scalars(select(Audit.action))).count("maintenance") == 1
+    race(
+        url + "/maintenance",
+        200,
+        json=window | dict(previous=window["until"], until=None),
+    )
+    with sessions() as db:
+        assert not db.scalars(select(Incident)).one().suppressed
+        assert db.scalars(select(Equipment)).one().maintenance_until is None
+        assert list(db.scalars(select(Audit.action))).count("maintenance") == 2
+    print("Hardware maintenance start and clear races passed")
     engine.dispose()
     print("Hardware inventory, reading races and schema preservation passed")
 

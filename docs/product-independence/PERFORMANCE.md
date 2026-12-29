@@ -40,3 +40,15 @@ Median login times ranged from 728.83 to 1,547.28 ms. At least one login exceede
 The fourth product in each run had the highest concurrent read p95. Customer Operations measured 415.28 and 600.73 ms in the first two runs. It measured 88.57 ms when run in reverse order. Mail Operations moved to fourth and measured 375.16 ms. This suggests a timing or position effect. The measurements do not establish a cause. Profile connection checkout, request scheduling and the database on a dedicated runner with randomized product order before attributing the variation to any product.
 
 These in-process requests used FastAPI TestClient and loopback PostgreSQL on a shared executor. No other local test suite was intentionally run in parallel with these samples. The exercise excludes browser rendering, external networks, native product transactions, SSO and MFA. It cannot establish production throughput, latency targets or capacity. Compare each product against a representative business operation and dataset before release.
+
+## Standalone workflow reads
+
+Run `python -m scripts.independence.measure_workflows` with the same PostgreSQL tools and shared login prerequisites, plus the Customer Operations, Developer and Hardware backend packages. One isolated run on the draft changes following 12886d3 produced these results in milliseconds. Each row used a new database, one authenticated local reviewer and two organisations. Each of four clients warmed up once. The 30 serial and 40 concurrent reads per product verified the response data and no-store header. A second-tenant path was denied and the revoked session returned 401. All 210 timed requests passed. No other local suite ran alongside these samples.
+
+| Product and operation | Serial median | Serial p95 | Four-client median | Four-client p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Customer Operations application with simulated plan | 24.27 | 37.68 | 60.31 | 235.20 |
+| Developer pending access reviews | 23.90 | 37.77 | 75.58 | 131.50 |
+| Hardware equipment list | 25.98 | 39.49 | 94.89 | 223.58 |
+
+Each organisation had one application, 25 access requests or 25 devices in its respective test. Login, fixture creation and session revocation were outside the timed interval. FastAPI TestClient and loopback PostgreSQL exclude network and browser delays. This small sample cannot establish a service objective or support a change to the existing readiness scores. Repeat under representative data volumes before capacity planning.
