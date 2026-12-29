@@ -62,16 +62,16 @@ With PostgreSQL's btree_gist extension available, each backend's dependencies an
 | Local exercise | Tables | Rows | Coverage |
 | --- | ---: | ---: | --- |
 | Billing | 5 | 9 | Concurrency and replay fixture |
-| Business Documents | 7 | 15 | Numbering, permissions, encrypted delivery note and PDF regeneration |
-| Customer Operations | 10 | 14 | Profile and approval fixture |
-| Developer | 6 | 8 | Quota and revocation fixture |
-| Domains | 8 | 9 | Zone ownership and quota fixture |
-| Hardware | 5 | 6 | Equipment and telemetry fixture |
-| Hosting | 5 | 6 | Project and database request fixture |
-| Mail Operations | 9 | 6 | Mail routing and review fixture |
-| Operations | 6 | 14 | Incidents and audit records |
+| Business Documents | 7 | 30 | Numbering, permissions, quotation race, five encrypted formats and PDF regeneration |
+| Customer Operations | 10 | 19 | Profile, pending application and review fixture |
+| Developer | 6 | 11 | Quota, independent review and revocation fixture |
+| Domains | 8 | 20 | Zone ownership and quota fixture |
+| Hardware | 5 | 8 | Equipment, telemetry and maintenance fixture |
+| Hosting | 5 | 13 | Project, cancellation, quota release and competing database receipts |
+| Mail Operations | 9 | 14 | Mail routing, concurrent requests and independent review |
+| Operations | 6 | 15 | Incidents, thresholds and audit records |
 | iMail | 15 | 7 | Two mailboxes, a provider account and four scheduled jobs |
-| Office | 1 | 6 | Two encrypted revisions of each supported Office format |
+| Office | 1 | 9 | Encrypted revisions, concurrent edits and owner isolation |
 | Identity | 9 | 117 | MFA, local login, scoped audit pagination and revocation |
 | Security | 9 | 117 | MFA, local login, scoped audit pagination and revocation |
 
@@ -87,9 +87,11 @@ Run `python scripts/independence/verify_kits.py` in a full Git checkout. It buil
 
 Run the Accounting standalone test script only in its disposable PostgreSQL cluster. The test uses a new recovery database and restores database-level connection policy separately from the schema and data. As books_api it checks the revision role, active row security, no access before setting scope, one viewer membership in one company, no audit visibility and no membership update grant. A rollback must clear scope on the same connection. The success message is "Accounting restored runtime privileges and viewer isolation passed". This drill reuses sandbox roles. Recreating external credentials and key material is outside this check.
 
-## Delivery note recovery
+## Business document recovery
 
-Use `python -I scripts/independence/rehearse.py --native business_documents` in the isolated regression environment. Run the Python interpreter with the shared backend and dependencies installed and local PostgreSQL utilities on PATH. The drill creates its own cluster. It preserves the concurrent numbering and ownership tests and adds one encrypted delivery note with a separate in-memory key. After restore, the owner must recover the same data and revision, generate a syntactically bounded PDF with the same filename and summary, and reject a different owner or key. This checks regeneration, not exact PDF bytes, visual equivalence or recovery of a production key. No relay is installed.
+Use `python -I scripts/independence/rehearse.py --native business_documents` in the isolated regression environment. Run the Python interpreter with the shared backend and dependencies installed and local PostgreSQL utilities on PATH. The drill creates its own cluster. It preserves concurrent numbering and ownership checks. Two quotation editors must produce one saved revision, one conflict and no change to other fields. A separate in-memory key protects a delivery note, quotation, invoice, receipt and payslip. After restore, compare every decrypted model and revision. Check PDF boundaries, filename and summary. Reject a foreign owner or wrong key for each record. For each priced record, simulate an incorrect total by one cent and require rejection before re-rendering with the correct totals. The delivery note must never call the totals provider. No relay is installed. Exact PDF bytes, visual equivalence, external totals and operational key recovery remain unverified.
+
+Run `python -I scripts/regression/business_documents.py` only in the repository's disposable PostgreSQL regression harness. The dedicated backend tests also check unreadable totals responses and both delivery routes. A failed preview or update must return 503 without disclosing provider content or advancing the revision. Reopen after ambiguous responses. Never infer acceptance from an HTTP timeout.
 
 Run `python -I scripts/independence/check_readiness.py` to check catalog coverage, score ranges, sums, rounding and gaps. Add `--require-target` to return a nonzero status while any product is below 152 points. This command checks the review's arithmetic. Human judgement is still required to assess the evidence.
 

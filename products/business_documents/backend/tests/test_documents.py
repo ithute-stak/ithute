@@ -75,6 +75,9 @@ class Workflows(unittest.TestCase):
 
         async def verify(token):
             rights = {"documents.read"}
+            if token == "write-only":
+                token = "writer"
+                rights.clear()
             if token == "writer":
                 rights.add("documents.write")
             return ProductSession(
@@ -136,6 +139,108 @@ class Workflows(unittest.TestCase):
         self.assertEqual(self.call("documents", update).json()["revision"], 2)
         self.assertEqual(self.call("documents", update).status_code, 409)
         self.assertEqual(self.call(path).json()["data"]["party"], "Updated")
+
+    def test_quotation_deadline_requires_an_exact_untracked_revision(self):
+        doc = dict(payload("quotation"), reference="QTN-01")
+        saved = self.call("documents", dict(data=doc)).json()
+        path = "documents/" + saved["id"]
+        original = self.call(path).json()["data"]
+        request = dict(
+            saved,
+            kind="quotation",
+            reference="QTN-01",
+            previous=doc["detail"],
+            detail="2027-01-11",
+        )
+        for update, status in (
+            (dict(reference="QTN-02"), 409),
+            (dict(previous="2026-12-19"), 409),
+            (dict(detail="2026-02-30"), 422),
+            (dict(detail="2026-12-09"), 422),
+            (dict(detail="2026-12-20"), 422),
+            (dict(detail="20270111"), 422),
+            (dict(party="Changed"), 422),
+            (dict(kind="invoice"), 422),
+            (dict(revision=2), 409),
+        ):
+            result = self.call("document-detail", {**request, **update})
+            self.assertEqual(result.status_code, status, result.text)
+        for token in ("other", "write-only", "inactive"):
+            self.assertEqual(
+                self.call("document-detail", request, token=token).status_code, 403
+            )
+        with patch.object(
+            self.service.store,
+            "read",
+            return_value={
+                "data": archive.Document.model_validate(original),
+                "tracked": True,
+                "revision": 1,
+            },
+        ):
+            self.assertEqual(self.call("document-detail", request).status_code, 409)
+        self.assertEqual(
+            self.call("document-detail", request, tenant=uuid4()).status_code, 403
+        )
+        self.assertEqual(
+            self.call("delivery-detail", saved | {"detail": "test"}).status_code, 409
+        )
+        self.worker.return_value.json.return_value = {}
+        self.assertEqual(self.call("document-detail", request).status_code, 503)
+        self.assertEqual(self.call(path).json()["data"], original)
+        self.worker.return_value.json.return_value = dict(
+            gross="25.00", tax="0.00", deductions="0.00", total="25.00"
+        )
+        result = self.call("document-detail", request)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(
+            result.json(),
+            dict(
+                id=saved["id"],
+                revision=2,
+                reference="QTN-01",
+                detail="2027-01-11",
+            ),
+        )
+        self.assertEqual(self.call("document-detail", request).status_code, 409)
+        self.assertEqual(
+            self.call(path).json()["data"], dict(original, detail="2027-01-11")
+        )
+        invoice = self.call(
+            "documents", dict(data=dict(payload(), reference="QTN-01"))
+        ).json()
+        self.assertEqual(
+            self.call("document-detail", {**request, **invoice}).status_code, 409
+        )
+
+    def test_delivery_editor_preserves_the_original_route(self):
+        doc = dict(payload("delivery"), reference="DN-01")
+        saved = self.call("documents", dict(data=doc)).json()
+        for route, detail, revision in (
+            ("document-detail", "First location", 2),
+            ("delivery-detail", "Next location", 3),
+        ):
+            response = self.call(route, {**saved, "detail": detail})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), {"id": saved["id"], "revision": revision})
+            saved = response.json()
+        self.worker.assert_not_called()
+
+    def test_unreadable_worker_result_is_unavailable_and_preserves_revision(self):
+        doc = dict(payload("quotation"), reference="QTN-09")
+        saved = self.call("documents", dict(data=doc)).json()
+        path = "documents/" + saved["id"]
+        self.worker.return_value.json.side_effect = ValueError(
+            "private provider response"
+        )
+        for response in (self.call(path + "/pdf"), self.call("preview", doc)):
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("private provider", response.text)
+        update = dict(saved, data=dict(doc, detail="2027-01-12"))
+        result = self.call("documents", update)
+        self.assertEqual(result.status_code, 503)
+        self.assertNotIn("private provider", result.text)
+        self.assertEqual(self.call(path).json()["revision"], 1)
 
     def test_tracked_reference_and_lock(self):
         req = dict(data=dict(payload(), reference="INV-10"), track=True)

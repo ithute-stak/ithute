@@ -8,7 +8,7 @@ from uuid import uuid4
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
-    from sqlalchemy import func, select, text
+    from sqlalchemy import func, inspect, select, text
     from sqlalchemy.exc import IntegrityError
     from ithute_billing.catalog import DEFAULT_PLANS
     from ithute_billing.database import initialize as billing
@@ -168,6 +168,7 @@ def run():
         for change in (
             {"id": uuid4()},
             {"code": "different"},
+            {"id": uuid4(), "code": "\t" + expected["code"].upper() + "\n"},
             {"included_mailboxes": 99999},
         ):
             with target.begin() as db:
@@ -207,6 +208,49 @@ def run():
             )
             reject(lambda: stage(db, batch, approval, apply=True))
             db.rollback()
+
+        # A partial index cannot protect every legacy code. Column types alone
+        # do not establish ownership of a plan ID or uniqueness of its code.
+        with target.begin() as db:
+            ix = next(
+                index["name"]
+                for index in inspect(db).get_indexes("billing_plans", schema="billing")
+                if index["unique"] and index["column_names"] == ["code"]
+            )
+            quoted = db.dialect.identifier_preparer.quote_identifier(ix)
+            db.execute(text(f"DROP INDEX billing.{quoted}"))
+            db.execute(
+                text(
+                    "CREATE UNIQUE INDEX visible_only ON billing.billing_plans(code)"
+                    " WHERE customer_visible"
+                )
+            )
+            reject(lambda: stage(db, batch, approval))
+            reject(lambda: stage(db, batch, approval, apply=True))
+            assert db.scalar(select(func.count()).select_from(TARGET)) == 0
+            db.rollback()
+        for statement in (
+            "ALTER TABLE billing.billing_plans ENABLE ROW LEVEL SECURITY",
+            "CREATE RULE ignore_plan AS ON INSERT TO billing.billing_plans DO INSTEAD NOTHING",
+            "CREATE TRIGGER changed BEFORE UPDATE ON billing.billing_plans "
+            "FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+        ):
+            with target.begin() as db:
+                db.execute(text(statement))
+                reject(lambda: stage(db, batch, approval))
+                reject(lambda: stage(db, batch, approval, apply=True))
+                assert db.scalar(select(func.count()).select_from(TARGET)) == 0
+                db.rollback()
+        with source.begin() as db:
+            db.execute(
+                text(
+                    "ALTER TABLE public.billing_plans DROP CONSTRAINT billing_plans_pkey"
+                )
+            )
+        reject(lambda: snapshot(source, scope))
+        with source.begin() as db:
+            db.execute(text("ALTER TABLE public.billing_plans ADD PRIMARY KEY (id)"))
+        assert snapshot(source, scope) == batch
 
         gate = Barrier(2)
 

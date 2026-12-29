@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 import tomllib
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import create_engine, select, URL
 
@@ -217,7 +217,7 @@ def snapshot(engine):
 
 
 def seed_delivery(engine):
-    """Exercise the native archive without a totals worker or a delivery relay."""
+    """Exercise five encrypted formats with simulated totals and no delivery relay."""
     from base64 import b64decode
     from hashlib import sha256
     from unittest.mock import patch
@@ -272,34 +272,82 @@ def seed_delivery(engine):
             select(table.id, table.payload).where(table.mailbox_id == owner)
         ).one()
         assert "Synthetic parcel" not in entry.payload
+        extra = []
+        totals = dict(gross="25.00", deductions="0.00", tax="0.00", total="25.00")
+        with patch("httpx.post") as worker:
+            worker.return_value.json.return_value = totals
+            for kind in ("quotation", "invoice", "receipt", "payslip"):
+                record = Document(
+                    kind=kind,
+                    company="Fixture",
+                    party="Synthetic",
+                    issued="2026-12-01",
+                    detail=(
+                        "2026-12-20" if kind in ("quotation", "invoice") else "Sample"
+                    ),
+                    items=[
+                        dict(description="Synthetic item", price="12.50", quantity=2)
+                    ],
+                )
+                record.reference = original.store.next_reference(db, owner, record)
+                saved = original.store.save(db, owner, Save(data=record), commit=False)
+                key_id = UUID(str(saved["id"]))
+                ciphertext = db.execute(
+                    select(table.payload).where(table.id == key_id)
+                ).scalar_one()
+                assert "Synthetic item" not in ciphertext
+                extra.append((key_id, record, original.render(record, address)))
     with patch("httpx.post", side_effect=AssertionError("Unexpected provider call")):
         expected = original.render(document, address)
 
     def reopen(restored):
         recovered = service(restored, key)
         with recovered.sessions() as db:
-            row = recovered.store.read(db, owner, entry.id)
-            assert row["revision"] == 1 and row["data"] == document
-            with patch(
-                "httpx.post", side_effect=AssertionError("Unexpected provider call")
-            ):
-                actual = recovered.render(row["data"], address)
-            for field in ("filename", "summary"):
-                assert actual[field] == expected[field]
-            pdf = b64decode(actual["pdf_base64"], validate=True)
-            assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF")
-            try:
-                recovered.store.read(db, uuid4(), entry.id)
-            except HTTPException as exc:
-                assert exc.status_code == 404
-            else:
-                raise AssertionError("Another owner could read the restored document")
-            try:
-                service(restored, Fernet.generate_key()).store.read(db, owner, entry.id)
-            except InvalidToken:
-                pass
-            else:
-                raise AssertionError("An unrelated key opened the restored document")
+            for archive_id, source, preview in [(entry.id, document, expected), *extra]:
+                row = recovered.store.read(db, owner, archive_id)
+                assert row["revision"] == 1 and row["data"] == source
+                if source.kind == "delivery":
+                    with patch(
+                        "httpx.post",
+                        side_effect=AssertionError("Unexpected provider call"),
+                    ):
+                        actual = recovered.render(row["data"], address)
+                else:
+                    with patch("httpx.post") as worker:
+                        worker.return_value.json.return_value = {
+                            **totals,
+                            "total": "25.01",
+                        }
+                        try:
+                            recovered.render(row["data"], address)
+                        except RuntimeError as exc:
+                            assert "did not reconcile" in str(exc)
+                        else:
+                            raise AssertionError("Inconsistent total accepted")
+                        worker.return_value.json.return_value = totals
+                        actual = recovered.render(row["data"], address)
+                for field in ("filename", "summary"):
+                    assert actual[field] == preview[field]
+                pdf = b64decode(actual["pdf_base64"], validate=True)
+                assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF")
+                try:
+                    recovered.store.read(db, uuid4(), archive_id)
+                except HTTPException as exc:
+                    assert exc.status_code == 404
+                else:
+                    raise AssertionError(
+                        "Another owner could read the restored document"
+                    )
+                try:
+                    service(restored, Fernet.generate_key()).store.read(
+                        db, owner, archive_id
+                    )
+                except InvalidToken:
+                    pass
+                else:
+                    raise AssertionError(
+                        "An unrelated key opened the restored document"
+                    )
 
     return reopen
 

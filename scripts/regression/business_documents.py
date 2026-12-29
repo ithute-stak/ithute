@@ -152,7 +152,57 @@ def run():
             },
         ), patch.object(store, "save", side_effect=AssertionError("Unexpected write")):
             assert edit(payload={**change, "revision": 2}).status_code == 409
+        # Two editors opened the same untracked quotation. Only one may advance it.
+        with patch("httpx.post") as worker:
+            worker.return_value.json.return_value = dict(
+                gross="25.00", deductions="0.00", tax="0.00", total="25.00"
+            )
+            data = dict(
+                kind="quotation",
+                company="Synthetic",
+                party="Fixture",
+                reference="QTN-01",
+                issued="2026-12-10",
+                detail="2026-12-20",
+                items=[dict(description="Test", price="12.50", quantity=2)],
+            )
+            new = client.post(base + "/documents", headers=headers, json={"data": data})
+            assert new.status_code == 200, new.text
+            endpoint = base + "/document-detail"
+            quote_url = base + "/documents/" + new.json()["id"]
+            before = client.get(quote_url, headers=headers).json()
+            request = dict(
+                **new.json(),
+                kind="quotation",
+                reference="QTN-01",
+                previous=data["detail"],
+            )
+            denied = client.post(
+                endpoint,
+                headers={"Authorization": "Bearer other"},
+                json={**request, "detail": "2027-01-08"},
+            )
+            assert denied.status_code == 403
+            ready = Barrier(2)
+
+            def edit_quote(n):
+                ready.wait(timeout=15)
+                return client.post(
+                    endpoint,
+                    headers=headers,
+                    json={**request, "detail": f"2027-01-0{n}"},
+                )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(edit_quote, (1, 2)))
+            assert sorted(r.status_code for r in results) == [200, 409]
+            winner = next(r.json() for r in results if r.status_code == 200)
+            after = client.get(quote_url, headers=headers).json()
+            assert winner["revision"] == after["revision"] == 2
+            assert winner["detail"] in ("2027-01-01", "2027-01-02")
+            assert after["data"] == {**before["data"], "detail": winner["detail"]}
     engine.dispose()
+    print("Competing quotation deadlines preserved one revision and all other fields")
     print("Document concurrency, owner retention and provisioning checks passed")
     print("Scoped delivery edits and stale revision checks passed")
 

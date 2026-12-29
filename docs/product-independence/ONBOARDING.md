@@ -9,7 +9,7 @@ Use this guide for a private evaluation with synthetic records. Each product can
 | [iMail](../../products/imail/README.md) | Open a synthetic mailbox and review an existing conversation. | Verify IMAP, submission, Redis, storage, TLS and deliverability separately. Use fake transports for testing. |
 | [Office](../../products/office/README.md) | Create a document locally, edit it and reopen the export. | Distinguish browser editing from cloud version storage. Verify the private storage key recovery procedure separately. |
 | [Accounting](../../products/accounting/README.md) | Select a test company and review a balanced journal. | Verify company membership, role separation, fiscal controls and the accounting database extension. Never grant company access through a licence alone. |
-| [Business Documents](../../products/business_documents/README.md) | Review the document list. Use the API fixture to verify numbering and revision history. | Review tax, currency and branding rules. No outbound reminder or checkout service is implied. |
+| [Business Documents](../../products/business_documents/README.md) | Open a synthetic delivery note or quotation. Check the revision before changing the destination or validity date. | Review tax, currency and branding rules. No outbound reminder or checkout service is implied. |
 | [Billing](../../products/billing/README.md) | Inspect the invoice list and verify a simulated subscription through its API. | Agree plan limits, bundle terms, grace periods and cancellation policy. Payment execution is outside this trial. |
 | [Hosting](../../products/hosting/README.md) | Inspect usage and verify a simulated project request against a quota. | Separate request acceptance from infrastructure provisioning. No agent or DNS write is enabled. |
 | [Domains](../../products/domains/README.md) | Review domain claims and validate a proposed record through the service. | Confirm ownership and authoritative provider separately. Do not publish changes. |
@@ -45,6 +45,8 @@ In Hardware, open **Equipment** and select an item. In Operations, open **Server
 ## Revising a delivery note
 
 In a synthetic Business Documents account with document read and write access, open **Documents**, page through the list and select an existing delivery note. Check the reference and revision before changing **Delivery detail**. Choose **Discard changes** to leave the note untouched, or **Save revision** to update that field only. Reopen the document to verify the result. No delivery, payment or email is triggered.
+
+For an untracked quotation, check the issue date and current deadline. Enter a different **Valid until** date in YYYY-MM-DD format on or after the issue date. Saving changes only the deadline. If a second editor saved first, reopen the quotation and compare the new date and revision before deciding whether to edit again. If the totals service is unavailable or the receipt does not match, reopen to check the actual result. Invoices, receipts and payslips cannot be changed in this editor.
 
 If a colleague has already saved a change, reopen the latest revision and compare it before editing again. If the save result is uncertain, check the stored revision before retrying. Other document types remain outside this editor.
 

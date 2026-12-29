@@ -1,3 +1,5 @@
+from datetime import date
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -15,6 +17,12 @@ class DeliveryDetail(BaseModel):
     id: UUID
     revision: int = Field(strict=True, ge=1, lt=2147483647)
     detail: documents.Label
+
+
+class QuotationDeadline(DeliveryDetail):
+    kind: Literal["quotation"]
+    reference: str = Field(min_length=1, max_length=24)
+    previous: documents.Label
 
 
 def install(app, access, service):
@@ -91,6 +99,42 @@ def install(app, access, service):
         return save(
             archive.Save(id=change.id, revision=change.revision, data=updated), scope
         )
+
+    @app.post(prefix + "/document-detail")
+    def edit_detail(
+        change: QuotationDeadline | DeliveryDetail,
+        scope=write,
+        reader: ProductSession = Depends(access.require("documents.read")),
+    ):
+        if reader.subject != scope[1].subject:
+            raise HTTPException(403, "Document owner mismatch")
+        if not isinstance(change, QuotationDeadline):
+            return edit_delivery(change, scope)
+        item = get(change.id, scope)
+        document = item["data"]
+        if (
+            document.kind != "quotation"
+            or item["tracked"]
+            or item["revision"] != change.revision
+            or document.detail != change.previous
+            or document.reference != change.reference
+        ):
+            raise HTTPException(409, "Reopen the quotation before editing")
+        try:
+            deadline = date.fromisoformat(change.detail)
+        except ValueError:
+            raise HTTPException(422, "Invalid quotation deadline") from None
+        if (
+            deadline.isoformat() != change.detail
+            or deadline < document.issued
+            or change.detail == change.previous
+        ):
+            raise HTTPException(422, "Choose a new date on or after issue")
+        updated = document.model_copy(update={"detail": change.detail})
+        result = save(
+            archive.Save(id=change.id, revision=change.revision, data=updated), scope
+        )
+        return {**result, "reference": document.reference, "detail": change.detail}
 
     @app.post(prefix + "/preview")
     def preview(document: documents.Document, scope=write):

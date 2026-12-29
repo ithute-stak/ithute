@@ -11,7 +11,7 @@ class BusinessDocumentsApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'business_documents',
       title: 'Business Documents',
-      editor: ProductEditor('delivery-detail', deliveryPanel),
+      editor: ProductEditor('document-detail', documentPanel),
     );
   }
 }

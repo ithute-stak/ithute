@@ -194,7 +194,11 @@ def totals(doc, *, worker_url):
             timeout=5,
         )
         response.raise_for_status()
-        if response.json() != {key: f"{value:.2f}" for key, value in values.items()}:
+        try:
+            verified = response.json()
+        except ValueError:
+            raise RuntimeError("Unreadable document totals") from None
+        if verified != {key: f"{value:.2f}" for key, value in values.items()}:
             raise RuntimeError("Document totals did not reconcile")
     return values
 

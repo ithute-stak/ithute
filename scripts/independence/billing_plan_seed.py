@@ -108,7 +108,47 @@ def selection(pairs):
     return tuple(sorted(pairs))
 
 
+def require_plan_table(db, table):
+    """Fail closed on hidden rows, write hooks or incomplete uniqueness guarantees."""
+    # Pin the relation for the rest of this transaction before inspecting metadata.
+    # Apply already holds a stronger lock. Both names come from module constants.
+    if table is TARGET:
+        db.execute(text("LOCK TABLE ONLY billing.billing_plans IN ACCESS SHARE MODE"))
+    elif table is SOURCE:
+        db.execute(text("LOCK TABLE ONLY public.billing_plans IN ACCESS SHARE MODE"))
+    else:
+        raise ValueError("Unexpected plan table")
+    keys = db.execute(
+        text("""
+            SELECT a.attname, i.indisprimary
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_index i ON i.indrelid = c.oid
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+                AND a.attnum = i.indkey[0]
+            WHERE n.nspname = :schema AND c.relname = 'billing_plans'
+                AND c.relkind = 'r' AND NOT c.relispartition
+                AND NOT c.relrowsecurity AND NOT c.relhasrules
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_inherits p
+                    WHERE p.inhparent = c.oid OR p.inhrelid = c.oid
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_trigger t
+                    WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
+                )
+                AND i.indisvalid AND i.indisready AND i.indisunique
+                AND i.indimmediate AND i.indnkeyatts = 1
+                AND i.indpred IS NULL AND i.indexprs IS NULL
+        """),
+        {"schema": table.schema},
+    )
+    if not {("id", True), ("code", False)}.issubset(set(keys.tuples())):
+        raise ValueError("Plan ownership or uniqueness requires review")
+
+
 def read(db, table, pairs):
+    require_plan_table(db, table)
     columns = inspect(db).get_columns(table.name, schema=table.schema)
     if (
         tuple(TARGET.c.keys()) != FIELDS
@@ -125,7 +165,10 @@ def read(db, table, pairs):
     stmt = (
         select(*(table.c[k] for k in FIELDS))
         .where(
-            or_(table.c.id.in_(keys), func.lower(func.btrim(table.c.code)).in_(codes))
+            or_(
+                table.c.id.in_(keys),
+                func.lower(func.btrim(table.c.code, " \t\r\n\f\v")).in_(codes),
+            )
         )
         .order_by(table.c.id)
     )
