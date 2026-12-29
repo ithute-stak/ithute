@@ -65,7 +65,7 @@ With PostgreSQL's btree_gist extension available, each backend's dependencies an
 | Business Documents | 7 | 30 | Numbering, permissions, quotation race, five encrypted formats and PDF regeneration |
 | Customer Operations | 10 | 19 | Profile, pending application and review fixture |
 | Developer | 6 | 11 | Quota, independent review and revocation fixture |
-| Domains | 8 | 20 | Zone ownership and quota fixture |
+| Domains | 8 | 23 | Ownership, quota, competing draft TTL edits and package outage |
 | Hardware | 5 | 8 | Equipment, telemetry and maintenance fixture |
 | Hosting | 5 | 13 | Project, cancellation, quota release and competing database receipts |
 | Mail Operations | 9 | 14 | Mail routing, concurrent requests and independent review |
@@ -193,3 +193,9 @@ The Billing regression simulates a meter timeout, no reading, the wrong tenant, 
 ## Mail Operations requester separation
 
 Include mail_operations in the native restore run. The queue snapshot provider is simulated. Two operators concurrently request review of one snapshot and queue ID. Verify one pending record, one conflict and a denial if the requester attempts approval. Duplicate IDs after normalization or a provider error must prevent a new approval. Check the shared editor tests for the tenant path, distinct permission checks and denial after sign-out. Preserve the existing HTTP 202 endpoint for old clients. The new request route returns a receipt with the tenant, snapshot, item, action and dispatched flag. No delivery service is required.
+
+## Verify isolated Domains draft revisions
+
+Run `python -I scripts/independence/rehearse.py --native domains` with the disposable prerequisites above. The simulated resolver verifies the synthetic claim. A package outage must leave the zone unchanged. Two cache lifetime edits for one revision must yield one success and one conflict. A stale full-zone update must fail too. Check that the address stays unchanged, publication remains false and the audit excludes record contents. Then compare all tables after restore.
+
+In products/domains/frontend run `flutter test test/app_test.dart` with the locked dependencies. Check the narrow layout, invalid input, cancellation, conflict, unavailable package, uncertain response, wrong domain ID and incorrect publication flag. Verify permissions with the backend suite as well. The metadata endpoint pages 25 records at a time. Refresh from the first page if another editor changes the list. Never apply these fixtures to a public zone.

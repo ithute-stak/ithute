@@ -31,6 +31,8 @@ class Workflow(TestCase):
             rights = {"dns.read"}
             if token in ("owner", "other"):
                 rights.add("dns.manage")
+            if token == "manage-only":
+                rights = {"dns.manage"}
             return ProductSession(
                 "domains",
                 str(user),
@@ -70,6 +72,129 @@ class Workflow(TestCase):
     def verified(self, mode="platform"):
         self.create(mode)
         self.assertTrue(self.client.post(self.url + "/verify").json()["verified"])
+
+    def test_ttl_editor_keeps_record_values_private_and_requires_current_revision(self):
+        self.verified()
+        path = self.prefix + "/draft-ttl"
+        response = self.client.put(
+            self.url + "/zone",
+            json=dict(
+                name="sample",
+                type="TXT",
+                contents=["private-fixture"],
+                ttl=600,
+                expected_revision=0,
+            ),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        before = response.json()
+        listed = self.client.get(path)
+        self.assertEqual(listed.status_code, 200)
+        self.assertIn("no-store", listed.headers["cache-control"])
+        self.assertNotIn("private-fixture", listed.text)
+        old = dict(
+            domain_id=self.data["id"],
+            domain="example.invalid",
+            name="sample.example.invalid",
+            type="TXT",
+            ttl=600,
+            revision=1,
+        )
+        self.assertEqual(listed.json(), {"items": [old], "more": False})
+        change = dict(old, previous=600, ttl=900)
+        for token in ("reader", "manage-only", "other"):
+            headers = {"Authorization": "Bearer " + token}
+            self.assertEqual(
+                self.client.post(path, json=change, headers=headers).status_code, 403
+            )
+        other_path = path.replace(str(self.first), str(self.second))
+        headers = {"Authorization": "Bearer other"}
+        self.assertEqual(
+            self.client.get(other_path, headers=headers).json(),
+            {"items": [], "more": False},
+        )
+        self.assertEqual(
+            self.client.post(other_path, json=change, headers=headers).status_code, 404
+        )
+        for fields, status in (
+            (dict(ttl=59), 422),
+            (dict(ttl=86401), 422),
+            (dict(ttl="900"), 422),
+            (dict(revision=True), 422),
+            (dict(contents=["test"]), 422),
+            (dict(domain="different.invalid"), 409),
+            (dict(previous=601), 409),
+            (dict(name="absent.example.invalid"), 409),
+            (dict(type="A"), 409),
+            (dict(revision=0), 409),
+            (dict(ttl=600), 422),
+        ):
+            result = self.client.post(path, json={**change, **fields})
+            self.assertEqual(result.status_code, status, result.text)
+        plan = self.plan
+        for self.plan in (
+            None,
+            Package(self.second, True, 1, 1),
+            Package(self.first, False, 1, 1),
+        ):
+            self.assertEqual(self.client.post(path, json=change).status_code, 402)
+        self.plan = plan
+        self.assertEqual(self.client.get(self.url + "/zone").json(), before)
+        saved = self.client.post(path, json=change)
+        self.assertEqual(saved.json(), dict(change, revision=2, published=False))
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
+        before["revision"] = 2
+        before["rrsets"][0]["ttl"] = 900
+        self.assertEqual(self.client.get(self.url + "/zone").json(), before)
+
+    def test_ttl_pages_and_bad_package_data(self):
+        self.verified()
+        path = self.prefix + "/draft-ttl"
+        for index in range(26):
+            result = self.client.put(
+                self.url + "/zone",
+                json=dict(
+                    name=f"host{index:02d}",
+                    type="A",
+                    contents=["192.0.2.1"],
+                    ttl=60,
+                    expected_revision=index,
+                ),
+            )
+            self.assertEqual(result.status_code, 200)
+        first = self.client.get(path).json()
+        last = self.client.get(path + "?offset=25").json()
+        self.assertTrue(first["more"])
+        self.assertFalse(last["more"])
+        self.assertEqual(len(first["items"]), 25)
+        self.assertEqual(len(last["items"]), 1)
+        self.assertEqual(
+            [r["name"] for r in first["items"] + last["items"]],
+            [f"host{i:02d}.example.invalid" for i in range(26)],
+        )
+        self.assertEqual(self.client.get(path + "?offset=-1").status_code, 422)
+        change = dict(last["items"][0], previous=60, ttl=86400)
+        plan = self.plan
+        for invalid in (True, "1", 1.5, None):
+            self.plan = Package(self.first, True, invalid, 1)
+            self.assertEqual(self.client.post(path, json=change).status_code, 503)
+        self.plan = plan
+        self.assertEqual(self.client.post(path, json=change).json()["revision"], 27)
+
+    def test_ttl_requires_verified_platform_claim(self):
+        self.create()
+        path = self.prefix + "/draft-ttl"
+        change = dict(
+            domain_id=self.data["id"],
+            domain="example.invalid",
+            name="sample.example.invalid",
+            type="TXT",
+            previous=600,
+            ttl=900,
+            revision=0,
+        )
+        self.assertEqual(self.client.get(path).json(), {"items": [], "more": False})
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
 
     def test_challenge(self):
         self.create()

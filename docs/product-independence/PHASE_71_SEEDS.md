@@ -91,9 +91,20 @@ The v1 reader pins each ordinary PostgreSQL table inside the transaction. It req
 
 The disposable test removes the source primary key and substitutes a partial target index in separate negative cases. It also exercises a padded uppercase code, row filtering, an insert rule and a trigger. The target remains unchanged on rejection. These checks supplement the 52-field comparison. They do not certify a source or approve tenant relationships.
 
+## Domains closed registration history v1
+
+Run `python -m scripts.independence.test_domain_order_seed` from the repository root with the shared and Domains backends, psycopg and local PostgreSQL utilities. It creates throwaway loopback databases. The fixture uses the manual provider and disposable.invalid from scripts/regression/domains.py. The host fields come from apps/backend/app/models/commercial_platform.py and entities.py. The destination is the standalone Domains storage model.
+
+1. Review one original order ID, tenant ID and name, creator and membership UUIDs, canonical ASCII domain, years, terminal status and zoned creation time. Keep the manifest and frozen source separate from the repository. Review complete ownership history independently. Current membership alone cannot prove historical authority.
+2. In scripts.independence.domain_order_seed, `snapshot(source, approved)` reads only the allowlisted columns in a read-only repeatable-read transaction. The company must have been approved by the order date. The active creator and membership must predate or match it. Only an unambiguous failed or canceled manual registration without reseller, external reference or response is eligible. Recheck the frozen source and review any change. No provider payloads, credentials or DNS challenge data are selected.
+3. Provision a separate offline Domains deployment, inactive organisation, matching Domains tenant account and inactive local subject under independently reviewed mappings. This importer creates none of those. Use `stage(db, batch, approved)` inside a caller-owned transaction to compare counts. Before applying in a disposable rehearsal, require an independent operator UUID, explicit `apply=True` and the same reviewed manifest. The operator identity comes from the trusted caller.
+4. The original ID, owner, date, status and registration terms must reconcile. One audit record ties the import to the membership. Exact replay inserts nothing. A missing or conflicting audit, competing registration or mismatched target stops the operation. A savepoint pairs both inserts. Roll back on discrepancy. Restore the disposable backup to a clean target and repeat reconciliation. A new registrar receipt must fail to reopen the closed row.
+
+No claim, approval, membership, licence, registrar action or zone record is created. The recheck covers a single order and its provenance. It does not resolve changes after a snapshot, prove external ownership or authorise a migration.
+
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Billing has a separate hidden legacy catalog rehearsal. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Billing has a separate hidden legacy catalog rehearsal. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
@@ -104,7 +115,7 @@ The directory rehearsal applies to 14 products. Billing has a separate hidden le
 | iMail | Mailbox owners, messages, folders, attachment references and queue decisions |
 | Office | Owners, encrypted revisions, key references and access history |
 | Hosting | Tenant projects, placements, databases and pending operations |
-| Domains | Verified claims, order history and zone drafts |
+| Domains | Verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
 | Hardware | Devices, site ownership and ordered telemetry |
 | Operations | The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |

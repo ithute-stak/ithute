@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from uuid import UUID
 import re
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -28,6 +28,16 @@ class Draft(BaseModel):
     type: str
     ttl: int = Field(ge=60, le=86400)
     contents: list[str] = Field(min_length=1, max_length=100)
+
+
+class DraftTTL(BaseModel, extra="forbid"):
+    domain_id: UUID
+    domain: str = Field(min_length=1, max_length=253, pattern=r"^[a-z0-9.-]+$")
+    name: str = Field(min_length=1, max_length=253, pattern=r"^[a-z0-9_.-]+$")
+    type: str = Field(pattern=r"^(A|AAAA|CNAME|MX|TXT|CAA|SRV)$")
+    revision: int = Field(strict=True, ge=0, lt=2147483647)
+    previous: int = Field(strict=True, ge=60, le=86400)
+    ttl: int = Field(strict=True, ge=60, le=86400)
 
 
 def install(app, access, service):
@@ -155,6 +165,76 @@ def install(app, access, service):
         )
         db.commit()
         return zone(db, row)
+
+    @app.get(prefix + "/draft-ttl")
+    def draft_times(offset: int = Query(0, ge=0, le=2147483647), scope=read):
+        db, tenant, _ = scope
+        # Use a single snapshot and never load record contents into this listing.
+        d, r = m.Domain, m.Record
+        query = (
+            select(
+                d.id.label("domain_id"),
+                d.ascii_name.label("domain"),
+                d.zone_revision.label("revision"),
+                r.name,
+                r.rtype.label("type"),
+                r.ttl,
+            )
+            .join_from(d, r, d.id == r.domain_id)
+            .where(
+                d.tenant_id == tenant,
+                d.status == m.DomainStatus.verified,
+                d.dns_mode == m.DomainDnsMode.platform,
+            )
+            .order_by(d.ascii_name, r.name, r.rtype)
+            .offset(offset)
+            .limit(26)
+        )
+        rows = db.execute(query).mappings().all()
+        return {"items": [dict(row) for row in rows[:25]], "more": len(rows) > 25}
+
+    @app.post(prefix + "/draft-ttl")
+    def revise_time(
+        change: DraftTTL,
+        scope=manage,
+        reader: ProductSession = Depends(access.require("dns.read")),
+    ):
+        db, tenant, actor = scope
+        if reader.subject != str(actor.id) or reader.tenant != str(tenant):
+            raise HTTPException(403, "Domain session mismatch")
+        # The manage scope serializes this operation with the original zone PUT.
+        row = domain(scope, change.domain_id, platform=True)
+        service.subscription(tenant)
+        if row.ascii_name != change.domain or row.zone_revision != change.revision:
+            raise HTTPException(409, "Reload this zone before editing")
+        if change.name != row.ascii_name and not change.name.endswith(
+            "." + row.ascii_name
+        ):
+            raise HTTPException(409, "Record outside the selected zone")
+        record = db.get(
+            m.Record, (row.id, change.name, change.type), with_for_update=True
+        )
+        if record is None or record.ttl != change.previous:
+            raise HTTPException(409, "Reload this draft record")
+        if change.ttl == change.previous:
+            raise HTTPException(422, "Choose a different cache lifetime")
+        record.ttl = change.ttl
+        row.zone_revision += 1
+        result = dict(change.model_dump(), revision=row.zone_revision, published=False)
+        audit(
+            *scope,
+            "dns.draft.ttl",
+            row,
+            dict(
+                name=change.name,
+                type=change.type,
+                previous=change.previous,
+                ttl=change.ttl,
+                revision=row.zone_revision,
+            ),
+        )
+        db.commit()
+        return result
 
     @app.get(item + "/mail-preview")
     def preview(domain_id: UUID, scope=read):

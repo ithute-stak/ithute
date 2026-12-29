@@ -1,6 +1,7 @@
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
+import 'src/draft.dart';
 import 'src/order_status.dart';
 
 class DomainsApp extends StatelessWidget {
@@ -12,6 +13,7 @@ class DomainsApp extends StatelessWidget {
       product: 'domains',
       title: 'Domains',
       workspace: orderPanel,
+      editor: ProductEditor('draft-ttl', draftPanel, permission: 'dns.manage'),
       overview: ProductOverview('Domain claims', 'claims', {
         'name': 'Name',
         'status': 'Status',

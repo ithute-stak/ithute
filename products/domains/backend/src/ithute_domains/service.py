@@ -41,6 +41,11 @@ class Domains:
         except OSError:
             raise HTTPException(503, "Domain package unavailable") from None
         if (
+            plan is not None
+            and type(getattr(plan, "included_domains", None)) is not int
+        ):
+            raise HTTPException(503, "Invalid Domains package limit")
+        if (
             not plan
             or plan.tenant_id != tenant
             or plan.active is not True

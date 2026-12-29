@@ -111,3 +111,7 @@ Use **Check reservation** to find the unique request ID. Sign in as the original
 ## Request a Mail Operations review
 
 With queue read and review permissions, enter an item ID from a trusted deferred queue snapshot and choose **Check queue ID**. Choose **Request retry review** or **Request deletion review**, check the ID and snapshot, then choose **Confirm request**. **Cancel request** discards the proposal. A different operator with approval permission decides. A review decision never sends a queue command. For an outage, conflict or missing receipt, check the snapshot and existing review before retrying.
+
+## Edit a Domains draft
+
+Use a synthetic tenant with DNS read and management permissions and an active Domains package. Choose **Load draft records**, then select an existing record from a verified managed zone. Check the zone, name, record type, revision and current cache lifetime. Enter a different whole number of seconds from 60 to 86400. Choose **Cancel draft edit** to discard it or **Save draft lifetime** to update only that draft field. No DNS record is published. If the revision changed or confirmation is missing, reload and compare the saved value before trying again.

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:ithute_shared/ithute_shared.dart';
+import 'package:ithute_domains/src/draft.dart';
 import 'package:ithute_domains/src/order_status.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ithute_domains/ithute_domains.dart';
@@ -65,5 +67,84 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Status unavailable'), findsOneWidget);
     expect(find.textContaining('private adapter'), findsNothing);
+  });
+
+  const record = {
+    'domain_id': 'one', 'domain': 'example.invalid',
+    'name': 'www.example.invalid', 'type': 'A', 'ttl': 600, 'revision': 3,
+  };
+  for (final outcome in ['saved', 'conflict', 'outage', 'mismatch', 'published', 'denied']) {
+    testWidgets('draft cache lifetime at 320px $outcome', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final writes = <Map<String, dynamic>>[];
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: SingleChildScrollView(child: draftPanel(
+          (path, query) async {
+            expect(path, ['draft-ttl']);
+            expect(query, {'offset': '0'});
+            return {
+              'items': [{...record, 'contents': ['private-fixture']}],
+              'more': false,
+            };
+          },
+          (change) async {
+            writes.add(change);
+            if (outcome == 'conflict') throw const ProductRejected(409);
+            if (outcome == 'outage') throw const ProductRejected(503);
+            if (outcome == 'denied') throw const ProductRejected(402);
+            return {
+              ...change, 'revision': 4, 'published': outcome == 'published',
+              if (outcome == 'mismatch') 'domain_id': 'two',
+            };
+          },
+        )),
+      )));
+      Future<void> press(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      await press('Load draft records');
+      await press('www.example.invalid · A');
+      await press('Cancel draft edit');
+      expect(writes, isEmpty);
+      await press('www.example.invalid · A');
+      expect(find.textContaining('private-fixture'), findsNothing);
+      for (final value in ['600', '59', '86401', '6e2', '-90']) {
+        await tester.enterText(find.byType(TextField), value);
+        await press('Save draft lifetime');
+        expect(find.textContaining('Enter a different'), findsOneWidget);
+        expect(writes, isEmpty);
+      }
+      await tester.enterText(find.byType(TextField), '900');
+      await press('Save draft lifetime');
+      expect(writes, [{...record, 'previous': 600, 'ttl': 900}]);
+      final expected = switch (outcome) {
+        'saved' => 'Saved draft revision 4',
+        'conflict' => 'The draft changed',
+        'denied' => 'Editing requires',
+        _ => 'Save unconfirmed',
+      };
+      expect(find.textContaining(expected), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('foreign or duplicate draft metadata cannot open an editor', (tester) async {
+    for (final rows in [
+      [record, record],
+      [{...record, 'name': 'other.invalid'}],
+    ]) {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: draftPanel((_, query) async => {'items': rows, 'more': false},
+            (fields) async => throw StateError('Unexpected write')),
+      )));
+      await tester.tap(find.text('Load draft records'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Cannot read'), findsOneWidget);
+      expect(find.byType(ListTile), findsNothing);
+    }
   });
 }

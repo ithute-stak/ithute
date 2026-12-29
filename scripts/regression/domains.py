@@ -165,10 +165,49 @@ def run():
         assert client.post(path + "/verify").json()["verified"]
         assert client.post(path + "/verify").status_code == 409
         assert client.get(path + "/zone").json()["published"] is False
+        sample = dict(
+            name="www", type="A", contents=["192.0.2.10"], ttl=300, expected_revision=0
+        )
+        seeded = client.put(path + "/zone", json=sample)
+        assert seeded.status_code == 200, seeded.text
+        url = prefix + "/draft-ttl"
+        listing = client.get(url)
+        assert sample["contents"][0] not in listing.text
+        (record,) = listing.json()["items"]
+        assert record["revision"] == 1 and record["ttl"] == 300
+        request_ttl = dict(record, previous=300, ttl=600)
+        unavailable = True
+        assert client.post(url, json=request_ttl).status_code == 503
+        unavailable = False
+        assert client.get(path + "/zone").json() == seeded.json()
+        ready = Barrier(2)
+
+        def competing(seconds):
+            ready.wait(timeout=10)
+            return client.post(url, json=dict(request_ttl, ttl=seconds))
+
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(competing, (600, 900)))
+        assert sorted(r.status_code for r in outcomes) == [200, 409]
+        winner = next(r.json() for r in outcomes if r.status_code == 200)
+        assert winner["ttl"] in (600, 900) and winner["previous"] == 300
+        assert winner["published"] is False and winner["revision"] == 2
+        assert client.post(url, json=request_ttl).status_code == 409
+        stale = dict(sample, expected_revision=1, contents=["192.0.2.11"])
+        assert client.put(path + "/zone", json=stale).status_code == 409
+        expected = seeded.json()
+        expected["revision"] = 2
+        expected["rrsets"][0]["ttl"] = winner["ttl"]
+        assert client.get(path + "/zone").json() == expected
     with sessions() as db:
         events = db.scalars(select(Audit).where(Audit.tenant_id == tenant)).all()
         assert sum(e.action == "domain.order.status" for e in events) == 2
+        edits = [e for e in events if e.action == "dns.draft.ttl"]
+        assert len(edits) == 1 and edits[0].actor == user
+        assert edits[0].details["ttl"] == winner["ttl"]
+        assert sample["contents"][0] not in str(edits[0].details)
         assert claim["verification_value"] not in str([e.details for e in events])
+    print("Draft TTL outage, competing edits and stale full update passed")
     print("Domains ownership, quota races and existing schema protection passed")
 
 
