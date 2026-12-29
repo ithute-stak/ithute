@@ -43,6 +43,23 @@ void main() {
     expect(result['items'], isEmpty);
   });
 
+  test('first save can resolve a legacy opaque scope without listing files', () async {
+    final cloud = OfficeCloud((action, body) async {
+      expect(action, 'list');
+      expect(body, {'kind': 'docx', 'address': 'owner@example.invalid'});
+      return {'scope': 'local'};
+    }, 'owner@example.invalid');
+    expect(await cloud.resolveScope(OfficeKind.docx), 'local');
+    await expectLater(cloud.request(OfficeKind.docx, 'list'), throwsFormatException);
+    for (final invalid in [
+      {'scope': ''}, {'scope': ' '}, {'scope': 'local', 'kind': 'xlsx'},
+      {'scope': 'short', 'kind': 'docx'},
+    ]) {
+      final adapter = OfficeCloud((_, body) async => invalid, 'owner@example.invalid');
+      await expectLater(adapter.resolveScope(OfficeKind.docx), throwsFormatException);
+    }
+  });
+
   final owner = List.filled(64, 'a').join();
   final other = List.filled(64, 'b').join();
   final document = List.filled(32, 'c').join();

@@ -16,6 +16,21 @@ class OfficeCloud {
   final Future<_Json> Function(String action, _Json body) post;
   final String address;
 
+  // First save needs only an opaque owner reference. Some existing adapters
+  // omit library rows entirely for this lookup. Never render that response.
+  Future<String> resolveScope(OfficeKind kind) async {
+    final result = await post('list', {
+      'address': address, 'kind': kind.name,
+    }).timeout(const Duration(seconds: 15));
+    final scope = result['scope'];
+    if (scope is! String || scope.trim().isEmpty || scope.trim() != scope ||
+        (result.containsKey('kind') && (result['kind'] != kind.name ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(scope)))) {
+      throw const FormatException();
+    }
+    return scope;
+  }
+
   Future<_Json> request(OfficeKind kind, String action, [_Json data = const {}]) async {
     final result = await post(action, {
         ...data, 'address': address, 'kind': kind.name,
@@ -252,7 +267,7 @@ mixin _CloudEditing on State<OfficeEditor> {
     });
     try {
       final cloud = widget.cloud!;
-      scope ??= (await cloud.request(widget.kind,'list'))['scope'] as String;
+      scope ??= await cloud.resolveScope(widget.kind);
       if (!mounted) return;
       final result = await cloud.request(widget.kind,'save',{
         'scope':scope, 'document':doc, 'previous':revision,

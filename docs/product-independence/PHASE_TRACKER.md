@@ -184,7 +184,7 @@ Head 40746d50192d7369e70a9d13268400b54c445437 passed all 16 workflows and 20 arc
 
 ## Phase 70 recovery dependency correction
 
-At 4fb094a701f53dee67186102fe3203f725afa296 the backend job passed 1,168 host tests with three warnings and six standalone tests, including the offline Dovecot recovery. The boundary job rejected six direct archive library imports across two iMail tests. The shared, persistence and standalone matrix jobs were skipped. No readiness credit was taken. The Office restore drill also exposed a stale deletion after a concurrent save on a disposable database. That independent correction still needs verification.
+At 4fb094a701f53dee67186102fe3203f725afa296 the backend job passed 1,168 host tests with three warnings and six standalone tests, including the offline Dovecot recovery. The boundary job rejected six direct archive library imports across two iMail tests. The shared, persistence and standalone matrix jobs were skipped. The security workflow on that superseded SHA was cancelled. It passed on 19542b8. No readiness credit was taken. The Office restore drill also exposed a stale deletion after a concurrent save on a disposable database. That independent correction still needs verification.
 
 The iMail runtime now owns the archive codec. Entries bind a version and an identity to their encrypted bytes. Recovery rejects unrelated keys, invalid data and mismatched identities. The unmodified architecture checker reproduced all six errors locally and reported none for the three focused product backends after correction. The local rerun passed 67 cases with 28 service cases skipped. Repeat the entire workflow on the correction.
 
@@ -193,6 +193,10 @@ The iMail runtime now owns the archive codec. Entries bind a version and an iden
 The iMail correction at 19542b878e1d97df2012f5f588ef0976f15ca99a passed 16 workflows and 20 architecture jobs. The standalone iMail test run passed 67 and skipped 28 service cases. Separate jobs executed 20 identity, six persistence and six standalone cases including both Dovecot scenarios. Developer passed nine API and five Flutter tests plus the concurrent decision rehearsal. Both 196-pair authentication matrices, 14 MFA flows, 92 Accounting database tests, the restricted viewer check, 1,168 host backend tests with three warnings, 18 native and 117 Chrome regressions passed.
 
 A disposable PostgreSQL restore reproduced a stale deletion after a concurrent save. The correction serialises document mutations before reading the latest revision. The same forced ordering now returns 409, preserves both revisions and verifies an idempotent retry. The original nine rows were compared before this test on the restored copy. Five Office tests passed locally including a standalone ASGI check with two tenants sharing a document ID and address. Browser checks for stale results, owner switches and mixed history parsed locally and await CI. No migration or change to the Phase 71 source list.
+
+## Phase 70 first-save compatibility
+
+At 71ec4baab8a015e8304be3d6d3719b695a106588 iMail Flutter validation passed 116 browser cases and failed the private autosave case. The standalone Office job passed five backend and nine Chrome tests including the delayed account switch and all three file formats. The first save needs only an owner reference. The legacy adapter returns that reference without the file inventory, so validating a full listing stopped the first write. Split owner lookup from file browsing. The unchanged iMail test remains the acceptance check for opt-in, coalescing and conflict recovery. Added scope-only, malformed and wrong-kind coverage. Local Dart parsing passed. Recheck the full browser and architecture runs on the correction before advancing.
 
 ## Verification and continuation
 
