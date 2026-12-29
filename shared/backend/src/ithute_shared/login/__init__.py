@@ -45,7 +45,15 @@ def username(value):
 
 class ProductLogin:
     def __init__(
-        self, product, engine, *, identity=None, ttl=1800, legacy=None, security=None
+        self,
+        product,
+        engine,
+        *,
+        identity=None,
+        ttl=1800,
+        legacy=None,
+        security=None,
+        organisations=None
     ):
         if (
             not re.fullmatch("[a-z][a-z_]*", product)
@@ -64,6 +72,11 @@ class ProductLogin:
             raise ValueError(
                 "Security configuration does not match this product database"
             )
+        if organisations is not None and (
+            organisations.engine is not engine or organisations.product != product
+        ):
+            raise ValueError("Wrong organisation registry")
+        self.organisations = organisations
         self.security = security
         self.product = product
         self.engine = engine
@@ -77,6 +90,8 @@ class ProductLogin:
             raise ValueError("Wrong product")
         access = ProductAccess(product, self)
         access.install(app)
+        if self.organisations is not None:
+            self.organisations.install(app, access)
         return access
 
     def provision(
@@ -157,6 +172,10 @@ class ProductLogin:
             expires = min(expires, until)
         if not row.active or expires <= now:
             return None
+        if self.organisations is not None and not self.organisations.active(
+            db, row.tenant, lock=True
+        ):
+            return None
         token = self.prefix + secrets.token_urlsafe(32)
         db.execute(s.delete().where(s.c.expires <= now))
         db.execute(
@@ -201,9 +220,11 @@ class ProductLogin:
                 db.execute(
                     update.values(
                         failures=count,
-                        retry=now + min(900, 30 * 2 ** min(5, count - 5))
-                        if count >= 5
-                        else 0,
+                        retry=(
+                            now + min(900, 30 * 2 ** min(5, count - 5))
+                            if count >= 5
+                            else 0
+                        ),
                     )
                 )
                 return None
@@ -253,6 +274,10 @@ class ProductLogin:
                 )
             ).first()
             if not row:
+                return None
+            if self.organisations is not None and not self.organisations.active(
+                db, row.tenant
+            ):
                 return None
             if row.source and (
                 not self.identity

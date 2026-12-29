@@ -88,6 +88,9 @@ class Lifecycle:
         ProductSession(self.login.product, subject, tenant, frozenset(), 0)
         name = username(name)
         with self.login.engine.begin() as db:
+            directory = self.login.organisations
+            if directory is not None and not directory.active(db, tenant, lock=True):
+                raise ValueError("Account operation unavailable")
             if db.scalar(select(accounts.c.id).filter_by(tenant=tenant, username=name)):
                 raise ValueError("Username unavailable")
             db.execute(
@@ -97,6 +100,9 @@ class Lifecycle:
 
     def recover(self, tenant, subject):
         with self.login.engine.begin() as db:
+            directory = self.login.organisations
+            if directory is not None and not directory.active(db, tenant, lock=True):
+                raise ValueError("Account operation unavailable")
             row = db.execute(
                 select(accounts)
                 .filter_by(tenant=tenant, subject=subject, active=True)
@@ -120,6 +126,9 @@ class Lifecycle:
             tickets.c.purpose == purpose,
         )
         with self.login.engine.begin() as db:
+            directory = self.login.organisations
+            if directory is not None and not directory.active(db, tenant, lock=True):
+                raise ValueError("Account operation unavailable")
             ticket = db.execute(select(tickets).where(*where)).first()
             if not ticket or ticket.expires <= int(time()):
                 raise ValueError("Invalid ticket")

@@ -23,7 +23,9 @@ from sqlalchemy.schema import CreateSchema
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.login.storage import metadata, deployment
 from ithute_shared.login.oidc import Identity
-from ithute_shared.login.lifecycle import Lifecycle, initialize as install_lifecycle
+from ithute_shared.login.organisations import Organisations
+from ithute_shared.login.lifecycle import Lifecycle
+from ithute_shared.login.upgrades import apply as upgrade_login, plan as plan_login
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCTS = sorted(p.parent.name for p in (ROOT / "products").glob("*/backend"))
@@ -193,6 +195,8 @@ def run(secured=False):
     clients = {}
     tokens = {}
     controls = {}
+    registries = {}
+    other_tenant = str(uuid4())
     for i, product in enumerate(PRODUCTS):
         if not i:
             initialize(engine, product)
@@ -218,10 +222,25 @@ def run(secured=False):
             install_security(db, product)
             security = ProductSecurity(product, db, secret=lambda *_, value=seed: value)
             controls[product] = (security, seed)
+        requested = ("account_tickets", "organisations")
+        with db.connect() as connection:
+            with connection.begin() as trial:
+                assert upgrade_login(connection, product, requested) == requested
+                trial.rollback()
+            with connection.begin():
+                assert plan_login(connection, product, requested) == requested
+                assert upgrade_login(connection, product, requested) == requested
+            with connection.begin():
+                assert upgrade_login(connection, product, requested) == ()
+        registry = Organisations(db, product)
+        registry.create(tenant, "First fixture")
+        registry.create(other_tenant, "Second fixture")
+        registries[product] = registry
         login = ProductLogin(
             product,
             db,
             security=security,
+            organisations=registry,
             identity=Identity(issuer, product, public, origin),
         )
         rights = {
@@ -243,7 +262,6 @@ def run(secured=False):
             if product in rights
             else import_module("ithute_" + product).create_app(verify=login)
         )
-        install_lifecycle(db, product)
         lifecycle = Lifecycle(login)
         lifecycle.install(app)
         client = TestClient(app, base_url=origin, follow_redirects=False)
@@ -305,6 +323,12 @@ def run(secured=False):
             and grant["permissions"] == [permission]
             and grant["tenant"] == tenant
         )
+        profile = base + "/tenants/" + tenant + "/organisation"
+        assert client.get(profile, headers=headers).json()["name"] == "First fixture"
+        denied = client.get(
+            base + "/tenants/" + other_tenant + "/organisation", headers=headers
+        )
+        assert denied.status_code == 403 and "Second fixture" not in denied.text
         if product == "accounting":
             for token in (sso, "x" * 40):
                 assert (
@@ -356,6 +380,14 @@ def run(secured=False):
                 url, headers={"Authorization": "Bearer " + verified}
             ).json()
             assert entry["mfa"] and entry["method"] == "sso"
+        active_token = verified if secured else tokens[name]
+        headers = {"Authorization": "Bearer " + active_token}
+        url = "/api/v1/" + name + "/session"
+        assert client.get(url, headers=headers).status_code == 200
+        registries[name].set_active(tenant, False)
+        assert client.get(url, headers=headers).status_code == 401
+        registries[name].set_active(tenant, True)
+        assert client.get(url, headers=headers).status_code == 401
         client.close()
     try:
         initialize(engine, PRODUCTS[0])
@@ -366,6 +398,8 @@ def run(secured=False):
     engine.dispose()
     if secured:
         print("14 independent security, revocation and SSO MFA flows passed")
+    print("14 login schema rollback and retry checks passed")
+    print("14 organisation isolation and suspension checks passed")
     print("14 registration, recovery, replay and session revocation checks passed")
     print("14 local and federated product flows and 196 audience checks passed")
 
