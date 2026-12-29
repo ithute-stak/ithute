@@ -1,0 +1,191 @@
+from time import time
+from uuid import UUID
+from fastapi import Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from ithute_shared import ProductSession
+from . import storage as m
+from .service import open_incident
+
+
+class Registration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    server_id: UUID
+    tag: str = Field(pattern="^[a-zA-Z0-9._-]{1,80}$")
+
+
+class Maintenance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    until: int | None = Field(strict=True)
+
+
+def inventory(row):
+    return dict(
+        id=row.id,
+        server_id=row.server_id,
+        name=row.name,
+        tag=row.tag,
+        retired=row.retired,
+        maintenance_until=row.maintenance_until,
+        last_seen=row.last_seen,
+    )
+
+
+def report(sample):
+    return dict(
+        id=sample.id,
+        issued=sample.issued,
+        health=sample.health,
+        prediction=sample.prediction,
+    )
+
+
+def save(scope, row, action, reference):
+    db, _, actor = scope
+    db.add(
+        m.Audit(equipment_id=row.id, actor=actor, action=action, reference=reference)
+    )
+    db.commit()
+
+
+def equipment(scope, key, write=False):
+    db, tenant, _ = scope
+    row = db.scalar(select(m.Equipment).filter_by(tenant_id=tenant, id=key))
+    if row is None:
+        raise HTTPException(404, "Unknown equipment")
+    if write and row.retired:
+        raise HTTPException(409, "Retired equipment")
+    return row
+
+
+def install(app, access, service):
+    prefix = "/api/v1/hardware/tenants/{tenant_id}/equipment"
+    item = prefix + "/{equipment_id}"
+
+    def scoped(permission):
+        def session(
+            response: Response,
+            grant: ProductSession = Depends(access.require(permission)),
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+            if "platform.owner" not in grant.permissions:
+                raise HTTPException(403, "Owner required")
+            try:
+                tenant, actor = UUID(grant.tenant), UUID(grant.subject)
+            except ValueError:
+                raise HTTPException(403, "Invalid identity") from None
+            with service.sessions() as db:
+                stmt = select(m.Account).filter_by(tenant_id=tenant)
+                if permission != "hardware.read":
+                    stmt = stmt.with_for_update()
+                if db.scalar(stmt) is None:
+                    raise HTTPException(403, "Hardware account required")
+                yield db, tenant, actor
+
+        return Depends(session)
+
+    read = scoped("hardware.read")
+    manage = scoped("hardware.manage")
+
+    @app.get(prefix)
+    def listing(scope=read):
+        db, tenant, _ = scope
+        return [
+            inventory(row)
+            for row in db.scalars(
+                select(m.Equipment)
+                .filter_by(tenant_id=tenant)
+                .order_by(m.Equipment.tag)
+            )
+        ]
+
+    @app.post(prefix, status_code=201)
+    def register(payload: Registration, scope=manage):
+        db, tenant, _ = scope
+        tag = payload.tag.upper()
+        if db.scalar(
+            select(m.Equipment.id)
+            .filter_by(tenant_id=tenant)
+            .where(
+                (m.Equipment.tag == tag) | (m.Equipment.server_id == payload.server_id)
+            )
+        ):
+            raise HTTPException(409, "Equipment already registered")
+        binding = service.binding(tenant, payload.server_id)
+        row = m.Equipment(
+            tenant_id=tenant, tag=tag, server_id=payload.server_id, name=binding.name
+        )
+        db.add(row)
+        db.flush()
+        result = inventory(row)
+        save(scope, row, "register", row.id)
+        return result
+
+    @app.get(item)
+    def detail(equipment_id: UUID, scope=read):
+        db, _, _ = scope
+        row = equipment(scope, equipment_id)
+        samples = db.scalars(
+            select(m.Reading)
+            .filter_by(equipment_id=row.id)
+            .order_by(m.Reading.issued.desc())
+            .limit(96)
+        )
+        incidents = db.scalars(
+            select(m.Incident)
+            .filter_by(equipment_id=row.id)
+            .order_by(m.Incident.opened.desc())
+            .limit(96)
+        )
+        return dict(
+            **inventory(row),
+            readings=[report(x) for x in samples],
+            incidents=[
+                dict(
+                    id=x.id,
+                    opened=x.opened,
+                    resolved=x.resolved,
+                    severity=x.severity,
+                    summary=x.summary,
+                    suppressed=x.suppressed,
+                    acknowledged_by=x.acknowledged_by,
+                )
+                for x in incidents
+            ],
+        )
+
+    @app.post(item + "/collect")
+    def collect(equipment_id: UUID, scope=scoped("hardware.collect")):
+        row = equipment(scope, equipment_id, True)
+        sample = service.collect(scope[0], row)
+        result = report(sample)
+        save(scope, row, "collect", sample.id)
+        return result
+
+    @app.post(item + "/incidents/{incident_id}/acknowledge")
+    def acknowledge(equipment_id: UUID, incident_id: UUID, scope=manage):
+        row = equipment(scope, equipment_id, True)
+        incident = open_incident(scope[0], row)
+        if not incident or incident.id != incident_id or incident.acknowledged_by:
+            raise HTTPException(409, "Open unacknowledged incident required")
+        incident.acknowledged_by = scope[2]
+        save(scope, row, "acknowledge", incident_id)
+        return {"acknowledged": True}
+
+    @app.put(item + "/maintenance")
+    def maintenance(equipment_id: UUID, payload: Maintenance, scope=manage):
+        row = equipment(scope, equipment_id, True)
+        if payload.until is not None and not int(time()) < payload.until <= 2147483647:
+            raise HTTPException(422, "Invalid maintenance deadline")
+        row.maintenance_until = payload.until
+        save(scope, row, "maintenance", equipment_id)
+        return {"until": payload.until}
+
+    @app.post(item + "/retire")
+    def retire(equipment_id: UUID, scope=manage):
+        row = equipment(scope, equipment_id, True)
+        if open_incident(scope[0], row):
+            raise HTTPException(409, "Open incident")
+        row.retired = True
+        save(scope, row, "retire", equipment_id)
+        return {"retired": True}

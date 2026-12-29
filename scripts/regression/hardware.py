@@ -1,0 +1,97 @@
+"""Exercise Hardware transactions with synthetic data on loopback PostgreSQL."""
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+from threading import Barrier
+from time import time
+from uuid import uuid4
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.orm import sessionmaker
+from ithute_shared import ProductSession
+from ithute_hardware import create_app
+from ithute_hardware.service import Hardware, Binding, VerifiedReading
+from ithute_hardware.storage import (
+    initialize,
+    Account,
+    Audit,
+    Reading,
+    Equipment,
+    Incident,
+)
+
+
+def run():
+    port = int(os.environ["PGPORT"])
+    engine = create_engine(
+        f"postgresql+psycopg://postgres@127.0.0.1:{port}/hardware_tmp",
+        hide_parameters=True,
+    )
+    initialize(engine)
+    sessions = sessionmaker(engine)
+    tenant, server, actor = uuid4(), uuid4(), uuid4()
+    with sessions.begin() as db:
+        db.add(Account(tenant_id=tenant))
+
+    async def verify(token):
+        return ProductSession(
+            "hardware",
+            str(actor),
+            str(tenant),
+            frozenset({"platform.owner", "hardware.manage", "hardware.collect"}),
+            int(time()) + 120,
+        )
+
+    value = VerifiedReading(
+        tenant,
+        server,
+        str(server),
+        uuid4().hex,
+        int(time()),
+        {
+            "schema_version": 1,
+            "thermal": {"zones_seen": 1, "max_celsius": 98},
+            "memory": {"total_kb": 20, "available_kb": 3},
+        },
+    )
+    service = Hardware(
+        sessions, lambda *_: Binding(tenant, server, "Synthetic"), lambda *_: value
+    )
+    app = create_app(verify=verify, service=service)
+
+    def race(path, expected, **kwargs):
+        gate = Barrier(4, timeout=15)
+
+        def post(_):
+            with TestClient(app) as client:
+                gate.wait()
+                return client.post(
+                    path, headers={"Authorization": "Bearer synthetic"}, **kwargs
+                )
+
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(post, range(4)))
+        assert sorted(x.status_code for x in results) == [expected, 409, 409, 409]
+        return next(x.json() for x in results if x.status_code == expected)
+
+    url = f"/api/v1/hardware/tenants/{tenant}/equipment"
+    row = race(url, 201, json={"tag": "test", "server_id": str(server)})
+    race(url + "/" + row["id"] + "/collect", 200)
+    try:
+        initialize(engine)
+    except ProgrammingError as exc:
+        assert exc.orig.sqlstate == "42P06"
+    else:
+        raise AssertionError("Existing schema changed")
+    with sessions() as db:
+        assert str(db.scalars(select(Equipment.id)).one()) == row["id"]
+        assert db.scalars(select(Reading.nonce)).one() == value.nonce
+        assert db.scalars(select(Incident.severity)).one() == "critical"
+        assert sorted(db.scalars(select(Audit.action))) == ["collect", "register"]
+    engine.dispose()
+    print("Hardware inventory, reading races and schema preservation passed")
+
+
+if __name__ == "__main__":
+    run()

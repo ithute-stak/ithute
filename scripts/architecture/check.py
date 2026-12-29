@@ -71,6 +71,7 @@ ENGINE_DEPS = {"fastapi>=0.115,<1", "sqlalchemy==2.1.1", "httpx==0.28.1", "pydan
                "cairocffi==1.7.1", "imagesize==2.0.1", "openpyxl==3.1.5"}
 
 BRIDGES = {
+    Path("apps/backend/app/services/hardware_product.py"): ("ithute_hardware.contracts", {'diagnostics', 'hardware_ai', 'hardware_model_evaluation', 'hardware_model_registry', 'hardware_prediction', 'hardware_remediation_verification', 'hardware_shadow_validation', 'hardware_supervised_learning', 'hardware_training_dataset'}),
     Path("apps/backend/app/services/developer_product.py"): ("ithute_developer.contracts", {'issue_key', 'key_fields', 'live_key', 'owned_keys', 'registry_create_developer_client', 'registry_create_secret_reference', 'registry_create_webhook', 'registry_developer_clients', 'registry_list_secret_references', 'request_access', 'request_history', 'review_decision', 'review_queue', 'revoke_key'}),
     Path("apps/backend/app/services/customer_operations_product.py"): ("ithute_customer_operations.contracts", {'Applications', 'CustomerDesk', 'ProfileUpdate', '_incident_out', '_profile_out', '_slug', '_ticket_number', '_ticket_out', 'save_context'}),
     Path("apps/backend/app/services/operations_product.py"): ("ithute_operations.contracts", {'AGENT_BLOCKED_SERVICES', 'AGENT_COMMAND_KINDS', 'AGENT_CONTAINER_RE', 'AGENT_SERVICE_RE', 'ALLOWED_ROLES', 'ALLOWED_STATUSES', 'HEARTBEAT_GRACE_SECONDS', 'InfrastructureAgentCommandCreate', 'InfrastructureAgentCommandResult', 'InfrastructureAgentHeartbeat', 'InfrastructureServerCreate', 'InfrastructureServerUpdate', '_container_key', '_current_alerts', '_fresh', '_hostname', '_json_roles', '_network_probe_targets', '_number', '_parse_time', '_pct', '_roles', '_rounded', '_runtime_alert', '_state', '_telemetry_values', '_validated_agent_command', 'apply_update', 'drill_history', 'evaluate_backup', 'product_report', 'readiness', 'registration', 'runtime_report', 'service_health', 'service_level'}),
@@ -358,6 +359,10 @@ def python_errors(file, own, names, *, uses_shared=False):
                     or (own == "business_documents" and root in {
                         "ithute_document_engine", "sqlalchemy", "httpx", "pydantic"
                     })
+                    or (own == "hardware" and (
+                        root in {"sqlalchemy", "pydantic"}
+                        or (root == "httpx" and file.is_relative_to("products/hardware/backend/tests"))
+                    ))
                     or (own == "developer" and (
                         root in {"sqlalchemy", "pydantic"}
                         or (root == "httpx" and file.is_relative_to("products/developer/backend/tests"))
@@ -454,6 +459,8 @@ def check_package(folder):
                 or engine["build-system"] != data["build-system"]
                 or set(engine["project"]) != {"name", "version", "dependencies", "requires-python"}):
             yield f"{ENGINE}: unapproved document engine manifest"
+    if folder.name == "hardware":
+        extra = {"sqlalchemy>=2,<3","psycopg[binary]==3.3.6","pydantic>=2.10,<3","httpx==0.28.1"}
     if folder.name == "developer":
         extra = {"sqlalchemy>=2,<3","psycopg[binary]==3.3.6","pydantic>=2.10,<3","httpx==0.28.1"}
     if folder.name == "customer_operations":
