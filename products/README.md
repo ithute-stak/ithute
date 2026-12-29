@@ -24,7 +24,7 @@ The keys in [catalog.toml](catalog.toml) determine the directory names and CI ma
 | developer | Developer registration, portal and documentation |
 | identity | Tenant membership and sign-in integration |
 | security | Permissions, approvals and audit |
-| operations | Monitoring, network, backups and infrastructure operations |
+| operations | Server inventory, monitoring, network readiness, backups, incidents and reporting |
 
 ## Run one product
 

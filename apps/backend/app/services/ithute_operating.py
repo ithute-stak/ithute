@@ -10,6 +10,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.operations_product import (
+    product_report,
+)
 from app.models import IthuteProduct, IthuteProductHeartbeat, ProductOperationalStatus
 
 
@@ -178,37 +181,7 @@ def latest_heartbeat(db: Session, product_id: str) -> IthuteProductHeartbeat | N
 
 def product_snapshot(db: Session, product: IthuteProduct) -> dict[str, Any]:
     heartbeat = latest_heartbeat(db, product.id)
-    status = product.operational_status.value
-    if heartbeat is not None:
-        status = heartbeat.status.value
-    return {
-        "id": product.id,
-        "name": product.name,
-        "category": product.category,
-        "version": (heartbeat.version if heartbeat and heartbeat.version else product.version),
-        "status": status,
-        "maintenance_mode": product.maintenance_mode,
-        "public_url": product.public_url,
-        "api_url": product.api_url,
-        "health_url": product.health_url,
-        "deployment_target": product.deployment_target,
-        "database": {
-            "ownership": product.database_ownership,
-            "engine": product.database_engine,
-            "status": heartbeat.database_status if heartbeat else "unknown",
-        },
-        "services": {
-            "auth": heartbeat.auth_status if heartbeat else "configured",
-            "push": heartbeat.push_status if heartbeat else "configured",
-            "realtime": heartbeat.realtime_status if heartbeat else "configured",
-            "event_bus": product.event_bus_mode,
-        },
-        "containers": heartbeat.container_summary_json if heartbeat else {},
-        "metrics": heartbeat.metrics_json if heartbeat else {},
-        "last_error": heartbeat.last_error if heartbeat else None,
-        "last_seen_at": heartbeat.observed_at.isoformat() if heartbeat else None,
-        "metadata": product.metadata_json or {},
-    }
+    return product_report(product, heartbeat)
 
 
 def utcnow() -> datetime:

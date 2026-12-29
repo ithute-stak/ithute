@@ -71,6 +71,7 @@ ENGINE_DEPS = {"fastapi>=0.115,<1", "sqlalchemy==2.1.1", "httpx==0.28.1", "pydan
                "cairocffi==1.7.1", "imagesize==2.0.1", "openpyxl==3.1.5"}
 
 BRIDGES = {
+    Path("apps/backend/app/services/operations_product.py"): ("ithute_operations.contracts", {'AGENT_BLOCKED_SERVICES', 'AGENT_COMMAND_KINDS', 'AGENT_CONTAINER_RE', 'AGENT_SERVICE_RE', 'ALLOWED_ROLES', 'ALLOWED_STATUSES', 'HEARTBEAT_GRACE_SECONDS', 'InfrastructureAgentCommandCreate', 'InfrastructureAgentCommandResult', 'InfrastructureAgentHeartbeat', 'InfrastructureServerCreate', 'InfrastructureServerUpdate', '_container_key', '_current_alerts', '_fresh', '_hostname', '_json_roles', '_network_probe_targets', '_number', '_parse_time', '_pct', '_roles', '_rounded', '_runtime_alert', '_state', '_telemetry_values', '_validated_agent_command', 'apply_update', 'drill_history', 'evaluate_backup', 'product_report', 'readiness', 'registration', 'runtime_report', 'service_health', 'service_level'}),
     Path("apps/backend/app/services/mail_operations_product.py"): ("ithute_mail_operations.contracts", {'DeliveryQueue', 'LOCAL_PART_RE', 'MailDNSReconcileError', 'MailRoutingSyncError', 'Mailboxes', 'QUEUE_ID_RE', 'SELECTOR_RE', '_confidence', '_queue_id', '_safe_host', '_score', '_state', 'mailbox_address', 'mailbox_home', 'next_selector', 'node_ready', 'normalize_destination', 'normalize_local_part', 'normalize_selector', 'overall_status', 'recommended_records', 'route_tables', 'sender_identity', 'utcnow', 'validate_mailbox_password'}),
     Path("apps/backend/app/services/domains_product.py"): ("ithute_domains.contracts", {'DomainOrderCreate', 'OPEN_STATUSES', 'OwnerDomainOrderPatch', '_canonical_hostname', '_certificate_expiry', '_certificate_issuer', '_clean_nameservers', '_next_soa_serial', '_normalize_domain', '_normalize_mx', '_normalize_nameservers', '_normalize_srv', '_normalize_txt', '_out', 'change_order', 'check_ownership', 'confirm', 'create_claim', 'desired_package_records', 'merge_defaults', 'new_verification_token', 'normalize_domain', 'normalize_record_name', 'record_name', 'request_order', 'token_hash', 'validate_record', 'verification_value'}),
     Path("apps/backend/app/services/hosting_product.py"): ("ithute_hosting.contracts", {'ACTIVE_WORKFLOW_STATUSES', 'AGING_INTERVAL_SECONDS', 'ALLOWED_RUNTIMES', 'DEFAULT_NODE_OPERATION_CONCURRENCY', 'Databases', 'HOSTING_RULES', 'HostingDatabaseCreate', 'HostingProjectCreate', 'HostingProjectUpdate', 'MAX_AGING_BONUS', 'MAX_NODE_OPERATION_CONCURRENCY', 'Projects', '_APPROVED_IMAGE_PREFIX', '_BASE_PRIORITY', '_COMMIT_RE', '_DIGEST_REF_RE', '_claim_sort_key', '_db_out', '_effective_limits', '_normalize_hostname', '_project_out', '_safe_db_name', '_safe_git_source', '_slug', '_validate_image_ref', '_validate_source_commit', 'database_decision', 'hosting_usage', 'operation_effective_priority', 'plan_meter', 'project_usage', 'reconcile', 'source_decision'}),
@@ -355,6 +356,10 @@ def python_errors(file, own, names, *, uses_shared=False):
                     or (own == "business_documents" and root in {
                         "ithute_document_engine", "sqlalchemy", "httpx", "pydantic"
                     })
+                    or (own == "operations" and (
+                        root in {"sqlalchemy", "pydantic"}
+                        or (root == "httpx" and file.is_relative_to("products/operations/backend/tests"))
+                    ))
                     or (own == "mail_operations" and (
                         root in {"sqlalchemy", "pydantic"}
                         or (root == "httpx" and file.is_relative_to("products/mail_operations/backend/tests"))
@@ -439,6 +444,8 @@ def check_package(folder):
                 or engine["build-system"] != data["build-system"]
                 or set(engine["project"]) != {"name", "version", "dependencies", "requires-python"}):
             yield f"{ENGINE}: unapproved document engine manifest"
+    if folder.name == "operations":
+        extra = {"sqlalchemy>=2,<3","psycopg[binary]==3.3.6","pydantic>=2.10,<3","httpx==0.28.1"}
     if folder.name == "mail_operations":
         extra = {"sqlalchemy>=2,<3","psycopg[binary]==3.3.6","pydantic>=2.10,<3","httpx==0.28.1"}
     if folder.name == "domains":

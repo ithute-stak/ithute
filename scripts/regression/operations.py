@@ -1,0 +1,149 @@
+"""Disposable loopback only. No connections to real agents or providers."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+import os
+from threading import Barrier
+import time
+from uuid import uuid4, UUID
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.orm import sessionmaker
+from ithute_shared import ProductSession
+from ithute_operations import create_app
+from ithute_operations.service import Operations, Observation, Policy, now
+from ithute_operations.storage import (
+    initialize,
+    Account,
+    Server,
+    Incident,
+    Review,
+    Sample,
+    Audit,
+)
+
+
+def run():
+    port = int(os.environ["PGPORT"])
+    engine = create_engine(
+        f"postgresql+psycopg://postgres@127.0.0.1:{port}/operations_tmp",
+        hide_parameters=True,
+    )
+    initialize(engine)
+    sessions = sessionmaker(engine)
+    tenant, other, user = uuid4(), uuid4(), uuid4()
+    with sessions.begin() as db:
+        db.add_all(Account(tenant_id=t) for t in (tenant, other))
+
+    async def verify(token):
+        return ProductSession(
+            "operations",
+            str(user),
+            token,
+            frozenset(
+                {
+                    "operations.manage",
+                    "operations.read",
+                    "operations.collect",
+                    "operations.review",
+                }
+            ),
+            int(time.time()) + 180,
+        )
+
+    policy = Policy(
+        backup_max_age_seconds=3600,
+        backup_offsite_max_age_seconds=3600,
+        backup_require_offsite=False,
+        operations_slo_target=0.99,
+    )
+    service = Operations(sessions, lambda *_: sample, policy)
+    root = "/api/v1/operations/tenants/"
+    path = root + str(tenant) + "/servers"
+
+    def race(fn):
+        barrier = Barrier(2)
+
+        def worker(_):
+            barrier.wait(timeout=10)
+            return fn()
+
+        with ThreadPoolExecutor(2) as pool:
+            return list(pool.map(worker, [0, 1]))
+
+    with TestClient(create_app(service=service, verify=verify)) as client:
+        client.headers["Authorization"] = "Bearer " + str(tenant)
+        results = race(
+            lambda: client.post(
+                path, json={"name": "Synthetic", "hostname": "node.example.invalid"}
+            )
+        )
+        assert sorted(r.status_code for r in results) == [201, 409]
+        key = UUID(next(r.json()["id"] for r in results if r.status_code == 201))
+        url = path + "/" + str(key)
+        stamp = now() - timedelta(seconds=10)
+        sample = Observation(
+            tenant_id=tenant,
+            server_id=key,
+            observed_at=stamp,
+            cpu=10,
+            memory=15,
+            disks=[95],
+            docker_installed=True,
+            docker_reachable=True,
+            backup_finished=stamp,
+            backup_success=True,
+            repository_healthy=True,
+            applications={"hosting": "ok"},
+        )
+        assert all(
+            r.status_code == 200 for r in race(lambda: client.post(url + "/refresh"))
+        )
+        problems = client.get(url + "/incidents").json()
+        assert len(problems) == 1 and problems[0]["code"] == "disk_pressure"
+        ack = url + "/incidents/" + problems[0]["id"] + "/acknowledge"
+        assert all(r.status_code == 200 for r in race(lambda: client.post(ack)))
+        request = url + "/reviews/" + str(uuid4())
+        assert all(
+            r.status_code == 202
+            for r in race(lambda: client.put(request, json={"kind": "agent.ping"}))
+        )
+        assert (
+            client.get(
+                url.replace(str(tenant), str(other)),
+                headers={"Authorization": "Bearer " + str(other)},
+            ).status_code
+            == 404
+        )
+        sample = sample.model_copy(update={"observed_at": now(), "disks": [20]})
+        assert client.post(url + "/refresh").json()["status"] == "healthy"
+    try:
+        initialize(engine)
+    except ProgrammingError as exc:
+        assert exc.orig.sqlstate == "42P06"
+    else:
+        raise AssertionError("Existing schema accepted")
+    with sessions() as db:
+        assert db.scalars(select(Server)).one().id == key
+        assert db.scalars(select(Incident)).one().status == "resolved"
+        assert db.scalars(select(Review)).one().kind == "agent.ping"
+        assert len(db.scalars(select(Sample)).all()) == 2
+        actions = list(db.scalars(select(Audit.action)))
+        assert all(
+            actions.count(action) == 1
+            for action in [
+                "server.register",
+                "incident.open",
+                "incident.acknowledge",
+                "incident.resolve",
+                "review.request",
+            ]
+        )
+    print(
+        "Operations tenant isolation, concurrent refresh, incident recovery and schema retention passed"
+    )
+
+
+if __name__ == "__main__":
+    run()

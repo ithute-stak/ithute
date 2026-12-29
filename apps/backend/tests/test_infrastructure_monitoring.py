@@ -1,6 +1,8 @@
 from pathlib import Path
+from types import SimpleNamespace
+import json
 
-from app.api.v1.infrastructure_servers import _telemetry_values
+from app.api.v1.infrastructure_servers import _telemetry_values, _current_alerts
 
 
 def test_telemetry_values_extracts_peak_disk_and_resource_usage():
@@ -30,10 +32,18 @@ def test_monitoring_contract_and_detail_page_exist():
     assert "execute_network(targets, concurrency=24)" in api
     assert '"advisory_only": True' in api
     assert '@router.get("/servers/{server_id}/history")' in api
-    assert "disk_pressure" in api
-    assert "agent_offline" in api
-    assert "cpu_high" in api
-    assert "memory_high" in api
+    assert '"alerts": _current_alerts(server, server_agent)' in api
+    server = SimpleNamespace(
+        cpu_alert_percent=90, memory_alert_percent=90, disk_alert_percent=85,
+        offline_alert_minutes=5, roles_json='["application"]',
+    )
+    agent = SimpleNamespace(last_seen_at=None, telemetry_json=json.dumps({
+        "cpu": {"used_percent": 90}, "memory": {"used_percent": 90},
+        "disks": [{"used_percent": 85}],
+    }))
+    assert {alert["code"] for alert in _current_alerts(server, agent)} == {
+        "disk_pressure", "agent_offline", "cpu_high", "memory_high",
+    }
     assert "Telemetry history" in page
     assert "Alert thresholds" in page
     assert "Service & capability health" in page

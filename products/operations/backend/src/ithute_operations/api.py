@@ -1,0 +1,172 @@
+from types import SimpleNamespace
+from uuid import UUID
+from fastapi import Depends, HTTPException, Response, Query
+from ithute_shared import ProductSession
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from . import storage as m
+from .servers import (
+    InfrastructureServerCreate,
+    InfrastructureServerUpdate,
+    InfrastructureAgentCommandCreate,
+    registration,
+    apply_update,
+    _validated_agent_command,
+)
+from .service import include_incidents, server, summary, latest, report, refresh, audit
+
+
+def install(app, access, service):
+    prefix = "/api/v1/operations/tenants/{tenant_id}"
+    item = prefix + "/servers/{server_id}"
+
+    def scoped(permission):
+        def session(
+            response: Response,
+            grant: ProductSession = Depends(access.require(permission)),
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+            try:
+                tenant = UUID(grant.tenant)
+                actor = SimpleNamespace(id=UUID(grant.subject))
+            except ValueError:
+                raise HTTPException(403, "Invalid identity") from None
+            with service.sessions() as db:
+                stmt = select(m.Account).where(m.Account.tenant_id == tenant)
+                if permission != "operations.read":
+                    stmt = stmt.with_for_update()
+                if db.scalar(stmt) is None:
+                    raise HTTPException(403, "Operations account required")
+                yield db, tenant, actor
+
+        return Depends(session)
+
+    read = scoped("operations.read")
+    manage = scoped("operations.manage")
+
+    @app.post(prefix + "/servers", status_code=201)
+    def create(payload: InfrastructureServerCreate, scope=manage):
+        db, tenant, _ = scope
+        row = m.Server(tenant_id=tenant, **registration(payload))
+        db.add(row)
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Server already registered") from exc
+        audit(scope, row, "server.register", row.id)
+        result = summary(row)
+        db.commit()
+        return result
+
+    @app.patch(item)
+    def update(server_id: UUID, payload: InfrastructureServerUpdate, scope=manage):
+        row = server(scope, server_id)
+        for name, value in payload.model_dump(exclude_unset=True).items():
+            if value is None and name not in {"public_ip", "provider", "notes"}:
+                raise HTTPException(422, "Required server field")
+        apply_update(row, payload)
+        audit(scope, row, "server.update", row.id)
+        result = summary(row)
+        scope[0].commit()
+        return result
+
+    @app.get(prefix + "/servers")
+    def listing(scope=read):
+        db, tenant, _ = scope
+        return [
+            summary(r)
+            for r in db.scalars(
+                select(m.Server)
+                .where(m.Server.tenant_id == tenant)
+                .order_by(m.Server.hostname)
+            )
+        ]
+
+    @app.get(item)
+    def detail(server_id: UUID, scope=read):
+        row = server(scope, server_id)
+        return include_incidents(
+            scope[0], row, report(row, latest(scope[0], row), service.policy)
+        )
+
+    @app.post(item + "/refresh")
+    def collect(server_id: UUID, scope=scoped("operations.collect")):
+        return refresh(service, scope, server(scope, server_id))
+
+    @app.get(item + "/history")
+    def history(server_id: UUID, limit: int = Query(50, ge=1, le=500), scope=read):
+        row = server(scope, server_id)
+        return [
+            r.evidence
+            for r in scope[0].scalars(
+                select(m.Sample)
+                .where(m.Sample.server_id == row.id)
+                .order_by(m.Sample.observed_at.desc())
+                .limit(limit)
+            )
+        ]
+
+    @app.get(item + "/incidents")
+    def incidents(server_id: UUID, scope=read):
+        row = server(scope, server_id)
+        return list(
+            scope[0].scalars(
+                select(m.Incident)
+                .where(m.Incident.server_id == row.id)
+                .order_by(m.Incident.opened_at.desc())
+            )
+        )
+
+    @app.post(item + "/incidents/{incident_id}/acknowledge")
+    def acknowledge(server_id: UUID, incident_id: UUID, scope=manage):
+        db = scope[0]
+        row = server(scope, server_id)
+        incident = db.scalar(
+            select(m.Incident).where(
+                m.Incident.server_id == row.id, m.Incident.id == incident_id
+            )
+        )
+        if not incident:
+            raise HTTPException(404, "Unknown incident")
+        if incident.status == "resolved":
+            raise HTTPException(409, "Already resolved")
+        if incident.status == "open":
+            incident.status = "acknowledged"
+            audit(scope, row, "incident.acknowledge", incident.id)
+            db.commit()
+        return {"status": "acknowledged"}
+
+    @app.put(item + "/reviews/{request_id}", status_code=202)
+    def review(
+        server_id: UUID,
+        request_id: UUID,
+        payload: InfrastructureAgentCommandCreate,
+        scope=scoped("operations.review"),
+    ):
+        db, _, actor = scope
+        row = server(scope, server_id)
+        kind, clean = _validated_agent_command(payload.kind, payload.payload)
+        existing = db.get(m.Review, (row.id, request_id))
+        if existing and (existing.kind, existing.payload) != (kind, clean):
+            raise HTTPException(409, "Request identifier already used")
+        if not existing:
+            db.add(
+                m.Review(
+                    server_id=row.id,
+                    request_id=request_id,
+                    actor=actor.id,
+                    kind=kind,
+                    payload=clean,
+                )
+            )
+            audit(scope, row, "review.request", request_id)
+            db.commit()
+        return dict(status="pending", executed=False)
+
+    @app.get(item + "/reviews")
+    def reviews(server_id: UUID, scope=read):
+        row = server(scope, server_id)
+        return list(
+            scope[0].scalars(select(m.Review).where(m.Review.server_id == row.id))
+        )
