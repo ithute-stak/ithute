@@ -19,6 +19,32 @@ from ..errors import WebmailError
 from .mail import register
 
 
+class MailboxArchive:
+    """Protect a recovery entry with an independent archive key and its identity."""
+
+    def __init__(self, key: bytes):
+        self._box = Fernet(key)
+
+    @staticmethod
+    def _header(identity: str) -> bytes:
+        if not identity or "\x00" in identity:
+            raise ValueError("Missing or invalid archive identity")
+        return b"imail-archive-v1\x00" + identity.encode() + b"\x00"
+
+    def seal(self, identity: str, content: bytes) -> bytes:
+        return self._box.encrypt(self._header(identity) + content)
+
+    def open(self, identity: str, entry: bytes) -> bytes:
+        prefix = self._header(identity)
+        try:
+            content = self._box.decrypt(entry)
+        except InvalidToken:
+            raise ValueError("Invalid mailbox archive") from None
+        if not content.startswith(prefix):
+            raise ValueError("Mailbox archive identity mismatch")
+        return content[len(prefix) :]
+
+
 class Login(BaseModel):
     address: EmailStr
     password: SecretStr = Field(min_length=1, max_length=4096)

@@ -182,6 +182,12 @@ Head 40746d50192d7369e70a9d13268400b54c445437 passed all 16 workflows and 20 arc
 - The combined native PostgreSQL rehearsal passed for all 13 locally supported products. Accounting requires the separate CI database extension. Three package checks and all 224 matrix entries passed validation. No product reached the target.
 - Phase 71 mappings are unchanged. Do not seed approved access or credentials from review history.
 
+## Phase 70 recovery dependency correction
+
+At 4fb094a701f53dee67186102fe3203f725afa296 the backend job passed 1,168 host tests with three warnings and six standalone tests, including the offline Dovecot recovery. The boundary job rejected six direct archive library imports across two iMail tests. The shared, persistence and standalone matrix jobs were skipped. No readiness credit was taken. The Office restore drill also exposed a stale deletion after a concurrent save on a disposable database. That independent correction still needs verification.
+
+The iMail runtime now owns the archive codec. Entries bind a version and an identity to their encrypted bytes. Recovery rejects unrelated keys, invalid data and mismatched identities. The unmodified architecture checker reproduced all six errors locally and reported none for the three focused product backends after correction. The local rerun passed 67 cases with 28 service cases skipped. Repeat the entire workflow on the correction.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

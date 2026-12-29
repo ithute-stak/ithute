@@ -191,7 +191,7 @@ class Standalone(unittest.TestCase):
         from email.message import EmailMessage
         from email.parser import BytesParser
         from pathlib import Path
-        from cryptography.fernet import Fernet, InvalidToken
+        from ithute_imail.standalone.runtime import MailboxArchive
         from ithute_imail.inbox.hosted import _select, _fetch_raw
         from ithute_imail.notifications.events import mailbox_counts
 
@@ -236,22 +236,29 @@ class Standalone(unittest.TestCase):
                 )
             before = check(source)
             # All fixture connections have closed before capturing files and UID metadata.
-            key = Fernet.generate_key()
+            key = base64.urlsafe_b64encode(os.urandom(32))
             archive = {}
             root = Path(source) / "Maildir"
             for path in root.rglob("*"):
                 self.assertFalse(path.is_symlink())
                 relative = path.relative_to(root)
                 if path.is_file():
-                    archive[relative] = Fernet(key).encrypt(path.read_bytes())
+                    archive[relative] = MailboxArchive(key).seal(
+                        relative.as_posix(), path.read_bytes()
+                    )
                 elif path.is_dir():
                     (Path(target) / "Maildir" / relative).mkdir(
                         parents=True, exist_ok=True
                     )
             self.assertTrue(archive)
-            with self.assertRaises(InvalidToken):
-                Fernet(Fernet.generate_key()).decrypt(next(iter(archive.values())))
+            first = next(iter(archive))
+            with self.assertRaises(ValueError):
+                MailboxArchive(base64.urlsafe_b64encode(os.urandom(32))).open(
+                    first.as_posix(), archive[first]
+                )
+            with self.assertRaises(ValueError):
+                MailboxArchive(key).open("other/" + first.as_posix(), archive[first])
             for relative, content in archive.items():
                 with (Path(target) / "Maildir" / relative).open("xb") as output:
-                    output.write(Fernet(key).decrypt(content))
+                    output.write(MailboxArchive(key).open(relative.as_posix(), content))
             self.assertEqual(check(target), before)

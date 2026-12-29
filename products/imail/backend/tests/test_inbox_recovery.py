@@ -155,11 +155,14 @@ class MailboxRecovery(TestCase):
         # Use an in-memory provider backup. No IMAP commands leave this process.
         from base64 import b64encode, b64decode
         import json
-        from cryptography.fernet import Fernet, InvalidToken
+        from ithute_imail.standalone.runtime import MailboxArchive
+        from secrets import token_bytes
+        from base64 import urlsafe_b64encode
 
-        key = Fernet.generate_key()
+        key = urlsafe_b64encode(token_bytes(32))
         self.verify()
-        backup = Fernet(key).encrypt(
+        backup = MailboxArchive(key).seal(
+            "synthetic-inboxes",
             json.dumps(
                 [
                     (owner, folder, uid, b64encode(raw).decode("ascii"), seen)
@@ -167,16 +170,22 @@ class MailboxRecovery(TestCase):
                     for folder, items in folders.items()
                     for uid, (raw, seen) in items.items()
                 ]
-            ).encode()
+            ).encode(),
         )
-        with self.assertRaises(InvalidToken):
-            Fernet(Fernet.generate_key()).decrypt(backup)
+        with self.assertRaises(ValueError):
+            MailboxArchive(urlsafe_b64encode(token_bytes(32))).open(
+                "synthetic-inboxes", backup
+            )
+        with self.assertRaises(ValueError):
+            MailboxArchive(key).open("other-inboxes", backup)
+        with self.assertRaises(ValueError):
+            MailboxArchive(key).open("synthetic-inboxes", backup[:-10])
         recovered = {
             owner: {folder: {} for folder in folders}
             for owner, folders in self.records.items()
         }
         for owner, folder, uid, payload, seen in json.loads(
-            Fernet(key).decrypt(backup)
+            MailboxArchive(key).open("synthetic-inboxes", backup)
         ):
             self.assertNotIn(uid, recovered[owner][folder])
             recovered[owner][folder][uid] = (b64decode(payload, validate=True), seen)
