@@ -55,6 +55,7 @@ COPY --from=cpp-engine-build /libithute_cpp_cluster.so /opt/ithute-engines/libit
 COPY products/business_documents/engine/src/ithute_document_engine/ ./ithute_document_engine/
 COPY products/imail/backend/src/ithute_imail/ ./ithute_imail/
 COPY shared/backend/src/ithute_shared/ ./ithute_shared/
+COPY products/domains/backend/src/ithute_domains/ ./ithute_domains/
 COPY products/hosting/backend/src/ithute_hosting/ ./ithute_hosting/
 COPY products/billing/backend/src/ithute_billing/ ./ithute_billing/
 COPY products/security/backend/src/ithute_security/ ./ithute_security/

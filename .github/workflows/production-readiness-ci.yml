@@ -80,7 +80,7 @@ jobs:
           cache-dependency-path: apps/backend/requirements.txt
 
       - name: Install backend dependencies
-        run: python -m pip install --disable-pip-version-check -r apps/backend/requirements.txt ./products/business_documents/engine ./products/imail/backend ./products/office/backend ./shared/backend ./products/identity/backend ./products/security/backend ./products/billing/backend ./products/hosting/backend
+        run: python -m pip install --disable-pip-version-check -r apps/backend/requirements.txt ./products/business_documents/engine ./products/imail/backend ./products/office/backend ./shared/backend ./products/identity/backend ./products/security/backend ./products/billing/backend ./products/hosting/backend ./products/domains/backend
 
       - name: Upgrade disposable production-schema database
         working-directory: apps/backend

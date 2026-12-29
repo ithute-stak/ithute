@@ -1,0 +1,240 @@
+from types import SimpleNamespace
+from uuid import UUID
+import re
+from fastapi import Depends, HTTPException, Response
+from ithute_shared import ProductSession
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from . import storage as m
+from .service import audit, capacity, domain, event, snapshot, zone
+from .ownership import check_ownership, confirm
+from .claims import create_claim
+from .records import validate_record
+from .defaults import desired_package_records, merge_defaults
+from .registrar import request_order, DomainOrderCreate, _out
+from .certificates import _certificate_expiry, _certificate_issuer
+
+
+class Claim(BaseModel):
+    name: str = Field(max_length=253)
+    dns_mode: m.DomainDnsMode = m.DomainDnsMode.platform
+    mail_enabled: bool = True
+    notes: str | None = Field(None, max_length=2000)
+
+
+class Draft(BaseModel):
+    expected_revision: int = Field(ge=0)
+    name: str = Field(max_length=253)
+    type: str
+    ttl: int = Field(ge=60, le=86400)
+    contents: list[str] = Field(min_length=1, max_length=100)
+
+
+def install(app, access, service):
+    prefix = "/api/v1/domains/tenants/{tenant_id}"
+    item = prefix + "/claims/{domain_id}"
+
+    def scoped(permission):
+        def session(
+            response: Response,
+            grant: ProductSession = Depends(access.require(permission)),
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+            try:
+                tenant = UUID(grant.tenant)
+                actor = SimpleNamespace(id=UUID(grant.subject))
+            except ValueError:
+                raise HTTPException(403, "Invalid identity") from None
+            with service.sessions() as db:
+                stmt = select(m.Account).where(m.Account.tenant_id == tenant)
+                if permission == "dns.manage":
+                    stmt = stmt.with_for_update()
+                if db.scalar(stmt) is None:
+                    raise HTTPException(403, "Domains account required")
+                yield db, tenant, actor
+
+        return Depends(session)
+
+    read = scoped("dns.read")
+    manage = scoped("dns.manage")
+
+    @app.post(prefix + "/claims", status_code=201)
+    def claim(payload: Claim, scope=manage):
+        def require(db, tenant, resource):
+            if not capacity(db, tenant, service.subscription(tenant)):
+                raise ValueError("Domain limit reached")
+
+        row, value = create_claim(
+            *scope,
+            payload,
+            models=m,
+            require_entitlement=require,
+            choose_method=lambda *_: m.DomainVerificationMethod.txt,
+            add_domain_event=event,
+            audit=audit,
+        )
+        return dict(**snapshot(row), verification_value=value)
+
+    @app.get(prefix + "/claims")
+    def claims(scope=read):
+        db, tenant, _ = scope
+        return [
+            snapshot(row)
+            for row in db.scalars(select(m.Domain).where(m.Domain.tenant_id == tenant))
+        ]
+
+    @app.get(item)
+    def detail(domain_id: UUID, scope=read):
+        return snapshot(domain(scope, domain_id, verified=False))
+
+    @app.post(item + "/verify")
+    def verify(domain_id: UUID, scope=manage):
+        db, tenant, actor = scope
+        row = domain(scope, domain_id, verified=False)
+        if row.status != m.DomainStatus.pending_verification:
+            raise HTTPException(409, "No outstanding challenge")
+        success, _, error = check_ownership(row, None, service.txt, None, [])
+        db.add(
+            m.DomainVerificationAttempt(
+                domain_id=row.id, actor_user_id=actor.id, success=success, error=error
+            )
+        )
+        if success:
+            confirm(row, m.DomainStatus.verified)
+        audit(*scope, "domain.verify", row, {"success": success})
+        db.commit()
+        return {"verified": success}
+
+    @app.get(item + "/zone")
+    def records(domain_id: UUID, scope=read):
+        return zone(scope[0], domain(scope, domain_id, platform=True))
+
+    @app.put(item + "/zone")
+    def edit(domain_id: UUID, payload: Draft, scope=manage):
+        db, tenant, _ = scope
+        row = domain(scope, domain_id, platform=True)
+        service.subscription(tenant)
+        if payload.expected_revision != row.zone_revision:
+            raise HTTPException(409, "Stale DNS revision")
+        try:
+            name, kind, values = validate_record(
+                row.ascii_name, payload.name, payload.type, payload.contents
+            )
+            if payload.name.endswith(".") and payload.name.lower() != name + ".":
+                raise ValueError("Outside zone")
+            if len(name) > 253 or not all(
+                re.fullmatch(r"[a-z0-9_-]{1,63}", part) for part in name.split(".")
+            ):
+                raise ValueError("Invalid owner")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        types = set(
+            db.scalars(
+                select(m.Record.rtype).where(
+                    m.Record.domain_id == row.id, m.Record.name == name
+                )
+            )
+        )
+        if types - {kind} and "CNAME" in types | {kind}:
+            raise HTTPException(409, "CNAME conflict")
+        db.merge(
+            m.Record(
+                domain_id=row.id,
+                name=name,
+                rtype=kind,
+                contents=values,
+                ttl=payload.ttl,
+            )
+        )
+        row.zone_revision += 1
+        audit(
+            *scope,
+            "dns.draft",
+            row,
+            dict(name=name, type=kind, revision=row.zone_revision),
+        )
+        db.commit()
+        return zone(db, row)
+
+    @app.get(item + "/mail-preview")
+    def preview(domain_id: UUID, scope=read):
+        row = domain(scope, domain_id, platform=True)
+        desired = desired_package_records(
+            row,
+            service.subscription(scope[1]),
+            service.mail_hostname,
+            service.autodiscover,
+        )
+        additions, skipped = merge_defaults(
+            row, desired, zone(scope[0], row), 300, lambda *_: None
+        )
+        return dict(
+            generated=additions,
+            skipped=skipped,
+            revision=row.zone_revision,
+            published=False,
+        )
+
+    @app.post(prefix + "/orders", status_code=202)
+    def order(payload: DomainOrderCreate, scope=manage):
+        db, tenant, _ = scope
+        plan = service.subscription(tenant)
+        existing = db.scalar(
+            select(m.Domain).where(m.Domain.ascii_name == payload.domain_name)
+        )
+        if existing and (
+            existing.tenant_id != tenant or existing.status != m.DomainStatus.verified
+        ):
+            raise HTTPException(409, "Domain unavailable")
+        return request_order(
+            *scope,
+            payload,
+            models=m,
+            entitlement_decision=lambda *_: {"allowed": capacity(db, tenant, plan)},
+            audit=audit,
+        )
+
+    @app.get(prefix + "/orders")
+    def orders(scope=read):
+        db, tenant, _ = scope
+        return [
+            _out(row)
+            for row in db.scalars(
+                select(m.DomainOrder).where(m.DomainOrder.tenant_id == tenant)
+            )
+        ]
+
+    @app.get(item + "/certificate")
+    def certificate(domain_id: UUID, scope=read):
+        db, tenant, _ = scope
+        row = domain(scope, domain_id)
+        observation = (
+            service.certificate(tenant, row.id) if service.certificate else None
+        )
+        details = {}
+        if observation:
+            if (observation.tenant_id, observation.domain_id, observation.hostname) != (
+                tenant,
+                row.id,
+                row.ascii_name,
+            ):
+                raise HTTPException(502, "Certificate scope mismatch")
+            details = observation.details
+        expires, days = _certificate_expiry(details)
+        return dict(
+            issuer=_certificate_issuer(details),
+            expires_at=expires,
+            days_remaining=days,
+            review_pending=db.get(m.RenewalReview, row.id) is not None,
+        )
+
+    @app.post(item + "/renewal-review", status_code=202)
+    def review(domain_id: UUID, scope=manage):
+        db, tenant, actor = scope
+        row = domain(scope, domain_id)
+        service.subscription(tenant)
+        if not db.get(m.RenewalReview, row.id):
+            db.add(m.RenewalReview(domain_id=row.id, actor=actor.id))
+            audit(*scope, "certificate.review", row, {})
+            db.commit()
+        return {"status": "pending", "issued": False}

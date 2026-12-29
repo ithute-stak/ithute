@@ -164,6 +164,7 @@ jobs:
             shared/backend
             products/billing/backend
             products/hosting/backend
+            products/domains/backend
             apps/imail_backend
             scripts/regression
             engines/java-worker
@@ -189,6 +190,15 @@ jobs:
           createdb -h 127.0.0.1 hosting_tmp
           python -m pip install ./products/hosting/backend
           python -I scripts/regression/hosting.py
+      - name: Check isolated Domains ownership and quota races
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 domains_tmp
+          python -m pip install ./products/domains/backend
+          python -I scripts/regression/domains.py
       - name: Check standalone document ownership and concurrent numbering
         env:
           PGUSER: postgres
