@@ -165,6 +165,7 @@ jobs:
             products/billing/backend
             products/hosting/backend
             products/domains/backend
+            products/mail_operations/backend
             apps/imail_backend
             scripts/regression
             engines/java-worker
@@ -199,6 +200,15 @@ jobs:
           createdb -h 127.0.0.1 domains_tmp
           python -m pip install ./products/domains/backend
           python -I scripts/regression/domains.py
+      - name: Check isolated Mail Operations quota and routing
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 mail_operations_tmp
+          python -m pip install ./products/mail_operations/backend
+          python -I scripts/regression/mail_operations.py
       - name: Check standalone document ownership and concurrent numbering
         env:
           PGUSER: postgres

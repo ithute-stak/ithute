@@ -18,6 +18,17 @@ from app.services.billing import require_entitlement
 from app.services.mail_node_commands import queue_mailbox_sync
 from app.services.mailboxes import hash_mailbox_password, mailbox_address, normalize_destination, normalize_local_part, utcnow
 
+from app.models import mail as mail_models
+from app.services.mail_operations_product import Mailboxes
+
+
+def _workflows():
+    return Mailboxes(
+        mail_models, MailNode, settings.mail_node_stale_seconds, _mail_domain, _mailbox,
+        require_entitlement, hash_mailbox_password, queue_mailbox_sync, _audit, _mailbox_json,
+    )
+
+
 router = APIRouter(prefix="/tenants/{tenant_id}", tags=["mailboxes"])
 
 
@@ -195,73 +206,7 @@ def list_available_mail_nodes(
 @router.post("/mailboxes", status_code=201)
 def create_mailbox(tenant_id: UUID, payload: MailboxCreate, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     _permission(tenant_id, "mail.manage", db, current)
-    domain = _mail_domain(db, tenant_id, payload.domain_id)
-    try:
-        require_entitlement(db, tenant_id, "mailbox", requested_storage_bytes=payload.quota_bytes)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    try:
-        local = normalize_local_part(payload.local_part)
-        address = mailbox_address(local, domain.ascii_name)
-        password_hash = hash_mailbox_password(payload.password)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if db.scalar(select(Mailbox).where(Mailbox.address == address)) or db.scalar(select(DistributionGroup).where(DistributionGroup.address == address)):
-        raise HTTPException(status_code=409, detail="Address is already in use")
-    mail_node_id = None
-    if payload.storage_type == MailboxStorageType.external:
-        if payload.mail_node_id is None:
-            raise HTTPException(status_code=422, detail="External storage requires a mail node")
-        node = db.scalar(
-            select(MailNode).where(
-                MailNode.id == payload.mail_node_id,
-                MailNode.status == "active",
-                MailNode.role.in_(("imap", "combined")),
-                or_(MailNode.tenant_id.is_(None), MailNode.tenant_id == tenant_id),
-                MailNode.smtp_ready.is_(True),
-                MailNode.imap_ready.is_(True),
-                MailNode.tls_ready.is_(True),
-                MailNode.backup_ready.is_(True),
-            )
-        )
-        fresh = bool(
-            node
-            and node.last_heartbeat_at
-            and (datetime.now(timezone.utc) - node.last_heartbeat_at).total_seconds() <= settings.mail_node_stale_seconds
-        )
-        if node is None or not fresh:
-            raise HTTPException(status_code=409, detail="Selected mail node is unavailable or not production-ready")
-        mail_node_id = node.id
-
-    item = Mailbox(
-        tenant_id=tenant_id, domain_id=domain.id, local_part=local, address=address,
-        display_name=payload.display_name, password_hash=password_hash, quota_bytes=payload.quota_bytes,
-        storage_type=payload.storage_type, mail_node_id=mail_node_id,
-        created_by_user_id=current.id,
-    )
-    db.add(item)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Mailbox address already exists") from exc
-    queue_mailbox_sync(db, item)
-    _audit(
-        db,
-        tenant_id,
-        current,
-        "mailbox.create",
-        "mailbox",
-        str(item.id),
-        {
-            "address": address,
-            "storage_type": item.storage_type.value,
-            "mail_node_id": str(item.mail_node_id) if item.mail_node_id else None,
-        },
-    )
-    db.commit()
-    db.refresh(item)
-    return _mailbox_json(item)
+    return _workflows().create_mailbox(db, tenant_id, current, payload)
 
 
 @router.get("/mailboxes")
@@ -288,81 +233,31 @@ def get_mailbox(tenant_id: UUID, mailbox_id: UUID, db: Session = Depends(get_db)
 @router.patch("/mailboxes/{mailbox_id}")
 def update_mailbox(tenant_id: UUID, mailbox_id: UUID, payload: MailboxUpdate, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     _permission(tenant_id, "mail.manage", db, current)
-    item = _mailbox(db, tenant_id, mailbox_id)
-    if item.status == MailboxStatus.archived:
-        raise HTTPException(status_code=409, detail="Archived mailbox is read-only")
-    if payload.display_name is not None:
-        item.display_name = payload.display_name
-    if payload.quota_bytes is not None:
-        delta = max(0, payload.quota_bytes - item.quota_bytes)
-        if delta:
-            try:
-                require_entitlement(db, tenant_id, "storage", requested_storage_bytes=delta)
-            except ValueError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-        item.quota_bytes = payload.quota_bytes
-    queue_mailbox_sync(db, item)
-    _audit(db, tenant_id, current, "mailbox.update", "mailbox", str(item.id))
-    db.commit()
-    db.refresh(item)
-    return _mailbox_json(item)
+    return _workflows().update_mailbox(db, tenant_id, current, mailbox_id, payload)
 
 
 @router.post("/mailboxes/{mailbox_id}/password")
 def change_mailbox_password(tenant_id: UUID, mailbox_id: UUID, payload: PasswordChange, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     _permission(tenant_id, "mail.manage", db, current)
-    item = _mailbox(db, tenant_id, mailbox_id)
-    if item.status == MailboxStatus.archived:
-        raise HTTPException(status_code=409, detail="Archived mailbox is read-only")
-    try:
-        item.password_hash = hash_mailbox_password(payload.password)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    item.password_changed_at = utcnow()
-    queue_mailbox_sync(db, item)
-    _audit(db, tenant_id, current, "mailbox.password_change", "mailbox", str(item.id))
-    db.commit()
-    return {"id": str(item.id), "password_changed_at": item.password_changed_at}
+    return _workflows().change_mailbox_password(db, tenant_id, current, mailbox_id, payload)
 
 
 @router.post("/mailboxes/{mailbox_id}/suspend")
 def suspend_mailbox(tenant_id: UUID, mailbox_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     _permission(tenant_id, "mail.manage", db, current)
-    item = _mailbox(db, tenant_id, mailbox_id)
-    if item.status == MailboxStatus.archived:
-        raise HTTPException(status_code=409, detail="Archived mailbox cannot be suspended")
-    item.status = MailboxStatus.suspended
-    queue_mailbox_sync(db, item)
-    _audit(db, tenant_id, current, "mailbox.suspend", "mailbox", str(item.id))
-    db.commit()
-    db.refresh(item)
-    return _mailbox_json(item)
+    return _workflows().suspend_mailbox(db, tenant_id, current, mailbox_id)
 
 
 @router.post("/mailboxes/{mailbox_id}/restore")
 def restore_mailbox(tenant_id: UUID, mailbox_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     _permission(tenant_id, "mail.manage", db, current)
-    item = _mailbox(db, tenant_id, mailbox_id)
-    if item.status == MailboxStatus.archived:
-        raise HTTPException(status_code=409, detail="Archived mailbox cannot be restored")
-    item.status = MailboxStatus.active
-    queue_mailbox_sync(db, item)
-    _audit(db, tenant_id, current, "mailbox.restore", "mailbox", str(item.id))
-    db.commit()
-    db.refresh(item)
-    return _mailbox_json(item)
+    return _workflows().restore_mailbox(db, tenant_id, current, mailbox_id)
 
 
 @router.delete("/mailboxes/{mailbox_id}")
 def archive_mailbox(tenant_id: UUID, mailbox_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     _permission(tenant_id, "mail.manage", db, current)
-    item = _mailbox(db, tenant_id, mailbox_id)
-    item.status = MailboxStatus.archived
-    queue_mailbox_sync(db, item)
-    _audit(db, tenant_id, current, "mailbox.archive", "mailbox", str(item.id))
-    db.commit()
-    db.refresh(item)
-    return _mailbox_json(item)
+    return _workflows().archive_mailbox(db, tenant_id, current, mailbox_id)
 
 
 @router.post("/aliases", status_code=201)

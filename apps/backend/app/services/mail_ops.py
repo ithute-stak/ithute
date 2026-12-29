@@ -3,6 +3,7 @@ import urllib.error
 import urllib.request
 
 from app.core.config import settings
+from app.services.mail_operations_product import DeliveryQueue
 
 
 class MailOpsError(RuntimeError):
@@ -27,28 +28,28 @@ def _request(path: str, method: str = "GET") -> dict:
 
 
 def queue_list() -> dict:
-    return _request("/queue")
+    return DeliveryQueue(_request).queue_list()
 
 
 def queue_deferred() -> dict:
-    return _request("/queue/deferred")
+    return DeliveryQueue(_request).queue_deferred()
 
 
 def queue_summary() -> dict:
-    return _request("/queue/summary")
+    return DeliveryQueue(_request).queue_summary()
 
 
 def tls_status() -> dict:
-    return _request("/tls/status")
+    return DeliveryQueue(_request).tls_status()
 
 
 def queue_flush() -> dict:
-    return _request("/queue/flush", "POST")
+    return DeliveryQueue(_request).queue_flush()
 
 
 def queue_retry(queue_id: str) -> dict:
-    return _request(f"/queue/items/{queue_id}", "POST")
+    return DeliveryQueue(_request).queue_retry(queue_id)
 
 
 def queue_delete(queue_id: str) -> dict:
-    return _request(f"/queue/items/{queue_id}", "DELETE")
+    return DeliveryQueue(_request).queue_delete(queue_id)

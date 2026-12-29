@@ -1,0 +1,171 @@
+from types import SimpleNamespace
+from uuid import UUID
+from typing import Literal
+from fastapi import Depends, HTTPException, Response
+from ithute_shared import ProductSession
+from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import select
+from . import storage as m
+from .service import audit, serialize, mailbox
+from .authentication import recommended_records, normalize_selector
+from .queue import _queue_id
+
+
+class Create(BaseModel):
+    domain_id: UUID
+    local_part: str
+    display_name: str | None = Field(None, max_length=150)
+    password: SecretStr
+    quota_bytes: int = Field(5 * 1024**3, ge=100 * 1024**2, le=10 * 1024**4)
+    storage_type: m.MailboxStorageType = m.MailboxStorageType.internal
+    mail_node_id: UUID | None = None
+
+
+class Update(BaseModel):
+    display_name: str | None = Field(None, max_length=150)
+    quota_bytes: int | None = Field(None, ge=100 * 1024**2, le=10 * 1024**4)
+
+
+class Review(BaseModel):
+    snapshot_id: UUID
+    queue_id: str
+    action: Literal["retry", "delete"]
+
+
+def install(app, access, service):
+    prefix = "/api/v1/mail_operations/tenants/{tenant_id}"
+    item = prefix + "/mailboxes/{mailbox_id}"
+
+    def scoped(permission):
+        def session(
+            response: Response,
+            grant: ProductSession = Depends(access.require(permission)),
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+            try:
+                tenant = UUID(grant.tenant)
+                actor = SimpleNamespace(id=UUID(grant.subject))
+            except ValueError:
+                raise HTTPException(403, "Invalid identity") from None
+            with service.sessions() as db:
+                stmt = select(m.Account).where(m.Account.tenant_id == tenant)
+                if permission in ("mail.manage", "mail.queue.review"):
+                    stmt = stmt.with_for_update()
+                if db.scalar(stmt) is None:
+                    raise HTTPException(403, "Mail Operations account required")
+                yield db, tenant, actor
+
+        return Depends(session)
+
+    read = scoped("mail.read")
+    manage = scoped("mail.manage")
+    flows = service.workflows()
+
+    @app.get(prefix + "/mailboxes")
+    def listing(scope=read):
+        db, tenant, _ = scope
+        return [
+            serialize(row)
+            for row in db.scalars(
+                select(m.Mailbox)
+                .where(m.Mailbox.tenant_id == tenant)
+                .order_by(m.Mailbox.address)
+            )
+        ]
+
+    @app.post(prefix + "/mailboxes", status_code=201)
+    def create(payload: Create, scope=manage):
+        data = payload.model_dump(exclude={"password"})
+        return flows.create_mailbox(
+            *scope,
+            SimpleNamespace(**data, password=payload.password.get_secret_value()),
+        )
+
+    @app.get(item)
+    def detail(mailbox_id: UUID, scope=read):
+        return serialize(mailbox(*scope[:2], mailbox_id))
+
+    @app.patch(item)
+    def update(mailbox_id: UUID, payload: Update, scope=manage):
+        return flows.update_mailbox(*scope, mailbox_id, payload)
+
+    @app.post(item + "/suspend")
+    def suspend(mailbox_id: UUID, scope=manage):
+        return flows.suspend_mailbox(*scope, mailbox_id)
+
+    @app.post(item + "/restore")
+    def restore(mailbox_id: UUID, scope=manage):
+        row = mailbox(*scope[:2], mailbox_id)
+        service.domain(*scope[:2], row.domain_id)
+        return flows.restore_mailbox(*scope, mailbox_id)
+
+    @app.post(item + "/archive")
+    def archive(mailbox_id: UUID, scope=manage):
+        return flows.archive_mailbox(*scope, mailbox_id)
+
+    @app.get(prefix + "/nodes/health")
+    def health(scope=read):
+        return service.health(*scope[:2])
+
+    @app.get(prefix + "/domains/{domain_id}/routing-preview")
+    def routes(domain_id: UUID, scope=read):
+        return {"published": False, "routes": service.routes(*scope[:2], domain_id)}
+
+    @app.get(prefix + "/domains/{domain_id}/dns-preview")
+    def dns(domain_id: UUID, scope=read):
+        db, tenant, _ = scope
+        domain = service.domain(db, tenant, domain_id)
+        key = service.signing_key(tenant, domain_id) if service.signing_key else None
+        if (
+            not key
+            or (key.tenant_id, key.domain_id) != (tenant, domain_id)
+            or not key.public_key_b64
+        ):
+            raise HTTPException(409, "Scoped public DKIM key required")
+        try:
+            selector = normalize_selector(key.selector)
+        except ValueError as exc:
+            raise HTTPException(409, "Invalid DKIM selector") from exc
+        return dict(
+            published=False,
+            records=recommended_records(
+                domain.ascii_name, service.mail_hostname, selector, key.public_key_b64
+            ),
+        )
+
+    def snapshot(tenant):
+        row = service.queue(tenant) if service.queue else None
+        if not row or row.tenant_id != tenant:
+            raise HTTPException(503, "Scoped queue unavailable")
+        return row
+
+    @app.get(prefix + "/queue", response_model=None)
+    def queue(scope=scoped("mail.queue.read")):
+        row = snapshot(scope[1])
+        return dict(snapshot_id=row.id, deferred=[_queue_id(q) for q in row.deferred])
+
+    @app.post(prefix + "/queue/reviews", status_code=202)
+    def review(payload: Review, scope=scoped("mail.queue.review")):
+        db, tenant, actor = scope
+        row = snapshot(tenant)
+        key = _queue_id(payload.queue_id)
+        if row.id != payload.snapshot_id or key not in {
+            _queue_id(q) for q in row.deferred
+        }:
+            raise HTTPException(409, "Queue snapshot changed")
+        previous = db.get(m.QueueReview, (tenant, row.id, key))
+        if previous and previous.action != payload.action:
+            raise HTTPException(409, "Conflicting review")
+        if not previous:
+            db.add(
+                m.QueueReview(
+                    tenant_id=tenant,
+                    snapshot_id=row.id,
+                    queue_id=key,
+                    action=payload.action,
+                    actor=actor.id,
+                )
+            )
+            audit(*scope, "queue.review." + payload.action, "queue", key)
+            db.commit()
+        return dict(status="pending", dispatched=False)

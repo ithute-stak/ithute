@@ -1,8 +1,15 @@
 # Mail Operations
 
-This directory owns the standalone Mail Operations packages. Existing behaviour stays in the original apps until migration.
+The product owns address validation, mailbox lifecycle workflows, transport maps, queue commands, node readiness, sender reputation scoring and DKIM record planning. The host binds the existing tenant permissions, storage models, password hashing, Billing, external node sync, audit, DNS client and queue transport. Its platform-owner endpoints retain their existing authority. iMail continues to read its current mailbox store.
 
-- Backend entry point — `ithute_mail_operations:create_app`
-- Flutter entry point — `package:ithute_mail_operations/ithute_mail_operations.dart` (`MailOperationsApp`)
+## Independent service
 
-See [local setup and boundaries](../README.md).
+Install shared/backend and products/mail_operations/backend. Explicitly initialize a new, empty PostgreSQL database with storage.initialize(engine). Initialization rejects an existing mail_operations schema. Populate authorized Account rows and trusted node snapshots separately. No startup migrations or imports are performed.
+
+Pass service.Operations to create_app(verify=..., service=...). Configure a session factory, a tenant and domain ID lookup using canonical Domains names, a tenant Billing package lookup, a compatible password hashing adapter, a gateway and a mail hostname. Supply tenant-filtered queue snapshots with a new UUID per observation and public DKIM snapshots if available. Never supply server-wide queue data. The default app and standalone Flutter screen support sessions only.
+
+The tenant API at /api/v1/mail_operations/tenants/{tenant_id} requires mail.read or mail.manage. Archive keeps the row and reserves its address. The service records desired mailbox state and pending sync revisions in one transaction. There is no dispatcher or live provisioning. For an already authorized iMail binding, active_identity resolves only that tenant and active mailbox with a verified mail-enabled domain. It returns no credential or fallback. Do not switch iMail to a new database before reconciling all bindings and actual provisioning.
+
+Routing and DNS previews do not write maps or publish DNS. Node health uses local heartbeat snapshots. Queue IDs require mail.queue.read. A separate mail.queue.review permission allows pending review only. Retry and delete requests cannot execute, and the standalone API has no flush or SMTP transport. Key generation, live DKIM installation and delivery remain host responsibilities.
+
+Run python -m unittest discover -s products/mail_operations/backend/tests. Run scripts/regression/mail_operations.py only on a fresh loopback mail_operations_tmp database with PGPORT set. Tests use synthetic identities and no live mail services.

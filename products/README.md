@@ -12,7 +12,7 @@ The keys in [catalog.toml](catalog.toml) determine the directory names and CI ma
 | Folder | Future responsibility |
 | --- | --- |
 | imail | Mailboxes, search, compose, sync, contacts and reader UI |
-| mail_operations | Routing, delivery, mail nodes and reputation |
+| mail_operations | Mailbox lifecycle, routing, queue controls, node readiness, DKIM and reputation |
 | office | Editing, previews, conversion and document versions |
 | [business_documents](business_documents/README.md) | Mailbox invoices, receipts, statements, payslips and reminders |
 | accounting | Corporate posting, ledger and reporting |
