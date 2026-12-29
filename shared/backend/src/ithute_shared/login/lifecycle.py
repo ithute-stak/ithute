@@ -169,6 +169,11 @@ class Lifecycle:
 
     def install(self, app):
         """Expose redemption only. Issuance stays in the trusted operator process."""
+        enabled = dict(getattr(app.state, "account_lifecycle", {}))
+        if self.login.product in enabled:
+            raise ValueError("Account lifecycle already installed")
+        enabled[self.login.product] = self.login
+        app.state.account_lifecycle = enabled
         capacity = BoundedSemaphore(2)
         headers = {"Cache-Control": "no-store"}
 

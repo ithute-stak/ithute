@@ -6,7 +6,7 @@ Only advance on verified checks at the current head. Keep all changes on the dra
 | --- | --- | --- |
 | 47 Authentication | 91e8f23 and 94f3232. All 16 workflows passed at 94f3232, including 20 architecture jobs, 14 product login flows and 196 audience checks per mode. | SSO uses synthetic responses. No live provider enrollment. |
 | 48 Security | 1046b6d verified at 94f3232 with MFA, revocation, approvals and audit regressions. | Optional security requires provisioning. Existing native login paths keep their own policies. |
-| 49 Account lifecycle | Shared invitation, reset and account ticket redemption code and tests added. | Check this commit's CI, including both modes of product_login.py. Verify security-enabled recovery keeps MFA, test simultaneous redemption, and review product UI integration before closing. |
+| 49 Account lifecycle | acf19e1 added product-local invitations, reset and one-use ticket redemption. The shared Flutter form now checks the product capability. All 19 local backend tests passed. A disposable SQLite check confirmed one winner for two registration attempts, audit records, and MFA after recovery. | Check this commit's CI, including both modes of product_login.py. Verify the new MFA checks, both shared Flutter flows and all product-specific adapters. Record any native UI gaps before continuing. |
 
 ## Phase 49 operator boundary
 

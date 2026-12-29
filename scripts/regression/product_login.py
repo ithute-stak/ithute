@@ -262,6 +262,8 @@ def run(secured=False):
         account = login.local(tenant, name, payload["password"])
         session = login.resolve(account["token"])
         assert not session.permissions
+        if secured:
+            security.enroll(tenant, session.subject, "fixture")
         payload.update(
             purpose="recover",
             token=lifecycle.recover(tenant, session.subject),
@@ -270,7 +272,11 @@ def run(secured=False):
         assert client.post(endpoint, json=payload).status_code == 204
         assert client.post(endpoint, json=payload).status_code == 400
         assert login.resolve(account["token"]) is None
-        assert login.local(tenant, name, payload["password"])
+        if secured:
+            assert security.enrolled(tenant, session.subject)
+            assert login.local(tenant, name, payload["password"]) is None
+        else:
+            assert login.local(tenant, name, payload["password"])
         issued = client.post(
             base + "/auth/login",
             json=dict(

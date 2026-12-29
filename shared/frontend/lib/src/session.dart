@@ -30,6 +30,10 @@ class _ProductSessionState extends State<ProductSessionView> {
   final username = TextEditingController();
   final password = TextEditingController();
   final otp = TextEditingController();
+  final ticket = TextEditingController();
+  bool lifecycle = false;
+  String? purpose;
+  String? notice;
   bool security = false;
   bool challenge = false;
   bool local = false;
@@ -59,6 +63,9 @@ class _ProductSessionState extends State<ProductSessionView> {
     username.clear();
     password.clear();
     otp.clear();
+    ticket.clear();
+    purpose = notice = null;
+    lifecycle = false;
     challenge = security = false;
     issued = null;
     local = sso = false;
@@ -83,6 +90,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     username.dispose();
     password.dispose();
     otp.dispose();
+    ticket.dispose();
     super.dispose();
   }
 
@@ -91,6 +99,13 @@ class _ProductSessionState extends State<ProductSessionView> {
     final data = {'tenant': tenant.text.trim(), 'username': username.text.trim(), 'password': password.text};
     final code = otp.text.trim();
     if (code.isNotEmpty) data['code'] = code;
+    if (action == 'account/redeem') {
+      if (!lifecycle || purpose == null) return;
+      data.remove('username');
+      data.remove('code');
+      data['purpose'] = purpose!;
+      data['token'] = ticket.text.trim();
+    }
     final product = widget.product;
     setState(() {
       clear();
@@ -117,7 +132,7 @@ class _ProductSessionState extends State<ProductSessionView> {
         final call = http.Request(action == 'methods' ? 'GET' : 'POST',
             base.resolve('/api/v1/$product/auth/$action'))
           ..followRedirects = false;
-        if (action == 'login') {
+        if (action == 'login' || action == 'account/redeem') {
           call.headers['Content-Type'] = 'application/json';
           call.body = jsonEncode(data);
         }
@@ -137,10 +152,18 @@ class _ProductSessionState extends State<ProductSessionView> {
           });
           return;
         }
+        if (action == 'account/redeem' && response.statusCode == 204) {
+          setState(() {
+            busy = false;
+            notice = 'Password saved. Sign in to continue.';
+          });
+          return;
+        }
         if (response.statusCode != 200) throw const FormatException();
         final payload = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
         if (action == 'methods') {
           setState(() {
+            lifecycle = payload['lifecycle'] == true;
             security = payload['security'] == true;
             local = payload['local'] == true;
             sso = browserAvailable && payload['sso'] == true && base.origin == Uri.base.origin;
@@ -195,6 +218,7 @@ class _ProductSessionState extends State<ProductSessionView> {
           error = switch (action) {
             null => 'Unable to verify this session.',
             'logout' => 'Local session cleared. Server sign-out could not be confirmed.',
+            'account/redeem' => 'Unable to save the password. Check the code or request a new one.',
             'methods' => 'Product sign-in is unavailable.',
             _ => 'Sign-in failed.',
           };
@@ -222,7 +246,17 @@ class _ProductSessionState extends State<ProductSessionView> {
                 ),
                 const SizedBox(height: 20),
                 if (account != null) Text(account!),
-                if (challenge && !busy) ...[
+                if (notice != null) Text(notice!),
+                if (purpose != null && !busy) ...[
+                  Text(purpose == 'register' ? 'Accept invitation' : 'Reset password'),
+                  TextField(controller: tenant, decoration: const InputDecoration(labelText: 'Tenant ID')),
+                  TextField(controller: ticket, obscureText: true, enableSuggestions: false, autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'One-time code')),
+                  TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'New password', helperText: 'Use 12 to 256 characters.')),
+                  FilledButton(onPressed: () => inspect(action: 'account/redeem'), child: const Text('Save password')),
+                  TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
+                ] else if (challenge && !busy) ...[
                   TextField(controller: otp, obscureText: true, keyboardType: TextInputType.number,
                     decoration: InputDecoration(labelText: 'Authenticator code', errorText: error),
                     onSubmitted: (_) => inspect(action: 'sso/finish')),
@@ -240,6 +274,14 @@ class _ProductSessionState extends State<ProductSessionView> {
                       onSubmitted: (_) => inspect(action: 'login')),
                   const SizedBox(height: 16),
                   FilledButton(onPressed: () => inspect(action: 'login'), child: const Text('Sign in')),
+                  if (lifecycle)
+                    for (final mode in ['register', 'recover'])
+                      TextButton(onPressed: () => setState(() {
+                        password.clear();
+                        otp.clear();
+                        username.clear();
+                        purpose = mode;
+                      }), child: Text(mode == 'register' ? 'Use invitation' : 'Use recovery code')),
                   if (sso) Builder(builder: (context) => TextButton(onPressed: () {
                     if (tenant.text.trim().isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter your tenant ID.')));

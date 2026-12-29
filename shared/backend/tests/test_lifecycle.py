@@ -82,7 +82,13 @@ class LifecycleTests(TestCase):
 
     def test_redeem_api_rejects_extra_fields_and_replay(self):
         app = FastAPI()
+        self.login.install(app, "billing")
+        methods = "/api/v1/billing/auth/methods"
+        with TestClient(app) as client:
+            self.assertNotIn("lifecycle", client.get(methods).json())
         self.service.install(app)
+        with TestClient(app) as client:
+            self.assertIs(client.get(methods).json()["lifecycle"], True)
         payload = dict(
             tenant="one",
             purpose="register",

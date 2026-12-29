@@ -104,4 +104,38 @@ void main() {
     expect(revoked, isTrue);
     expect(find.text('member · a'), findsNothing);
   });
+
+  for (final mode in ['register', 'recover']) {
+    testWidgets('scoped $mode code requires a fresh sign-in', (tester) async {
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/methods')) {
+          return http.Response('{"local":true,"lifecycle":true}', 200);
+        }
+        expect(request.url.path, '/api/v1/billing/auth/account/redeem');
+        expect(request.url.query, isEmpty);
+        expect(request.followRedirects, isFalse);
+        expect(jsonDecode(request.body), {
+          'tenant': 'a', 'purpose': mode, 'token': 'test-code',
+          'password': 'synthetic replacement',
+        });
+        return http.Response('', 204);
+      });
+      await tester.pumpWidget(view(client));
+      await tester.tap(find.text('Sign in to this product'));
+      await tester.pumpAndSettle();
+      final button = find.text(mode == 'register' ? 'Use invitation' : 'Use recovery code');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      for (final entry in ['a', 'test-code', 'synthetic replacement'].asMap().entries) {
+        await tester.enterText(find.byType(TextField).at(entry.key), entry.value);
+      }
+      await tester.ensureVisible(find.text('Save password'));
+      await tester.tap(find.text('Save password'));
+      await tester.pumpAndSettle();
+      expect(find.text('Password saved. Sign in to continue.'), findsOneWidget);
+      expect(find.text('Sign in to this product'), findsOneWidget);
+      expect(find.text('test-code'), findsNothing);
+    });
+  }
 }

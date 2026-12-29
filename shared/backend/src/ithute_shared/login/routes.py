@@ -23,6 +23,12 @@ def install(app, access, login: ProductLogin):
         return JSONResponse(
             {
                 "local": True,
+                **(
+                    {"lifecycle": True}
+                    if getattr(app.state, "account_lifecycle", {}).get(login.product)
+                    is login
+                    else {}
+                ),
                 "security": login.security is not None,
                 "sso": login.identity is not None,
             },
