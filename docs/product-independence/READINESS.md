@@ -7,19 +7,19 @@
 | Product | Points / 160 | Readiness | Points to target | Evidence and next acceptance task |
 | --- | ---: | ---: | ---: | --- |
 | [imail](../../products/imail/README.md) | 131 | 81.9% | 21 | Hosted mail, compose, search and inbox workflows. A local restore recovered queued message bodies, attachments and encrypted delegated credentials. Simulated inbox and event recovery passed locally. The corrected archive and offline Dovecot restore passed at 19542b8. Interrupted send recovery passed locally with two independent schedulers. Reconcile older snapshots with trusted delivery receipts before any future restart. |
-| [accounting](../../products/accounting/README.md) | 131 | 81.9% | 21 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Statement access, precision and restored viewer totals passed at 40746d5. The second company role and revoked grants need full restored-ledger verification on the new head. |
+| [accounting](../../products/accounting/README.md) | 131 | 81.9% | 21 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Statement access, precision and restored viewer totals passed at 40746d5. Clerk statement totals, role and tenant isolation and revoked grants passed after restore at b704bc1. Reconcile changes after the snapshot before any release. |
 | [office](../../products/office/README.md) | 127 | 79.4% | 25 | The nine-row synthetic restore reopened three formats for two owners with a separately wrapped key. The restored PostgreSQL race now rejects a stale removal locally. Office owner switching and first-save compatibility passed at 12886d3. Independent key custody is still unverified. Cloud access remains opt-in. |
 | [business_documents](../../products/business_documents/README.md) | 122 | 76.3% | 30 | Document numbering and ownership are local. Encrypted delivery note recovery and PDF regeneration passed locally. The standalone delivery editor passed CI. Extend coverage beyond delivery notes. |
-| [billing](../../products/billing/README.md) | 122 | 76.3% | 30 | The standalone plan preview passed the Billing job. Subscriptions, invoices and usage snapshots work with simulated records. Complete independent plan and trial administration. Keep all payment rails disabled. |
+| [billing](../../products/billing/README.md) | 122 | 76.3% | 30 | The standalone plan preview passed the Billing job. Subscriptions, invoices and usage snapshots work with simulated records. The hidden legacy plan rehearsal matched 52 fields per plan locally. Complete independent plan and trial administration. Keep all payment rails disabled. |
 | [customer_operations](../../products/customer_operations/README.md) | 122 | 76.3% | 30 | The [profile rehearsal](PHASE_71_SEEDS.md) passed locally, including inactive ownership, replay and restore. Support thread ownership and internal-note filtering passed locally after restore. Pending application staging and tenant-specific trial rules passed locally. The review UI passed at a9483c2. Exercise staff assignment. Decided cases remain unmapped. |
 | [developer](../../products/developer/README.md) | 121 | 75.6% | 31 | The package owns access requests and revocation. The broader developer portal remains hosted. The standalone access review passed API, PostgreSQL and Flutter checks. Extend coverage to client registration without issuing credentials. |
 | [security](../../products/security/README.md) | 122 | 76.3% | 30 | Local controls and optional aggregate oversight preserve product ownership. Scoped audit recovery passed locally. The paginated history viewer passed CI. Exercise a separate reviewer workflow. |
-| [operations](../../products/operations/README.md) | 119 | 74.4% | 33 | Server inventory, incidents and review history are local. The incident view passed shared widget tests. Local simulated failures retained incident state. The reviewed threshold race and legacy update conflict passed locally. Verify threshold editing and cancellation in Flutter CI. |
+| [operations](../../products/operations/README.md) | 121 | 75.6% | 31 | Server inventory, incidents and review history are local. The incident view passed shared widget tests. Local simulated failures retained incident state. The reviewed threshold race and legacy update conflict passed locally. Threshold editing, stale responses and confirmation passed at b704bc1. Verify audited incident acknowledgement from the standalone client. |
 | [hardware](../../products/hardware/README.md) | 120 | 75.0% | 32 | Equipment and telemetry are product-owned. Embedded incident history passed shared widget tests. Synthetic failed and mismatched readings passed local checks. CI passed. Maintenance races and expiry passed locally. UTC controls and equipment lookup passed at a9483c2. Extend scoped inventory and retirement checks. |
 | [hosting](../../products/hosting/README.md) | 119 | 74.4% | 33 | The service stores project and database requests and checks quotas. The earlier login delay did not recur across 15 timed logins. Initial database receipts passed replay and conflict checks on disposable PostgreSQL. The reservation lookup passed CI. Verify cancellation and quota release using synthetic requests. |
 | [domains](../../products/domains/README.md) | 119 | 74.4% | 33 | Claims and zone validation are local. Registrar receipts and independent TXT verification passed with simulated records. Order lookup passed CI. Extend the draft editor with revision conflict handling. Do not publish records. |
 | [mail_operations](../../products/mail_operations/README.md) | 119 | 74.4% | 33 | Mailboxes and routing reviews are scoped. Concurrent independent approvals and an uncertain simulated transport reply passed locally. The reviewer screen passed CI. Add a separate requester workflow. Never flush a live queue or install live keys. |
-| [identity](../../products/identity/README.md) | 118 | 73.8% | 34 | The product owns session and policy checks. Recovery covered scoped audit history, MFA and revoked tokens locally. Trusted logout and unlink hooks passed local checks with a simulated issuer. A production event adapter is still outside the evidence boundary. |
+| [identity](../../products/identity/README.md) | 118 | 73.8% | 34 | The product owns session and policy checks. Recovery covered scoped audit history, MFA and revoked tokens locally. Trusted logout and unlink hooks passed local checks with a simulated issuer. Concurrent sign-out of other active sessions passed locally after restore. Confirm the review screen in CI. A production event adapter is still outside the evidence boundary. |
 
 ## Evidence matrix
 
@@ -40,7 +40,7 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 | developer | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 7 |
 | identity | 8 | 9 | 8 | 8 | 7 | 6 | 8 | 6 |
 | security | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 7 |
-| operations | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 7 |
+| operations | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 7 |
 
 | Product | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -57,7 +57,7 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 | developer | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 8 |
 | identity | 8 | 6 | 7 | 8 | 6 | 6 | 8 | 9 |
 | security | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 9 |
-| operations | 8 | 6 | 7 | 8 | 6 | 6 | 8 | 8 |
+| operations | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 8 |
 
 ## How each score was assigned
 
@@ -79,6 +79,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 16. **Documentation** — 9 for extensive native setup, migration and workflow guidance. 8 for product-specific setup plus the common operations and evaluation guides. There is no signed operator acceptance.
 
 ## Verification record
+
+- [b704bc1](https://github.com/ithute-stak/ithute/commit/b704bc18bf6bb5f9945ee823207cd77e4cc94ed6) passed all 16 workflows and 20 architecture jobs. Operations moves from 119 to 121 on criteria 6 and 14 for a scoped threshold editor and its narrow review, stale update and mismatched receipt checks. Ten backend and four widget tests passed. Accounting passed 92 PostgreSQL cases, full table comparison, restored clerk and viewer statements, grant isolation and 12 tests on each Flutter platform. Both 196-pair authentication runs, 14 MFA flows, 58 shared Python and 25 shared Flutter tests, 1,168 host backend cases with three warnings, 18 native and 117 Chrome cases passed. No increase for the unverified Identity screen or the limited Billing catalog exercise.
 
 - [a9483c2](https://github.com/ithute-stak/ithute/commit/a9483c298f000c73a5a0f9122631ffe76d8ba0bd) passed 16 workflows and 20 architecture jobs. Customer Operations moves from 120 to 122 and Hardware from 118 to 120. Each gains one point in criterion 6 for a product-owned editor with permission checks and one in criterion 14 for the tested narrow-screen review, cancellation and conflict handling. Customer Operations passed 12 backend and five widget tests. Hardware passed six backend and four widget tests. The PostgreSQL races, both 196-pair authentication checks, all 14 MFA flows, 1,168 host backend tests with three warnings, 18 native and 117 Chrome tests passed. Full accessibility, untested workflows and external dependencies remain open. No credit for live migration, external communication or provider availability.
 

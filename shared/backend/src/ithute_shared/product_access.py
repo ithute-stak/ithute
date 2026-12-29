@@ -58,10 +58,11 @@ def _load(path: str, product: str, token: str) -> ProductSession | None:
 
 
 class ProductAccess:
-    def __init__(self, product: str, verify: Verifier | None = None):
+    def __init__(self, product: str, verify: Verifier | None = None, *, review_other_sessions: bool = False):
         if not re.fullmatch(r"[a-z][a-z_]*", product):
             raise ValueError("Invalid product")
         self.product = product
+        self.review_other_sessions = review_other_sessions
         self._verify = verify
         self.licenses = None
         self._path = os.getenv(f"ITHUTE_{product.upper()}_SESSIONS_FILE")

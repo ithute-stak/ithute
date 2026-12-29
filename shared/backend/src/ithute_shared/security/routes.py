@@ -73,6 +73,45 @@ def install(app, access, login):
                 for x in rows
             ]
 
+    if access.review_other_sessions:
+        @app.post(base + "/sign-out-others")
+        def end_others(payload: dict, ctx=Depends(scope)):
+            # Only opaque device IDs from the self-service listing are accepted.
+            ids = payload.get("sessions")
+            if (set(payload) != {"sessions"} or not isinstance(ids, list)
+                    or not 1 <= len(ids) <= 256
+                    or any(not isinstance(key, str) or len(key) != 32 for key in ids)
+                    or len(set(ids)) != len(ids)):
+                raise HTTPException(422, "Select distinct active sessions")
+            with policy.engine.begin() as db:
+                actor = authorize(db, ctx)
+                rows = db.execute(
+                    select(d.c.id, s.c.fingerprint)
+                    .select_from(s.outerjoin(d, (d.c.fingerprint == s.c.fingerprint)
+                                                & (d.c.account == s.c.account)))
+                    .where(s.c.account == actor.id, s.c.expires > int(time()),
+                           s.c.pending_until.is_(None))
+                ).all()
+                current = [row for row in rows if row.fingerprint == ctx[1]]
+                others = [row for row in rows if row.fingerprint != ctx[1]]
+                if (len(current) != 1 or not current[0].id
+                        or {row.id for row in others} != set(ids)):
+                    raise HTTPException(409, "Reload active sessions")
+                removed = db.execute(
+                    s.delete().where(
+                        s.c.account == actor.id, s.c.fingerprint != ctx[1],
+                        s.c.fingerprint.in_([row.fingerprint for row in others]),
+                    )
+                )
+                cleared = db.execute(
+                    d.delete().where(d.c.account == actor.id, d.c.id.in_(ids))
+                )
+                if removed.rowcount != len(ids) or cleared.rowcount != len(ids):
+                    raise HTTPException(409, "Reload active sessions")
+                for key in ids:
+                    record(db, actor.tenant, "session.revoked", actor.subject, reference=key)
+            return {"product": login.product, "tenant": actor.tenant, "revoked": sorted(ids)}
+
     @app.delete(base + "/sessions/{session_id}")
     def revoke(session_id: str, ctx=Depends(scope)):
         with policy.engine.begin() as db:

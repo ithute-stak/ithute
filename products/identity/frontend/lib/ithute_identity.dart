@@ -1,6 +1,8 @@
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
+import 'src/other_sessions.dart';
+
 class IdentityApp extends StatelessWidget {
   const IdentityApp({super.key});
 
@@ -9,6 +11,7 @@ class IdentityApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'identity',
       title: 'Identity',
+      editor: ProductEditor('security', otherSessionsPanel, path: ['sign-out-others']),
       overview: ProductOverview('Sign-in details', 'account', {
         'method': 'Sign-in method',
         'mfa_enrolled': 'MFA enrolled',

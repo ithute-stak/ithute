@@ -97,3 +97,7 @@ An authorised hardware owner with read and management permissions can enter the 
 ## Review Operations alert thresholds
 
 With Operations read and management permissions, enter the registered hostname and choose **Load thresholds**. Compare the server ID with your inventory. Enter CPU, memory and disk thresholds as whole percentages from 50 to 100. Set the offline alert interval in minutes from 2 to 1440. Choose **Review changes** and check each previous and proposed value. **Cancel** lets you revise the proposal. **Confirm thresholds** updates the local policy only. A new successful observation reconciles incidents. If another edit intervenes or the response is unclear, load the current values and compare them with your proposal before deciding whether to try again. No agent command is sent.
+
+## Sign out other Identity sessions
+
+In the standalone Identity client with local session security enabled, choose **Review other sessions**. Check each device, sign-in method and UTC sign-in time. **Cancel** leaves all sessions unchanged. **Confirm sign-out** ends the reviewed sessions for this account and keeps the current session open. Other products and pending sign-in attempts are outside this operation. If the list changes or a reply cannot be confirmed, refresh the list before making another decision. Single-device sign-out remains available separately.

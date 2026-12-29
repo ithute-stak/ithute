@@ -75,15 +75,25 @@ The host records the application on public.tenants. See apps/backend/app/models/
 
 The synthetic run included a failed audit insert, full transaction rollback, overlapping imports, exact replay, owner and tenant denial, a different product database and a separate restore. Approved, rejected and ambiguous applications, terms history, incremental updates and staff identity links still require independent mappings.
 
+## Billing hidden legacy plan catalog v1
+
+Run `python -m scripts.independence.test_billing_plan_seed` with the shared and Billing backends and loopback PostgreSQL tools. The source fixture uses the host BillingPlan schema in apps/backend/app/models/billing.py and DEFAULT_PLANS from the Billing package. The standalone model in products/billing/backend/src/ithute_billing/models.py owns the destination. A plan is global reference data. This batch creates no tenant ownership, subscription, entitlement, invoice or payment. Keep the product offline and do not run default plan creation before import.
+
+1. Approve a nonempty set of unique original UUID and code pairs on a trusted frozen source. Only known legacy codes in the legacy state, hidden from customers with no retirement date, are supported. Retain the exact active flag. Never convert current commercial plans into legacy rows to pass a check.
+2. Use `billing_plan_seed.snapshot(source, pairs)` on the offline copy. It reads the 52 allowlisted fields in a read-only repeatable-read transaction. A missing ID, normalized code collision, invalid amount, unknown state or schema drift stops the batch. Original IDs, lifecycle, prices in minor units, optional annual prices, metering flags, quotas, descriptions, support terms, visibility and timestamps must match.
+3. Have a separate reviewer reconcile the complete snapshot and approve its `approval()` digest privately. This binds the ordered typed fields and version to the review. It cannot authenticate the source or reviewer. Keep the original approval separate from the candidate. Read the frozen source again and abort if the digest changed. No automatic refresh of approvals.
+4. Inside a caller-owned transaction on the dedicated Billing deployment, run `stage(db, batch, approved_digest)` to review matched and missing counts. Repeat with `apply=True` only in the isolated rehearsal. A table write lock serializes imports with other writers. The module inserts missing records in a savepoint and reconciles every field. Mismatched terms, ID or code stop the batch. Roll back the outer transaction on discrepancies. After commit, recover into a clean database and reconcile the same approved digest. Do not remove conflicting records.
+5. The disposable test selected two plans, restored all 104 values and verified the public query stayed empty. Concurrent identical requests inserted two rows once. Negative cases included wrong product, edited prices, duplicate scope, rejected fields, changed column types and nullability, failed constraints, rollback and replay. The independent host fixture originally omitted the required timestamps' non-null constraints. The schema check rejected it. The corrected fixture includes both constraints and a dedicated mismatch test.
+
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Billing has a separate hidden legacy catalog rehearsal. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
 | Customer Operations | Decided and ambiguous applications, terms history, verified staff identity links, attachments and changes after the snapshot |
 | Accounting | Companies, posting periods, accounts, journals and reconciled balances |
-| Billing | Plan versions, subscriptions, invoice lines and usage history |
+| Billing | Current, customized and retired plan versions, subscriptions, invoice lines and usage history |
 | Business Documents | Issuers, document numbering, revisions and encrypted assets |
 | iMail | Mailbox owners, messages, folders, attachment references and queue decisions |
 | Office | Owners, encrypted revisions, key references and access history |
@@ -91,7 +101,7 @@ The directory rehearsal applies to 14 products. Profiles, pending applications a
 | Domains | Verified claims, order history and zone drafts |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
 | Hardware | Devices, site ownership and ordered telemetry |
-| Operations | Infrastructure inventory, incidents and linked review history |
+| Operations | The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
 | Developer | Application owners, reviewed scopes and revocation history |
 | Security | Local role bindings, reviewer history and policy versions |
 | Identity | Account references, linkage consent and revocation history |

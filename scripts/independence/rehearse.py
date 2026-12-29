@@ -885,6 +885,47 @@ def seed_other(product, engine):
                 assert seed not in response.text and auditor not in response.text
                 recovered.logout(auditor)
                 assert client.get(path, headers=grant).status_code == 401
+                if product == "identity":
+                    from concurrent.futures import ThreadPoolExecutor
+                    from threading import Barrier
+
+                    endpoint = root + "/synthetic/security/"
+                    active = headers(ordinary)
+                    others = [
+                        recovered.local("synthetic", "fixture@example.org", secret)["token"]
+                        for _ in range(2)
+                    ]
+                    second = recovered.local("second", "second@example.org", secret)["token"]
+                    rows = client.get(endpoint + "sessions", headers=active).json()
+                    reviewed = sorted(x["id"] for x in rows if not x["current"])
+                    assert len(rows) == 3 and len(reviewed) == 2
+                    barrier = Barrier(2)
+
+                    def confirm(_):
+                        barrier.wait(timeout=15)
+                        return client.post(
+                            endpoint + "sign-out-others", headers=active,
+                            json={"sessions": reviewed},
+                        )
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        replies = list(pool.map(confirm, range(2)))
+                    assert sorted(x.status_code for x in replies) == [200, 409]
+                    receipt = next(x.json() for x in replies if x.status_code == 200)
+                    assert receipt == {
+                        "product": product, "tenant": "synthetic", "revoked": reviewed,
+                    }
+                    assert all(recovered.resolve(value) is None for value in others)
+                    assert recovered.resolve(ordinary).tenant == "synthetic"
+                    assert recovered.resolve(second).tenant == "second"
+                    recovered.logout(second)
+                    from ithute_shared.security.storage import events
+                    with restored.connect() as db:
+                        refs = db.scalars(select(events.c.reference).where(
+                            events.c.tenant == "synthetic", events.c.actor == "subject",
+                            events.c.action == "session.revoked",
+                        ))
+                        assert sorted(refs) == reviewed
                 recovered.logout(ordinary)
 
         return reopen
