@@ -135,6 +135,9 @@ class ProductLogin:
                 .filter_by(tenant=tenant, subject=subject)
                 .with_for_update()
             ).scalar_one()
+            from .lifecycle import cancel_pending
+
+            cancel_pending(db, key)
             if fields:
                 db.execute(a.update().where(a.c.id == key).values(**fields))
             if self.security:

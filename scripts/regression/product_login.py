@@ -23,6 +23,7 @@ from sqlalchemy.schema import CreateSchema
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.login.storage import metadata, deployment
 from ithute_shared.login.oidc import Identity
+from ithute_shared.login.lifecycle import Lifecycle, initialize as install_lifecycle
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCTS = sorted(p.parent.name for p in (ROOT / "products").glob("*/backend"))
@@ -242,9 +243,34 @@ def run(secured=False):
             if product in rights
             else import_module("ithute_" + product).create_app(verify=login)
         )
+        install_lifecycle(db, product)
+        lifecycle = Lifecycle(login)
+        lifecycle.install(app)
         client = TestClient(app, base_url=origin, follow_redirects=False)
         clients[product] = client
         base = "/api/v1/" + product
+        endpoint = base + "/auth/account/redeem"
+        name = "new@example.org"
+        payload = dict(
+            tenant=tenant,
+            purpose="register",
+            token=lifecycle.invite(tenant, name),
+            password="test account secret",
+        )
+        assert client.post(endpoint, json=payload).status_code == 204
+        assert client.post(endpoint, json=payload).status_code == 400
+        account = login.local(tenant, name, payload["password"])
+        session = login.resolve(account["token"])
+        assert not session.permissions
+        payload.update(
+            purpose="recover",
+            token=lifecycle.recover(tenant, session.subject),
+            password="replacement test password",
+        )
+        assert client.post(endpoint, json=payload).status_code == 204
+        assert client.post(endpoint, json=payload).status_code == 400
+        assert login.resolve(account["token"]) is None
+        assert login.local(tenant, name, payload["password"])
         issued = client.post(
             base + "/auth/login",
             json=dict(
@@ -334,6 +360,7 @@ def run(secured=False):
     engine.dispose()
     if secured:
         print("14 independent security, revocation and SSO MFA flows passed")
+    print("14 registration, recovery, replay and session revocation checks passed")
     print("14 local and federated product flows and 196 audience checks passed")
 
 
