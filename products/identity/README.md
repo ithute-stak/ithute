@@ -58,3 +58,92 @@ Run `python -m scripts.regression.product_sessions` from the repository root
 with the shared test dependencies installed. This covers all standalone
 session endpoints against all fourteen synthetic credential audiences.
 Native mailbox, company and Office owner checks run in their product suites.
+
+## Phase 47 · Local sign-in with optional Ithute Identity
+
+Each standalone product can use its own PostgreSQL database and login directory.
+There is no dependency on a running central service for local sign-in. The feature is
+opt-in at composition. The existing host authentication routes, account records,
+credential files and permissions remain in place. No startup provisioning runs.
+
+### Deployment wiring
+
+Install shared/backend and the PostgreSQL driver in the standalone application.
+Use the optional shared/backend[sso] extra for federation. Build the engine from
+that product's database secret, with SQL parameter logging disabled. Use a
+dedicated migration role to run the following once on an empty test database
+after provisioning the product tables. The login installer refuses to reuse an
+existing product_login schema. Restrict the runtime role to its own database.
+
+```python
+from ithute_shared.login import initialize, ProductLogin
+initialize(engine, "billing")
+```
+
+Use a separate trusted operator process for administration. No public registration,
+account linking, password reset or role assignment endpoint is installed.
+
+```python
+from getpass import getpass
+login = ProductLogin("billing", engine)
+login.provision(tenant_id, subject_id, username, ["billing.read"], password=getpass())
+```
+
+Use the verified tenant and subject IDs of the intended product membership.
+An explicit external_id can be provided on provisioning with Identity configured.
+This is the stable Identity subject, never an inferred email match. Supply a password,
+an external ID or both. Duplicate identifiers fail. The change method takes tenant
+and subject plus optional password, permissions and active arguments. It invalidates
+every outstanding login for that account, even with no other changes. Do not provision
+standing step-up permissions. No existing account is enrolled automatically.
+
+### Optional SSO
+
+Register a distinct public client at the existing Ithute Identity provider for
+each product. Use a dedicated HTTPS origin per product. Configure the exact
+redirect URI `<origin>/api/v1/<product>/auth/sso/callback`. Provide the pinned
+RS256 verification key from trusted configuration. Rotate it together with the
+issuer. Replace the runtime construction above with
+
+```python
+from ithute_shared.login.oidc import Identity
+identity = Identity(issuer, product_client_id, public_key_pem, product_origin)
+login = ProductLogin(product, engine, identity=identity)
+```
+
+The browser starts at GET /api/v1/<product>/auth/sso/start?tenant=<tenant>.
+The backend checks state, browser binding, PKCE, issuer, audience, token type,
+expiry and nonce. A one-use secure cookie returns to /?ithute_login=<product>.
+POST /api/v1/<product>/auth/sso/finish from the registered origin within 60
+seconds to exchange it for a bearer token. The central email, roles and admin
+flag grant no product rights. The product never persists central access or
+refresh tokens. SSO sessions end at the earlier of ID-token and local expiry.
+Central logout alone does not revoke an already issued local session immediately.
+Use local revocation for immediate removal. Keep callback query strings out of logs.
+
+### Composition and clients
+
+- For the eleven ProductAccess applications pass `verify=login` alongside existing
+  business adapters. Use `legacy=existing_verifier` on ProductLogin to keep an
+  injected verifier. Existing product session files remain available if no legacy
+  verifier is supplied. Reserve the local. token prefix for this provider.
+- Accounting accepts `create_app(settings, login=login)`. Require accounting.read and
+  match the subject and company UUID to the existing company directory. Database
+  membership and role checks still apply. The original token path remains available.
+- Office accepts `create_app(login=login, cloud=cloud, owner=owner)`. A trusted
+  lookup of tenant and subject must supply the address and immutable document
+  owner key. Require office.documents. Local editing is unchanged.
+- For database-backed iMail, pass login_provider and delegated_mailbox to
+  ithute_imail.identity.create_app. POST /api/v1/webmail/product-session with the
+  bearer token. The broker must resolve a tenant UUID and mailbox UUID to a
+  verified address and IMAP credential. Require imail.mailbox. Mailbox status,
+  password epoch and local session validity still apply. Never accept the address
+  or delegated secret from the caller. Keep native mailbox login available.
+- The shared Flutter screen supports password login and web SSO. Accounting, Office
+  and iMail keep their native interfaces and expose these integrations at API level.
+  Custom clients must implement the callback completion described above.
+- POST JSON containing tenant, username and password to /api/v1/<product>/auth/login.
+  Use the returned token in Authorization Bearer, inspect /api/v1/<product>/session
+  and POST /api/v1/<product>/auth/logout to revoke. Use HTTPS, bounded request sizes,
+  timeouts and ingress rate limits. Budget 128 MiB per concurrent scrypt operation.
+  No browser local storage or cross-product bearer reuse is required.

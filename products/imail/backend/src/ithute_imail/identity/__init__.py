@@ -37,11 +37,13 @@ from . import providers
 from .sessions import COOKIE, Sessions, current_request
 
 
-def create_app(*, office=None, ledger=None):
+def create_app(*, office=None, ledger=None, login_provider=None, delegated_mailbox=None):
     return build(
         ServiceConfig.from_env(),
         office=office,
         ledger=ledger,
+        login_provider=login_provider,
+        delegated_mailbox=delegated_mailbox,
         business_key=os.getenv("IMAIL_BUSINESS_KEY"),
         totals_url=os.getenv("IMAIL_TOTALS_URL"),
         relay=ReminderRelay.configured(),
@@ -83,6 +85,8 @@ def build(
     relay=None,
     office=None,
     ledger=None,
+    login_provider=None,
+    delegated_mailbox=None,
 ):
     url = urlsplit(origin)
     if (
@@ -271,6 +275,11 @@ def build(
         business,
     )
     app.include_router(api, prefix="/api/v1")
+    if login_provider is not None or delegated_mailbox is not None:
+        if login_provider is None or delegated_mailbox is None:
+            raise ValueError("Both login and delegated mailbox providers required")
+        from .exchange import install_exchange
+        install_exchange(app,sessions,login_provider,delegated_mailbox)
 
     def unavailable(request, exc):
         return JSONResponse({"detail": "Mail service unavailable"}, status_code=503)
@@ -355,7 +364,7 @@ async def dispatch(request, call_next, sessions, origin, external):
             return deny(503)
     response = await call_next(request)
     if (
-        path == "session"
+        path in ("session","product-session")
         and request.method == "POST"
         and response.status_code == 200
         and token
@@ -368,7 +377,7 @@ async def dispatch(request, call_next, sessions, origin, external):
             pass
         await run_in_threadpool(sessions.delete, token)
     if (
-        path == "session"
+        path in ("session","product-session")
         and request.method in ("POST", "DELETE")
         and response.status_code < 300
     ):

@@ -50,6 +50,14 @@ class Directory:
                 )
             self._members[key] = tuple(scopes.values())
 
+    def for_subject(self, subject, tenant):
+        return tuple(
+            scope
+            for scopes in self._members.values()
+            for scope in scopes
+            if scope.subject == subject and str(scope.company.id) == tenant
+        )
+
     def resolve(self, token: str) -> tuple[Scope, ...] | None:
         if (
             not 32 <= len(token) <= 512

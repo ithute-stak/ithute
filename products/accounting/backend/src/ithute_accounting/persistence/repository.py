@@ -36,8 +36,13 @@ class DatabaseDirectory:
         self.url = url
         self.credentials = credentials
 
+    def for_subject(self,subject,tenant):
+        return self._checked(self.credentials.for_subject(subject,tenant))
+
     def resolve(self, token):
-        scopes = self.credentials.resolve(token)
+        return self._checked(self.credentials.resolve(token))
+
+    def _checked(self,scopes):
         if not scopes:
             return scopes
         with connect(self.url) as conn:

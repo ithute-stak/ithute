@@ -6,7 +6,7 @@ from .configuration.settings import Settings, load
 from .persistence.repository import DatabaseDirectory
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, login=None) -> FastAPI:
     config = settings or load()
     directory = Directory(config.catalog.companies, config.access.members)
     if config.database_url is not None:
@@ -29,5 +29,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    app.include_router(routes(directory))
+    if login is not None:
+        login.install(app, "accounting")
+    app.include_router(routes(directory, login))
     return app

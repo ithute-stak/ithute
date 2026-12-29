@@ -66,6 +66,7 @@ class ProductAccess:
         self._path = os.getenv(f"ITHUTE_{product.upper()}_SESSIONS_FILE")
 
     async def authenticate(self, request: Request) -> ProductSession:
+        from .login import ProductLogin
         headers = request.headers.getlist("authorization")
         denied = HTTPException(401, "Authentication required", headers={
             "WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
@@ -75,7 +76,12 @@ class ProductAccess:
         if scheme.lower() != "bearer" or not re.fullmatch(r"[!-~]{1,4096}", token):
             raise denied
         try:
-            if self._verify is not None:
+            file_credential = (
+                isinstance(self._verify, ProductLogin)
+                and self._verify.legacy is None
+                and not token.startswith("local.")
+            )
+            if self._verify is not None and not file_credential:
                 session = await self._verify(token)
             elif self._path:
                 if not re.fullmatch(self.product + r"\.[A-Za-z0-9_-]{32,256}", token):
@@ -99,6 +105,10 @@ class ProductAccess:
 
     def install(self, app: FastAPI):
         app.state.access = self
+        from .login import ProductLogin
+        if isinstance(self._verify, ProductLogin):
+            from .login.routes import install
+            install(app, self, self._verify)
 
         @app.get(f"/api/v1/{self.product}/session")
         async def current(request: Request):

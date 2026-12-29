@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-/// An inspection screen for an existing product credential. No browser storage.
+import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
+
+/// Product credentials stay in memory and are cleared on scope changes.
 class ProductSessionView extends StatefulWidget {
   final String product;
   final String title;
@@ -24,7 +26,23 @@ class ProductSessionView extends StatefulWidget {
 
 class _ProductSessionState extends State<ProductSessionView> {
   final input = TextEditingController();
+  final tenant = TextEditingController();
+  final username = TextEditingController();
+  final password = TextEditingController();
+  bool local = false;
+  bool sso = false;
+  String? issued;
   Timer? expiry;
+
+  @override
+  void initState() {
+    super.initState();
+    if (browserAvailable && Uri.base.queryParameters['ithute_login'] == widget.product) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) inspect(action: 'sso/finish');
+      });
+    }
+  }
   int generation = 0;
   String? account;
   String? error;
@@ -34,6 +52,11 @@ class _ProductSessionState extends State<ProductSessionView> {
     generation++;
     expiry?.cancel();
     input.clear();
+    tenant.clear();
+    username.clear();
+    password.clear();
+    issued = null;
+    local = sso = false;
     account = error = null;
     busy = false;
   }
@@ -51,11 +74,16 @@ class _ProductSessionState extends State<ProductSessionView> {
   void dispose() {
     expiry?.cancel();
     input.dispose();
+    tenant.dispose();
+    username.dispose();
+    password.dispose();
     super.dispose();
   }
 
-  Future<void> inspect() async {
-    final token = input.text;
+  Future<void> inspect({String? action}) async {
+    var token = issued ?? input.text;
+    final data = {'tenant': tenant.text.trim(), 'username': username.text.trim(), 'password': password.text};
+    final product = widget.product;
     setState(() {
       clear();
       busy = true;
@@ -74,8 +102,39 @@ class _ProductSessionState extends State<ProductSessionView> {
           base.host.isEmpty ||
           base.userInfo.isNotEmpty ||
           !RegExp(r'^[a-z][a-z_]*$').hasMatch(widget.product) ||
-          !RegExp(r'^[!-~]{1,4096}$').hasMatch(token)) {
+          (action == null && !RegExp(r'^[!-~]{1,4096}$').hasMatch(token))) {
         throw const FormatException();
+      }
+      if (action != null) {
+        final call = http.Request(action == 'methods' ? 'GET' : 'POST',
+            base.resolve('/api/v1/$product/auth/$action'))
+          ..followRedirects = false;
+        if (action == 'login') {
+          call.headers['Content-Type'] = 'application/json';
+          call.body = jsonEncode(data);
+        }
+        if (action == 'logout') call.headers['Authorization'] = 'Bearer $token';
+        final response = await client.send(call).then(http.Response.fromStream)
+            .timeout(const Duration(seconds: 15));
+        if (!mounted || generation != attempt) return;
+        if (response.statusCode != 200) throw const FormatException();
+        final payload = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        if (action == 'methods') {
+          setState(() {
+            local = payload['local'] == true;
+            sso = browserAvailable && payload['sso'] == true && base.origin == Uri.base.origin;
+            busy = false;
+          });
+          return;
+        }
+        if (action == 'logout') {
+          setState(clear);
+          return;
+        }
+        token = payload['token'] as String;
+        if (!token.startsWith('local.$product.') || !RegExp(r'^[!-~]{1,4096}$').hasMatch(token)) {
+          throw const FormatException();
+        }
       }
       final request =
           http.Request('GET', base.resolve('/api/v1/${widget.product}/session'))
@@ -101,6 +160,7 @@ class _ProductSessionState extends State<ProductSessionView> {
       }
       if (!mounted || generation != attempt) return;
       setState(() {
+        if (action != null) issued = token;
         account = '$subject · $tenant';
         busy = false;
         expiry = Timer(remaining, () {
@@ -111,7 +171,12 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (mounted && generation == attempt) {
         setState(() {
           busy = false;
-          error = 'Unable to verify this session.';
+          error = switch (action) {
+            null => 'Unable to verify this session.',
+            'logout' => 'Local session cleared. Server sign-out could not be confirmed.',
+            'methods' => 'Product sign-in is unavailable.',
+            _ => 'Sign-in failed.',
+          };
         });
       }
     } finally {
@@ -136,7 +201,26 @@ class _ProductSessionState extends State<ProductSessionView> {
                 ),
                 const SizedBox(height: 20),
                 if (account != null) Text(account!),
-                if (account == null && !busy) ...[
+                if (local && !busy) ...[
+                  TextField(controller: tenant, decoration: const InputDecoration(labelText: 'Tenant ID')),
+                  TextField(controller: username, autocorrect: false, decoration: const InputDecoration(labelText: 'Username')),
+                  TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'Password'),
+                    onSubmitted: (_) => inspect(action: 'login')),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: () => inspect(action: 'login'), child: const Text('Sign in')),
+                  if (sso) Builder(builder: (context) => TextButton(onPressed: () {
+                    if (tenant.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter your tenant ID.')));
+                      return;
+                    }
+                    password.clear();
+                    navigate(Uri.base.resolve('/api/v1/${widget.product}/auth/sso/start')
+                        .replace(queryParameters: {'tenant': tenant.text.trim()}));
+                  }, child: const Text('Continue with Ithute Identity'))),
+                  TextButton(onPressed: () => setState(clear), child: const Text('Use an access token')),
+                ] else if (account == null && !busy) ...[
+                  TextButton(onPressed: () => inspect(action: 'methods'), child: const Text('Sign in to this product')),
                   TextField(
                     controller: input,
                     obscureText: true,
@@ -155,7 +239,9 @@ class _ProductSessionState extends State<ProductSessionView> {
                   ),
                 ] else ...[
                   if (busy) const CircularProgressIndicator(),
-                  TextButton(
+                  if (issued != null)
+                    TextButton(onPressed: () => inspect(action: 'logout'), child: const Text('Sign out'))
+                  else TextButton(
                     onPressed: () => setState(clear),
                     child: Text(busy ? 'Cancel' : 'Clear session'),
                   ),

@@ -1,0 +1,300 @@
+"""Only synthetic accounts, ephemeral signing keys and disposable loopback storage."""
+
+from base64 import urlsafe_b64encode
+from hashlib import sha256
+from importlib import import_module
+import os
+from pathlib import Path
+import sys
+from time import time
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlsplit, parse_qs
+from uuid import UUID, uuid4
+import httpx
+import jwt
+from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.schema import CreateSchema
+from ithute_shared.login import ProductLogin, initialize
+from ithute_shared.login.storage import metadata, deployment
+from ithute_shared.login.oidc import Identity
+
+ROOT = Path(__file__).resolve().parents[2]
+PRODUCTS = sorted(p.parent.name for p in (ROOT / "products").glob("*/backend"))
+sys.path[:0] = [str(ROOT / "products" / name / "backend/src") for name in PRODUCTS]
+origin = "https://product.example"
+issuer = "https://identity.example"
+user = str(uuid4())
+tenant = str(uuid4())
+local = "local-only"
+private = generate_private_key(public_exponent=65537, key_size=2048)
+public = (
+    private.public_key()
+    .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    .decode()
+)
+
+
+def authenticate(client, product, **changes):
+    base = "/api/v1/" + product + "/auth/sso"
+    start = client.get(base + "/start", params={"tenant": tenant})
+    url = urlsplit(start.headers["location"])
+    params = {k: v[0] for k, v in parse_qs(url.query).items()}
+    assert url.path == "/oauth/authorize" and params["client_id"] == product
+
+    def exchange(url, *, data, **kwargs):
+        assert url == issuer + "/oauth/token"
+        assert (
+            params["redirect_uri"]
+            == data["redirect_uri"]
+            == origin + base + "/callback"
+        )
+        assert (
+            urlsafe_b64encode(sha256(data["code_verifier"].encode()).digest())
+            .decode()
+            .rstrip("=")
+            == params["code_challenge"]
+        )
+        claims = dict(
+            iss=issuer,
+            sub=user,
+            aud=product,
+            token_use="id",
+            iat=int(time()),
+            exp=int(time()) + 90,
+            nonce=params["nonce"],
+            is_platform_admin=True,
+            email="person@example.org",
+        )
+        claims.update(changes)
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"id_token": jwt.encode(claims, private, algorithm="RS256")},
+        )
+
+    query = {"code": "fixture", "state": params["state"]}
+    with patch("ithute_shared.login.oidc.httpx.post", side_effect=exchange) as mocked:
+        with TestClient(client.app, base_url=origin) as other:
+            assert other.get(base + "/callback", params=query).status_code == 401
+        callback = client.get(base + "/callback", params=query)
+        assert client.get(base + "/callback", params=query).status_code == 401
+        assert mocked.call_count == 1
+    if changes:
+        assert callback.status_code == 401
+        return
+    assert callback.status_code == 303
+    assert (
+        client.post(
+            base + "/finish", headers={"Origin": "https://wrong.example"}
+        ).status_code
+        == 401
+    )
+    response = client.post(base + "/finish", headers={"Origin": origin})
+    assert response.status_code == 200, response.text
+    assert client.post(base + "/finish", headers={"Origin": origin}).status_code == 401
+    return response.json()["token"]
+
+
+def native(name, login):
+    if name == "accounting":
+        from ithute_accounting.configuration.settings import load, Access
+        from ithute_accounting import create_app
+
+        settings = load({})
+        company = settings.catalog.companies[0].model_copy(update={"id": UUID(tenant)})
+        settings = settings.model_copy(
+            update={
+                "catalog": settings.catalog.model_copy(
+                    update={"companies": (company,)}
+                ),
+                "access": Access(
+                    members=[
+                        dict(
+                            subject=local,
+                            token_sha256=sha256(b"x" * 40).hexdigest(),
+                            grants=[dict(company_id=tenant, role="viewer")],
+                        )
+                    ]
+                ),
+            }
+        )
+        return create_app(settings, login=login)
+    if name == "office":
+        from ithute_office import create_app
+
+        class Cloud:
+            def routes(self, prefix, resolve):
+                from fastapi import APIRouter, Depends
+
+                router = APIRouter(prefix=prefix)
+
+                @router.get("/owner")
+                def owner(binding=Depends(resolve)):
+                    return binding[1]
+
+                return router
+
+        return create_app(
+            login=login,
+            cloud=Cloud(),
+            owner=lambda t, s: ("test@example.org", s) if t == tenant else None,
+        )
+    from ithute_imail.identity.exchange import install_exchange
+    from ithute_imail.identity.sessions import Sessions
+
+    app = FastAPI()
+    hosted = SimpleNamespace(
+        _session_key=lambda x: x,
+        create_session=lambda *args: "cookie",
+        session_credentials=lambda token: ("test@example.org", "synthetic"),
+        delete_session=lambda _: None,
+    )
+    owner = SimpleNamespace(id=local, tenant_id=tenant, stamp=lambda: "epoch")
+    state = {}
+    redis = SimpleNamespace(
+        ttl=lambda _: 60,
+        set=lambda k, v, ex: state.update({k: v}),
+        get=state.get,
+        delete=lambda key: state.pop(key, None),
+    )
+    sessions = Sessions(hosted, SimpleNamespace(active=lambda address: owner), redis)
+    install_exchange(
+        app, sessions, login, lambda t, s: ("test@example.org", "synthetic")
+    )
+    app.state.sessions = sessions
+    return app
+
+
+def run():
+    port = int(os.environ["PGPORT"])
+    engine = create_engine(
+        f"postgresql+psycopg://postgres@127.0.0.1:{port}/login_tmp",
+        hide_parameters=True,
+    )
+    assert len(PRODUCTS) == 14
+    clients = {}
+    tokens = {}
+    for i, product in enumerate(PRODUCTS):
+        if not i:
+            initialize(engine, product)
+            db = engine
+        else:
+            schema = "fixture_" + product
+            db = engine.execution_options(
+                schema_translate_map={"product_login": schema}
+            )
+            with db.begin() as conn:
+                conn.execute(CreateSchema(schema))
+                metadata.create_all(conn)
+                conn.execute(deployment.insert().values(product=product))
+        login = ProductLogin(
+            product, db, identity=Identity(issuer, product, public, origin)
+        )
+        rights = {
+            "accounting": "accounting.read",
+            "office": "office.documents",
+            "imail": "imail.mailbox",
+        }
+        permission = rights.get(product, product + ".read")
+        login.provision(
+            tenant,
+            local,
+            "person@example.org",
+            [permission],
+            password="test password only",
+            external_id=user,
+        )
+        app = (
+            native(product, login)
+            if product in rights
+            else import_module("ithute_" + product).create_app(verify=login)
+        )
+        client = TestClient(app, base_url=origin, follow_redirects=False)
+        clients[product] = client
+        base = "/api/v1/" + product
+        issued = client.post(
+            base + "/auth/login",
+            json=dict(
+                tenant=tenant,
+                username="person@example.org",
+                password="test password only",
+            ),
+        )
+        assert issued.status_code == 200, issued.text
+        tokens[product] = issued.json()["token"]
+        if not i:
+            for changes in [
+                dict(iss=origin),
+                dict(sub=str(uuid4())),
+                dict(aud="wrong"),
+                dict(nonce="wrong"),
+                dict(token_use="access"),
+                dict(exp=1),
+            ]:
+                authenticate(client, product, **changes)
+        sso = authenticate(client, product)
+        headers = {"Authorization": "Bearer " + sso}
+        grant = client.get(base + "/session", headers=headers).json()
+        assert (
+            grant["subject"] == local
+            and grant["permissions"] == [permission]
+            and grant["tenant"] == tenant
+        )
+        if product == "accounting":
+            for token in (sso, "x" * 40):
+                assert (
+                    client.get(
+                        base + "/companies",
+                        headers={"Authorization": "Bearer " + token},
+                    ).json()[0]["id"]
+                    == tenant
+                )
+        if product == "office":
+            assert (
+                client.get(base + "/documents/owner", headers=headers).json() == local
+            )
+        if product == "imail":
+            assert (
+                client.post(
+                    "/api/v1/webmail/product-session", headers=headers
+                ).status_code
+                == 200
+            )
+            assert app.state.sessions.credentials("cookie")[0] == "test@example.org"
+        assert client.post(base + "/auth/logout", headers=headers).status_code == 200
+        assert client.get(base + "/session", headers=headers).status_code == 401
+        if product == "imail":
+            from ithute_imail.errors import WebmailError
+
+            try:
+                app.state.sessions.credentials("cookie")
+            except WebmailError:
+                pass
+            else:
+                raise AssertionError("Delegated mailbox session survived logout")
+    for name, client in clients.items():
+        for source, token in tokens.items():
+            status = client.get(
+                "/api/v1/" + name + "/session",
+                headers={"Authorization": "Bearer " + token},
+            ).status_code
+            assert status == (200 if name == source else 401), (name, source, status)
+        client.close()
+    try:
+        initialize(engine, PRODUCTS[0])
+    except ProgrammingError as exc:
+        assert exc.orig.sqlstate == "42P06"
+    else:
+        raise AssertionError("Existing login schema overwritten")
+    engine.dispose()
+    print("14 local and federated product flows and 196 audience checks passed")
+
+
+if __name__ == "__main__":
+    run()

@@ -68,4 +68,39 @@ void main() {
     expect(find.text('member · a'), findsNothing);
     expect(find.text('hosting'), findsOneWidget);
   });
+
+  testWidgets('product sign-in verifies the session and revokes it on sign-out', (tester) async {
+    var revoked = false;
+    final client = MockClient((request) async {
+      expect(request.followRedirects, isFalse);
+      if (request.url.path.endsWith('/methods')) {
+        return http.Response('{"local":true,"sso":false}', 200);
+      }
+      if (request.url.path.endsWith('/login')) {
+        expect(request.method, 'POST');
+        expect(jsonDecode(request.body)['tenant'], 'a');
+        return http.Response('{"token":"local.billing.example"}', 200);
+      }
+      expect(request.headers['Authorization'], 'Bearer local.billing.example');
+      if (request.url.path.endsWith('/logout')) {
+        revoked = true;
+        return http.Response('{"revoked":true}', 200);
+      }
+      return grant('billing');
+    });
+    await tester.pumpWidget(view(client));
+    await tester.tap(find.text('Sign in to this product'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue with Ithute Identity'), findsNothing);
+    for (final entry in ['a', 'member', 'synthetic password'].asMap().entries) {
+      await tester.enterText(find.byType(TextField).at(entry.key), entry.value);
+    }
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('member · a'), findsOneWidget);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(revoked, isTrue);
+    expect(find.text('member · a'), findsNothing);
+  });
 }

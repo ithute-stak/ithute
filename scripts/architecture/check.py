@@ -289,7 +289,7 @@ def python_errors(file, own, names, *, uses_shared=False):
                     "ithute_shared",
                     "fastapi",
                     "sqlalchemy",
-                }
+                } or (file == package / "login/oidc.py" and root in {"jwt","httpx"})
         elif own:
             package = Path("products", own, "backend", "src", "ithute_" + own)
             if level:
@@ -568,7 +568,7 @@ def shared_errors():
         project["name"] != "ithute-shared"
         or project["version"] != "0.1.0"
         or project["dependencies"] != ["fastapi>=0.115,<1", "sqlalchemy>=2,<3"]
-        or project["optional-dependencies"] != {"test": ["httpx>=0.27,<0.29"]}
+        or project["optional-dependencies"] != {"test": ["httpx>=0.27,<0.29"], "sso": ["PyJWT[crypto]>=2.10,<3", "httpx>=0.27,<0.29"]}
         or project.get("dynamic")
         or backend.get("dependency-groups")
         or backend["build-system"]

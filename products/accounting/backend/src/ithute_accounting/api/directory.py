@@ -9,7 +9,7 @@ from ..companies.model import Company
 from ..persistence.repository import DatabaseDirectory
 
 
-def routes(directory: Directory | DatabaseDirectory) -> APIRouter:
+def routes(directory: Directory | DatabaseDirectory, login=None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/accounting")
 
     def memberships(
@@ -18,6 +18,18 @@ def routes(directory: Directory | DatabaseDirectory) -> APIRouter:
             HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
         ],
     ) -> tuple[Scope, ...]:
+        if login is not None and auth and auth.credentials.startswith("local."):
+            if len(request.headers.getlist("authorization")) != 1:
+                raise HTTPException(401, "Authentication required")
+            session = login.resolve(auth.credentials)
+            if session is None:
+                raise HTTPException(401, "Authentication required")
+            if "accounting.read" not in session.permissions:
+                raise HTTPException(403, "Company access required")
+            scopes = directory.for_subject(session.subject, session.tenant)
+            if not scopes:
+                raise HTTPException(403, "Company unavailable")
+            return scopes
         scopes = (
             directory.resolve(auth.credentials)
             if auth and len(request.headers.getlist("authorization")) == 1

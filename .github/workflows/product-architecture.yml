@@ -170,6 +170,8 @@ jobs:
             products/customer_operations/backend
             products/developer/backend
             products/hardware/backend
+            products/identity/backend
+            products/security/backend
             apps/imail_backend
             scripts/regression
             engines/java-worker
@@ -177,6 +179,15 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install ./products/business_documents/engine './products/imail/backend[postgres]'
+      - name: Verify local sign-in and optional Identity SSO for all products
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 login_tmp
+          python -m pip install './shared/backend[sso]'
+          python -I scripts/regression/product_login.py
       - name: Check standalone Billing concurrency and tenant access
         env:
           PGUSER: postgres

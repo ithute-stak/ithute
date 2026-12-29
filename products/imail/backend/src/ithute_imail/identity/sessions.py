@@ -30,6 +30,7 @@ COOKIE = "__Secure-imail"
 
 class Sessions:
     def __init__(self, hosted, identities, redis):
+        self.login_provider = None
         self.hosted = hosted
         self.identities = identities
         self.redis = redis
@@ -40,7 +41,7 @@ class Sessions:
     def _stamp(self, token):
         return "imail:principal:" + digest(token)
 
-    def create(self, address, password, **options):
+    def create(self, address, password, *, delegated=None, **options):
         owner = self.identities.active(address)
         if owner is None:
             raise WebmailError("Mailbox authentication failed")
@@ -53,7 +54,14 @@ class Sessions:
         ttl = self.redis.ttl(self.hosted._session_key(token))
         if ttl <= 0:
             raise WebmailError("Session expired")
-        self.redis.set(self._stamp(token), owner.stamp(), ex=ttl)
+        stamp = owner.stamp()
+        if delegated is not None:
+            grant, digest_value = delegated
+            if (str(owner.tenant_id), str(owner.id)) != (grant.tenant, grant.subject):
+                self.delete(token)
+                raise WebmailError("Mailbox authentication failed")
+            stamp += "|" + digest_value
+        self.redis.set(self._stamp(token), stamp, ex=ttl)
         return token
 
     def delete(self, token):
@@ -64,7 +72,20 @@ class Sessions:
     def credentials(self, token):
         address, password = self.hosted.session_credentials(token)
         owner = self.identities.active(address)
-        if owner is None or self.redis.get(self._stamp(token)) != owner.stamp():
+        stored = self.redis.get(self._stamp(token)) or ""
+        stamp, marker, key = stored.partition("|")
+        valid = owner is not None and stamp == owner.stamp()
+        if valid and marker:
+            grant = (
+                self.login_provider.resolve_digest(key) if self.login_provider else None
+            )
+            valid = (
+                grant is not None
+                and (grant.tenant, grant.subject)
+                == (str(owner.tenant_id), str(owner.id))
+                and "imail.mailbox" in grant.permissions
+            )
+        if not valid:
             self.delete(token)
             raise WebmailError("Mailbox session expired")
         return address, password
