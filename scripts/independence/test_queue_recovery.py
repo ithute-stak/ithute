@@ -1,0 +1,176 @@
+"""Offline approved and rejected reviews across two disposable snapshots."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from threading import Barrier
+from time import time
+from uuid import uuid4
+
+
+def run():
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import sessionmaker
+    from ithute_shared import ProductSession
+    from ithute_mail_operations import create_app
+    from ithute_mail_operations.recovery import DecisionV1, reconcile
+    from ithute_mail_operations.service import Operations, QueueSnapshot
+    from ithute_mail_operations.storage import Account, Audit, QueueReview, initialize
+    from .rehearse import disposable, snapshot
+
+    tenant, other, requester, reviewer, key = (uuid4() for _ in range(5))
+    path = f"/api/v1/mail_operations/tenants/{tenant}/queue/reviews"
+    pairs = (("AB123", "retry", "approved"), ("CD456", "delete", "rejected"))
+
+    async def verify(token):
+        actor = requester if token == "request" else reviewer
+        permissions = {"mail.queue.read", "mail.queue.review"}
+        if token == "review":
+            permissions.add("mail.queue.approve")
+        return ProductSession(
+            "mail_operations", str(actor), str(tenant),
+            frozenset(permissions), int(time()) + 180,
+        )
+
+    def unused(*_):
+        raise AssertionError("Unexpected provider")
+
+    def client(engine, offline=False):
+        def queue(org):
+            if offline:
+                raise TimeoutError("Offline snapshot")
+            assert org == tenant
+            return QueueSnapshot(tenant, key, ("AB123", "CD456"))
+
+        service = Operations(
+            sessionmaker(engine), unused, unused, unused, "unused.invalid",
+            "unused.invalid", queue=queue,
+        )
+        return TestClient(create_app(service=service, verify=verify))
+
+    def payload(code, action):
+        return dict(snapshot_id=str(key), queue_id=code, action=action)
+
+    def post(http, code, action, decision, token="review"):
+        return http.post(
+            path + "/decision",
+            headers={"Authorization": "Bearer " + token},
+            json=dict(payload(code, action), decision=decision),
+        )
+
+    with disposable() as (fresh, execute):
+        newer, older = fresh("review_source"), fresh("review_restore")
+        try:
+            initialize(newer)
+            with newer.begin() as db:
+                db.execute(Account.__table__.insert(), [
+                    {"tenant_id": tenant}, {"tenant_id": other},
+                ])
+            with client(newer) as http:
+                for code, action, _ in pairs:
+                    r = http.post(
+                        path + "/request", headers={"Authorization": "Bearer request"},
+                        json=payload(code, action),
+                    )
+                    assert r.status_code == 200 and r.json()["status"] == "pending"
+                before = snapshot(newer)
+                execute("pg_dump", "-Fc", "-f", "review.dump", "review_source")
+                execute("pg_restore", "-e", "-1", "-d", "review_restore", "review.dump")
+                assert snapshot(older) == before
+                for code, action, decision in pairs:
+                    assert post(http, code, action, decision, "request").status_code == 403
+                    assert post(http, code, action, decision).json() == dict(
+                        status=decision, dispatched=False,
+                    )
+            after = snapshot(newer)
+
+            # Pin synthetic event IDs and times to the expected actors and outcomes.
+            items = []
+            with sessionmaker(newer)() as db:
+                for code, action, decision in pairs:
+                    review = db.get(QueueReview, (tenant, key, code))
+                    event = db.scalars(select(Audit).where(Audit.resource == code)).one()
+                    result = db.scalars(select(Audit).where(
+                        Audit.resource == f"{key}/{code}/{action}"
+                    )).one()
+                    items.append(DecisionV1(
+                        tenant, key, code, action, requester, review.created_at,
+                        event.id, reviewer, decision, result.created_at, result.id,
+                    ))
+            approved = tuple(items)
+            first, last = approved
+
+            def reject(db, evidence, scope=tenant):
+                try:
+                    reconcile(newer, db, scope, evidence)
+                except ValueError:
+                    return
+                raise AssertionError("Unverified evidence accepted")
+
+            with older.connect() as db, db.begin() as transaction:
+                reject(db, approved, other)
+                reject(db, ())
+                reject(db, (first, first))
+                for changes in (
+                    dict(tenant=other), dict(requester=reviewer),
+                    dict(reviewer=uuid4()), dict(snapshot=uuid4()),
+                    dict(action="retry"), dict(decision="approved"),
+                    dict(queue_id="cd456"), dict(request_audit=uuid4()),
+                    dict(decision_audit=first.decision_audit),
+                    dict(decided_at=last.decided_at.replace(tzinfo=None)),
+                ):
+                    reject(db, (first, replace(last, **changes)))
+                assert reconcile(newer, db, tenant, approved) == 2
+                assert reconcile(newer, db, tenant, approved) == 0
+                transaction.rollback()
+            assert snapshot(older) == before
+
+            # Fail the second insert. Even a caller that catches the exception
+            # must not commit the first event.
+            with older.connect() as db, db.begin() as transaction:
+                db.execute(Audit.__table__.insert(), dict(last.event(), tenant_id=other))
+                try:
+                    reconcile(newer, db, tenant, approved)
+                except IntegrityError:
+                    pass
+                else:
+                    raise AssertionError("Audit identity collision accepted")
+                assert db.scalar(select(Audit.id).where(Audit.id == first.decision_audit)) is None
+                transaction.rollback()
+            with older.connect() as db, db.begin() as transaction:
+                db.execute(Audit.__table__.insert(), dict(last.event(), action="queue.approved"))
+                reject(db, approved)
+                transaction.rollback()
+            assert snapshot(older) == before
+
+            barrier = Barrier(2)
+
+            def restore(_):
+                with older.begin() as db:
+                    barrier.wait(timeout=10)
+                    return reconcile(newer, db, tenant, approved)
+
+            with ThreadPoolExecutor(2) as pool:
+                assert sorted(pool.map(restore, range(2))) == [0, 2]
+            assert snapshot(older) == snapshot(newer) == after
+            with client(older, offline=True) as http:
+                for code, action, decision in pairs:
+                    assert post(http, code, action, decision).json() == dict(
+                        status=decision, dispatched=False,
+                    )
+                    opposite = "approved" if decision == "rejected" else "rejected"
+                    assert post(http, code, action, opposite).status_code == 409
+            with client(older) as http:
+                assert http.get(path, headers={"Authorization": "Bearer review"}).json() == []
+            assert snapshot(older) == after
+            print("Queue decisions v1 passed restore, conflict, rollback, race and offline replay")
+        finally:
+            newer.dispose()
+            older.dispose()
+
+
+if __name__ == "__main__":
+    run()

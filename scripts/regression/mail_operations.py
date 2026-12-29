@@ -170,6 +170,24 @@ def run():
         assert decide("first", "rejected").status_code == 409
         assert client.post(path, json=data).json() == approved
 
+        # A damaged restore must not silently select the first decision.
+        with sessions.begin() as db:
+            duplicate = Audit(
+                tenant_id=tenant,
+                actor=reviewers["second"],
+                action="queue.rejected",
+                resource=f"{original.id}/AB123/retry",
+            )
+            db.add(duplicate)
+            db.flush()
+            duplicate_id = duplicate.id
+        assert decide("first").status_code == 409
+        assert decide("second", "rejected").status_code == 409
+        assert client.post(path, json=data).status_code == 409
+        with sessions.begin() as db:
+            db.delete(db.get(Audit, duplicate_id))
+        assert decide("first").json() == approved
+
         # Deliberately separate from the approval API. No mail node is contacted.
         requests = []
 

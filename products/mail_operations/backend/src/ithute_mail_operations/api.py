@@ -216,14 +216,23 @@ def install(app, access, service):
 
     def prior_decision(db, tenant, request):
         resource = f"{request.snapshot_id}/{request.queue_id}/{request.action}"
-        action = db.scalar(
-            select(m.Audit.action).where(
+        events = db.scalars(
+            select(m.Audit).where(
                 m.Audit.tenant_id == tenant,
-                m.Audit.resource == resource,
+                m.Audit.resource.startswith(f"{request.snapshot_id}/{request.queue_id}/"),
                 m.Audit.action.in_(("queue.approved", "queue.rejected")),
-            )
-        )
-        return resource, action.split(".")[1] if action else "pending"
+            ).limit(2)
+        ).all()
+        if not events:
+            return resource, "pending"
+        event = events[0]
+        if (
+            len(events) != 1
+            or event.resource != resource
+            or event.actor == request.actor
+        ):
+            raise HTTPException(409, "Queue decision history requires reconciliation")
+        return resource, event.action.split(".")[1]
 
     @app.get(prefix + "/queue/reviews")
     def pending(scope=scoped("mail.queue.approve")):

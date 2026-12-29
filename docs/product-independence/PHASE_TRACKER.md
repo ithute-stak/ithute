@@ -257,6 +257,12 @@ On 71ec4ba the same autosave test failed in both browser jobs. Fourteen of 16 wo
 - The separate local recovery run reconciled 406 rows across 95 tables in 13 disposable product databases. Local Accounting restore still needs btree_gist. The Accounting directory sample does not exercise that extension.
 - See [workflow timings](PERFORMANCE.md) for the two orderings, sample sizes and isolation checks. Run the sampler separately from CI with disposable PostgreSQL. The Starlette TestClient deprecation remains. Full iMail request times, ledger reads and larger datasets remain open. No readiness score changes.
 
+## Phase 70 interrupted Mail Operations decisions
+
+- [9940f71](https://github.com/ithute-stak/ithute/commit/9940f7154f5a60e685125824fac41f40366c337b) passed 16 workflows and 20 architecture jobs. The host suite passed 1,168 tests with three warnings. Flutter passed 18 native and 117 Chrome cases. Both 196-pair checks, 14 MFA flows and the Accounting restored privilege checks passed.
+- A separate loopback test restored two pending requests. It preserved the requester's evidence for each item and the independent approval and rejection, verified rollback and ID collisions, raced two recovery attempts and compared all tables. No transport operation ran. The API rejects ambiguous prior decisions. Follow ISOLATED_OPERATIONS.md to repeat the drill.
+- The local baseline restore matched 14 rows across nine tables. Twelve Mail Operations and 60 shared backend tests passed after restoring the shared error fixture and matching psycopg and binary versions at 3.3.6. Three packaging checks passed. The Starlette TestClient deprecation remains. Check the new SHA in CI. No change to grades or host seed coverage.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
