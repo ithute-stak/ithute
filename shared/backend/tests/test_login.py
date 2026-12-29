@@ -1,4 +1,5 @@
 import time
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 from fastapi import FastAPI
@@ -106,6 +107,31 @@ class LocalTests(TestCase):
         self.assertEqual(
             self.sign(password="different synthetic password").status_code, 200
         )
+
+    def test_federated_link_is_explicit_and_scoped(self):
+        issuer = "https://identity.example"
+        identity = SimpleNamespace(issuer=issuer)
+        login = ProductLogin("billing", self.engine, identity=identity)
+        login.provision(
+            "one", "linked", "another", ["billing.read"], external_id="remote"
+        )
+        until = int(time.time()) + 120
+        for tenant, source, subject in [
+            ("one", issuer, "example"),  # Existing local username
+            ("one", issuer, "employee"),  # Existing local subject
+            ("one", issuer, "linked"),
+            ("two", issuer, "remote"),
+            ("one", "https://other.example", "remote"),
+        ]:
+            with self.subTest(tenant=tenant, issuer=source, subject=subject):
+                self.assertIsNone(login.federated(tenant, source, subject, until))
+
+        issued = login.federated("one", issuer, "remote", until)
+        self.assertEqual(issued["expires_at"], until)
+        # The handoff must never work as a bearer token before SSO finishes.
+        self.assertIsNone(login.resolve(issued["token"]))
+        with patch("ithute_shared.login.time", return_value=until):
+            self.assertIsNone(login.federated("one", issuer, "remote", until))
 
     def test_preserve_legacy_without_fallback(self):
         calls = []
