@@ -15,6 +15,22 @@ API = "/api/v1/webmail/"
 LOGIN = {"address": "author@example.com", "password": "disposable"}
 
 
+def maildir(home):
+    return imaplib.IMAP4_stream(
+        shlex.join(
+            [
+                "env",
+                "USER=mailtest",
+                "HOME=" + home,
+                os.environ["DOVECOT_IMAP_BIN"],
+                "-O",
+                "-o",
+                "mail_location=maildir:" + home + "/Maildir",
+            ]
+        )
+    )
+
+
 class Standalone(unittest.TestCase):
     def setUp(self):
         self.cfg = Config(
@@ -88,19 +104,7 @@ class Standalone(unittest.TestCase):
 
             def connect(address, password, *args):
                 self.assertEqual((address, password), tuple(LOGIN.values()))
-                return imaplib.IMAP4_stream(
-                    shlex.join(
-                        [
-                            "env",
-                            "USER=mailtest",
-                            "HOME=" + home,
-                            os.environ["DOVECOT_IMAP_BIN"],
-                            "-O",
-                            "-o",
-                            "mail_location=maildir:" + home + "/Maildir",
-                        ]
-                    )
-                )
+                return maildir(home)
 
             imap = connect(*LOGIN.values())
             imap.append(
@@ -180,3 +184,74 @@ class Standalone(unittest.TestCase):
                 call("DELETE", "session")
                 client.cookies.set("__Host-imail", token)
                 self.assertEqual(client.get(API + "messages").status_code, 401)
+
+    @unittest.skipUnless(os.getenv("DOVECOT_IMAP_BIN"), "requires disposable Dovecot")
+    def test_offline_maildir_recovery(self):
+        from email import policy
+        from email.message import EmailMessage
+        from email.parser import BytesParser
+        from pathlib import Path
+        from cryptography.fernet import Fernet, InvalidToken
+        from ithute_imail.inbox.hosted import _select, _fetch_raw
+        from ithute_imail.notifications.events import mailbox_counts
+
+        payload = bytes(range(256))
+        message = EmailMessage(policy=policy.SMTP)
+        message["Subject"] = "Offline recovery · synthetic"
+        message.set_content("Recovered text")
+        message.add_attachment(
+            payload,
+            maintype="application",
+            subtype="octet-stream",
+            filename="fixture.bin",
+        )
+
+        def check(home):
+            counts = mailbox_counts(lambda *_: maildir(home), *LOGIN.values())
+            inbox = next(row for row in counts if row["name"] == "INBOX")
+            self.assertEqual((inbox["messages"], inbox["unseen"]), (1, 1))
+            with maildir(home) as client:
+                _select(client, "INBOX", readonly=True)
+                validity = client.response("UIDVALIDITY")[1][0]
+                self.assertTrue(validity)
+                status, items = client.uid("search", None, "ALL")
+                self.assertEqual(status, "OK")
+                (uid,) = items[0].split()
+                raw, flags = _fetch_raw(client, uid.decode("ascii"))
+                self.assertNotIn(b"\\Seen", flags)
+                parsed = BytesParser(policy=policy.default).parsebytes(raw)
+                self.assertEqual(parsed["Subject"], message["Subject"])
+                self.assertEqual(
+                    parsed.get_body().get_content().strip(), "Recovered text"
+                )
+                (attachment,) = parsed.iter_attachments()
+                self.assertEqual(attachment.get_filename(), "fixture.bin")
+                self.assertEqual(attachment.get_payload(decode=True), payload)
+                return validity, uid, raw
+
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as target:
+            with maildir(source) as client:
+                self.assertEqual(
+                    client.append("INBOX", None, None, message.as_bytes())[0], "OK"
+                )
+            before = check(source)
+            # All fixture connections have closed before capturing files and UID metadata.
+            key = Fernet.generate_key()
+            archive = {}
+            root = Path(source) / "Maildir"
+            for path in root.rglob("*"):
+                self.assertFalse(path.is_symlink())
+                relative = path.relative_to(root)
+                if path.is_file():
+                    archive[relative] = Fernet(key).encrypt(path.read_bytes())
+                elif path.is_dir():
+                    (Path(target) / "Maildir" / relative).mkdir(
+                        parents=True, exist_ok=True
+                    )
+            self.assertTrue(archive)
+            with self.assertRaises(InvalidToken):
+                Fernet(Fernet.generate_key()).decrypt(next(iter(archive.values())))
+            for relative, content in archive.items():
+                with (Path(target) / "Maildir" / relative).open("xb") as output:
+                    output.write(Fernet(key).decrypt(content))
+            self.assertEqual(check(target), before)

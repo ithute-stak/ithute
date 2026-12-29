@@ -81,3 +81,7 @@ The simulated adapters cannot provision infrastructure or establish provider rea
 ## Read a company statement
 
 Select a company in Accounting, open **Financial statements** and enter both dates in YYYY-MM-DD format. **View statements** shows period income, expenses and profit, followed by closing balances through the end date. Check the company and currency before reading the amounts. All amounts are displayed as integer minor units to preserve precision. The result excludes unposted journals. Editing a date clears the previous totals. Switch company or sign out to clear the selection. The statement screen cannot post entries or initiate payments.
+
+## Review Developer access
+
+With an elevated owner session and review permission, choose **Load access requests**. The list shows up to 50 of the oldest pending requests from other applicants in your tenant. Check the product, applicant ID, request ID and stated reason. Choose **Approve** or **Reject** and review the choice before confirming. **Cancel** leaves the request pending. The decision creates no key. Reload after a decision to see the next batch. If confirmation is missing, check the current review and audit record before retrying.

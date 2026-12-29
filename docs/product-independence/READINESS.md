@@ -6,13 +6,13 @@
 
 | Product | Points / 160 | Readiness | Points to target | Evidence and next acceptance task |
 | --- | ---: | ---: | ---: | --- |
-| [imail](../../products/imail/README.md) | 131 | 81.9% | 21 | Hosted mail, compose, search and inbox workflows. A local restore recovered queued message bodies, attachments and encrypted delegated credentials. Rehearse separate inbox storage and event recovery with simulated IMAP and Redis. |
-| [accounting](../../products/accounting/README.md) | 130 | 81.3% | 22 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Confirm statement access, currency and period handling and restored viewer totals on the new commit. |
+| [imail](../../products/imail/README.md) | 131 | 81.9% | 21 | Hosted mail, compose, search and inbox workflows. A local restore recovered queued message bodies, attachments and encrypted delegated credentials. Simulated inbox and event recovery passed locally. Verify the separate offline Maildir restore in CI, then cover delayed events and queue deduplication across a restart. |
+| [accounting](../../products/accounting/README.md) | 131 | 81.9% | 21 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Statement access, precision and restored viewer totals passed at 40746d5. Exercise a second company role and revoked grants across recovery. |
 | [office](../../products/office/README.md) | 127 | 79.4% | 25 | The nine-row synthetic restore reopened three formats for two owners with a separately wrapped key. Verify the browser workflow and independently managed key recovery. Cloud access remains opt-in. |
 | [business_documents](../../products/business_documents/README.md) | 122 | 76.3% | 30 | Document numbering and ownership are local. Encrypted delivery note recovery and PDF regeneration passed locally. The standalone delivery editor passed CI. Extend coverage beyond delivery notes. |
 | [billing](../../products/billing/README.md) | 122 | 76.3% | 30 | The standalone plan preview passed the Billing job. Subscriptions, invoices and usage snapshots work with simulated records. Complete independent plan and trial administration. Keep all payment rails disabled. |
 | [customer_operations](../../products/customer_operations/README.md) | 120 | 75.0% | 32 | The [profile rehearsal](PHASE_71_SEEDS.md) passed locally, including inactive ownership, replay and restore. Support thread ownership and internal-note filtering passed locally after restore. Applications remain unmapped. Exercise support assignment, tenant plan rules and approval from the standalone client. |
-| [developer](../../products/developer/README.md) | 119 | 74.4% | 33 | The package owns access requests and revocation. The broader developer portal remains hosted. Verify standalone client-registration review without issuing real tokens. |
+| [developer](../../products/developer/README.md) | 119 | 74.4% | 33 | The package owns access requests and revocation. The broader developer portal remains hosted. The scoped access review passed local API tests. Verify its standalone Flutter controls and extend coverage to client registration without issuing credentials. |
 | [security](../../products/security/README.md) | 122 | 76.3% | 30 | Local controls and optional aggregate oversight preserve product ownership. Scoped audit recovery passed locally. The paginated history viewer passed CI. Exercise a separate reviewer workflow. |
 | [operations](../../products/operations/README.md) | 119 | 74.4% | 33 | Server inventory, incidents and review history are local. The incident view passed shared widget tests. Local simulated failures retained incident state. CI passed. Test scoped monitoring policies. |
 | [hardware](../../products/hardware/README.md) | 118 | 73.8% | 34 | Equipment and telemetry are product-owned. Embedded incident history passed shared widget tests. Synthetic failed and mismatched readings passed local checks. CI passed. Exercise the maintenance window. |
@@ -46,7 +46,7 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | imail | 8 | 7 | 7 | 8 | 6 | 8 | 9 | 9 |
 | office | 9 | 7 | 7 | 8 | 6 | 8 | 9 | 8 |
-| accounting | 9 | 7 | 7 | 9 | 6 | 7 | 9 | 9 |
+| accounting | 9 | 7 | 7 | 9 | 6 | 8 | 9 | 9 |
 | business_documents | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 8 |
 | billing | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 8 |
 | hosting | 8 | 6 | 7 | 8 | 5 | 7 | 8 | 8 |
@@ -79,6 +79,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 16. **Documentation** — 9 for extensive native setup, migration and workflow guidance. 8 for product-specific setup plus the common operations and evaluation guides. There is no signed operator acceptance.
 
 ## Verification record
+
+- [40746d5](https://github.com/ithute-stak/ithute/commit/40746d50192d7369e70a9d13268400b54c445437) passed all 16 workflows and 20 architecture jobs. Accounting moves from 130 to 131 on criterion 14. The native statement workflow now has focused browser coverage for period selection, precision and mismatched results. Twelve tests passed on each of native and Chrome. PostgreSQL ran 92 tests and the restricted viewer matched statement totals and company scope after restore. No additional recovery credit. The new iMail and Developer changes await their own CI results.
 
 - [977ed2f](https://github.com/ithute-stak/ithute/commit/977ed2f04b366ee0fb929e6b703d2696e3e97b93) passed all 16 workflows and 20 architecture jobs. Hosting and Domains each passed three widget tests, Mail Operations six and shared Flutter 25. Each of these three products moves from 117 to 119. Each earns one frontend and one UI point for a focused native task beyond the generic overview. The reservation check compares placement and receipt status, the domain lookup separates ownership and registration, and the independent reviewer can confirm or reject a scoped request. No increase for live service integration or provider operations. The new Accounting work is pending its own checks.
 

@@ -37,7 +37,10 @@ class Developer:
     reference: Callable[[UUID, UUID, str, UUID], Reference | None]
 
     def grant(self, tenant, subject, product):
-        grant = self.policy(tenant, subject, product)
+        try:
+            grant = self.policy(tenant, subject, product)
+        except OSError:
+            raise HTTPException(503, "Entitlement check unavailable") from None
         if (
             not grant
             or (grant.tenant, grant.subject, grant.product)
@@ -147,7 +150,7 @@ def submit(service, scope, payload):
     return dict(id=save(scope, row, "access.request"), status="pending")
 
 
-def decide(service, scope, key, decision):
+def decide(service, scope, key, decision, *, expected=None):
     db, tenant, actor = scope
     row = db.scalar(
         select(m.Request).where(m.Request.tenant_id == tenant, m.Request.id == key)
@@ -156,6 +159,8 @@ def decide(service, scope, key, decision):
         raise HTTPException(404, "Unknown request")
     if row.owner_user_id == actor.id:
         raise HTTPException(403, "Independent reviewer required")
+    if expected is not None and expected != (row.owner_user_id, row.product):
+        raise HTTPException(409, "Review details changed")
     if row.status != "pending":
         raise HTTPException(409, "Already decided")
     if decision == "approved":

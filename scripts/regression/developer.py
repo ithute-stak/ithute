@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import os, time
-from uuid import uuid4
+from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.exc import ProgrammingError
@@ -29,19 +29,28 @@ def run():
     async def verify(token):
         rights = (
             {"developer.review", "developer.step_up", "platform.owner"}
-            if token == "owner"
+            if token in {"owner", "self", "other_owner", "low"}
             else {"developer.request", "developer.keys", "developer.read"}
         )
+        if token == "low":
+            rights.remove("developer.step_up")
         return ProductSession(
             "developer",
-            str(owner if token == "owner" else user),
-            str(other if token == "other" else tenant),
+            str(owner if token in {"owner", "other_owner", "low"} else user),
+            str(other if token in {"other", "other_owner"} else tenant),
             frozenset(rights),
             int(time.time()) + 180,
         )
 
     policy = Entitlement(tenant, user, "email", True, True, frozenset({"mail.read"}), 1)
-    service = Developer(sessions, lambda *_: policy, lambda *_: None)
+    offline = False
+
+    def entitlement(*_):
+        if offline:
+            raise TimeoutError("Synthetic service outage")
+        return policy
+
+    service = Developer(sessions, entitlement, lambda *_: None)
     root = f"/api/v1/developer/tenants/{tenant}"
 
     def race(fn, expected):
@@ -122,6 +131,99 @@ def run():
                 "api_key.revoke",
             )
         )
+    policy = Entitlement(
+        tenant, user, "billing", True, True, frozenset({"billing.read"}), 1
+    )
+    with TestClient(create_app(service=service, verify=verify)) as client:
+        client.headers["Authorization"] = "Bearer user"
+        created = client.post(
+            root + "/requests",
+            json=dict(product="billing", justification="Synthetic standalone review"),
+        )
+        assert created.status_code == 201
+        request_id = UUID(created.json()["id"])
+        pending = root + "/reviews/pending"
+        decision = root + "/reviews/decision"
+        payload = dict(
+            request_id=str(request_id),
+            owner_user_id=str(user),
+            requested_product="billing",
+            decision="approved",
+        )
+        for token in ("user", "low"):
+            client.headers["Authorization"] = "Bearer " + token
+            assert client.get(pending).status_code == 403
+            assert client.post(decision, json=payload).status_code == 403
+        client.headers["Authorization"] = "Bearer self"
+        assert client.get(pending).json()["items"] == []
+        assert client.post(decision, json=payload).status_code == 403
+        client.headers["Authorization"] = "Bearer other_owner"
+        assert (
+            client.get(pending.replace(str(tenant), str(other))).json()["items"] == []
+        )
+        assert (
+            client.post(
+                decision.replace(str(tenant), str(other)), json=payload
+            ).status_code
+            == 404
+        )
+        client.headers["Authorization"] = "Bearer owner"
+        reply = client.get(pending)
+        assert "no-store" in reply.headers["cache-control"]
+        assert reply.json() == dict(
+            more=False,
+            items=[
+                dict(
+                    id=str(request_id),
+                    tenant_id=str(tenant),
+                    owner_user_id=str(user),
+                    requested_product="billing",
+                    justification="Synthetic standalone review",
+                )
+            ],
+        )
+        for change in (
+            dict(requested_product="email"),
+            dict(owner_user_id=str(uuid4())),
+        ):
+            assert client.post(decision, json=payload | change).status_code == 409
+        assert (
+            client.post(decision, json=payload | dict(tenant_id=str(other))).status_code
+            == 422
+        )
+        offline = True
+        assert client.post(decision, json=payload).status_code == 503
+        assert client.get(pending).json() == reply.json()
+        with sessions() as db:
+            assert (
+                db.scalars(
+                    select(AuditLog.action).where(
+                        AuditLog.resource_id == str(request_id)
+                    )
+                ).one()
+                == "access.request"
+            )
+        offline = False
+        outcome = race(lambda: client.post(decision, json=payload), [200, 409])
+        assert outcome.json() == dict(status="approved", request_id=str(request_id))
+        assert (
+            client.post(decision, json=payload | dict(decision="rejected")).status_code
+            == 409
+        )
+        assert client.get(pending).json()["items"] == []
+    with sessions() as db:
+        record = db.scalars(
+            select(AuditLog).where(
+                AuditLog.resource_id == str(request_id),
+                AuditLog.action != "access.request",
+            )
+        ).one()
+        assert record.action == "access.approved" and record.actor_user_id == owner
+        assert db.get(Request, request_id).reviewer == owner
+        assert db.scalars(select(ApiKey)).one().revoked_at is not None
+    print(
+        "Independent Developer review scope, outage, audit and decision replay passed"
+    )
     print("Developer request, approval, quota, isolation and revocation races passed")
 
 

@@ -173,6 +173,15 @@ Added an authorised company statement read, explicit dates, posted-only movement
 
 A synthetic Office restore passed with nine rows in one native table. A separate recovery key opened the wrapped document key. Two owners deliberately shared three document identifiers. Listings, history and recovered content remained scoped, and an unrelated key was rejected. The rehearsal uses no live key store. Full CI on the new head remains pending.
 
+## Phase 70 Accounting verification, iMail recovery and Developer review
+
+Head 40746d50192d7369e70a9d13268400b54c445437 passed all 16 workflows and 20 architecture jobs. Both authentication modes passed 14 local and federated flows, 196 audience pairs and 14 issuer logout and unlink checks apiece. The security run passed 14 MFA and revocation flows. Accounting passed its 92-test database suite, table and restricted statement comparisons after restore, and 12 Flutter tests on each of native and Chrome. Host regressions passed 1,168 backend tests with three warnings, 18 native and 117 Chrome tests.
+
+- iMail now rejects incomplete IMAP counts and delays fingerprint advancement until an event append succeeds or the exact append is confirmed. Local recovery checks exercised duplicate UIDs under separate owners, attachment bytes, unread state and simulated outages. Of 95 local tests, 67 passed and 28 required separate services. Verify both Dovecot tests, identity and persistence in CI. Lost acknowledgements can still repeat invalidations when another event intervenes.
+- Developer now offers a separate elevated reviewer a tenant-scoped decision with explicit applicant and product binding. Nine local API tests passed. The PostgreSQL rehearsal checked permission denial, self-review, tenant mismatch, outage, conflicting and concurrent decisions, one audit outcome and restore of 11 rows across six tables. The local test runtime reported a Starlette TestClient deprecation warning. Dart parsing passed. Flutter execution and full CI remain pending for these changes.
+- The combined native PostgreSQL rehearsal passed for all 13 locally supported products. Accounting requires the separate CI database extension. Three package checks and all 224 matrix entries passed validation. No product reached the target.
+- Phase 71 mappings are unchanged. Do not seed approved access or credentials from review history.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

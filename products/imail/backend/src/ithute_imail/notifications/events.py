@@ -56,29 +56,49 @@ def mailbox_counts(_imap, address: str, password: str) -> list[dict[str, Any]]:
     client = _imap(address, password)
     try:
         status, data = client.list()
-        if status != "OK":
-            return []
+        if status != "OK" or not data:
+            raise OSError("Mailbox listing unavailable")
         rows: list[dict[str, Any]] = []
         for item in data or []:
             text = (
                 item.decode(errors="replace") if isinstance(item, bytes) else str(item)
             )
-            name = text.rsplit(" ", 1)[-1].strip('"')
-            result_status, result = client.status(name, "(MESSAGES UNSEEN)")
+            attrs, _, tail = text.partition(")")
+            if "\\noselect" in attrs.lower().split("(")[-1].split():
+                continue
+            # The remainder is a delimiter and a single (possibly quoted) name.
+            parts = tail.strip().split(None, 1)
+            if len(parts) != 2:
+                raise OSError("Invalid mailbox listing")
+            wire = parts[1]
+            name = wire.strip('"')
+            if not name or "\r" in wire or "\n" in wire:
+                raise OSError("Invalid mailbox name")
+            result_status, result = client.status(wire, "(MESSAGES UNSEEN)")
             values = (
                 result[0].decode(errors="replace")
                 if result_status == "OK" and result and result[0]
                 else ""
             )
-            match = re.search(r"MESSAGES\s+(\d+).*UNSEEN\s+(\d+)", values)
+            counts = {
+                kind.upper(): int(number)
+                for kind, number in re.findall(
+                    r"\b(MESSAGES|UNSEEN)\s+(\d+)\b",
+                    values.rsplit("(", 1)[-1],
+                    re.IGNORECASE,
+                )
+            }
+            if (
+                set(counts) != {"MESSAGES", "UNSEEN"}
+                or counts["UNSEEN"] > counts["MESSAGES"]
+            ):
+                raise OSError("Incomplete mailbox status")
             rows.append(
-                {
-                    "name": name,
-                    "messages": int(match.group(1)) if match else 0,
-                    "unseen": int(match.group(2)) if match else 0,
-                }
+                dict(name=name, messages=counts["MESSAGES"], unseen=counts["UNSEEN"])
             )
-        return rows
+        if not rows:
+            raise OSError("No selectable mailboxes")
+        return sorted(rows, key=lambda row: row["name"])
     finally:
         try:
             client.logout()
@@ -168,15 +188,30 @@ class MailEventStream:
         key = fingerprint_key(self.address)
         try:
             previous = await self.client.get(key)
-            await self.client.set(key, encoded, ex=86400)
+            event = None
             if previous is not None and previous != encoded:
-                event_id = await self.client.xadd(
-                    stream_key(self.address),
-                    _event_fields("mailbox.changed", snapshot),
-                    maxlen=STREAM_MAXLEN,
-                    approximate=True,
-                )
-                return {"id": event_id, "type": "mailbox.changed", "data": snapshot}
+                channel = stream_key(self.address)
+                fields = _event_fields("mailbox.changed", snapshot)
+                try:
+                    event_id = await self.client.xadd(
+                        channel, fields, maxlen=STREAM_MAXLEN, approximate=True
+                    )
+                except (redis.ConnectionError, redis.TimeoutError):
+                    # The server may have accepted the append. Only the exact
+                    # event, including its timestamp, can confirm this attempt.
+                    tail = await self.client.xrevrange(channel, count=1)
+                    if (
+                        not isinstance(tail, (tuple, list))
+                        or not tail
+                        or tail[0][1] != fields
+                    ):
+                        raise
+                    event_id = tail[0][0]
+                event = {"id": event_id, "type": "mailbox.changed", "data": snapshot}
+            # Do not suppress a retry when the stream write failed. A lost
+            # acknowledgement can repeat an invalidation, never a mail action.
+            await self.client.set(key, encoded, ex=86400)
+            return event
         except redis.RedisError:
             logger.debug("webmail event fingerprint update failed", exc_info=True)
         return None

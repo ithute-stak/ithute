@@ -143,3 +143,13 @@ Only an existing authenticated company grant can read the new GET operation at `
 ## Separate Office recovery material
 
 Run `python -I scripts/independence/rehearse.py --native office` in a disposable environment. The fixture generates a fresh content key and a separate recovery key in memory. The restore path receives a wrapped content key and the recovery material outside the database archive. It opens both owners' content under overlapping document IDs, validates all six primary revisions and three secondary copies, and rejects unrelated keys or owner scopes. This simulates key recovery in one process. No real escrow service, key custodian or browser has been tested.
+
+## Check independent inbox storage
+
+Run iMail backend test discovery with the package installed. The local in-memory recovery case simulates two owners and confirms that a read-only reopen preserves UIDs, flags, text and attachment bytes. In backend-regression, use the existing network-disabled Dovecot fixture and temporary Redis. Run `python -m unittest discover -s products/imail/backend/tests -p test_standalone.py -v` with the workflow's disposable wrapper. Confirm that both the round trip and offline Maildir restore run without skips. The latter closes every connection, encrypts the synthetic files in memory, rejects an unrelated key, reopens a new temporary directory and compares UID validity, UID, unseen counts and raw content. No live data, external archive or key service is involved.
+
+A failed or incomplete folder probe must leave the earlier fingerprint intact. An ambiguous stream append is accepted only if the exact event can be read back. If the tail has moved, treat a repeated change event as a prompt to refresh state. Never use that event as authority to deliver mail.
+
+## Rehearse Developer decisions
+
+With the disposable PostgreSQL tools and product dependencies installed, run `python -I scripts/independence/rehearse.py --native developer`. The owner review requires developer.review, developer.step_up and platform.owner. The requesting account cannot decide. Approval checks the current product entitlement under the tenant lock. A policy outage leaves the request pending. Compare the one decision audit, reviewer and status before accepting a retry. The legacy request route remains available.

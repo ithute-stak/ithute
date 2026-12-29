@@ -35,6 +35,12 @@ class Decision(Input):
     decision: Literal["approved", "rejected"]
 
 
+class ScopedDecision(Decision):
+    request_id: UUID
+    owner_user_id: UUID
+    requested_product: Name
+
+
 class Resource(Input):
     product: Name
     scopes: list[Name] = Field(min_length=1, max_length=50)
@@ -123,6 +129,47 @@ def install(app, access, service):
                 )
             )
         )
+
+    @app.get(root + "/reviews/pending")
+    def pending(scope=scoped("developer.review", admin=True)):
+        db, tenant, actor = scope
+        rows = db.scalars(
+            select(m.Request)
+            .where(
+                m.Request.tenant_id == tenant,
+                m.Request.status == "pending",
+                m.Request.owner_user_id != actor.id,
+            )
+            .order_by(m.Request.created_at, m.Request.id)
+            .limit(51)
+        ).all()
+        return {
+            "more": len(rows) > 50,
+            "items": [
+                dict(
+                    id=row.id,
+                    tenant_id=tenant,
+                    owner_user_id=row.owner_user_id,
+                    requested_product=row.product,
+                    justification=row.justification,
+                )
+                for row in rows[:50]
+            ],
+        }
+
+    @app.post(root + "/reviews/decision")
+    def review_pending(
+        payload: ScopedDecision,
+        scope=scoped("developer.review", write=True, admin=True),
+    ):
+        result = decide(
+            service,
+            scope,
+            payload.request_id,
+            payload.decision,
+            expected=(payload.owner_user_id, payload.requested_product),
+        )
+        return dict(**result, request_id=payload.request_id)
 
     @app.post(root + "/requests/{key}/decision")
     def review(
