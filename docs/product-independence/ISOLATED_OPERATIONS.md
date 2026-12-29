@@ -153,3 +153,9 @@ A failed or incomplete folder probe must leave the earlier fingerprint intact. A
 ## Rehearse Developer decisions
 
 With the disposable PostgreSQL tools and product dependencies installed, run `python -I scripts/independence/rehearse.py --native developer`. The owner review requires developer.review, developer.step_up and platform.owner. The requesting account cannot decide. Approval checks the current product entitlement under the tenant lock. A policy outage leaves the request pending. Compare the one decision audit, reviewer and status before accepting a retry. The legacy request route remains available.
+
+## Check Office concurrency after recovery
+
+Run `python -I scripts/independence/rehearse.py --native office` with the disposable PostgreSQL toolchain. After the nine-row comparison and decryption checks, two connections on the restored fixture contend for the same owner and document. The test waits for PostgreSQL to report the waiting session before allowing the save to finish. The older removal must fail with 409. Both revisions must reopen and replaying the identical save must return the same revision. A timeout is a failure. The lock uses the default READ COMMITTED isolation and requires no schema migration.
+
+Run `flutter test --platform chrome test/editor_web_test.dart` from products/office/frontend. A delayed open must never reach the editor after switching accounts. New responses carry owner scope and file kind. Legacy responses without these fields still require a matching document ID and revision on open. Browser tests use simulated responses. Do not treat them as evidence of external key custody.

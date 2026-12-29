@@ -83,3 +83,110 @@ class CloudTests(unittest.TestCase):
                     dict(title="Sales", text="", cells={"A1": "42"}, fx={"A1": True})
                 ],
             )
+
+    def test_standalone_cloud_rechecks_owner_and_permissions(self):
+        from types import SimpleNamespace
+        import asyncio
+        import json
+        from sqlalchemy.pool import StaticPool
+        from ithute_office import create_app
+        from ithute_office.cloud import endpoints
+
+        engine = create_engine(
+            "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+        )
+        self.addCleanup(engine.dispose)
+        self.store.versions.create(engine)
+
+        def session():
+            with Session(engine) as db:
+                yield db
+
+        actor = SimpleNamespace(
+            tenant="one", subject="user", permissions={"office.documents"}
+        )
+        owners = {("one", "user"): self.owner, ("two", "user"): "c" * 64}
+
+        def bind(tenant, subject):
+            scope = owners.get((tenant, subject))
+            return (self.key["address"], scope) if scope else None
+
+        def install(app, product):
+            self.assertEqual(product, "office")
+            return SimpleNamespace(authenticate=lambda: actor)
+
+        cloud = SimpleNamespace(
+            routes=lambda prefix, resolve: endpoints(
+                prefix, resolve, get_db=session, store=self.store
+            )
+        )
+        app = create_app(
+            login=SimpleNamespace(install=install), owner=bind, cloud=cloud
+        )
+
+        # Exercise the standalone ASGI application without a network client.
+        async def request(name, fields):
+            messages = []
+
+            async def receive():
+                return {
+                    "type": "http.request",
+                    "body": json.dumps(fields).encode(),
+                    "more_body": False,
+                }
+
+            async def send(message):
+                messages.append(message)
+
+            await app(
+                {
+                    "type": "http",
+                    "http_version": "1.1",
+                    "scheme": "https",
+                    "method": "POST",
+                    "path": "/api/v1/office/documents/" + name,
+                    "query_string": b"",
+                    "headers": [(b"content-type", b"application/json")],
+                },
+                receive,
+                send,
+            )
+            start, body = messages
+            return SimpleNamespace(
+                status_code=start["status"],
+                headers={k.decode(): v.decode() for k, v in start["headers"]},
+                data=json.loads(body["body"]),
+            )
+
+        def call(name, **fields):
+            return asyncio.run(request(name, fields))
+
+        old = dict(**self.key, revision=1)
+        for tenant in ("one", "two"):
+            actor.tenant = tenant
+            scope = owners[(tenant, "user")]
+            identity = dict(self.key, scope=scope)
+            library = call("list", address=self.key["address"], kind="docx")
+            self.assertEqual(library.data, dict(scope=scope, kind="docx", items=[]))
+            self.assertIn("no-store", library.headers["cache-control"])
+            page = dict(title="", text="Private " + tenant, cells={})
+            reply = call("save", **identity, previous=0, title=tenant, pages=[page])
+            self.assertEqual(reply.status_code, 200)
+            self.assertEqual(reply.data["scope"], scope)
+            loaded = call("open", **identity, revision=1)
+            self.assertEqual(loaded.data["pages"], [page])
+            self.assertEqual(loaded.data["kind"], "docx")
+            self.assertEqual(loaded.data["scope"], scope)
+            self.assertEqual(call("history", **identity).data["scope"], scope)
+
+        for action in ("open", "remove"):
+            self.assertEqual(call(action, **old).status_code, 403)
+        self.assertEqual(call("history", **self.key).status_code, 403)
+        actor.tenant = "one"
+        self.assertEqual(call("open", **old).data["title"], "one")
+        self.assertEqual(call("open", **dict(old, kind="xlsx")).status_code, 404)
+        actor.permissions.clear()
+        self.assertEqual(call("open", **old).status_code, 403)
+        actor.permissions.add("office.documents")
+        actor.subject = "unmapped"
+        self.assertEqual(call("open", **old).status_code, 403)

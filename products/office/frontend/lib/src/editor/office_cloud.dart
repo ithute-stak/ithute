@@ -16,10 +16,40 @@ class OfficeCloud {
   final Future<_Json> Function(String action, _Json body) post;
   final String address;
 
-  Future<_Json> request(OfficeKind kind, String action, [_Json data = const {}]) =>
-      post(action, {
+  Future<_Json> request(OfficeKind kind, String action, [_Json data = const {}]) async {
+    final result = await post(action, {
         ...data, 'address': address, 'kind': kind.name,
       }).timeout(const Duration(seconds: 15));
+    // Older hosts lack the optional kind and owner echoes. Always check
+    // the original document and revision fields on content reads.
+    if ((result.containsKey('kind') && result['kind'] != kind.name) ||
+        (data.containsKey('scope') && result.containsKey('scope') &&
+            data['scope'] != result['scope'])) {
+      throw const OfficeRequestFailed(403);
+    }
+    if (action == 'list' || action == 'history') {
+      final listing = action == 'list';
+      if (listing && !RegExp(r'^[a-f0-9]{64}$').hasMatch(result['scope'] as String)) {
+        throw const FormatException();
+      }
+      final seen = <Object>{};
+      for (final row in (result['items'] as List).cast<Map>()) {
+        final document = row['document'] as String;
+        final revision = row['revision'] as int;
+        if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(document) ||
+            (!listing && document != data['document']) ||
+            !seen.add(listing ? document : revision) || revision < 1 ||
+            row['title'] is! String || DateTime.tryParse(row['updated'] as String) == null) {
+          throw const FormatException();
+        }
+      }
+    }
+    if (action == 'open' &&
+        (result['document'] != data['document'] || result['revision'] != data['revision'])) {
+      throw const OfficeRequestFailed(409);
+    }
+    return result;
+  }
 }
 
 String _cloudId() {
@@ -56,6 +86,18 @@ class OfficeLibrary extends StatefulWidget {
 class _OfficeLibraryState extends State<OfficeLibrary> {
   late Future<_Json> list = widget.cloud.request(widget.kind, 'list');
   bool working = false;
+  int generation = 0;
+
+  @override
+  void didUpdateWidget(OfficeLibrary oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cloud != widget.cloud || oldWidget.kind != widget.kind) {
+      generation++;
+      working = false;
+      list = widget.cloud.request(widget.kind, 'list');
+    }
+  }
+
   void refresh() => setState(() => list = widget.cloud.request(widget.kind, 'list'));
 
   String stamp(Map row) {
@@ -65,6 +107,10 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
 
   Future<void> action(String mode, String scope, Map row) async {
     if (working) return;
+    final ticket = generation;
+    final account = widget.cloud;
+    final kind = widget.kind;
+    final attach = widget.onAttach;
     setState(() => working = true);
     final identity = {'scope':scope, 'document':row['document']};
     try {
@@ -78,15 +124,15 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
             TextButton(onPressed: () => Navigator.pop(ctx,true), child: const Text('Delete permanently')),
           ],
         ));
-        if (yes != true || !mounted) return;
-        await widget.cloud.request(widget.kind,'remove',{...identity,'revision':revision});
-        if (mounted) refresh();
+        if (yes != true || !mounted || generation != ticket) return;
+        await account.request(kind,'remove',{...identity,'revision':revision});
+        if (mounted && generation == ticket) refresh();
         return;
       }
       final recovering = mode == 'history';
       if (recovering) {
-        final data = await widget.cloud.request(widget.kind,'history',identity);
-        if (!mounted) return;
+        final data = await account.request(kind,'history',identity);
+        if (!mounted || generation != ticket) return;
         final choice = await showDialog<int>(context: context, builder: (ctx) => SimpleDialog(
           title: const Text('Recover a separate copy'),
           children: [
@@ -97,22 +143,22 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
                 child: Text(stamp(version))),
           ],
         ));
-        if (choice == null || !mounted) return;
+        if (choice == null || !mounted || generation != ticket) return;
         revision = choice;
       }
-      final data = await widget.cloud.request(widget.kind,'open',{...identity,'revision':revision});
-      if (!mounted) return;
+      final data = await account.request(kind,'open',{...identity,'revision':revision});
+      if (!mounted || generation != ticket) return;
       await Navigator.push(context, MaterialPageRoute<void>(builder: (_) =>
-        OfficeEditor(kind: widget.kind, cloud: widget.cloud, onAttach: widget.onAttach,
+        OfficeEditor(kind: kind, cloud: account, onAttach: attach,
           initial: (data['pages'] as List).cast<_Json>(),
           filename: (data['title'] as String) + (recovering ? ' recovered' : ''),
           scope: scope, document: recovering ? null : row['document'] as String,
           revision: recovering ? 0 : revision)));
-      if (mounted) refresh();
+      if (mounted && generation == ticket) refresh();
     } catch (e) {
-      if (mounted) _notice(context,_cloudError(e));
+      if (mounted && generation == ticket) _notice(context,_cloudError(e));
     } finally {
-      if (mounted) setState(() => working = false);
+      if (mounted && generation == ticket) setState(() => working = false);
     }
   }
 
@@ -131,7 +177,12 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
         if (working) const LinearProgressIndicator(),
         Expanded(child: ListView.builder(itemCount: rows.length, itemBuilder: (_, index) {
           final row = rows[index];
-          void choose(String mode) => action(mode, data['scope'] as String, row);
+          final ticket = generation;
+          void choose(String mode) {
+            if (mounted && ticket == generation) {
+              action(mode, data['scope'] as String, row);
+            }
+          }
           return ListTile(
             enabled: !working,
             leading: Icon(widget.kind.icon),

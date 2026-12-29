@@ -188,6 +188,12 @@ At 4fb094a701f53dee67186102fe3203f725afa296 the backend job passed 1,168 host te
 
 The iMail runtime now owns the archive codec. Entries bind a version and an identity to their encrypted bytes. Recovery rejects unrelated keys, invalid data and mismatched identities. The unmodified architecture checker reproduced all six errors locally and reported none for the three focused product backends after correction. The local rerun passed 67 cases with 28 service cases skipped. Repeat the entire workflow on the correction.
 
+## Phase 70 Office concurrency and account binding
+
+The iMail correction at 19542b878e1d97df2012f5f588ef0976f15ca99a passed 16 workflows and 20 architecture jobs. The standalone iMail test run passed 67 and skipped 28 service cases. Separate jobs executed 20 identity, six persistence and six standalone cases including both Dovecot scenarios. Developer passed nine API and five Flutter tests plus the concurrent decision rehearsal. Both 196-pair authentication matrices, 14 MFA flows, 92 Accounting database tests, the restricted viewer check, 1,168 host backend tests with three warnings, 18 native and 117 Chrome regressions passed.
+
+A disposable PostgreSQL restore reproduced a stale deletion after a concurrent save. The correction serialises document mutations before reading the latest revision. The same forced ordering now returns 409, preserves both revisions and verifies an idempotent retry. The original nine rows were compared before this test on the restored copy. Five Office tests passed locally including a standalone ASGI check with two tenants sharing a document ID and address. Browser checks for stale results, owner switches and mixed history parsed locally and await CI. No migration or change to the Phase 71 source list.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

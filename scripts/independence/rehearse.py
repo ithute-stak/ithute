@@ -304,6 +304,66 @@ def seed_delivery(engine):
     return reopen
 
 
+def verify_office_save_race(engine, store, stale, page):
+    """Hold a real update open until a second connection queues a stale removal."""
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from queue import Queue
+    from time import sleep
+    from fastapi import HTTPException
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+    from ithute_office.cloud.models import Snapshot
+
+    owner = stale.scope
+    update = Snapshot(
+        **stale.model_dump(exclude={"revision"}),
+        previous=stale.revision,
+        title="Saved after restore",
+        pages=[page]
+    )
+    pids = Queue()
+
+    def remove_old():
+        with Session(engine) as other:
+            other.execute(text("SET LOCAL lock_timeout = '12s'"))
+            pids.put(other.scalar(text("SELECT pg_backend_pid()")))
+            try:
+                store.remove(other, owner, stale)
+            except HTTPException as exc:
+                return exc.status_code
+            return 200
+
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(engine) as db:
+        removal = None
+
+        def pause_first_encryption(value):
+            nonlocal removal
+            if removal is None:
+                removal = pool.submit(remove_old)
+                pid = pids.get(timeout=5)
+                deadline = perf_counter() + 6
+                while not db.scalar(
+                    text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"),
+                    {"pid": pid},
+                ):
+                    if removal.done() or perf_counter() >= deadline:
+                        raise AssertionError(
+                            "Removal did not wait for the in-flight save"
+                        )
+                    sleep(0.01)
+            return store.encrypt_secret(value)
+
+        writer = replace(store, encrypt_secret=pause_first_encryption)
+        result = writer.write(db, owner, update)
+        assert removal.result(timeout=10) == 409, "Stale deletion accepted after save"
+        current = stale.model_copy(update={"revision": stale.revision + 1})
+        assert result["revision"] == current.revision
+        assert store.read(db, owner, current)["title"] == update.title
+        assert store.read(db, owner, stale)["pages"] == [page]
+        assert store.write(db, owner, update)["revision"] == current.revision
+
+
 def seed_office(engine):
     """Check the restored native store with a synthetic key kept outside the dump."""
     from cryptography.fernet import Fernet, InvalidToken
@@ -408,6 +468,8 @@ def seed_office(engine):
                 pass
             else:
                 raise AssertionError("Unexpected Office codec accepted")
+        stale, _, page = documents_to_check[1]
+        verify_office_save_race(target, restored, stale, page)
 
     return reopen
 

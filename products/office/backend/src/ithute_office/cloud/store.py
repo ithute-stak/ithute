@@ -100,6 +100,21 @@ class VersionStore:
             **self.summary(row), pages=json.loads(self.decrypt_secret(row.payload))
         )
 
+    @staticmethod
+    def lock_document(db, owner, document):
+        if db.get_bind().dialect.name == "postgresql":
+            # PostgreSQL row locks cannot cover a revision that a concurrent
+            # writer has not inserted yet. Take a transaction lock first, then
+            # read the latest revision in a new READ COMMITTED statement.
+            # This two-key namespace is separate from the library quota lock.
+            db.execute(
+                select(
+                    func.pg_advisory_xact_lock(
+                        int(owner[:7], 16), int(document[:7], 16)
+                    )
+                )
+            )
+
     def write(self, db, owner, request):
         target = self.where(owner, request)
         payload = json.dumps(
@@ -112,6 +127,7 @@ class VersionStore:
             raise HTTPException(413, "Office document too large")
         if not request.previous and db.get_bind().dialect.name == "postgresql":
             db.execute(select(func.pg_advisory_xact_lock(int(owner[:15], 16))))
+        self.lock_document(db, owner, request.document)
         current = db.execute(
             select(self.versions)
             .where(target)
@@ -168,6 +184,7 @@ class VersionStore:
 
     def remove(self, db, owner, request):
         target = self.where(owner, request)
+        self.lock_document(db, owner, request.document)
         rows = (
             db.execute(
                 select(self.c.revision)

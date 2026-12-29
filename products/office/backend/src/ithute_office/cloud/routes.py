@@ -20,7 +20,9 @@ def endpoints(prefix, resolve, *, get_db, store: VersionStore):
             address, owner = account
             if body.address.lower() != address.lower():
                 raise HTTPException(403, "Mailbox changed")
-            return operation(db, owner, body)
+            result = operation(db, owner, body)
+            # Bind the receipt to the resolved owner even for overlapping IDs.
+            return {**result, "scope": owner, "kind": body.kind}
 
         routes.add_api_route(
             "/" + path,
