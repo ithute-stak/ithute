@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ithute-imail"
 version = "0.1.0.dev0"
 requires-python = ">=3.12"
-dependencies = ["ithute-document-engine==0.1.0", "fastapi>=0.115,<1", "uvicorn>=0.30,<1", "pydantic[email]>=2.10,<3", "redis>=6,<9", "bleach[css]==6.4.0", "sqlalchemy==2.1.1", "httpx==0.28.1", "cairocffi==1.7.1", "imagesize==2.0.1", "openpyxl==3.1.5", "PyJWT==2.15.1", "cryptography==50.0.2"]
+dependencies = ["ithute-document-engine==0.1.0", "fastapi>=0.115,<1", "uvicorn>=0.30,<1", "pydantic[email]>=2.10,<3", "redis>=6,<9", "nh3==0.3.8", "sqlalchemy==2.1.1", "httpx==0.28.1", "cairocffi==1.7.1", "imagesize==2.0.1", "openpyxl==3.1.5", "PyJWT==2.15.1", "cryptography==50.0.2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

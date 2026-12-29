@@ -7,13 +7,13 @@ from email.utils import parsedate_to_datetime
 from html import unescape
 from re import sub
 from typing import Protocol
-import bleach
 from dataclasses import dataclass
 from collections.abc import Callable
 from email import policy
 from email.parser import BytesParser
 
 from ..compose import markup
+from ..sanitizer import clean_html
 from .quote import compose_quote
 
 logger = logging.getLogger(__name__)
@@ -209,15 +209,18 @@ def _html_body(message, *, rich_mobile=False) -> str:
         # forms, remote media and layout-control attributes. The frontend owns
         # typography, width and spacing so wildly different newsletters,
         # receipts and security messages render consistently.
-        return bleach.clean(
+        return clean_html(
             _visible_markup(raw_html),
             tags=INCOMING_HTML_TAGS
             + (["img", "caption", "sup", "sub"] if rich_mobile else []),
-            attributes=_mobile_attribute if rich_mobile else INCOMING_HTML_ATTRS,
-            css_sanitizer=_MailStyles() if rich_mobile else None,
-            protocols=["http", "https", "mailto"] + (["cid"] if rich_mobile else []),
-            strip=True,
-            strip_comments=True,
+            attributes=(
+                {**INCOMING_HTML_ATTRS, "*": ["style"], "img": ["src", "alt", "width"]}
+                if rich_mobile
+                else INCOMING_HTML_ATTRS
+            ),
+            allowed=_mobile_attribute if rich_mobile else None,
+            css=_MailStyles() if rich_mobile else None,
+            image_schemes={"cid"} if rich_mobile else (),
         )[:1_000_000]
     return ""
 
@@ -430,9 +433,7 @@ class Renderer:
             or (
                 "compact"
                 if len(normalized_text) < 800
-                else "comfortable"
-                if len(normalized_text) < 6000
-                else "long"
+                else "comfortable" if len(normalized_text) < 6000 else "long"
             )
         )
         return {

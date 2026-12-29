@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+- At 6c6c37a Security CI failed on the Bleach dependency despite 20 passing architecture jobs. The replacement passed the local backend requirements audit and standalone rendering tests. Keep scores unchanged pending full CI and representative compatibility checks.
+
 - [859994d](https://github.com/ithute-stak/ithute/commit/859994daacf96585476d0bf694b67c207fb42d92) passed 16 workflows and 20 architecture jobs. Developer registration passed backend, concurrency and Flutter checks. The separate iMail inventory and authenticated settings drill use disposable services. No production delivery or scale evidence and no score changes.
 
 - [1615b0e](https://github.com/ithute-stak/ithute/commit/1615b0ec15f0a841d32b2372a14cf55a671b2519) passed 16 workflows and 20 architecture jobs. Queue conflicts were rejected in the disposable PostgreSQL regression. Developer registration and the suspended Hosting rehearsal add local evidence only. Scores remain unchanged pending broader workflow acceptance.

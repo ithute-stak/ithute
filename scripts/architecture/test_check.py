@@ -38,6 +38,12 @@ class Boundaries(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertTrue(self.errors(self.source, code))
 
+    def test_mail_sanitizer_is_confined_to_the_policy_module(self):
+        policy = self.source.parent / "sanitizer.py"
+        self.assertFalse(self.errors(policy, "import nh3"))
+        self.assertTrue(self.errors(self.source, "import nh3"))
+        self.assertTrue(self.errors(policy, "import bleach"))
+
     def test_notification_dependencies(self):
         push = self.source.parent / "notifications/push.py"
         for module in ("httpx", "jwt", "cryptography"):

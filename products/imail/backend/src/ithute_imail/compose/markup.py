@@ -7,7 +7,7 @@ from re import sub
 from email.message import EmailMessage
 from email.utils import make_msgid
 
-import bleach
+from ..sanitizer import clean_html
 
 
 from ..errors import WebmailError as WebmailError
@@ -15,7 +15,7 @@ from ..errors import WebmailError as WebmailError
 
 def _visible_markup(value: str) -> str:
     # Stripping just the tags leaves CSS and script source in the message.
-    # Bleach still enforces the allowlist on the resulting HTML.
+    # The HTML parser still enforces the allowlist on the resulting HTML.
     return sub(r"(?is)<(style|script|title)\b[^>]*>.*?(?:</\1\s*>|\Z)", "", value)
 
 
@@ -175,7 +175,7 @@ def sanitize_html(value: str) -> str:
             return bool(re.match(r"^(?:https?://|mailto:)", val, re.I))
         return key == "style" or key in ALLOWED_ATTRS.get(tag, ())
 
-    cleaned = bleach.clean(
+    cleaned = clean_html(
         _visible_markup(value or ""),
         tags=[
             *ALLOWED_TAGS,
@@ -191,10 +191,10 @@ def sanitize_html(value: str) -> str:
             "sup",
             "img",
         ],
-        attributes=allowed,
-        css_sanitizer=ComposeStyles(),
-        protocols=["http", "https", "mailto", "data"],
-        strip=True,
+        attributes={**ALLOWED_ATTRS, "*": ["style"], "img": ["src", "alt", "width"]},
+        allowed=allowed,
+        css=ComposeStyles(),
+        image_schemes={"data"},
     )
     return re.sub(
         r"<img\b[^>]*>", lambda m: m[0] if ' src="data:image/' in m[0] else "", cleaned
@@ -223,12 +223,12 @@ def _signature_attr_filter(tag: str, name: str, value: str) -> bool:
 
 
 def sanitize_signature_html(value: str) -> str:
-    return bleach.clean(
+    return clean_html(
         value or "",
         tags=SIGNATURE_ALLOWED_TAGS,
-        attributes=_signature_attr_filter,
-        protocols=["http", "https", "mailto", "data"],
-        strip=True,
+        attributes={**ALLOWED_ATTRS, "img": ["src", "alt", "width", "height"]},
+        allowed=_signature_attr_filter,
+        image_schemes={"data"},
     )
 
 

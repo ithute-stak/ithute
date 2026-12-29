@@ -333,7 +333,8 @@ def python_errors(file, own, names, *, uses_shared=False):
                         file.is_relative_to(package / "persistence")
                         or file == Path("products/accounting/backend/tests/test_postgres.py")
                     ))
-                    or (own == "imail" and root in {"redis", "pydantic", "bleach"})
+                    or (own == "imail" and root in {"redis", "pydantic"})
+                    or (own == "imail" and root == "nh3" and file == package / "sanitizer.py")
                     or (
                         own == "imail"
                         and file.is_relative_to(
@@ -437,7 +438,7 @@ def check_package(folder):
         {
             "pydantic[email]>=2.10,<3",
             "redis>=6,<9",
-            "bleach[css]==6.4.0",
+            "nh3==0.3.8",
             "sqlalchemy==2.1.1",
             "httpx==0.28.1",
             "cairocffi==1.7.1",

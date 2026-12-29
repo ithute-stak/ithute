@@ -6,9 +6,9 @@ from email.parser import BytesParser
 from types import SimpleNamespace
 from typing import Annotated
 
-import bleach
-from bleach.css_sanitizer import CSSSanitizer
 from fastapi import APIRouter, Cookie, HTTPException, Query
+
+from ..sanitizer import MailStyles, clean_html
 
 
 def bind(
@@ -86,7 +86,7 @@ def bind(
         "col": ["span", "width"],
         "font": ["color", "face", "size"],
     }
-    CSS_SANITIZER = CSSSanitizer(
+    CSS_SANITIZER = MailStyles(
         allowed_css_properties=[
             "background-color",
             "border",
@@ -167,51 +167,45 @@ def bind(
         html_value = SCRIPT_STYLE_RE.sub("", html_value)
         image_count = 0
 
-        # Resolve only sanitized img tokens against bounded raster parts in this
-        # message. Never enable the data protocol for sender-supplied markup.
-        def images(source):
-            nonlocal image_count
-            tokens = list(source)
-            refs = [
-                token["data"].get((None, "src"), "")
-                for token in tokens
-                if token.get("name") == "img" and token["type"] == "EmptyTag"
-            ]
-            wanted = "".join(
-                f'<img src="{ref}">'
-                for ref in refs
-                if re.fullmatch(r"cid:[a-zA-Z0-9._@+-]{1,180}", ref)
-            )
-            parts = _mail_images(parsed, wanted)
-            budget = 2_000_000
-            for token in tokens:
-                if token.get("name") == "img" and token["type"] == "EmptyTag":
-                    attrs = token["data"]
-                    src = attrs.get((None, "src"), "")
-                    data = parts.get(src[4:]) if src.startswith("cid:") else None
-                    if data and len(data) <= budget:
-                        kind = "png" if data.startswith("iVBOR") else "jpeg"
-                        attrs[None, "src"] = f"data:image/{kind};base64,{data}"
-                        budget -= len(data)
-                    else:
-                        remote = bool(re.match(r"https?://", src, re.I))
-                        image_count += int(remote)
-                        if not (remote and show_images):
-                            yield {
-                                "type": "Characters",
-                                "data": attrs.get((None, "alt"), ""),
-                            }
-                            continue
-                yield token
-
-        safe = bleach.Cleaner(
-            filters=[images],
+        safe = clean_html(
+            html_value,
             tags=ALLOWED_TAGS,
             attributes=ALLOWED_ATTRIBUTES,
-            protocols=["http", "https", "mailto", "cid"],
-            css_sanitizer=CSS_SANITIZER,
-            strip=True,
-        ).clean(html_value)
+            image_schemes={"cid"},
+            css=CSS_SANITIZER,
+        )
+        # Only inspect canonical, quoted img attributes serialized by nh3.
+        # The input policy never permits sender-supplied data URLs.
+        parts = _mail_images(parsed, safe)
+        budget = 2_000_000
+
+        def image(match):
+            nonlocal budget, image_count
+            tag = match[0]
+            src = re.search(r' src="([^"]*)"', tag)
+            url = src[1] if src else ""
+            data = (
+                parts.get(url[4:])
+                if re.fullmatch(r"cid:[a-zA-Z0-9._@+-]{1,180}", url)
+                else None
+            )
+            if data and len(data) <= budget:
+                budget -= len(data)
+                kind = "png" if data.startswith("iVBOR") else "jpeg"
+                return (
+                    tag[: src.start(1)]
+                    + f"data:image/{kind};base64,{data}"
+                    + tag[src.end(1) :]
+                )
+            if re.match(r"https?://", url, re.I):
+                image_count += 1
+                if show_images:
+                    return tag
+            # Preserve the serializer's escaping when displaying fallback text.
+            alt = re.search(r' alt="([^"]*)"', tag)
+            return alt[1] if alt else ""
+
+        safe = re.sub(r"<img\b[^>]*>", image, safe)
         # A legitimate action anchor can still be empty when the sender used a
         # decorative/background-only button. Keep the safe URL clickable with a
         # neutral label instead of silently hiding the action from the user.
