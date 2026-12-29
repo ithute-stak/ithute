@@ -31,6 +31,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("message", (event) => {
+  if (event.origin !== self.location.origin) return;
   if (!event.data || event.data.type !== "IMAIL_NOTIFICATION") return;
   const title = String(event.data.title || "New iMail activity").slice(0, 120);
   const body = String(event.data.body || "Your mailbox has new activity.").slice(0, 240);

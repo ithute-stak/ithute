@@ -2,12 +2,28 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../companies/company.dart';
 
+class ChartAccount {
+  final String code, name, kind;
+  ChartAccount.fromJson(Map<String, dynamic> row, Company company)
+      : code = row['code'] as String,
+        name = row['name'] as String,
+        kind = row['kind'] as String {
+    if (row['company_id'] != company.id ||
+        code.isEmpty || name.trim().isEmpty ||
+        !const {'asset', 'liability', 'equity', 'income', 'expense'}.contains(kind)) {
+      throw const FormatException('Invalid chart entry');
+    }
+  }
+}
+
 class CompanyDirectory {
   final http.Client client;
   final Uri origin;
   CompanyDirectory(this.client, this.origin);
 
-  Future<dynamic> _get(String token, String suffix) async {
+  static const _unavailable = Object();
+
+  Future<dynamic> _get(String token, String suffix, {bool allowUnavailable = false}) async {
     if (origin.scheme != 'https' &&
         !(origin.scheme == 'http' &&
             const {'localhost', '127.0.0.1', '::1'}.contains(origin.host))) {
@@ -23,6 +39,7 @@ class CompanyDirectory {
     final response = await http.Response.fromStream(
       await client.send(request).timeout(const Duration(seconds: 15)),
     );
+    if (allowUnavailable && response.statusCode == 503) return _unavailable;
     if (response.statusCode != 200) throw StateError('Directory unavailable');
     return jsonDecode(utf8.decode(response.bodyBytes));
   }
@@ -30,6 +47,12 @@ class CompanyDirectory {
   Future<List<Company>> list(String token) async {
     final data = await _get(token, '') as List;
     return data.map((row) => Company.fromJson(row)).toList();
+  }
+
+  Future<List<ChartAccount>?> accounts(String token, Company company) async {
+    final rows = await _get(token, '/${company.id}/accounts', allowUnavailable: true);
+    if (identical(rows, _unavailable)) return null;
+    return (rows as List).map((row) => ChartAccount.fromJson(row, company)).toList();
   }
 
   Future<Company> select(String token, Company requested) async {

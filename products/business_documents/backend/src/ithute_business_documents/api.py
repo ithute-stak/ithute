@@ -2,11 +2,19 @@ from uuid import UUID
 
 import httpx
 from fastapi import Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from ithute_shared import ProductSession
 from ithute_document_engine import archive, documents, reports
 from .storage import Owner, Status
+
+
+class DeliveryDetail(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    revision: int = Field(strict=True, ge=1, lt=2147483647)
+    detail: documents.Label
 
 
 def install(app, access, service):
@@ -66,6 +74,23 @@ def install(app, access, service):
             raise HTTPException(503, "Cannot verify document totals") from None
         except ValueError:
             raise HTTPException(422, "Check document values") from None
+
+    @app.post(prefix + "/delivery-detail")
+    def edit_delivery(change: DeliveryDetail, scope=write):
+        db, owner = scope
+        item = get(change.id, scope)
+        document = item["data"]
+        if document.kind != "delivery" or item["tracked"]:
+            raise HTTPException(409, "Only delivery notes can be edited here")
+        if item["revision"] != change.revision:
+            raise HTTPException(409, "Reopen this note before editing")
+        if document.detail == change.detail:
+            return {"id": change.id, "revision": change.revision}
+        # The archive checks ownership and revision again under the write lock.
+        updated = document.model_copy(update={"detail": change.detail})
+        return save(
+            archive.Save(id=change.id, revision=change.revision, data=updated), scope
+        )
 
     @app.post(prefix + "/preview")
     def preview(document: documents.Document, scope=write):

@@ -1,6 +1,8 @@
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
+import 'src/audit.dart';
+
 class SecurityApp extends StatelessWidget {
   const SecurityApp({super.key});
 
@@ -9,6 +11,7 @@ class SecurityApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'security',
       title: 'Security',
+      workspace: auditPanel,
       overview: ProductOverview('Security overview', 'summary', {
         'posture': 'Posture',
         'events_total': 'Events in 24 hours',

@@ -83,4 +83,36 @@ void main() {
     expect(find.text('Example One'), findsNothing);
     expect(find.text('Example Two'), findsNothing);
   });
+
+  for (final foreign in [false, true]) {
+    testWidgets('chart is scoped to the selected company foreign=$foreign', (tester) async {
+      await open(tester, (id) {
+        if (id == 'companies') return [first, second];
+        if (id == 'accounts') {
+          return [
+            {'company_id': first['id'], 'code': '100', 'name': 'Cash', 'kind': 'asset'},
+            if (foreign)
+              {'company_id': second['id'], 'code': '101', 'name': 'Foreign', 'kind': 'asset'},
+          ];
+        }
+        return first;
+      });
+      await tester.tap(find.text('Example One'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chart of accounts'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Foreign'), findsNothing);
+      if (foreign) {
+        expect(find.textContaining('Unable to verify'), findsOneWidget);
+        expect(find.text('100 · Cash'), findsNothing);
+      } else {
+        expect(find.text('100 · Cash'), findsOneWidget);
+        await tester.ensureVisible(find.text('Switch company'));
+        await tester.tap(find.text('Switch company'));
+        await tester.pumpAndSettle();
+        expect(find.text('100 · Cash'), findsNothing);
+        expect(find.text('Choose a company'), findsOneWidget);
+      }
+    });
+  }
 }

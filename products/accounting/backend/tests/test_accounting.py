@@ -179,6 +179,44 @@ class AccountingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 SourceEvent(**(self.event | change))
 
+    def test_chart_requires_company_and_database(self):
+        client = self.client()
+        url = f"{URL}/{self.first.id}/accounts"
+        self.assertEqual(client.get(url).status_code, 401)
+        self.assertEqual(
+            client.get(f"{URL}/{self.second.id}/accounts", headers=self.headers).status_code, 404
+        )
+        response = client.get(url, headers=self.headers)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("no-store", response.headers["cache-control"])
+
+    def test_chart_rechecks_authorization_and_uses_the_requested_scope(self):
+        from unittest.mock import patch
+        from ithute_accounting.persistence.models import ChartEntry
+
+        settings = Settings(
+            catalog=self.catalog, access=Access(members=[self.member]),
+            database_url="postgresql://localhost/accounting_fixture",
+        )
+        client = TestClient(create_app(settings))
+        url = f"{URL}/{self.first.id}/accounts"
+        entry = ChartEntry(id=uuid4(), company_id=self.first.id, code="100",
+                           name="Cash", kind="asset")
+        with (
+            patch("ithute_accounting.persistence.repository.DatabaseDirectory._checked",
+                  side_effect=lambda scopes: scopes),
+            patch("ithute_accounting.api.directory.transaction") as tx,
+        ):
+            tx.return_value.__enter__.return_value.accounts.return_value = [entry]
+            response = client.get(url, headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), [entry.model_dump(mode="json")])
+            self.assertEqual(tx.call_args.args[1].company, self.first)
+            tx.side_effect = PermissionError("fixture revocation")
+            revoked = client.get(url, headers=self.headers)
+            self.assertEqual(revoked.status_code, 404)
+            self.assertNotIn("fixture revocation", revoked.text)
+
     def test_contracts(self):
         folder = Path(__file__).resolve().parents[2] / "contracts"
         for name, actual in [

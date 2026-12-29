@@ -1,6 +1,8 @@
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
+import 'src/delivery.dart';
+
 class BusinessDocumentsApp extends StatelessWidget {
   const BusinessDocumentsApp({super.key});
 
@@ -9,10 +11,7 @@ class BusinessDocumentsApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'business_documents',
       title: 'Business Documents',
-      overview: ProductOverview('Documents', 'documents', {
-        'caption': 'Document',
-        'revision': 'Revision',
-      }),
+      editor: ProductEditor('delivery-detail', deliveryPanel),
     );
   }
 }

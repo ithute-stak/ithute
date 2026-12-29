@@ -42,6 +42,20 @@ In Billing, sign in to a synthetic tenant, select a resource under **Plan capaci
 
 In Hardware, open **Equipment** and select an item. In Operations, open **Servers** and select a server. Review incident severity and timestamps. Each view shows up to 20 entries. Use the back button above the incidents to reload the list. An error means that history could not be verified. Neither view acknowledges incidents or sends commands.
 
+## Revising a delivery note
+
+In a synthetic Business Documents account with document read and write access, open **Documents**, page through the list and select an existing delivery note. Check the reference and revision before changing **Delivery detail**. Choose **Discard changes** to leave the note untouched, or **Save revision** to update that field only. Reopen the document to verify the result. No delivery, payment or email is triggered.
+
+If a colleague has already saved a change, reopen the latest revision and compare it before editing again. If the save result is uncertain, check the stored revision before retrying. Other document types remain outside this editor.
+
+## Reviewing security events
+
+Use a local, MFA-verified Security session with the `guard.audit` permission on the trial tenant. Choose **Audit history** to see recent actions with UTC timestamps and event numbers. A full page of 100 entries offers **Older events**. **Latest events** returns to the newest page. **Hide history** removes the loaded page. Sign out when finished. The viewer omits actor, target and reference values.
+
+## Reviewing accounts
+
+In standalone Accounting, use the trial credential, select an assigned company and choose **Chart of accounts**. The view lists codes, account names and types. It cannot post entries or change balances. An empty chart means the request succeeded with no accounts. If no Accounting database is configured, the company directory remains available and shows an unavailable message for the chart. Switch companies or sign out to clear the list.
+
 ## Handoff and exit
 
 Record the evaluated commit, product and tenant, tested tasks, provider assumptions, unresolved gaps, exact licence scope and who owns support and recovery. Before any commercial handoff, agree on retention, export format, access revocation, service levels and escalation channels. A trial may end by disabling its grants and revoking its synthetic sessions. Preserve records and audit history. Never remove customer data as part of the exercise.

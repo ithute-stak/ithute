@@ -175,6 +175,78 @@ void main() {
     });
   }
 
+  testWidgets('editor submits only to its configured tenant route', (tester) async {
+    late ProductSave save;
+    final writes = <http.Request>[];
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/session')) return grant('sample');
+      writes.add(request);
+      return http.Response('{}', writes.length == 1 ? 409 : 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProductSessionView(
+      product: 'sample',
+      title: 'Sample',
+      origin: Uri.parse('https://example.test'),
+      client: client,
+      editor: ProductEditor('edit', (read, submitFields) {
+        save = submitFields;
+        return const Text('Editor');
+      }),
+    ));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    const data = {'detail': 'Résumé'};
+    await expectLater(save(data), throwsA(isA<ProductRejected>().having(
+      (failure) => failure.status, 'status', 409,
+    )));
+    final sent = writes.single;
+    expect(sent.method, 'POST');
+    expect(sent.followRedirects, isFalse);
+    expect(sent.url.path, '/api/v1/sample/tenants/a/edit');
+    expect(sent.headers['Authorization'], 'Bearer test-token');
+    expect(jsonDecode(utf8.decode(sent.bodyBytes)), data);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+    await expectLater(save(data), throwsFormatException);
+    expect(writes.length, 1);
+  });
+
+  testWidgets('tenant validation covers every row of product lists', (tester) async {
+    late ProductRead read;
+    var calls = 0;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/session')) return grant('sample');
+      calls++;
+      return http.Response(switch (calls) {
+        1 => '[{"tenant":"a"}]',
+        2 => '[{"tenant":"a"},{"tenant":"b"}]',
+        _ => '{"items":[{"tenant_id":"b"}]}',
+      }, 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProductSessionView(
+      product: 'sample',
+      title: 'Sample',
+      origin: Uri.parse('https://example.test'),
+      client: client,
+      workspace: (scope) {
+        read = scope;
+        return const Text('List');
+      },
+    ));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect((await read(['rows'], {}))['items'], [{'tenant': 'a'}]);
+    await expectLater(read(['rows'], {}), throwsFormatException);
+    await expectLater(read(['rows'], {}), throwsFormatException);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+    await expectLater(read(['rows'], {}), throwsFormatException);
+    expect(calls, 3);
+  });
+
   testWidgets('workspace reads stay with the verified tenant and session', (tester) async {
     late ProductRead read;
     var requests = 0;

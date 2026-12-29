@@ -33,7 +33,6 @@ def disposable():
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         password = secrets.token_hex(32)
-        (Path(path) / "pw").write_text(password + "\n")
         env = {
             "PATH": os.environ["PATH"],
             "HOME": path,
@@ -44,10 +43,11 @@ def disposable():
             "LC_ALL": "C",
         }
 
-        def run(*args):
+        def run(*args, stdin=None):
             subprocess.run(
                 args,
                 cwd=path,
+                input=stdin,
                 env=env,
                 check=True,
                 stdout=subprocess.DEVNULL,
@@ -62,9 +62,10 @@ def disposable():
             "data",
             "--auth-local=trust",
             "--auth-host=scram-sha-256",
-            "--pwfile=pw",
+            "--pwfile=/dev/stdin",
             "-E",
             "UTF8",
+            stdin=(password + "\n").encode(),
         )
         run(
             "pg_ctl",
@@ -215,6 +216,94 @@ def snapshot(engine):
     return contents
 
 
+def seed_delivery(engine):
+    """Exercise the native archive without a totals worker or a delivery relay."""
+    from base64 import b64decode
+    from hashlib import sha256
+    from unittest.mock import patch
+
+    from cryptography.fernet import Fernet, InvalidToken
+    from fastapi import HTTPException
+    from sqlalchemy.orm import sessionmaker
+
+    from ithute_business_documents.service import BusinessDocuments
+    from ithute_business_documents.storage import Owner
+    from ithute_document_engine.archive import Save
+    from ithute_document_engine.documents import Document
+
+    owner = uuid4()
+    address = "restore@example.invalid"
+    key = Fernet.generate_key()
+
+    def service(database, material):
+        cipher = Fernet(material)
+        return BusinessDocuments(
+            sessions=sessionmaker(database),
+            encrypt=lambda value: cipher.encrypt(value.encode()).decode(),
+            decrypt=lambda value: cipher.decrypt(value.encode()).decode(),
+            digest=lambda value: sha256(value.encode()).hexdigest(),
+            worker_url="http://unused.invalid",
+        )
+
+    original = service(engine, key)
+    document = Document(
+        kind="delivery",
+        company="Fixture",
+        party="Synthetic",
+        issued="2026-12-01",
+        detail="Isolated restore",
+        items=[dict(description="Synthetic parcel", quantity=3)],
+    )
+    with original.sessions.begin() as db:
+        db.add(
+            Owner(
+                id=owner,
+                subject="restore",
+                tenant_id=uuid4(),
+                address=address,
+                status="active",
+            )
+        )
+        db.flush()
+        document.reference = original.store.next_reference(db, owner, document)
+        original.store.save(db, owner, Save(data=document), commit=False)
+        table = original.store.archive.c
+        entry = db.execute(
+            select(table.id, table.payload).where(table.mailbox_id == owner)
+        ).one()
+        assert "Synthetic parcel" not in entry.payload
+    with patch("httpx.post", side_effect=AssertionError("Unexpected provider call")):
+        expected = original.render(document, address)
+
+    def reopen(restored):
+        recovered = service(restored, key)
+        with recovered.sessions() as db:
+            row = recovered.store.read(db, owner, entry.id)
+            assert row["revision"] == 1 and row["data"] == document
+            with patch(
+                "httpx.post", side_effect=AssertionError("Unexpected provider call")
+            ):
+                actual = recovered.render(row["data"], address)
+            for field in ("filename", "summary"):
+                assert actual[field] == expected[field]
+            pdf = b64decode(actual["pdf_base64"], validate=True)
+            assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF")
+            try:
+                recovered.store.read(db, uuid4(), entry.id)
+            except HTTPException as exc:
+                assert exc.status_code == 404
+            else:
+                raise AssertionError("Another owner could read the restored document")
+            try:
+                service(restored, Fernet.generate_key()).store.read(db, owner, entry.id)
+            except InvalidToken:
+                pass
+            else:
+                raise AssertionError("An unrelated key opened the restored document")
+
+    return reopen
+
+
 def seed_office(engine):
     """Check the restored native store with a synthetic key kept outside the dump."""
     from cryptography.fernet import Fernet, InvalidToken
@@ -337,10 +426,13 @@ def seed_other(product, engine):
     elif product in ("identity", "security"):
         from importlib import import_module
         from fastapi.testclient import TestClient
-        from ithute_shared.security import initialize as setup, ProductSecurity
+        from ithute_shared.security import initialize as setup, ProductSecurity, record
 
         initialize(engine, product)
         setup(engine, product)
+        with engine.begin() as db:
+            for _ in range(102):
+                record(db, "synthetic", "fixture.activity", "subject")
         login = ProductLogin(product, engine, security=ProductSecurity(product, engine))
         secret = uuid4().hex
         login.provision(
@@ -359,6 +451,110 @@ def seed_other(product, engine):
             )
             assert response.status_code == 200 and response.json()["product"] == product
             login.logout(token)
+        import pyotp
+
+        seed = pyotp.random_base32()
+
+        def policy(database):
+            def lookup(tenant, subject, reference):
+                if (tenant, subject, reference) == ("synthetic", "auditor", "fixture"):
+                    return seed
+                return None
+
+            return ProductSecurity(product, database, secret=lookup)
+
+        operator = ProductLogin(product, engine, security=policy(engine))
+        password = uuid4().hex
+        operator.provision(
+            "synthetic",
+            "auditor",
+            "audit@example.org",
+            ["guard.audit"],
+            password=password,
+        )
+        operator.security.enroll("synthetic", "auditor", "fixture")
+        operator.provision(
+            "synthetic",
+            "unverified",
+            "unverified@example.org",
+            ["guard.audit"],
+            password=secret,
+        )
+        operator.provision(
+            "second",
+            "unrelated",
+            "second@example.org",
+            [product + ".read"],
+            password=secret,
+        )
+        operator.logout(operator.local("second", "second@example.org", secret)["token"])
+
+        def reopen(restored):
+            from unittest.mock import patch
+            import time
+
+            recovered = ProductLogin(product, restored, security=policy(restored))
+            assert recovered.resolve(token) is None
+            assert recovered.security.enrolled("synthetic", "auditor")
+            application = import_module("ithute_" + product).create_app(
+                verify=recovered
+            )
+            root = f"/api/v1/{product}/tenants"
+            path = root + "/synthetic/security/audit"
+
+            def headers(value):
+                return {"Authorization": "Bearer " + value}
+
+            with TestClient(application) as client:
+                ordinary = recovered.local("synthetic", "fixture@example.org", secret)[
+                    "token"
+                ]
+                assert client.get(path, headers=headers(ordinary)).status_code == 403
+                unverified = recovered.local(
+                    "synthetic", "unverified@example.org", secret
+                )["token"]
+                assert client.get(path, headers=headers(unverified)).status_code == 403
+                recovered.logout(unverified)
+                now = int(time.time())
+                with patch("ithute_shared.security.time", return_value=now):
+                    auditor = recovered.local(
+                        "synthetic",
+                        "audit@example.org",
+                        password,
+                        code=pyotp.TOTP(seed).at(now),
+                    )["token"]
+                grant = headers(auditor)
+                assert (
+                    client.get(
+                        root + "/second/security/audit", headers=grant
+                    ).status_code
+                    == 403
+                )
+                response = client.get(path, headers=grant)
+                assert response.status_code == 200
+                history = response.json()
+                assert len(history) == 100
+                older = client.get(
+                    path, headers=grant, params={"before": history[-1]["id"]}
+                )
+                assert older.status_code == 200 and older.json()
+                history += older.json()
+                ids = [row["id"] for row in history]
+                assert ids == sorted(set(ids), reverse=True)
+                assert (
+                    sum(row["action"] == "fixture.activity" for row in history) == 102
+                )
+                assert all(row["tenant"] == "synthetic" for row in history)
+                assert any(
+                    row["action"] == "session.logout" and row["actor"] == "subject"
+                    for row in history
+                )
+                assert seed not in response.text and auditor not in response.text
+                recovered.logout(auditor)
+                assert client.get(path, headers=grant).status_code == 401
+                recovered.logout(ordinary)
+
+        return reopen
     else:
         raise ValueError("Unknown product fixture")
 
@@ -395,6 +591,13 @@ def native(product, fresh, run):
                 str(script),
                 *paths,
             )
+        if product == "business_documents":
+            previous = sys.path[:]
+            try:
+                sys.path[:0] = paths
+                reopen = seed_delivery(original)
+            finally:
+                sys.path[:] = previous
         before = snapshot(original)
         assert before and any(before.values())
         run("pg_dump", "-Fc", "-f", "native.dump", name)

@@ -252,6 +252,15 @@ class DatabaseTests(PostgresCase):
         path = "/api/v1/accounting/companies"
         headers = {"Authorization": "Bearer " + self.token}
         self.assertEqual(len(client.get(path, headers=headers).json()), 3)
+        chart = f"{path}/{self.a.company.id}/accounts"
+        with transaction(self.api, self.a) as books:
+            seeded = books.add_account(CASH)
+        response = client.get(chart, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [seeded.model_dump(mode="json")])
+        self.assertEqual(client.get(f"{path}/{self.b.company.id}/accounts", headers=headers).json(), [])
+        self.assertEqual(client.get(f"{path}/{uuid4()}/accounts", headers=headers).status_code, 404)
+        self.assertEqual(client.post(chart, headers=headers, json={}).status_code, 405)
         with connect(self.owner, maintenance=True) as db:
             db.execute(
                 "UPDATE accounting.memberships SET active=false WHERE company_id=%s",
@@ -262,6 +271,7 @@ class DatabaseTests(PostgresCase):
         self.assertEqual(
             client.get(f"{path}/{self.a.company.id}", headers=headers).status_code, 404
         )
+        self.assertEqual(client.get(chart, headers=headers).status_code, 404)
         self.assertEqual(len(client.get(path, headers=headers).json()), 2)
         with self.assertRaises(PermissionError), transaction(self.api, self.a):
             self.fail()

@@ -13,6 +13,8 @@ class _SelectorState extends State<CompanySelector> {
   final input = TextEditingController();
   List<Company>? companies;
   Company? current;
+  List<ChartAccount>? chart;
+  bool unavailable = false;
   String? token, error;
   bool busy = false;
 
@@ -27,7 +29,30 @@ class _SelectorState extends State<CompanySelector> {
     token = null;
     companies = null;
     current = null;
+    chart = null;
+    unavailable = false;
     error = null;
+  }
+
+  Future<void> showChart(Company company) async {
+    if (busy || company != current || token == null) return;
+    setState(() {
+      busy = true;
+      chart = null;
+      unavailable = false;
+    });
+    try {
+      final accounts = await widget.directory.accounts(token!, company);
+      if (!mounted) return;
+      chart = accounts;
+      unavailable = accounts == null;
+    } catch (_) {
+      if (!mounted) return;
+      reset();
+      error = 'Unable to verify access. Check your token and connection.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> load([Company? requested]) async {
@@ -37,6 +62,8 @@ class _SelectorState extends State<CompanySelector> {
       busy = true;
       error = null;
       current = null;
+      chart = null;
+      unavailable = false;
       input.clear();
     });
     try {
@@ -141,9 +168,21 @@ class _SelectorState extends State<CompanySelector> {
                             Text('Base currency · ${company.currency}'),
                             Text('Time zone · ${company.timezone}'),
                             const Divider(height: 32),
-                            const Text(
-                              'Read-only directory. Financial records are unavailable.',
+                            OutlinedButton(
+                              onPressed: () => showChart(company),
+                              child: Text(chart == null ? 'Chart of accounts' : 'Refresh accounts'),
                             ),
+                            if (unavailable)
+                              const Text('Chart of accounts unavailable.'),
+                            if (chart?.isEmpty == true)
+                              const Text('No accounts in this company.'),
+                            if (chart != null)
+                              for (final account in chart!)
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text('${account.code} · ${account.name}'),
+                                  subtitle: Text(account.kind),
+                                ),
                             if (companies!.length > 1)
                               OutlinedButton(
                                 onPressed: () => load(),

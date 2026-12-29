@@ -101,6 +101,24 @@ Register document_summary and inbox_summary separately with reports.install. Req
 
 The Accounting recovery drill now checks restored runtime grants, viewer isolation and transaction cleanup. A synthetic two-company PostgreSQL policy fixture passed locally. Full schema restore requires the standalone Accounting CI job. Billing's disposable PostgreSQL regression passed with nine capacity probes, tenant rejection and unchanged summary. Hardware and Operations expose incident histories from their own services. The shared tests exercise both response shapes, field selection and mismatched parent rejection. Local Dart parsing passed. Flutter execution and full CI must be verified against the resulting SHA. These checks leave the readiness review open.
 
+## Verified at 621e1db
+
+All 16 workflows and 20 architecture jobs passed. Accounting restored runtime grants and viewer scope, Billing passed three Flutter cases and the disposable entitlement checks, and the 17 shared Flutter tests covered scoped requests and both incident response formats. Host backend reported 1,168 passes and three warnings. Frontend regressions passed 18 native and 117 Chrome tests. Both 196-pair login matrices and the 14 security flows passed.
+
+## Intervening organisation rehearsal
+
+5038c07 added an isolated organisation rehearsal. Package discovery failed on a premature SQLAlchemy import. At 1e3b15f the separate discovery and PostgreSQL steps passed, including all 14 product databases. All 16 workflows and 20 architecture jobs passed on that SHA. Both 196-pair login matrices, 14 MFA flows, 1,168 backend tests (three warnings), 17 shared Flutter, 18 native and 117 Chrome tests passed. This is a synthetic rehearsal only. See [the seed test notes](PHASE_71_SEEDS.md).
+
+## Phase 70 follow-up after 1e3b15f
+
+Business Documents now has a standalone delivery detail editor. Its product API requires an active owner, write permission and current revision. Local disposable PostgreSQL tests verified the changed field, an unchanged resubmission, stale revision rejection, tenant and permission denials, PDF generation and rejection of a simulated non-delivery edit. All 13 locally supported restore comparisons passed. The extended Business Documents recovery test passed separately with seven tables and 15 rows. Identity and Security each passed a separate nine-table, 117-row restore with scoped audit access and MFA. Each restored service returned all 102 fixture events across two pages without duplication and denied a non-MFA auditor, an ordinary user and a request for another tenant. Flutter syntax parsed locally. Verify widget execution and the full workflow set on the resulting head.
+
+Security now offers an on-demand, paginated audit history. Local Dart parsing covers the client and new scope tests. The disposable PostgreSQL helper passes its ephemeral password to initdb through a pipe. The iMail desktop worker checks notification message origins. The new Node test rejected six invalid senders after reproducing the missed checks with a mocked notification API. The same-origin and destination test also passed.
+
+Accounting now lists the selected company's chart of accounts on demand. The GET endpoint resolves the existing company grant and opens the same authorized transaction as the native ledger. The OpenAPI update preserves existing operations. Local Accounting unit and contract checks passed 21 tests, with 67 PostgreSQL tests skipped locally because btree_gist is unavailable. The disposable PostgreSQL job must verify account rows, isolation, denial of POST and revoked access.
+
+The scorecard validator rejected seven inconsistent reviews locally. The target check deliberately exits 1 while any product remains below 95%. Phase 70 is open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

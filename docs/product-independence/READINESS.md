@@ -7,19 +7,19 @@
 | Product | Points / 160 | Readiness | Points to target | Evidence and next acceptance task |
 | --- | ---: | ---: | ---: | --- |
 | [imail](../../products/imail/README.md) | 130 | 81.3% | 22 | Hosted mail, compose, search and inbox workflows. The restore trial covered mailbox metadata. Rehearse message content, attachment, delegated credential and queue recovery with synthetic IMAP, SMTP and Redis providers. |
-| [accounting](../../products/accounting/README.md) | 130 | 81.3% | 22 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Add a non-posting financial workflow and validate a restricted runtime after restore. |
+| [accounting](../../products/accounting/README.md) | 130 | 81.3% | 22 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Verify chart selection, switching and revoked access against the isolated database and client. |
 | [office](../../products/office/README.md) | 127 | 79.4% | 25 | A disposable key reopened two revisions of each Office format after native database restore. Repeat with an independently recovered key and a browser workflow. Cloud access remains opt-in. |
-| [business_documents](../../products/business_documents/README.md) | 120 | 75.0% | 32 | Document numbering and ownership are local. The standalone view lists documents. Verify an editor independent of iMail and exercise PDF recovery without real dispatch. |
-| [billing](../../products/billing/README.md) | 120 | 75.0% | 32 | Subscriptions, invoices and usage snapshots work with simulated records. Complete independent plan and trial administration. Keep all payment rails disabled. |
+| [business_documents](../../products/business_documents/README.md) | 120 | 75.0% | 32 | Document numbering and ownership are local. Encrypted delivery note recovery and PDF regeneration passed locally. Verify the standalone editor in CI and extend coverage beyond delivery notes. |
+| [billing](../../products/billing/README.md) | 122 | 76.3% | 30 | The standalone plan preview passed the Billing job. Subscriptions, invoices and usage snapshots work with simulated records. Complete independent plan and trial administration. Keep all payment rails disabled. |
 | [customer_operations](../../products/customer_operations/README.md) | 120 | 75.0% | 32 | Company profiles, applications and approval history are scoped. Exercise support assignment, tenant plan rules and approval from the standalone client. |
 | [developer](../../products/developer/README.md) | 119 | 74.4% | 33 | The package owns access requests and revocation. The broader developer portal remains hosted. Verify standalone client-registration review without issuing real tokens. |
-| [security](../../products/security/README.md) | 119 | 74.4% | 33 | Local controls and optional aggregate oversight preserve product ownership. Verify independent reviewer workflows and restored audit evidence through the standalone client. |
-| [operations](../../products/operations/README.md) | 119 | 74.4% | 33 | Server inventory, incidents and review history are local. Add a standalone incident view and simulate collection failures without remote commands. |
-| [hardware](../../products/hardware/README.md) | 118 | 73.8% | 34 | Equipment and telemetry are product-owned. Extend the equipment view to review incidents and test the agent interface with synthetic readings. |
+| [security](../../products/security/README.md) | 119 | 74.4% | 33 | Local controls and optional aggregate oversight preserve product ownership. Scoped audit recovery passed locally. Verify the standalone history viewer in CI and exercise a separate reviewer workflow. |
+| [operations](../../products/operations/README.md) | 119 | 74.4% | 33 | Server inventory, incidents and review history are local. The incident view passed shared widget tests. Simulate collection failures without remote commands. |
+| [hardware](../../products/hardware/README.md) | 118 | 73.8% | 34 | Equipment and telemetry are product-owned. Embedded incident history passed shared widget tests. Test the agent interface with synthetic readings. |
 | [hosting](../../products/hosting/README.md) | 117 | 73.1% | 35 | The service stores project and database requests and checks quotas. Rehearse fulfilment with a disposable agent simulator and repeat the slow login measurement without contention. |
 | [domains](../../products/domains/README.md) | 117 | 73.1% | 35 | Claims and zone validation are local. Verify the independent request lifecycle using simulated registration and authoritative DNS adapters. Do not publish records. |
 | [mail_operations](../../products/mail_operations/README.md) | 117 | 73.1% | 35 | Mailboxes and routing reviews are scoped. Verify queue approval and simulated transport outcomes independently. Never flush a live queue or install live keys. |
-| [identity](../../products/identity/README.md) | 117 | 73.1% | 35 | The product owns session and policy checks. Recovery covered local identity and security rows. Exercise isolated enrolment, linked-account removal and central logout propagation using a simulated issuer. |
+| [identity](../../products/identity/README.md) | 117 | 73.1% | 35 | The product owns session and policy checks. Recovery covered scoped audit history, MFA and revoked tokens locally. Exercise isolated enrolment, linked-account removal and central logout propagation using a simulated issuer. |
 
 ## Evidence matrix
 
@@ -31,7 +31,7 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 | office | 9 | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
 | accounting | 9 | 8 | 8 | 9 | 9 | 7 | 8 | 9 |
 | business_documents | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 8 |
-| billing | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 8 |
+| billing | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 8 |
 | hosting | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 6 |
 | domains | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 6 |
 | mail_operations | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 6 |
@@ -48,7 +48,7 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 | office | 9 | 7 | 7 | 8 | 6 | 8 | 9 | 8 |
 | accounting | 9 | 7 | 7 | 9 | 6 | 7 | 9 | 9 |
 | business_documents | 8 | 6 | 7 | 8 | 6 | 6 | 8 | 8 |
-| billing | 8 | 6 | 7 | 8 | 6 | 6 | 8 | 8 |
+| billing | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 8 |
 | hosting | 8 | 6 | 7 | 8 | 5 | 6 | 8 | 8 |
 | domains | 8 | 6 | 7 | 8 | 5 | 6 | 8 | 8 |
 | mail_operations | 8 | 6 | 7 | 8 | 5 | 6 | 8 | 8 |
@@ -66,7 +66,7 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 3. **Security** — 8 for verified MFA, revocation, approvals and local auditing with explicit provisioning. Native policies and immediate central logout remain separate.
 4. **Database** — 9 for versioned native migrations with history checks. 8 for a dedicated store with additive or policy-specific upgrade checks. Grants and all production drift have not been reviewed.
 5. **Backend** — 9 for a substantial standalone native API. 8 for verified scoped service endpoints. 7 for a narrower policy or session service.
-6. **Frontend** — 9 for a full standalone application. 8 for a substantial local editor. 7 for a native selector. 6 for the shared session and read-only overview.
+6. **Frontend** — 9 for a full standalone application. 8 for a substantial local editor. 7 for a native selector or product-specific capacity preview. 6 for the shared session and read-only overview.
 7. **Configuration** — 8 for a validated product namespace with explicit local settings. Operator-supplied providers and transport policies remain necessary.
 8. **Business functionality** — 9 for broad tested business workflows. 8 for substantial product-owned workflows with limited delivery or provider dependencies. 7 for partial workflows. 6 for request, policy or observation capabilities with an external execution boundary.
 9. **Integration flexibility** — 9 for local core workflows operable without central services and tested optional composition. 8 for scoped provider contracts requiring operational adapters.
@@ -80,15 +80,17 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+- [621e1db](https://github.com/ithute-stak/ithute/commit/621e1dbd4949142b009b8a3d80d912fa1e51c20e) passed 16 workflows and 20 architecture jobs. Billing earns one additional frontend and one UI point for the tested capacity workflow. The read-only incident lists still receive partial client credit. Host backend passed 1,168 tests with three warnings. Shared Flutter passed 17 tests. Use `python -I scripts/independence/check_readiness.py` to check the matrix.
+
 - Evidence baseline [999388e](https://github.com/ithute-stak/ithute/commit/999388e30e390d21e8532bd94af6e3a1bb7312c9) passed all 16 workflows and all 20 Product architecture jobs. The host backend reported 1,168 passes and 56 warnings. Shared libraries passed 56 backend and 13 Flutter tests. Frontend regressions passed 18 native and 117 Chrome tests. The source kit checks and 14 standalone jobs passed.
 - Product login checks ran with security off and on. Both verified all 196 product and audience combinations, simulated Identity outage, ticket replay, local session survival, inbox and private file access, reports, licensing and concurrent recovery of worker leases. The security-enabled run also verified SSO MFA. Neither mode used real Identity credentials.
-- The Office revision recovery result includes a subsequent local improvement described in the operations guide. Later UI or warning fixes must pass their own CI before receiving additional credit.
+- Office revision recovery and the restored Accounting permissions are described in the operations guide. The new Business Documents, Identity and Security recovery cases have local evidence only. Their scores are unchanged pending review.
 
 - The [phase tracker](PHASE_TRACKER.md) links phase history to the preceding verified commits. Use the [operations guide](ISOLATED_OPERATIONS.md) for per-product timing, package assembly and recovery methods. Run the [evaluation tasks](ONBOARDING.md) to distinguish interface coverage from API-level support.
 - The isolated local backend runs yielded 164 passes and 94 skips across the 14 product suites. Skips comprised 67 Accounting and 27 iMail service-dependent cases. Separate database and integration jobs have their own evidence. Counts are not additive.
 - The common recovery drill verified local accounts and rights, revoked sessions, notices, document handles and pending events in 14 independent databases. Native restore comparisons covered 13 products locally. The local server lacks btree_gist. The Accounting comparison runs in the separate CI cluster.
 - The ten database ownership rehearsals checked rollback, reapplication and rejection of mismatched ownership or history. The ten HTTP scope exercises verified denial before provider access and local session survival after a simulated outage. iMail, Office and Accounting use native integration contracts. Identity owns the sign-in details endpoint.
-- The 11 common product interfaces render selected read-only records. A product with a usable API but no independent write workflow receives only partial client credit. iMail, Accounting and Office retain native interfaces with product login integration at API level.
+- The 11 common product interfaces support product-local sessions. Most product workflows remain read-only. A product with a usable API but no independent write workflow receives only partial client credit. iMail, Accounting and Office retain native interfaces with product login integration at API level.
 - Production migration, release building for distribution, live delivery, real payment activity and live Identity verification were outside the test boundary. There is no assertion that a particular customer environment can be switched over safely.
 
 ## Rollout gates

@@ -86,3 +86,13 @@ Run `python scripts/independence/verify_kits.py` in a full Git checkout. It buil
 ## Checking recovered access
 
 Run the Accounting standalone test script only in its disposable PostgreSQL cluster. The test uses a new recovery database and restores database-level connection policy separately from the schema and data. As books_api it checks the revision role, active row security, no access before setting scope, one viewer membership in one company, no audit visibility and no membership update grant. A rollback must clear scope on the same connection. The success message is "Accounting restored runtime privileges and viewer isolation passed". This drill reuses sandbox roles. Recreating external credentials and key material is outside this check.
+
+## Delivery note recovery
+
+Use `python -I scripts/independence/rehearse.py --native business_documents` in the isolated regression environment. Run the Python interpreter with the shared backend and dependencies installed and local PostgreSQL utilities on PATH. The drill creates its own cluster. It preserves the concurrent numbering and ownership tests and adds one encrypted delivery note with a separate in-memory key. After restore, the owner must recover the same data and revision, generate a syntactically bounded PDF with the same filename and summary, and reject a different owner or key. This checks regeneration, not exact PDF bytes, visual equivalence or recovery of a production key. No relay is installed.
+
+Run `python -I scripts/independence/check_readiness.py` to check catalog coverage, score ranges, sums, rounding and gaps. Add `--require-target` to return a nonzero status while any product is below 152 points. This command checks the review's arithmetic. Human judgement is still required to assess the evidence.
+
+## Identity and Security recovery
+
+Run `python -I scripts/independence/rehearse.py --native identity security` in the same sandbox. The Linux test runner pipes a random password to initdb through /dev/stdin. No password file is created. Both exercises restore two synthetic tenants, check that an earlier revoked token stays invalid, authenticate an enrolled operator with an ephemeral TOTP seed kept outside the backup, read a pre-backup logout event, page through 102 fixture events, and reject an ordinary account, an auditor without MFA and cross-tenant access. A fresh logout must invalidate the auditor token. The fixture covers each product's own security records. It does not restore a central identity service or propagate a real provider logout.

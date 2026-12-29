@@ -6,7 +6,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..access.membership import Directory, Scope
 from ..companies.model import Company
-from ..persistence.repository import DatabaseDirectory
+from ..persistence.models import ChartEntry
+from ..persistence.repository import DatabaseDirectory, transaction
 
 
 def routes(directory: Directory | DatabaseDirectory, login=None) -> APIRouter:
@@ -53,5 +54,21 @@ def routes(directory: Directory | DatabaseDirectory, login=None) -> APIRouter:
             if scope.company.id == company_id:
                 return scope.company
         raise HTTPException(404, "Company unavailable")
+
+    @router.get("/companies/{company_id}/accounts")
+    def accounts(
+        company_id: UUID, scopes: tuple[Scope, ...] = Depends(memberships)
+    ) -> list[ChartEntry]:
+        scope = next((row for row in scopes if row.company.id == company_id), None)
+        if scope is None:
+            raise HTTPException(404, "Company unavailable")
+        if not isinstance(directory, DatabaseDirectory):
+            raise HTTPException(503, "Chart of accounts unavailable")
+        try:
+            # Recheck the company and grant inside the same transaction as the read.
+            with transaction(directory.url, scope) as books:
+                return books.accounts()
+        except PermissionError:
+            raise HTTPException(404, "Company unavailable") from None
 
     return router
