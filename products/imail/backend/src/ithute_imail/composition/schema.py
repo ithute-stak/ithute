@@ -4,11 +4,11 @@ from fastapi import FastAPI
 
 _COMPONENTS = {
     "ithute_office__cloud__models__Document": "app__services__office_cloud__Document",
-    "ithute_imail__business__documents__Line": "app__services__ithute_docs__Line",
-    "ithute_imail__business__documents__Document": "app__services__ithute_docs__Document",
-    "ithute_imail__business__accounting__Entry": "app__services__imail_accounting__Entry",
-    "ithute_imail__business__reports__Selection": "app__services__imail_reports__Selection",
-    "ithute_imail__business__payroll__Selection": "app__services__imail_payroll_report__Selection",
+    "ithute_document_engine__documents__Line": "app__services__ithute_docs__Line",
+    "ithute_document_engine__documents__Document": "app__services__ithute_docs__Document",
+    "ithute_document_engine__accounting__Entry": "app__services__imail_accounting__Entry",
+    "ithute_document_engine__reports__Selection": "app__services__imail_reports__Selection",
+    "ithute_document_engine__payroll__Selection": "app__services__imail_payroll_report__Selection",
 }
 
 
@@ -41,7 +41,7 @@ def preserve_business_schema(app: FastAPI, *, dedicated: bool = False) -> None:
             if "Document" in models:
                 # With Office disabled only the business document remains.
                 changes["Document"] = _COMPONENTS[
-                    "ithute_imail__business__documents__Document"
+                    "ithute_document_engine__documents__Document"
                 ]
         if not changes:
             return schema
