@@ -157,3 +157,34 @@ class FileTests(TestCase):
             ).status_code,
             404,
         )
+
+    def test_duplicate_precondition(self):
+        headers = list(self.create.items()) + [("If-None-Match", "*")]
+        self.assertEqual(
+            self.client.put(self.url, content=b"file", headers=headers).status_code, 428
+        )
+        self.assertEqual(
+            self.client.get(self.url, headers=self.headers).status_code, 404
+        )
+
+    def test_strict_version(self):
+        self.assertEqual(
+            self.client.put(self.url, content=b"a", headers=self.create).status_code,
+            201,
+        )
+        headers = {
+            **self.headers,
+            "Content-Type": "application/octet-stream",
+            "If-Match": '"01"',
+        }
+        self.assertEqual(
+            self.client.put(self.url, content=b"b", headers=headers).status_code, 428
+        )
+        self.assertEqual(self.client.get(self.url, headers=self.headers).content, b"a")
+
+    def test_storage_unavailable(self):
+        versions.drop(self.engine)
+        response = self.client.get(self.root, headers=self.headers)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertNotIn("SELECT", response.text)

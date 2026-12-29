@@ -67,3 +67,17 @@ class Contracts(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(ValueError):
                 replace(self.event, **change)
+
+    def test_route_validation(self):
+        async def receive(event):
+            return Receipt(event, Result.ACCEPTED)
+
+        for route in (
+            ("", "imail", "ok"),
+            ("one", "bad/name", "ok"),
+            ("one", "imail", ""),
+        ):
+            with self.assertRaises(ValueError):
+                self.routes.register(*route, receive)
+        with self.assertRaises(ValueError):
+            Integrations("", timeout=1)

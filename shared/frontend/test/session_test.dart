@@ -36,28 +36,31 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      final client = MockClient((request) async {
-        expect(request.url.path, '/api/v1/billing/auth/methods');
-        return http.Response('{"local":true,"lifecycle":true}', 200);
-      });
-      addTearDown(client.close);
-      await tester.pumpWidget(view(client));
-      expect(find.bySemanticsLabel('billing'), findsOneWidget);
-      for (final label in ['Sign in to this product', 'Use recovery code']) {
-        final control = find.text(label);
-        await tester.ensureVisible(control);
+      try {
+        final client = MockClient((request) async {
+          expect(request.url.path, '/api/v1/billing/auth/methods');
+          return http.Response('{"local":true,"lifecycle":true}', 200);
+        });
+        addTearDown(client.close);
+        await tester.pumpWidget(view(client));
+        expect(find.bySemanticsLabel('billing'), findsOneWidget);
+        for (final label in ['Sign in to this product', 'Use recovery code']) {
+          final control = find.text(label);
+          await tester.ensureVisible(control);
+          await tester.pumpAndSettle();
+          await tester.tap(control);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+        expect(find.text('Reset password'), findsOneWidget);
+        final save = find.text('Save password');
+        await tester.ensureVisible(save);
         await tester.pumpAndSettle();
-        await tester.tap(control);
-        await tester.pumpAndSettle();
+        expect(save.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
       }
-      expect(find.text('Reset password'), findsOneWidget);
-      final save = find.text('Save password');
-      await tester.ensureVisible(save);
-      await tester.pumpAndSettle();
-      expect(save.hitTestable(), findsOneWidget);
-      expect(tester.takeException(), isNull);
     });
   }
 

@@ -125,6 +125,16 @@ class ProductDocuments:
 
         @app.put(base + "/{document}")
         async def save(document: UUID, request: Request, grant=write):
+            if (
+                sum(
+                    len(request.headers.getlist(key))
+                    for key in ("if-match", "if-none-match")
+                )
+                != 1
+            ):
+                raise HTTPException(
+                    428, "Specify a single document precondition", headers=HEADERS
+                )
             previous = request.headers.get("if-match")
             fresh = request.headers.get("if-none-match")
             if fresh == "*" and previous is None:
@@ -136,7 +146,7 @@ class ProductDocuments:
                 and previous[0] == previous[-1] == '"'
                 and previous[1:-1].isascii()
                 and previous[1:-1].isdecimal()
-                and int(previous[1:-1]) > 0
+                and not previous[1:-1].startswith("0")
             ):
                 revision = int(previous[1:-1])
             else:
@@ -210,24 +220,30 @@ class ProductDocuments:
 
         @app.get(base)
         def listing(grant=read):
-            with self.engine.connect() as db:
-                items = (
-                    db.execute(
-                        select(
-                            versions.c.document,
-                            func.max(versions.c.revision).label("latest"),
-                            func.max(versions.c.saved_at).label("saved_at"),
+            try:
+                with self.engine.connect() as db:
+                    items = (
+                        db.execute(
+                            select(
+                                versions.c.document,
+                                func.max(versions.c.revision).label("latest"),
+                                func.max(versions.c.saved_at).label("saved_at"),
+                            )
+                            .where(*self._scope(grant))
+                            .group_by(versions.c.document)
+                            .order_by(
+                                func.max(versions.c.saved_at).desc(),
+                                versions.c.document,
+                            )
+                            .limit(51)
                         )
-                        .where(*self._scope(grant))
-                        .group_by(versions.c.document)
-                        .order_by(
-                            func.max(versions.c.saved_at).desc(), versions.c.document
-                        )
-                        .limit(51)
+                        .mappings()
+                        .all()
                     )
-                    .mappings()
-                    .all()
-                )
+            except SQLAlchemyError:
+                raise HTTPException(
+                    503, "Document store unavailable", headers=HEADERS
+                ) from None
             return JSONResponse(
                 {"items": [dict(r) for r in items[:50]], "more": len(items) > 50},
                 headers=HEADERS,
