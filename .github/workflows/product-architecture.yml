@@ -108,6 +108,10 @@ jobs:
         if: matrix.product == 'imail'
         working-directory: products/imail/frontend
         run: flutter test --no-pub --platform chrome test/application_web_test.dart test/inbox_web_test.dart test/auth_web_test.dart test/business_web_test.dart test/notifications_web_test.dart test/settings_web_test.dart
+      - name: Test Accounting company selection in Chrome
+        if: matrix.product == 'accounting'
+        working-directory: products/accounting/frontend
+        run: flutter test --no-pub --platform chrome test/app_test.dart
       - name: Test standalone Office editors in Chrome
         if: matrix.product == 'office'
         working-directory: products/office/frontend
@@ -257,6 +261,24 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           bash scripts/regression/backend.sh
+      - name: Exercise standalone iMail with temporary Redis and Dovecot
+        env:
+          IMAIL_TEST_REDIS_URL: redis://127.0.0.1:16379/3
+        run: |
+          export PYTHONPATH="$PWD/products/business_documents/engine/src:$PWD/products/imail/backend/src"
+          export DOVECOT_IMAP_BIN="$RUNNER_TEMP/imap-test"
+          # The test supplies its temporary mailbox directory as HOME. The
+          # isolated image already sets the matching maildir and IMAP options.
+          cat > "$DOVECOT_IMAP_BIN" <<'EOF'
+          #!/bin/sh
+          set -eu
+          exec docker run --rm --network=none -i --user "$(id -u):$(id -g)" -v "$HOME:/mail" imail-test-dovecot
+          EOF
+          chmod 700 "$DOVECOT_IMAP_BIN"
+          redis-server --bind 127.0.0.1 --port 16379 --save '' --appendonly no --dir "$RUNNER_TEMP" &
+          cache=$!
+          trap 'kill "$cache"' EXIT
+          python -m unittest discover -s products/imail/backend/tests -p test_standalone.py -v
 
   frontend-regression:
     runs-on: ubuntu-latest
