@@ -11,7 +11,7 @@ organisation policy, send scheduling, document services and other add-ons.
 From the repository root, run the following in an activated virtual environment.
 
 ```sh
-python -m pip install ./products/imail/backend
+python -m pip install ./products/business_documents/engine ./products/imail/backend
 (cd products/imail/frontend && flutter pub get && flutter build web --release --base-href /webmail/mobile/ --no-web-resources-cdn)
 export IMAIL_WEB_ROOT="$PWD/products/imail/frontend/build/web"
 export IMAIL_IMAP_HOST=imap.example.com
@@ -94,7 +94,7 @@ The iMail backend owns [search](backend/src/ithute_imail/search). Its public Pyt
 From the repository root, install the package alongside the existing backend dependencies for local API or worker use.
 
 ```sh
-python -m pip install -r apps/backend/requirements.txt -e ./products/imail/backend -e ./products/office/backend
+python -m pip install -r apps/backend/requirements.txt -e ./products/business_documents/engine -e ./products/imail/backend -e ./products/office/backend
 python -I -m unittest discover -s products/imail/backend/tests
 ```
 
@@ -339,7 +339,7 @@ or migrated by these factories. The dedicated database adapters are opt-in. Prod
 ## Dedicated PostgreSQL storage
 
 Install the product with its PostgreSQL extra using
-`python -m pip install './products/imail/backend[postgres]'` from the repository
+`python -m pip install ./products/business_documents/engine './products/imail/backend[postgres]'` from the repository
 root. Versioned DDL lives in `ithute_imail.persistence.migrations`. The independent
 database has its own Alembic version table, `imail_schema_version`, and a dedicated
 connection pool. Nothing migrates on application startup.

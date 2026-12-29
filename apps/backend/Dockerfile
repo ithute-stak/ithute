@@ -52,6 +52,7 @@ RUN mkdir -p /opt/ithute-engines
 COPY --from=rust-engine-build /src/target/release/libithute_rust_core.so /opt/ithute-engines/libithute_rust_core.so
 COPY --from=cpp-engine-build /libithute_cpp_native.so /opt/ithute-engines/libithute_cpp_native.so
 COPY --from=cpp-engine-build /libithute_cpp_cluster.so /opt/ithute-engines/libithute_cpp_cluster.so
+COPY products/business_documents/engine/src/ithute_document_engine/ ./ithute_document_engine/
 COPY products/imail/backend/src/ithute_imail/ ./ithute_imail/
 COPY shared/backend/src/ithute_shared/ ./ithute_shared/
 COPY products/billing/backend/src/ithute_billing/ ./ithute_billing/

@@ -14,7 +14,7 @@ The keys in [catalog.toml](catalog.toml) determine the directory names and CI ma
 | imail | Mailboxes, search, compose, sync, contacts and reader UI |
 | mail_operations | Routing, delivery, mail nodes and reputation |
 | office | Editing, previews, conversion and document versions |
-| business_documents | Mailbox invoices, receipts, statements, payslips and reminders |
+| [business_documents](business_documents/README.md) | Mailbox invoices, receipts, statements, payslips and reminders |
 | accounting | Corporate posting, ledger and reporting |
 | [billing](billing/README.md) | Plans, subscriptions, usage, commercial invoices and payment events |
 | hosting | Provisioning, builds and resource usage |
@@ -34,7 +34,7 @@ Use Python 3.12 and Flutter 3.32.8. From the repository root, run the following 
 cd products/imail/backend
 python3.12 -m venv /tmp/ithute-imail
 source /tmp/ithute-imail/bin/activate
-python -m pip install ../../../shared/backend .
+python -m pip install ../../../shared/backend ../../business_documents/engine .
 python -I -m unittest discover -s tests
 python -m uvicorn ithute_imail:create_app --factory --host 127.0.0.1
 ```

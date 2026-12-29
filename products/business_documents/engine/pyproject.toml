@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ithute-document-engine"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1", "sqlalchemy==2.1.1", "httpx==0.28.1",
+    "pydantic[email]>=2.12,<3", "cairocffi==1.7.1", "imagesize==2.0.1", "openpyxl==3.1.5",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["ithute_document_engine"]

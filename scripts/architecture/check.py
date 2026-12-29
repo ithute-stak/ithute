@@ -64,7 +64,18 @@ SEARCH_EXPORTS = {
 }
 
 
+ENGINE = Path("products/business_documents/engine")
+ENGINE_SOURCE = ENGINE / "src/ithute_document_engine"
+ENGINE_MODULES = {"archive", "accounting", "contracts", "documents", "payroll", "pdf", "reminders", "reports", "workspace"}
+ENGINE_DEPS = {"fastapi>=0.115,<1", "sqlalchemy==2.1.1", "httpx==0.28.1", "pydantic[email]>=2.12,<3",
+               "cairocffi==1.7.1", "imagesize==2.0.1", "openpyxl==3.1.5"}
+
 BRIDGES = {
+    **{
+        Path("products/imail/backend/src/ithute_imail/business") / (name + ".py"):
+            ("ithute_document_engine." + name, {"*"})
+        for name in ENGINE_MODULES
+    },
     Path("apps/backend/app/services/billing_policy.py"): ("ithute_billing.contracts", {'calculate_overage', 'verify_webhook_signature', 'invoice_out', 'LEGACY_PLAN_CODES', 'Billing', 'DEFAULT_PLANS'}),
     Path("apps/backend/app/services/security_policy.py"): ("ithute_security.policy", {
         'COMMERCIAL_SERVICE_MUTATIONS', 'RESELLER_DELEGATED_PERMISSIONS', 'SEVERITY_ORDER', 'SecurityApprovalError', 'approval_log', 'audit_health', 'audit_metadata', 'audit_security_severity', 'canonical', 'consume', 'decision', 'finance_required_role', 'parse_metadata', 'permits_finance', 'request_values', 'serialize_security_event', 'sign_entry', 'summarize', 'verify_entry'
@@ -256,7 +267,11 @@ def python_errors(file, own, names, *, uses_shared=False):
 
     for module, level, line in imports(file):
         root = module.partition(".")[0]
-        if file.is_relative_to("shared"):
+        if file.is_relative_to(ENGINE_SOURCE):
+            allowed = level == 1 if level else root in sys.stdlib_module_names | {
+                "fastapi", "sqlalchemy", "httpx", "pydantic", "cairocffi", "imagesize", "openpyxl"
+            }
+        elif file.is_relative_to("shared"):
             package = Path("shared/backend/src/ithute_shared")
             if level:
                 allowed = file.is_relative_to(package) and level <= len(
@@ -334,6 +349,9 @@ def python_errors(file, own, names, *, uses_shared=False):
                             or file.is_relative_to("products/office/backend/tests")
                         )
                     )
+                    or (own == "business_documents" and root in {
+                        "ithute_document_engine", "sqlalchemy", "httpx", "pydantic"
+                    })
                     or (own == "billing" and root == "sqlalchemy" and (
                         file.name in {"models.py", "service.py", "database.py"} or file.is_relative_to("products/billing/backend/tests")
                     ))
@@ -347,7 +365,7 @@ def python_errors(file, own, names, *, uses_shared=False):
                     }
                 )
         else:
-            allowed = root not in names and root != "products"
+            allowed = root not in names and root not in {"products", "ithute_document_engine"}
             if file == Path("apps/imail_backend/main.py") and root in names:
                 allowed = module in {
                     "ithute_imail.identity", "ithute_imail.identity.create_app",
@@ -396,6 +414,16 @@ def check_package(folder):
         if folder.name == "imail"
         else set()
     )
+    if folder.name in {"imail", "business_documents"}:
+        extra.add("ithute-document-engine==0.1.0")
+    if folder.name == "business_documents":
+        engine = tomllib.loads((ENGINE / "pyproject.toml").read_text())
+        if (engine["project"]["name"] != "ithute-document-engine"
+                or engine["project"]["version"] != "0.1.0"
+                or set(engine["project"]["dependencies"]) != ENGINE_DEPS
+                or engine["build-system"] != data["build-system"]
+                or set(engine["project"]) != {"name", "version", "dependencies", "requires-python"}):
+            yield f"{ENGINE}: unapproved document engine manifest"
     if folder.name == "billing":
         extra = {"sqlalchemy>=2,<3", "psycopg[binary]==3.3.6"}
     if folder.name == "office":
@@ -550,6 +578,7 @@ def check():
                 "pubspec.yaml",
                 "pubspec_overrides.yaml",
             } and path not in (
+                ENGINE / "pyproject.toml",
                 folder / "backend/pyproject.toml",
                 folder / "frontend/pubspec.yaml",
             ):

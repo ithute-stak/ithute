@@ -17,7 +17,7 @@ Use Python 3.12, PostgreSQL 16 with initdb and pg_ctl on PATH, Redis 6.2 or comp
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r apps/backend/requirements.txt -e ./products/imail/backend pypdf==6.21.4
+python -m pip install -r apps/backend/requirements.txt -e ./products/business_documents/engine -e ./products/imail/backend pypdf==6.21.4
 # Use a private Dovecot 2.3 stdio executable, or leave DOVECOT_IMAP_BIN unset
 # when the imail-test-dovecot Docker image is installed as in webmail-auth-ci.
 export IMAIL_DOVECOT_TEST=1

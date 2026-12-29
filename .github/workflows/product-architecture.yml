@@ -71,6 +71,7 @@ jobs:
           sparse-checkout: |
             shared
             products/${{ matrix.product }}
+            products/business_documents/engine
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -80,6 +81,9 @@ jobs:
       - name: Install and test standalone API
         working-directory: products/${{ matrix.product }}/backend
         run: |
+          if grep -q 'ithute-document-engine==' pyproject.toml; then
+            python -m pip install ../../business_documents/engine
+          fi
           if grep -q 'ithute-shared==0.1.0' pyproject.toml; then
             python -m pip install ../../../shared/backend .
           else
@@ -150,6 +154,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             products/imail/backend
+            products/business_documents
             products/office/backend
             products/accounting/backend
             shared/backend
@@ -160,7 +165,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install './products/imail/backend[postgres]'
+      - run: python -m pip install ./products/business_documents/engine './products/imail/backend[postgres]'
       - name: Check standalone Billing concurrency and tenant access
         env:
           PGUSER: postgres
@@ -170,6 +175,15 @@ jobs:
           createdb -h 127.0.0.1 billing_tmp
           python -m pip install "./shared/backend[test]" ./products/billing/backend
           python -I scripts/regression/billing.py
+      - name: Check standalone document ownership and concurrent numbering
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 documents_tmp
+          python -m pip install ./products/business_documents/backend
+          python -I scripts/regression/business_documents.py
       - name: Check isolated migrations, snapshot integrity and mailbox scope
         env:
           PGPASSWORD: disposable
@@ -211,3 +225,57 @@ jobs:
           curl --retry 5 --retry-connrefused -fsS "$IMAIL_TEST_TOTALS_URL/healthz"
           python -m scripts.regression.imail_business
           python -m scripts.regression.accounting_imail
+
+  backend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare disposable test services
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y redis-server postgresql libcairo2 libgdk-pixbuf-2.0-0
+          python -m pip install -r apps/backend/requirements.txt pypdf==6.21.4
+          docker build -t imail-test-dovecot - <<'EOF'
+          FROM debian:bookworm-slim
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dovecot-imapd && touch /tmp/empty.conf
+          ENV USER=mailtest HOME=/mail
+          ENTRYPOINT ["/usr/lib/dovecot/imap", "-c", "/tmp/empty.conf", "-o", "mail_location=maildir:/mail/Maildir"]
+          EOF
+      - name: Run complete host and finance regressions against temporary databases
+        env:
+          IMAIL_DOVECOT_TEST: "1"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          bash scripts/regression/backend.sh
+
+  frontend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - name: Run desktop, Next.js, Office and Flutter regressions
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          bash scripts/regression/frontend.sh

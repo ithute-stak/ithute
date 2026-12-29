@@ -85,8 +85,19 @@ class Boundaries(unittest.TestCase):
             )
         )
 
+    def test_document_engine_isolation(self):
+        engine = Path("products/business_documents/engine/src/ithute_document_engine/archive.py")
+        for code in ("import app", "import ithute_imail", "import ithute_accounting", "from .. import data"):
+            self.assertTrue(self.errors(engine, code, "business_documents"))
+        self.assertFalse(self.errors(engine, "from .documents import Document", "business_documents"))
+        bridge = self.source.parent / "business/archive.py"
+        self.assertTrue(self.errors(bridge, "import sqlalchemy"))
+        self.assertFalse(self.errors(bridge, "from ithute_document_engine.archive import *"))
+        self.assertTrue(self.errors(self.source, "import ithute_document_engine"))
+        self.assertTrue(self.errors(self.source, "import ithute_business_documents"))
+
     def test_business_dependencies(self):
-        workspace = self.source.parent / "business/workspace.py"
+        workspace = self.source.parent / "business/service.py"
         self.assertFalse(self.errors(workspace, "import sqlalchemy"))
         test = self.root / "backend/tests/test_business.py"
         self.assertFalse(self.errors(test, "from sqlalchemy import MetaData"))
