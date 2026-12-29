@@ -119,6 +119,16 @@ Accounting now lists the selected company's chart of accounts on demand. The GET
 
 The scorecard validator rejected seven inconsistent reviews locally. The target check deliberately exits 1 while any product remains below 95%. Phase 70 is open.
 
+## Verified at 84df185
+
+All 16 workflows and 20 architecture jobs passed. The Accounting database run passed 88 tests, restored table and viewer checks and six Flutter cases. The Security and Business Documents clients passed three and four Flutter tests respectively. Scoped document edits and stale revision rejection passed against disposable PostgreSQL. iMail desktop passed 17 tests. Shared Flutter passed 19. Host backend passed 1,168 with three warnings. Native and Chrome regression totals were 18 and 117. Both 196-pair authentication matrices and all 14 MFA flows passed.
+
+## Phase 70 recovery and session follow-up
+
+The product login service now supports targeted issuer logout and explicit unlinking through trusted callers. An unrelated tenant, a mismatched issuer or subject and an Identity-only account are protected. No new public route or automatic provider subscription is installed. Run the shared backend tests and `python -I scripts/regression/product_login.py --security` in the isolated architecture job environment. Locally 58 shared tests passed, as did both 14-product sign-out and unlink runs, both 196-pair matrices, outage and replay checks, and all 14 MFA cases. TestClient produced a local dependency deprecation warning.
+
+A combined local native restore run passed across the 13 products supported by this PostgreSQL installation. The iMail drill exercised a seven-row fixture across 15 tables, with synthetic credentials, two simulated delivery paths, copied authorization rejection and an interrupted queue item. Production IMAP, SMTP and provider key recovery remain untested. The scorecard arithmetic passes. All products remain below 152 points. Check CI on the resulting head before progressing.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

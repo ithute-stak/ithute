@@ -330,6 +330,7 @@ def run(secured=False):
     tokens = {}
     controls = {}
     registries = {}
+    logins = {}
     other_tenant = str(uuid4())
     for i, product in enumerate(PRODUCTS):
         if not i:
@@ -394,6 +395,7 @@ def run(secured=False):
             organisations=registry,
             identity=Identity(issuer, product, public, origin),
         )
+        logins[product] = login
         rights = {
             "accounting": "accounting.read",
             "office": "office.documents",
@@ -498,6 +500,20 @@ def run(secured=False):
             and grant["permissions"] == [permission]
             and grant["tenant"] == tenant
         )
+        # A verified central logout reaches only the matching product binding.
+        assert not login.revoke_federated(other_tenant, issuer, user)
+        assert not login.revoke_federated(tenant, origin, user)
+        assert not login.revoke_federated(tenant, issuer, str(uuid4()))
+        assert login.resolve(sso) is not None
+        pending = login.federated(tenant, issuer, user, int(time()) + 300)
+        assert pending
+        assert login.revoke_federated(tenant, issuer, user)
+        assert not login.revoke_federated(tenant, issuer, user)
+        assert login.resolve(sso) is None
+        assert login.resolve(tokens[product]).permissions == frozenset({permission})
+        assert client.get(base + "/session", headers=headers).status_code == 401
+        sso = authenticate(client, product)
+        headers = {"Authorization": "Bearer " + sso}
         inbox_path = base + "/tenants/" + tenant + "/inbox"
         messages = client.get(inbox_path, headers=headers).json()["items"]
         assert [item["id"] for item in messages] == [notice]
@@ -615,6 +631,24 @@ def run(secured=False):
         assert client.get(url, headers=headers).status_code == 401
         registries[name].set_active(tenant, True)
         assert client.get(url, headers=headers).status_code == 401
+        login = logins[name]
+        assert not login.unlink_identity(tenant, "unrelated", issuer, user)
+        assert login.federated(tenant, issuer, user, int(time()) + 300)
+        assert login.unlink_identity(tenant, local, issuer, user)
+        assert not login.unlink_identity(tenant, local, issuer, user)
+        assert login.federated(tenant, issuer, user, int(time()) + 300) is None
+        if not secured:
+            independent = login.local(tenant, "person@example.org", "test password only")
+            assert login.resolve(independent["token"]).subject == local
+            login.logout(independent["token"])
+        login.provision(other_tenant, local, "sso@example.org", [], external_id=user)
+        try:
+            login.unlink_identity(other_tenant, local, issuer, user)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Identity-only account lost its only credential")
+        assert login.federated(other_tenant, issuer, user, int(time()) + 300)
         client.close()
     try:
         initialize(engine, PRODUCTS[0])
@@ -625,6 +659,7 @@ def run(secured=False):
     engine.dispose()
     if secured:
         print("14 independent security, revocation and SSO MFA flows passed")
+    print("14 scoped issuer sign-out and explicit unlink checks passed")
     print("14 provider outage, replay and local session survival checks passed")
     print("14 login schema rollback and retry checks passed")
     print("14 integration and concurrent worker recovery checks passed")

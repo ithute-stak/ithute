@@ -62,7 +62,7 @@ With PostgreSQL's btree_gist extension available, each backend's dependencies an
 | Local exercise | Tables | Rows | Coverage |
 | --- | ---: | ---: | --- |
 | Billing | 5 | 9 | Concurrency and replay fixture |
-| Business Documents | 7 | 10 | Document numbering and ownership |
+| Business Documents | 7 | 15 | Numbering, permissions, encrypted delivery note and PDF regeneration |
 | Customer Operations | 10 | 14 | Profile and approval fixture |
 | Developer | 6 | 8 | Quota and revocation fixture |
 | Domains | 8 | 9 | Zone ownership and quota fixture |
@@ -70,12 +70,12 @@ With PostgreSQL's btree_gist extension available, each backend's dependencies an
 | Hosting | 5 | 6 | Project and database request fixture |
 | Mail Operations | 9 | 6 | Mail routing and review fixture |
 | Operations | 6 | 14 | Incidents and audit records |
-| iMail | 15 | 1 | Mailbox metadata only, no live mail store |
+| iMail | 15 | 7 | Two mailboxes, a provider account and four scheduled jobs |
 | Office | 1 | 6 | Two encrypted revisions of each supported Office format |
-| Identity | 9 | 5 | Local login and security records |
-| Security | 9 | 5 | Local login and security records |
+| Identity | 9 | 117 | MFA, local login, scoped audit pagination and revocation |
+| Security | 9 | 117 | MFA, local login, scoped audit pagination and revocation |
 
-The 13 results above were reproduced in a single run. To exercise a subset, supply distinct catalog names after --native. The Office drill uses a disposable Fernet key retained outside the dump and reopens every revision through the native VersionStore. A different owner and an unrelated key are rejected. This does not demonstrate recovery from an external key service. 
+The table records the latest successful local fixtures for each product. To exercise a subset, supply distinct catalog names after --native. The Office drill uses a disposable Fernet key retained outside the dump and reopens every revision through the native VersionStore. A different owner and an unrelated key are rejected. This does not demonstrate recovery from an external key service. 
 
 The local PostgreSQL distribution lacked btree_gist. The native check failed at Accounting's first migration, as required. Keep the extension prerequisite. The Accounting standalone CI script additionally snapshots each accounting table after its database regressions, restores the dump to a fresh database and compares both snapshots. The comparison passed at 999388e in the standalone Accounting job.
 
@@ -96,3 +96,15 @@ Run `python -I scripts/independence/check_readiness.py` to check catalog coverag
 ## Identity and Security recovery
 
 Run `python -I scripts/independence/rehearse.py --native identity security` in the same sandbox. The Linux test runner pipes a random password to initdb through /dev/stdin. No password file is created. Both exercises restore two synthetic tenants, check that an earlier revoked token stays invalid, authenticate an enrolled operator with an ephemeral TOTP seed kept outside the backup, read a pre-backup logout event, page through 102 fixture events, and reject an ordinary account, an auditor without MFA and cross-tenant access. A fresh logout must invalidate the auditor token. The fixture covers each product's own security records. It does not restore a central identity service or propagate a real provider logout.
+
+## Restored iMail queue
+
+Run `python -I scripts/independence/rehearse.py --native imail` in the disposable environment. The synthetic mailbox and connected account use a test encryption key that stays outside the dump. The restored repository must enforce tenant, mailbox and account ownership, and reject the wrong key. The native scheduler receives in-memory functions in place of both transports. Each authorized fixture must reach its matching function once with the expected text, markup and binary attachment. A copied authorization must fail. A job already marked sending remains unresolved even when stale. Review ambiguous delivery evidence before retrying such jobs. The test never contacts SMTP, IMAP, OAuth, push or a real mail store. It does not prove recovery of external mailbox content.
+
+## Optional Identity logout and unlinking
+
+Each product owns its sessions. After a trusted integration authenticates and validates an issuer logout event, it may call `ProductLogin.revoke_federated(tenant, issuer, external_id)` on the matching product. The identifiers alone are not proof of authorization. Do not expose this method as an unauthenticated endpoint. Verify issuer, audience, freshness, client binding and replay protection at the integration boundary. This hook invalidates current and pending SSO grants for the exact binding and removes their session device entries when security is installed. It preserves local password sessions. A later independent login at Identity can create a new session.
+
+A trusted operator can use `unlink_identity(tenant, subject, issuer, external_id)` after validating the request and confirming the customer can use product-local credentials and required MFA. The method compares the local and remote subjects, requires a local password credential and detaches only that binding. It does not change roles or erase audit history. A successful operation returns true. A mismatched or absent binding returns false. An Identity-only account must first establish local credentials through the authorized lifecycle procedure.
+
+Tests use a simulated issuer. The hooks do not subscribe to a provider or verify remote logout tokens. An operator must separately configure an authenticated event adapter to propagate provider logout. Without it, use local product revocation or wait for expiry.

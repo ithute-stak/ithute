@@ -249,6 +249,63 @@ class ProductLogin:
             ).first()
             return self._issue(db, row, expires) if row else None
 
+    def revoke_federated(self, tenant, issuer, external_id):
+        """Trusted caller only, after authenticating an issuer sign-out event."""
+        return self._end_federation(tenant, issuer, external_id, None)
+
+    def unlink_identity(self, tenant, subject, issuer, external_id):
+        """Trusted operator only. Compare the entire binding before detaching it."""
+        if not isinstance(subject, str) or not subject.strip():
+            raise ValueError("Local subject required")
+        return self._end_federation(tenant, issuer, external_id, subject)
+
+    def _end_federation(self, tenant, issuer, external_id, subject):
+        if (
+            not self.identity
+            or issuer != self.identity.issuer
+            or not isinstance(external_id, str)
+            or not external_id.strip()
+        ):
+            return False
+        with self.engine.begin() as db:
+            account = db.execute(
+                select(a)
+                .filter_by(tenant=tenant, issuer=issuer, external_id=external_id)
+                .with_for_update()
+            ).first()
+            if not account or (subject is not None and subject != account.subject):
+                return False
+            if subject is not None:
+                if not account.salt or not account.digest:
+                    raise ValueError("Set up local sign-in before unlinking Identity")
+                db.execute(
+                    a.update().where(a.c.id == account.id).values(
+                        issuer=None, external_id=None
+                    )
+                )
+            # Include pending exchanges as well as completed SSO sessions.
+            revoked = list(db.scalars(
+                s.delete().where(
+                    s.c.account == account.id,
+                    s.c.issuer == issuer,
+                    s.c.external_id == external_id,
+                ).returning(s.c.fingerprint)
+            ))
+            if self.security and (revoked or subject is not None):
+                from ..security import record, devices
+
+                if revoked:
+                    db.execute(devices.delete().where(
+                        devices.c.account == account.id,
+                        devices.c.fingerprint.in_(revoked),
+                    ))
+                record(
+                    db, tenant,
+                    "identity.unlinked" if subject is not None else "identity.logout",
+                    target=account.subject,
+                )
+            return bool(revoked) or subject is not None
+
     def resolve(self, token):
         if not token.startswith(self.prefix):
             return None

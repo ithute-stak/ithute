@@ -375,25 +375,196 @@ def seed_office(engine):
     return reopen
 
 
+def seed_mail(engine):
+    """Recover scheduled mail through scoped repositories and in-memory transports."""
+    from base64 import b64encode
+    from datetime import datetime, timedelta, timezone
+    from cryptography.fernet import Fernet, InvalidToken
+    from sqlalchemy.orm import sessionmaker
+    from ithute_imail.persistence import models as m
+    from ithute_imail.persistence.repositories import MailboxRepository
+    from ithute_imail.productivity.scheduler import bind
+    from ithute_imail.workers.delivery import Authority
+
+    key = Fernet.generate_key()
+    hosted_secret, provider_secret = secrets.token_hex(20), secrets.token_hex(20)
+
+    def authority(material):
+        codec = Fernet(material)
+        return Authority(
+            lambda value: codec.encrypt(value.encode()).decode(),
+            lambda value: codec.decrypt(value.encode()).decode(),
+        )
+
+    original = authority(key)
+    tenant, owner, other, account = (uuid4() for _ in range(4))
+    address = "synthetic@example.invalid"
+    payload = {
+        "to_json": ["recipient@example.invalid"],
+        "subject": "Synthetic delivery",
+        "body_text": "Recovery fixture",
+        "body_html": "<p>Recovery fixture</p>",
+        "attachments_json": [
+            {
+                "filename": "fixture.bin",
+                "content_type": "application/octet-stream",
+                "content_b64": b64encode(bytes(range(256))).decode(),
+            }
+        ],
+    }
+    ids = {label: uuid4() for label in ("hosted", "connected", "uncertain", "copy")}
+    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    m.Base.metadata.create_all(engine)
+    with sessionmaker(engine).begin() as db:
+        for ident, local in [(owner, "synthetic"), (other, "other")]:
+            db.add(
+                m.Mailbox(
+                    id=ident,
+                    tenant_id=tenant,
+                    domain_id=uuid4(),
+                    created_by_user_id=uuid4(),
+                    address=local + "@example.invalid",
+                    local_part=local,
+                    password_hash="disabled",
+                )
+            )
+        db.flush()
+        db.add(
+            m.ConnectedMailAccount(
+                id=account,
+                tenant_id=tenant,
+                mailbox_id=owner,
+                address="remote@example.invalid",
+                imap_host="imap.example.invalid",
+                smtp_host="smtp.example.invalid",
+                sync_enabled=False,
+                credential_encrypted=original.encrypt(provider_secret),
+            )
+        )
+        db.flush()
+        box = db.get(m.Mailbox, owner)
+        rows = {}
+        for name, ident in ids.items():
+            job = m.ScheduledMail(
+                source_key=str(account) if name == "connected" else "hosted",
+                id=ident,
+                mailbox_id=other if name == "copy" else owner,
+                connected_account_id=account if name == "connected" else None,
+                scheduled_at=past,
+                updated_at=past,
+                status="sending" if name == "uncertain" else "queued",
+                **payload,
+            )
+            original.seal(job, box, hosted_secret)
+            rows[name] = job
+            db.add(job)
+        rows["copy"].auth_secret_encrypted = rows["hosted"].auth_secret_encrypted
+
+    def reopen(restored):
+        sessions = sessionmaker(restored)
+        policy = authority(key)
+        with sessions() as db:
+            scoped = MailboxRepository(db, tenant, owner)
+            linked = MailboxRepository(db, tenant, owner, account)
+            assert scoped.scheduled(ids["connected"]) is None
+            assert linked.scheduled(ids["hosted"]) is None
+            assert (
+                MailboxRepository(db, tenant, other).connected_account(account) is None
+            )
+            try:
+                MailboxRepository(db, uuid4(), owner)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("Mailbox visible outside its tenant")
+            job = scoped.scheduled(ids["hosted"])
+            assert hosted_secret not in job.auth_secret_encrypted
+            assert (
+                provider_secret
+                not in scoped.connected_account(account).credential_encrypted
+            )
+            try:
+                authority(Fernet.generate_key()).verify(
+                    db, job, db.get(m.Mailbox, owner)
+                )
+            except InvalidToken:
+                pass
+            else:
+                raise AssertionError("Unrelated key accepted")
+
+        attempts = []
+
+        def hosted(
+            sender,
+            password,
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            markup,
+            *,
+            attachments,
+            request_read_receipt,
+        ):
+            attempts.append("hosted")
+            assert sender == address and password == hosted_secret
+            assert not cc and not bcc and not request_read_receipt
+            assert to == payload["to_json"] and subject == payload["subject"]
+            assert body == payload["body_text"] and markup == payload["body_html"]
+            assert attachments == payload["attachments_json"]
+            return {"sent": True}
+
+        def connected(config, **message):
+            attempts.append("connected")
+            assert config == provider_secret
+            assert message["to"] == payload["to_json"]
+            assert message["subject"] == payload["subject"]
+            assert message["attachments"] == payload["attachments_json"]
+            assert message["body_text"] == payload["body_text"]
+            assert message["body_html"] == payload["body_html"]
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("Unexpected external operation")
+
+        scheduler = bind(
+            ConnectedMailAccount=m.ConnectedMailAccount,
+            ConnectedMailError=RuntimeError,
+            Mailbox=m.Mailbox,
+            MailboxStatus=m.MailboxStatus,
+            ScheduledMail=m.ScheduledMail,
+            SessionLocal=sessions,
+            authority=policy,
+            decrypt_secret=policy.decrypt,
+            config_for_account=lambda row, db: policy.decrypt(row.credential_encrypted),
+            send_connected=connected,
+            send_rich_message=hosted,
+            stage_invoices=lambda *args: None,
+            retire_sent_draft=forbidden,
+            start_worker=forbidden,
+        )
+        assert scheduler.process_due_scheduled_mail() == 3
+        assert scheduler.process_due_scheduled_mail() == 0
+        assert sorted(attempts) == ["connected", "hosted"]
+        with sessions() as db:
+            for label, ident in ids.items():
+                row = db.get(m.ScheduledMail, ident)
+                if label == "uncertain":
+                    assert row.status == "sending" and row.sent_at is None
+                else:
+                    assert row.status == ("failed" if label == "copy" else "sent")
+                    assert row.auth_secret_encrypted is None
+                    assert (row.sent_at is None) == (label == "copy")
+
+    return reopen
+
+
 def seed_other(product, engine):
     """Only called against the new databases created in disposable()."""
     if product == "office":
         return seed_office(engine)
     elif product == "imail":
-        from ithute_imail.persistence.models import Base, Mailbox
-
-        with engine.begin() as db:
-            Base.metadata.create_all(db)
-            db.execute(
-                Mailbox.__table__.insert().values(
-                    tenant_id=uuid4(),
-                    domain_id=uuid4(),
-                    created_by_user_id=uuid4(),
-                    address="synthetic@example.invalid",
-                    local_part="synthetic",
-                    password_hash="disabled",
-                )
-            )
+        return seed_mail(engine)
     elif product == "accounting":
         from psycopg import sql
         from ithute_accounting.configuration.settings import load
