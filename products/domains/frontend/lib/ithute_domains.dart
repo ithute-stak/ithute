@@ -6,6 +6,13 @@ class DomainsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'domains', title: 'Domains');
+    return const ProductSessionView(
+      product: 'domains',
+      title: 'Domains',
+      overview: ProductOverview('Domain claims', 'claims', {
+        'name': 'Name',
+        'status': 'Status',
+      }),
+    );
   }
 }

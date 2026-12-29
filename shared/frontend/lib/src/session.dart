@@ -4,18 +4,21 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import 'product_overview.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 
 /// Product credentials stay in memory and are cleared on scope changes.
 class ProductSessionView extends StatefulWidget {
   final String product;
   final String title;
+  final ProductOverview? overview;
   final http.Client? client;
   final Uri? origin;
   const ProductSessionView({
     super.key,
     required this.product,
     required this.title,
+    this.overview,
     this.client,
     this.origin,
   });
@@ -39,6 +42,8 @@ class _ProductSessionState extends State<ProductSessionView> {
   bool local = false;
   bool sso = false;
   String? issued;
+  String? verifiedToken;
+  String? verifiedTenant;
   Timer? expiry;
 
   @override
@@ -67,7 +72,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     purpose = notice = null;
     lifecycle = false;
     challenge = security = false;
-    issued = null;
+    issued = verifiedToken = verifiedTenant = null;
     local = sso = false;
     account = error = null;
     busy = false;
@@ -205,6 +210,10 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (!mounted || generation != attempt) return;
       setState(() {
         if (action != null) issued = token;
+        if (widget.overview != null) {
+          verifiedToken = token;
+          verifiedTenant = tenant;
+        }
         account = '$subject · $tenant';
         busy = false;
         expiry = Timer(remaining, () {
@@ -312,6 +321,17 @@ class _ProductSessionState extends State<ProductSessionView> {
                   ),
                 ] else ...[
                   if (busy) const CircularProgressIndicator(),
+                  if (widget.overview != null && verifiedToken != null && verifiedTenant != null)
+                    OverviewPanel(
+                      key: ValueKey(generation),
+                      config: widget.overview!,
+                      product: widget.product,
+                      tenant: verifiedTenant!,
+                      token: verifiedToken!,
+                      origin: widget.origin ?? Uri.base,
+                      client: widget.client,
+                      onExpired: () => setState(clear),
+                    ),
                   if (issued != null)
                     TextButton(onPressed: () => inspect(action: 'logout'), child: const Text('Sign out'))
                   else TextButton(

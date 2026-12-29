@@ -6,6 +6,13 @@ class SecurityApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'security', title: 'Security');
+    return const ProductSessionView(
+      product: 'security',
+      title: 'Security',
+      overview: ProductOverview('Security overview', 'summary', {
+        'posture': 'Posture',
+        'events_total': 'Events in 24 hours',
+      }),
+    );
   }
 }

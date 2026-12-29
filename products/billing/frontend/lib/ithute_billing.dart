@@ -6,6 +6,13 @@ class BillingApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'billing', title: 'Billing');
+    return const ProductSessionView(
+      product: 'billing',
+      title: 'Billing',
+      overview: ProductOverview('Invoices', 'invoices', {
+        'invoice_number': 'Invoice',
+        'status': 'Status',
+      }),
+    );
   }
 }

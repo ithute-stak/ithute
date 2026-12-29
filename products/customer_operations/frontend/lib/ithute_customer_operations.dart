@@ -9,6 +9,10 @@ class CustomerOperationsApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'customer_operations',
       title: 'Customer Operations',
+      overview: ProductOverview('Company profile', 'profile', {
+        'country': 'Country',
+        'city': 'City',
+      }),
     );
   }
 }

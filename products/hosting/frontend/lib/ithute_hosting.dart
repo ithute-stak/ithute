@@ -6,6 +6,13 @@ class HostingApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'hosting', title: 'Hosting');
+    return const ProductSessionView(
+      product: 'hosting',
+      title: 'Hosting',
+      overview: ProductOverview('Hosting usage', 'usage', {
+        'hosted_projects': 'Hosted projects',
+        'hosting_database_count': 'Databases',
+      }),
+    );
   }
 }

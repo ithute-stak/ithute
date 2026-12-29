@@ -323,6 +323,28 @@ def run(secured=False):
             and grant["permissions"] == [permission]
             and grant["tenant"] == tenant
         )
+        account_url = base + "/tenants/" + tenant + "/account"
+        current = client.get(account_url, headers=headers)
+        assert current.status_code == 200, (product, current.status_code)
+        assert current.json() == {
+            "version": 1,
+            "product": product,
+            "tenant": tenant,
+            "subject": local,
+            "method": "sso",
+            "password_enabled": True,
+            "sso_enabled": True,
+            "mfa_enrolled": False,
+            "organisation_enabled": True,
+            "recovery_enabled": True,
+        }
+        assert "no-store" in current.headers["cache-control"]
+        assert (
+            client.get(
+                base + "/tenants/" + other_tenant + "/account", headers=headers
+            ).status_code
+            == 403
+        )
         profile = base + "/tenants/" + tenant + "/organisation"
         result = client.get(profile, headers=headers)
         assert result.status_code == 200, (product, result.status_code)
@@ -386,7 +408,12 @@ def run(secured=False):
         headers = {"Authorization": "Bearer " + active_token}
         url = "/api/v1/" + name + "/session"
         assert client.get(url, headers=headers).status_code == 200
+        account_url = "/api/v1/" + name + "/tenants/" + tenant + "/account"
+        profile = client.get(account_url, headers=headers).json()
+        assert profile["mfa_enrolled"] is secured
+        assert profile["method"] == ("sso" if secured else "password")
         registries[name].set_active(tenant, False)
+        assert client.get(account_url, headers=headers).status_code == 401
         assert client.get(url, headers=headers).status_code == 401
         registries[name].set_active(tenant, True)
         assert client.get(url, headers=headers).status_code == 401

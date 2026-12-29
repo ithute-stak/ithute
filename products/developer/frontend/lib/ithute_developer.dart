@@ -6,6 +6,13 @@ class DeveloperApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'developer', title: 'Developer');
+    return const ProductSessionView(
+      product: 'developer',
+      title: 'Developer',
+      overview: ProductOverview('Access requests', 'requests', {
+        'product': 'Product',
+        'status': 'Status',
+      }),
+    );
   }
 }

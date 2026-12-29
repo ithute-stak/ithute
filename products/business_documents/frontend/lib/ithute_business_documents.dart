@@ -9,6 +9,10 @@ class BusinessDocumentsApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'business_documents',
       title: 'Business Documents',
+      overview: ProductOverview('Documents', 'documents', {
+        'caption': 'Document',
+        'revision': 'Revision',
+      }),
     );
   }
 }

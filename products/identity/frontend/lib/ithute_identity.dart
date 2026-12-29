@@ -6,6 +6,13 @@ class IdentityApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'identity', title: 'Identity');
+    return const ProductSessionView(
+      product: 'identity',
+      title: 'Identity',
+      overview: ProductOverview('Sign-in details', 'account', {
+        'method': 'Sign-in method',
+        'mfa_enrolled': 'MFA enrolled',
+      }),
+    );
   }
 }

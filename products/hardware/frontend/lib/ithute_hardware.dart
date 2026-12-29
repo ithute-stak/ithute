@@ -6,6 +6,13 @@ class HardwareApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'hardware', title: 'Hardware');
+    return const ProductSessionView(
+      product: 'hardware',
+      title: 'Hardware',
+      overview: ProductOverview('Equipment', 'equipment', {
+        'name': 'Name',
+        'tag': 'Tag',
+      }),
+    );
   }
 }

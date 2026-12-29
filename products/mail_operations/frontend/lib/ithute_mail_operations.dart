@@ -9,6 +9,10 @@ class MailOperationsApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'mail_operations',
       title: 'Mail Operations',
+      overview: ProductOverview('Mailboxes', 'mailboxes', {
+        'address': 'Address',
+        'status': 'Status',
+      }),
     );
   }
 }

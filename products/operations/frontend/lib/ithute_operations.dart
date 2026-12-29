@@ -6,6 +6,13 @@ class OperationsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ProductSessionView(product: 'operations', title: 'Operations');
+    return const ProductSessionView(
+      product: 'operations',
+      title: 'Operations',
+      overview: ProductOverview('Servers', 'servers', {
+        'name': 'Name',
+        'status': 'Status',
+      }),
+    );
   }
 }

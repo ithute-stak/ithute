@@ -13,6 +13,10 @@ def install(app, access, login: ProductLogin):
     headers = {"Cache-Control": "private, no-store"}
     capacity = BoundedSemaphore(2)
 
+    from .profile import install as install_profile
+
+    install_profile(app, access, login)
+
     if login.security:
         from ..security.routes import install as install_controls
 
