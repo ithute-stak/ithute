@@ -16,6 +16,11 @@ from ithute_imail.business import (
 
 
 class BusinessWorkspaceTests(TestCase):
+    def test_legacy_renderer(self):
+        from ithute_imail.business import documents
+
+        self.assertTrue(callable(documents._render))
+
     def test_accounting_uses_the_callers_session_and_mailbox(self):
         ports = {key: Mock() for key in workspace.Workspace.__annotations__}
         ledger = create_autospec(contracts.Accounting, instance=True)

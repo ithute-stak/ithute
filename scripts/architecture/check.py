@@ -73,7 +73,7 @@ ENGINE_DEPS = {"fastapi>=0.115,<1", "sqlalchemy==2.1.1", "httpx==0.28.1", "pydan
 BRIDGES = {
     **{
         Path("products/imail/backend/src/ithute_imail/business") / (name + ".py"):
-            ("ithute_document_engine." + name, {"*"})
+            ("ithute_document_engine." + name, {"*", "_render"} if name == "documents" else {"*"})
         for name in ENGINE_MODULES
     },
     Path("apps/backend/app/services/billing_policy.py"): ("ithute_billing.contracts", {'calculate_overage', 'verify_webhook_signature', 'invoice_out', 'LEGACY_PLAN_CODES', 'Billing', 'DEFAULT_PLANS'}),
