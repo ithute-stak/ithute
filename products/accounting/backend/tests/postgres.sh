@@ -41,3 +41,51 @@ pg_restore --exit-on-error --single-transaction -d recovery_tmp "$work/books.dum
 snapshot_books recovery_tmp >"$work/after"
 cmp "$work/before" "$work/after"
 echo "Accounting restore matched every synthetic accounting table"
+
+# Database ACLs are separate from the archive restored without --create.
+psql -X -q -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+REVOKE ALL ON DATABASE recovery_tmp FROM PUBLIC;
+GRANT CONNECT ON DATABASE recovery_tmp TO books_api;
+SQL
+scope=$(psql -X -qAt -v ON_ERROR_STOP=1 -d recovery_tmp -c \
+  "SELECT company_id, subject FROM accounting.memberships WHERE active AND role='viewer' ORDER BY company_id LIMIT 1")
+IFS='|' read -r company member <<< "$scope"
+test -n "$company" && test -n "$member"
+psql -X -q -U books_api -v ON_ERROR_STOP=1 -d recovery_tmp \
+  -v company="$company" -v member="$member" <<'SQL'
+BEGIN READ ONLY;
+DO $$
+BEGIN
+  IF current_user <> 'books_api'
+    OR has_database_privilege(current_database(), 'CREATE')
+    OR has_schema_privilege('accounting', 'CREATE')
+    OR has_table_privilege('accounting.memberships', 'UPDATE')
+    OR NOT row_security_active('accounting.companies')
+    OR NOT row_security_active('accounting.memberships')
+    OR EXISTS (SELECT FROM accounting.companies)
+    OR EXISTS (SELECT FROM accounting.memberships)
+    OR NOT EXISTS (SELECT FROM accounting.revisions WHERE runtime=current_user)
+  THEN RAISE EXCEPTION 'Unexpected unscoped access after restore';
+  END IF;
+END $$;
+SET LOCAL accounting.company = :'company';
+SET LOCAL accounting.subject = :'member';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM accounting.companies) <> 1
+    OR (SELECT count(*) FROM accounting.memberships) <> 1
+    OR NOT EXISTS (SELECT FROM accounting.companies WHERE company_id=current_setting('accounting.company')::uuid)
+    OR NOT EXISTS (SELECT FROM accounting.memberships WHERE subject=current_setting('accounting.subject') AND role='viewer')
+    OR EXISTS (SELECT FROM accounting.audit)
+  THEN RAISE EXCEPTION 'Restored viewer scope differs';
+  END IF;
+END $$;
+ROLLBACK;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM accounting.companies) OR EXISTS (SELECT FROM accounting.memberships)
+  THEN RAISE EXCEPTION 'Restored viewer scope escaped transaction';
+  END IF;
+END $$;
+SQL
+echo "Accounting restored runtime privileges and viewer isolation passed"

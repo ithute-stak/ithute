@@ -12,7 +12,12 @@ class HardwareApp extends StatelessWidget {
       overview: ProductOverview('Equipment', 'equipment', {
         'name': 'Name',
         'tag': 'Tag',
-      }),
+      }, detail: RecordDetail('Incidents', 'incidents', {
+        'severity': 'Severity',
+        'summary': 'Summary',
+        'opened': 'Opened',
+        'resolved': 'Resolved',
+      })),
     );
   }
 }

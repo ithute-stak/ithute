@@ -36,6 +36,12 @@ The eleven shared Flutter clients provide a scoped read-only overview when their
 
 When product security is enabled, use the shared password sign-in or complete the product MFA challenge. Open **Active sessions** to load the list from this product. Check the device, method, local sign-in time and MFA status. The current session is marked and has no remote sign-out control. On another device entry, choose **Sign out this device**, review the prompt and confirm or cancel. If the service cannot confirm the action, refresh the list before trying again. The main **Sign out** control ends the current product session. Other products and the central Identity session are separate.
 
+## Product checks in a trial
+
+In Billing, sign in to a synthetic tenant, select a resource under **Plan capacity** and choose **Check capacity**. For storage use whole MiB. For a mailbox, project or database enter zero if no extra storage is requested. A metered result can imply additional charges. The preview does not buy or reserve capacity. If verification fails, leave the request pending.
+
+In Hardware, open **Equipment** and select an item. In Operations, open **Servers** and select a server. Review incident severity and timestamps. Each view shows up to 20 entries. Use the back button above the incidents to reload the list. An error means that history could not be verified. Neither view acknowledges incidents or sends commands.
+
 ## Handoff and exit
 
 Record the evaluated commit, product and tenant, tested tasks, provider assumptions, unresolved gaps, exact licence scope and who owns support and recovery. Before any commercial handoff, agree on retention, export format, access revocation, service levels and escalation channels. A trial may end by disabling its grants and revoking its synthetic sessions. Preserve records and audit history. Never remove customer data as part of the exercise.

@@ -127,6 +127,95 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final nested in [true, false]) {
+    testWidgets('detail filters fields and rejects foreign parents embedded=$nested', (tester) async {
+      final paths = <String>[];
+      var mismatch = false;
+      final client = MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/session')) return grant('sample');
+        paths.add(path);
+        if (path.endsWith('/assets')) {
+          return http.Response('[{"id":"one","name":"Example"}]', 200);
+        }
+        final id = mismatch ? 'two' : 'one';
+        final events = [{'asset_id': id, 'severity': 'critical', 'private': 'hidden'}];
+        return http.Response(jsonEncode(nested ? {'id': id, 'events': events} : events), 200);
+      });
+      addTearDown(client.close);
+      await tester.pumpWidget(ProductSessionView(
+        product: 'sample',
+        title: 'Sample',
+        origin: Uri.parse('https://example.test'),
+        client: client,
+        overview: ProductOverview('Assets', 'assets', const {'name': 'Name'},
+          detail: RecordDetail('History', 'events', const {'severity': 'Severity'},
+            parentField: nested ? null : 'asset_id')),
+      ));
+      await submit(tester);
+      await tester.pumpAndSettle();
+      Future<void> press(String label) async {
+        final target = find.text(label);
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+      await press('Assets');
+      await press('Name · Example');
+      const root = '/api/v1/sample/tenants/a/assets';
+      expect(paths, [root, nested ? '$root/one' : '$root/one/events']);
+      expect(find.text('Severity · critical'), findsOneWidget);
+      expect(find.textContaining('hidden'), findsNothing);
+      mismatch = true;
+      await press('Back to Assets');
+      await press('Name · Example');
+      expect(find.text('Unable to load this view.'), findsOneWidget);
+      expect(find.text('Severity · critical'), findsNothing);
+      await press('Clear session');
+    });
+  }
+
+  testWidgets('workspace reads stay with the verified tenant and session', (tester) async {
+    late ProductRead read;
+    var requests = 0;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/session')) return grant('billing');
+      requests++;
+      expect(request.method, 'GET');
+      expect(request.followRedirects, isFalse);
+      expect(request.url.path, '/api/v1/billing/tenants/a/entitlements/storage');
+      expect(request.url.queryParameters, {'requested_storage_bytes': '2048'});
+      expect(request.headers['Authorization'], 'Bearer test-token');
+      return http.Response(requests == 1
+          ? '{"tenant":"a","allowed":true}'
+          : '{"tenant":"b","allowed":true}', 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProductSessionView(
+      product: 'billing',
+      title: 'Billing',
+      origin: Uri.parse('https://example.test'),
+      client: client,
+      workspace: (scope) {
+        read = scope;
+        return const Text('Preview');
+      },
+    ));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Preview'), findsOneWidget);
+    expect(requests, 0);
+    const target = ['entitlements', 'storage'];
+    const query = {'requested_storage_bytes': '2048'};
+    expect((await read(target, query))['allowed'], isTrue);
+    await expectLater(read(target, query), throwsFormatException);
+    await expectLater(read(['..', 'other'], query), throwsFormatException);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+    await expectLater(read(target, query), throwsFormatException);
+    expect(requests, 2);
+  });
+
   testWidgets('scoped bearer request and clearing', (tester) async {
     final client = MockClient((request) async {
       expect(

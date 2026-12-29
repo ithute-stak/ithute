@@ -95,6 +95,26 @@ def run():
             response = get(route)
             assert response.status_code == 200, response.text
             assert "no-store" in response.headers["cache-control"]
+        baseline = get("summary").json()
+        resources = (
+            "domain", "mailbox", "storage", "api_key", "hosting_project",
+            "hosting_storage", "hosting_database", "hosting_database_storage",
+            "hosting_source_storage",
+        )
+        for resource in resources:
+            path = f"entitlements/{resource}?requested_storage_bytes=2097152"
+            assert get(path, "viewer").status_code == 403
+            assert get(path, "other").status_code == 403
+            result = get(path)
+            assert result.status_code == 200, result.text
+            status = result.json()
+            assert type(status["allowed"]) is bool
+            if status["allowed"]:
+                assert type(status["metered_overage"]) is bool
+            assert get(path, "other", other).json()["allowed"] is False
+        assert get("entitlements/storage?requested_storage_bytes=-1").status_code == 422
+        assert get("entitlements/unknown").status_code == 422
+        assert get("summary").json() == baseline
         for route in ("invoices", "payments"):
             assert len(get(route).json()["items"]) == 1
             assert get(route, "other", other).json()["items"] == []

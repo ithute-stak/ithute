@@ -82,3 +82,7 @@ The local PostgreSQL distribution lacked btree_gist. The native check failed at 
 ## Source kit verification
 
 Run `python scripts/independence/verify_kits.py` in a full Git checkout. It builds each catalog kit in memory, compares the manifest and hashes to its contents and requires a product backend. The integrated iMail host configuration is excluded. The check complements the separate Flutter and backend build matrix. It does not prove the server can run without the operating system libraries or provider configuration documented per product.
+
+## Checking recovered access
+
+Run the Accounting standalone test script only in its disposable PostgreSQL cluster. The test uses a new recovery database and restores database-level connection policy separately from the schema and data. As books_api it checks the revision role, active row security, no access before setting scope, one viewer membership in one company, no audit visibility and no membership update grant. A rollback must clear scope on the same connection. The success message is "Accounting restored runtime privileges and viewer isolation passed". This drill reuses sandbox roles. Recreating external credentials and key material is outside this check.

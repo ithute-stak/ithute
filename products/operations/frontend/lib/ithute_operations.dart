@@ -12,7 +12,12 @@ class OperationsApp extends StatelessWidget {
       overview: ProductOverview('Servers', 'servers', {
         'name': 'Name',
         'status': 'Status',
-      }),
+      }, detail: RecordDetail('Incidents', 'incidents', {
+        'severity': 'Severity',
+        'code': 'Code',
+        'status': 'Status',
+        'opened_at': 'Opened',
+      }, parentField: 'server_id')),
     );
   }
 }

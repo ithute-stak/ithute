@@ -10,7 +10,19 @@ class ProductOverview {
   final String resource;
   final Map<String, String> fields;
 
-  const ProductOverview(this.title, this.resource, this.fields);
+  final RecordDetail? detail;
+
+  const ProductOverview(this.title, this.resource, this.fields, {this.detail});
+}
+
+/// A detail list either lives at a subresource or inside its parent response.
+class RecordDetail {
+  final String title;
+  final String collection;
+  final String? parentField;
+  final Map<String, String> fields;
+
+  const RecordDetail(this.title, this.collection, this.fields, {this.parentField});
 }
 
 class OverviewPanel extends StatefulWidget {
@@ -43,9 +55,16 @@ class _OverviewPanelState extends State<OverviewPanel> {
   List<List<String>>? rows;
   String? message;
 
-  Future<void> load() async {
+  List<String> identifiers = [];
+  String? selected;
+  String? caption;
+
+  Future<void> load({String? parent, String? description}) async {
     if (loading) return;
     setState(() {
+      selected = parent;
+      caption = description;
+      identifiers = [];
       loading = true;
       message = null;
       rows = null;
@@ -59,7 +78,17 @@ class _OverviewPanelState extends State<OverviewPanel> {
           !RegExp(r'^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$').hasMatch(tenant)) {
         throw const FormatException();
       }
-      final url = widget.origin.resolve('/api/v1/${widget.product}/tenants/$tenant/${config.resource}');
+      final detail = config.detail;
+      var path = '/api/v1/${widget.product}/tenants/$tenant/${config.resource}';
+      if (parent != null) {
+        if (detail == null || !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(parent) ||
+            !RegExp(r'^[a-z][a-z_]*$').hasMatch(detail.collection)) {
+          throw const FormatException();
+        }
+        path += '/$parent';
+        if (detail.parentField != null) path += '/${detail.collection}';
+      }
+      final url = widget.origin.resolve(path);
       final request = http.Request('GET', url)
         ..followRedirects = false
         ..headers['Authorization'] = 'Bearer ${widget.token}';
@@ -79,18 +108,37 @@ class _OverviewPanelState extends State<OverviewPanel> {
         return;
       }
       final body = jsonDecode(utf8.decode(response.bodyBytes));
-      final items = body is Map && body.containsKey('items') ? body['items'] : body;
+      bool wrongScope(Map value) =>
+          (value.containsKey('tenant_id') && value['tenant_id'] != tenant) ||
+          (value.containsKey('tenant') && value['tenant'] != tenant);
+      if (body is Map && wrongScope(body)) throw const FormatException();
+      final fields = parent == null ? config.fields : detail!.fields;
+      dynamic items = body is Map && body.containsKey('items') ? body['items'] : body;
+      if (parent != null) {
+        if (detail!.parentField == null) {
+          if (body is! Map || body['id'] != parent) throw const FormatException();
+          items = body[detail.collection];
+        }
+        if (items is! List) throw const FormatException();
+      }
       final list = items is List ? items : [items];
       final result = <List<String>>[];
       for (final row in list.take(20)) {
         if (row is! Map ||
-            (row.containsKey('tenant_id') && row['tenant_id'] != tenant) ||
-            (row.containsKey('tenant') && row['tenant'] != tenant) ||
+            wrongScope(row) ||
+            (parent != null && detail!.parentField != null && row[detail.parentField] != parent) ||
             (config.resource == 'account' && row['product'] != widget.product)) {
           throw const FormatException();
         }
+        if (parent == null && detail != null) {
+          final id = row['id'];
+          if (id is! String || !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
+            throw const FormatException();
+          }
+          identifiers.add(id);
+        }
         final lines = <String>[];
-        for (final field in config.fields.entries) {
+        for (final field in fields.entries) {
           final value = row[field.key];
           if (value is String || value is num || value is bool) {
             final text = value is bool ? (value ? 'Yes' : 'No') : value.toString();
@@ -116,16 +164,23 @@ class _OverviewPanelState extends State<OverviewPanel> {
     children: [
       const SizedBox(height: 16),
       FilledButton.tonalIcon(
-        onPressed: loading ? null : load,
+        onPressed: loading ? null : () => load(),
         icon: Icon(rows == null ? Icons.folder_open : Icons.refresh),
-        label: Text(rows == null ? widget.config.title : 'Refresh ${widget.config.title}'),
+        label: Text(selected != null ? 'Back to ${widget.config.title}'
+            : rows == null ? widget.config.title : 'Refresh ${widget.config.title}'),
       ),
+      if (caption != null) Semantics(header: true, child: Text(caption!)),
       if (loading) const LinearProgressIndicator(semanticsLabel: 'Loading records'),
       if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       if (rows?.isEmpty == true) const Text('No records to display.'),
-      for (final lines in rows ?? const <List<String>>[])
+      for (final (index, lines) in (rows ?? const <List<String>>[]).indexed)
         Card(child: ListTile(
           title: Text(lines.first),
+          trailing: identifiers.isEmpty ? null : const Icon(Icons.chevron_right),
+          onTap: identifiers.isEmpty ? null : () => load(
+            parent: identifiers[index],
+            description: '${widget.config.detail!.title} · ${lines.first}',
+          ),
           subtitle: lines.length > 1 ? Text(lines.skip(1).join('\n')) : null,
         )),
       if (more) const Text('Showing the first 20 records.'),

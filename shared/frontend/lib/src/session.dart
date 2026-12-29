@@ -8,11 +8,17 @@ import 'product_overview.dart';
 import 'session_devices.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 
+/// Reads one JSON object from the verified tenant. The caller never receives a token.
+typedef ProductRead = Future<Map<String, dynamic>> Function(
+  List<String> resource, Map<String, String> query,
+);
+
 /// Product credentials stay in memory and are cleared on scope changes.
 class ProductSessionView extends StatefulWidget {
   final String product;
   final String title;
   final ProductOverview? overview;
+  final Widget Function(ProductRead read)? workspace;
   final http.Client? client;
   final Uri? origin;
   const ProductSessionView({
@@ -20,6 +26,7 @@ class ProductSessionView extends StatefulWidget {
     required this.product,
     required this.title,
     this.overview,
+    this.workspace,
     this.client,
     this.origin,
   });
@@ -98,6 +105,42 @@ class _ProductSessionState extends State<ProductSessionView> {
     otp.dispose();
     ticket.dispose();
     super.dispose();
+  }
+
+  ProductRead scopedReader(int scope) {
+    return (resource, query) async {
+      final token = verifiedToken;
+      final tenantId = verifiedTenant;
+      if (!mounted || generation != scope || token == null || tenantId == null ||
+          !RegExp(r'^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$').hasMatch(tenantId) ||
+          resource.isEmpty ||
+          resource.any((part) => !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(part))) {
+        throw const FormatException();
+      }
+      final origin = widget.origin ?? Uri.base;
+      final path = '/api/v1/${widget.product}/tenants/$tenantId/${resource.join('/')}';
+      final uri = origin.resolve(path).replace(queryParameters: query.isEmpty ? null : query);
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers['Authorization'] = 'Bearer $token';
+      final client = widget.client ?? http.Client();
+      try {
+        final response = await client.send(request).then(http.Response.fromStream)
+            .timeout(const Duration(seconds: 15));
+        if (!mounted || generation != scope) throw const FormatException();
+        if (response.statusCode == 401) setState(clear);
+        if (response.statusCode != 200) throw const FormatException();
+        final result = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        if ((result.containsKey('tenant') && result['tenant'] != tenantId) ||
+            (result.containsKey('tenant_id') && result['tenant_id'] != tenantId) ||
+            (result.containsKey('product') && result['product'] != widget.product)) {
+          throw const FormatException();
+        }
+        return result;
+      } finally {
+        if (widget.client == null) client.close();
+      }
+    };
   }
 
   Future<void> inspect({String? action}) async {
@@ -213,7 +256,7 @@ class _ProductSessionState extends State<ProductSessionView> {
       setState(() {
         if (action != null) issued = token;
         security = showSessions;
-        if (widget.overview != null || (showSessions && issued != null)) {
+        if (widget.overview != null || widget.workspace != null || (showSessions && issued != null)) {
           verifiedToken = token;
           verifiedTenant = tenant;
         }
@@ -331,6 +374,11 @@ class _ProductSessionState extends State<ProductSessionView> {
                     ),
                   ] else ...[
                     if (busy) const CircularProgressIndicator(semanticsLabel: 'Checking session'),
+                    if (widget.workspace != null && verifiedToken != null)
+                      KeyedSubtree(
+                        key: ValueKey('workspace-$generation'),
+                        child: widget.workspace!(scopedReader(generation)),
+                      ),
                     if (widget.overview != null && verifiedToken != null && verifiedTenant != null)
                       OverviewPanel(
                         key: ValueKey(generation),
