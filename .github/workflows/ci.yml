@@ -46,7 +46,7 @@ jobs:
         working-directory: apps/backend
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check -r requirements.txt ../../products/business_documents/engine ../../products/imail/backend ../../products/office/backend ../../shared/backend ../../products/identity/backend ../../products/security/backend ../../products/billing/backend ../../products/hosting/backend ../../products/domains/backend ../../products/mail_operations/backend ../../products/operations/backend
+          python -m pip install --disable-pip-version-check -r requirements.txt ../../products/business_documents/engine ../../products/imail/backend ../../products/office/backend ../../shared/backend ../../products/identity/backend ../../products/security/backend ../../products/billing/backend ../../products/hosting/backend ../../products/domains/backend ../../products/mail_operations/backend ../../products/operations/backend ../../products/customer_operations/backend
           python -m compileall -q app alembic
 
       - name: Set up Go

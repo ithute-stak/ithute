@@ -1,3 +1,4 @@
+from app.services.customer_operations_product import save_context
 from app.api.v1.ithute_operating_common import *  # noqa: F401,F403
 from app.api.v1.ithute_operating_common import _product_or_404, _serialize_event, _service_claims, _subject_id
 
@@ -247,16 +248,4 @@ def upsert_support_context(
     _ = current
     if payload.product_id and db.get(IthuteProduct, payload.product_id) is None:
         raise HTTPException(status_code=404, detail="Unknown Ithute product")
-    row = db.scalar(select(IthuteSupportContext).where(IthuteSupportContext.support_ticket_id == payload.support_ticket_id))
-    if row is None:
-        row = IthuteSupportContext(support_ticket_id=payload.support_ticket_id)
-        db.add(row)
-    row.product_id = payload.product_id
-    row.organization_ref = payload.organization_ref
-    row.user_ref = payload.user_ref
-    row.trace_id = payload.trace_id
-    row.deployment_id = payload.deployment_id
-    row.context_json = payload.context
-    db.commit()
-    db.refresh(row)
-    return {"id": str(row.id), "support_ticket_id": str(row.support_ticket_id)}
+    return save_context(db, payload, IthuteSupportContext)

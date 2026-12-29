@@ -99,6 +99,13 @@ def test_tenant_support_ticket_and_profile(client, db, tenant_admin):
     )
     assert profile.status_code == 200, profile.text
     assert profile.json()["city"] == "Maseru"
+    partial = client.patch(
+        f"/api/v1/tenants/{tenant.id}/customer-profile", json={"city": "Leribe"}
+    )
+    assert partial.status_code == 200
+    assert partial.json()["city"] == "Leribe"
+    assert partial.json()["phone"] == "+266 5000 0000"
+    assert partial.json()["billing_email"] == user.email
     ticket = client.post(
         f"/api/v1/tenants/{tenant.id}/support/tickets",
         json={

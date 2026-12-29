@@ -18,27 +18,17 @@ from app.models import (
 )
 from app.services.billing import assign_subscription, ensure_default_plans, generate_invoice
 
+from app import models
+from app.services.customer_operations_product import (
+    CustomerDesk, ProfileUpdate, _ticket_number, _ticket_out, _profile_out, _incident_out,
+)
+
+_desk = CustomerDesk(models)
 router = APIRouter(tags=["business"])
 
 
 def _slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")[:80]
-
-
-def _ticket_number() -> str:
-    return f"MD-{datetime.now(timezone.utc):%Y%m%d}-{uuid4().hex[:8].upper()}"
-
-
-def _incident_out(row: ServiceIncident) -> dict:
-    return {"id": str(row.id), "title": row.title, "summary": row.summary, "status": row.status.value, "impact": row.impact.value, "started_at": row.started_at.isoformat() if row.started_at else None, "resolved_at": row.resolved_at.isoformat() if row.resolved_at else None, "updated_at": row.updated_at.isoformat() if row.updated_at else None}
-
-
-def _ticket_out(row: SupportTicket) -> dict:
-    return {"id": str(row.id), "ticket_number": row.ticket_number, "tenant_id": str(row.tenant_id), "created_by_user_id": str(row.created_by_user_id), "assigned_to_user_id": str(row.assigned_to_user_id) if row.assigned_to_user_id else None, "subject": row.subject, "category": row.category, "description": row.description, "status": row.status.value, "priority": row.priority.value, "created_at": row.created_at.isoformat() if row.created_at else None, "updated_at": row.updated_at.isoformat() if row.updated_at else None, "closed_at": row.closed_at.isoformat() if row.closed_at else None}
-
-
-def _profile_out(row: CustomerProfile) -> dict:
-    return {"tenant_id": str(row.tenant_id), "billing_email": row.billing_email, "phone": row.phone, "address_line1": row.address_line1, "address_line2": row.address_line2, "city": row.city, "country": row.country, "company_registration_number": row.company_registration_number, "tax_number": row.tax_number}
 
 
 class PublicSignup(BaseModel):
@@ -60,17 +50,6 @@ class PublicSignup(BaseModel):
         if not normalized:
             raise ValueError("company_slug must contain letters or numbers")
         return normalized
-
-
-class ProfileUpdate(BaseModel):
-    billing_email: EmailStr | None = None
-    phone: str | None = Field(default=None, max_length=60)
-    address_line1: str | None = Field(default=None, max_length=200)
-    address_line2: str | None = Field(default=None, max_length=200)
-    city: str | None = Field(default=None, max_length=120)
-    country: str = Field(default="Lesotho", min_length=2, max_length=120)
-    company_registration_number: str | None = Field(default=None, max_length=120)
-    tax_number: str | None = Field(default=None, max_length=120)
 
 
 class TicketCreate(BaseModel):
@@ -137,132 +116,81 @@ def public_signup(payload: PublicSignup, db: Session = Depends(get_db)):
 
 @router.get("/public/status")
 def public_status(db: Session = Depends(get_db)):
-    incidents = db.scalars(select(ServiceIncident).order_by(ServiceIncident.started_at.desc()).limit(20)).all()
-    active = [x for x in incidents if x.status != ServiceIncidentStatus.resolved]
-    overall = "major_outage" if any(x.impact == ServiceIncidentImpact.critical for x in active) else "degraded" if any(x.impact == ServiceIncidentImpact.major for x in active) else "minor_issue" if active else "operational"
-    return {"status": overall, "incidents": [_incident_out(x) for x in incidents]}
+    return _desk.public_status(db)
 
 
 @router.get("/tenants/{tenant_id}/customer-profile")
 def get_customer_profile(tenant_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    row = db.scalar(select(CustomerProfile).where(CustomerProfile.tenant_id == tenant_id))
-    if row is None:
-        row = CustomerProfile(tenant_id=tenant_id, country="Lesotho"); db.add(row); db.commit(); db.refresh(row)
-    return _profile_out(row)
+    return _desk.get_customer_profile(tenant_id, db, current)
 
 
 @router.patch("/tenants/{tenant_id}/customer-profile")
 def update_customer_profile(tenant_id: UUID, payload: ProfileUpdate, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     require_tenant_permission(tenant_id, "billing.manage", db, current)
-    row = db.scalar(select(CustomerProfile).where(CustomerProfile.tenant_id == tenant_id)) or CustomerProfile(tenant_id=tenant_id)
-    db.add(row)
-    for key, value in payload.model_dump().items(): setattr(row, key, str(value) if key == "billing_email" and value is not None else value)
-    db.add(AuditLog(tenant_id=tenant_id, actor_user_id=current.id, action="customer.profile.update", resource_type="customer_profile", resource_id=str(tenant_id)))
-    db.commit(); db.refresh(row)
-    return _profile_out(row)
+    return _desk.update_customer_profile(tenant_id, payload, db, current)
 
 
 @router.get("/tenants/{tenant_id}/notifications")
 def list_notifications(tenant_id: UUID, unread_only: bool = Query(default=False), limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    query = select(Notification).where(Notification.tenant_id == tenant_id, or_(Notification.user_id.is_(None), Notification.user_id == current.id))
-    if unread_only: query = query.where(Notification.read_at.is_(None))
-    rows = db.scalars(query.order_by(Notification.created_at.desc()).limit(limit)).all()
-    return {"items": [{"id": str(x.id), "category": x.category, "severity": x.severity, "title": x.title, "message": x.message, "action_url": x.action_url, "read_at": x.read_at.isoformat() if x.read_at else None, "created_at": x.created_at.isoformat()} for x in rows]}
+    return _desk.list_notifications(tenant_id, unread_only, limit, db, current)
 
 
 @router.post("/tenants/{tenant_id}/notifications/{notification_id}/read")
 def read_notification(tenant_id: UUID, notification_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    row = db.get(Notification, notification_id)
-    if row is None or row.tenant_id != tenant_id or (row.user_id is not None and row.user_id != current.id and not current.is_platform_owner): raise HTTPException(status_code=404, detail="Notification not found")
-    row.read_at = datetime.now(timezone.utc); db.commit(); return {"read": True}
+    return _desk.read_notification(tenant_id, notification_id, db, current)
 
 
 @router.post("/tenants/{tenant_id}/notifications/read-all")
 def read_all_notifications(tenant_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    rows = db.scalars(select(Notification).where(Notification.tenant_id == tenant_id, or_(Notification.user_id.is_(None), Notification.user_id == current.id), Notification.read_at.is_(None))).all()
-    now = datetime.now(timezone.utc)
-    for row in rows: row.read_at = now
-    db.commit(); return {"updated": len(rows)}
+    return _desk.read_all_notifications(tenant_id, db, current)
 
 
 @router.post("/tenants/{tenant_id}/support/tickets", status_code=201)
 def create_support_ticket(tenant_id: UUID, payload: TicketCreate, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    ticket = SupportTicket(ticket_number=_ticket_number(), tenant_id=tenant_id, created_by_user_id=current.id, subject=payload.subject.strip(), category=payload.category.strip().lower(), description=payload.description.strip(), priority=payload.priority)
-    db.add(ticket); db.flush()
-    db.add(Notification(tenant_id=tenant_id, user_id=current.id, category="support", severity="info", title=f"Support ticket {ticket.ticket_number} opened", message=ticket.subject, action_url="/support"))
-    db.add(AuditLog(tenant_id=tenant_id, actor_user_id=current.id, action="support.ticket.create", resource_type="support_ticket", resource_id=str(ticket.id)))
-    db.commit(); db.refresh(ticket); return _ticket_out(ticket)
+    return _desk.create_support_ticket(tenant_id, payload, db, current)
 
 
 @router.get("/tenants/{tenant_id}/support/tickets")
 def list_tenant_tickets(tenant_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    rows = db.scalars(select(SupportTicket).where(SupportTicket.tenant_id == tenant_id).order_by(SupportTicket.created_at.desc()).limit(200)).all()
-    return {"items": [_ticket_out(x) for x in rows]}
+    return _desk.list_tenant_tickets(tenant_id, db, current)
 
 
 @router.get("/tenants/{tenant_id}/support/tickets/{ticket_id}")
 def get_ticket(tenant_id: UUID, ticket_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    ticket = db.get(SupportTicket, ticket_id)
-    if ticket is None or ticket.tenant_id != tenant_id: raise HTTPException(status_code=404, detail="Support ticket not found")
-    query = select(SupportTicketMessage).where(SupportTicketMessage.ticket_id == ticket.id)
-    if not current.is_platform_owner: query = query.where(SupportTicketMessage.is_internal.is_(False))
-    messages = db.scalars(query.order_by(SupportTicketMessage.created_at.asc())).all()
-    return {**_ticket_out(ticket), "messages": [{"id": str(x.id), "author_user_id": str(x.author_user_id) if x.author_user_id else None, "author_role": x.author_role, "body": x.body, "is_internal": x.is_internal, "created_at": x.created_at.isoformat()} for x in messages]}
+    return _desk.get_ticket(tenant_id, ticket_id, db, current)
 
 
 @router.post("/tenants/{tenant_id}/support/tickets/{ticket_id}/messages", status_code=201)
 def add_ticket_message(tenant_id: UUID, ticket_id: UUID, payload: TicketMessageCreate, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     if not current.is_platform_owner: require_tenant_membership(tenant_id, db, current)
-    ticket = db.get(SupportTicket, ticket_id)
-    if ticket is None or ticket.tenant_id != tenant_id: raise HTTPException(status_code=404, detail="Support ticket not found")
-    message = SupportTicketMessage(ticket_id=ticket.id, author_user_id=current.id, author_role="platform" if current.is_platform_owner else "customer", body=payload.body.strip(), is_internal=False)
-    db.add(message)
-    if not current.is_platform_owner: ticket.status = SupportTicketStatus.open
-    ticket.updated_at = datetime.now(timezone.utc); db.commit(); db.refresh(message)
-    return {"id": str(message.id), "created_at": message.created_at.isoformat()}
+    return _desk.add_ticket_message(tenant_id, ticket_id, payload, db, current)
 
 
 @router.get("/support/tickets")
 def platform_support_queue(status: SupportTicketStatus | None = None, priority: SupportTicketPriority | None = None, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    query = select(SupportTicket)
-    if status is not None: query = query.where(SupportTicket.status == status)
-    if priority is not None: query = query.where(SupportTicket.priority == priority)
-    rows = db.scalars(query.order_by(SupportTicket.created_at.desc()).limit(500)).all()
-    return {"items": [_ticket_out(x) for x in rows]}
+    return _desk.platform_support_queue(status, priority, db, current)
 
 
 @router.patch("/support/tickets/{ticket_id}")
 def update_support_ticket(ticket_id: UUID, payload: TicketUpdate, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    ticket = db.get(SupportTicket, ticket_id)
-    if ticket is None: raise HTTPException(status_code=404, detail="Support ticket not found")
-    for key, value in payload.model_dump(exclude_unset=True).items(): setattr(ticket, key, value)
-    if ticket.status in {SupportTicketStatus.resolved, SupportTicketStatus.closed}: ticket.closed_at = ticket.closed_at or datetime.now(timezone.utc)
-    elif payload.status is not None: ticket.closed_at = None
-    db.add(AuditLog(tenant_id=ticket.tenant_id, actor_user_id=current.id, action="support.ticket.update", resource_type="support_ticket", resource_id=str(ticket.id)))
-    db.commit(); db.refresh(ticket); return _ticket_out(ticket)
+    return _desk.update_support_ticket(ticket_id, payload, db, current)
 
 
 @router.post("/service-incidents", status_code=201)
 def create_incident(payload: IncidentCreate, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    row = ServiceIncident(title=payload.title.strip(), summary=payload.summary.strip(), impact=payload.impact, created_by_user_id=current.id)
-    db.add(row); db.commit(); db.refresh(row); return _incident_out(row)
+    return _desk.create_incident(payload, db, current)
 
 
 @router.patch("/service-incidents/{incident_id}")
 def update_incident(incident_id: UUID, payload: IncidentUpdate, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    row = db.get(ServiceIncident, incident_id)
-    if row is None: raise HTTPException(status_code=404, detail="Incident not found")
-    for key, value in payload.model_dump(exclude_unset=True).items(): setattr(row, key, value)
-    if row.status == ServiceIncidentStatus.resolved: row.resolved_at = row.resolved_at or datetime.now(timezone.utc)
-    elif payload.status is not None: row.resolved_at = None
-    db.commit(); db.refresh(row); return _incident_out(row)
+    return _desk.update_incident(incident_id, payload, db, current)
 
 
 @router.get("/platform/business/summary")

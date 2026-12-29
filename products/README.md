@@ -20,7 +20,7 @@ The keys in [catalog.toml](catalog.toml) determine the directory names and CI ma
 | [hosting](hosting/README.md) | Project management, resource metering and provisioning contracts |
 | domains | Ownership, registration requests, DNS drafts, mail defaults and certificate review |
 | hardware | Hardware inventory and intelligence |
-| customer_operations | Customer profiles, support, onboarding and incidents |
+| customer_operations | Applications, profiles, support, product links, notifications and service incidents |
 | developer | Developer registration, portal and documentation |
 | identity | Tenant membership and sign-in integration |
 | security | Permissions, approvals and audit |
