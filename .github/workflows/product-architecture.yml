@@ -163,6 +163,7 @@ jobs:
             products/accounting/backend
             shared/backend
             products/billing/backend
+            products/hosting/backend
             apps/imail_backend
             scripts/regression
             engines/java-worker
@@ -179,6 +180,15 @@ jobs:
           createdb -h 127.0.0.1 billing_tmp
           python -m pip install "./shared/backend[test]" ./products/billing/backend
           python -I scripts/regression/billing.py
+      - name: Check isolated Hosting quota races and tenant references
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 hosting_tmp
+          python -m pip install ./products/hosting/backend
+          python -I scripts/regression/hosting.py
       - name: Check standalone document ownership and concurrent numbering
         env:
           PGUSER: postgres

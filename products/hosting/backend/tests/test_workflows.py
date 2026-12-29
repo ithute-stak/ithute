@@ -1,0 +1,251 @@
+from dataclasses import replace
+import time
+from unittest import TestCase
+from unittest.mock import Mock
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from ithute_shared import ProductSession
+from ithute_hosting import create_app
+from ithute_hosting.projects import HostingProjectCreate
+from ithute_hosting.service import Actor
+from ithute_hosting.service import Hosting, Package, Placement, VerifiedDomain
+from ithute_hosting.storage import Account, Audit, Base, HostingDatabase, Source
+
+
+class HostingCases(TestCase):
+    def setUp(self):
+        engine = create_engine(
+            "sqlite://",
+            poolclass=StaticPool,
+            connect_args={"check_same_thread": False},
+            execution_options={"schema_translate_map": {"hosting": None}},
+        )
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine)
+        self.sessions = sessionmaker(engine)
+        self.first, self.other, self.user, self.node, self.domain = [
+            uuid4() for _ in range(5)
+        ]
+        with self.sessions.begin() as db:
+            db.add_all([Account(tenant_id=t) for t in (self.first, self.other)])
+        self.plan = Package(
+            self.first,
+            uuid4(),
+            "sample",
+            "Test",
+            True,
+            1024,
+            1000,
+            512,
+            2,
+            2048,
+            1,
+            1024,
+            2048,
+        )
+        self.zone = VerifiedDomain(self.first, self.domain, "example.invalid", True)
+        self.place = Mock(return_value=Placement(self.first, self.node, "local", 90))
+        self.service = Hosting(
+            self.sessions,
+            lambda tenant: self.plan,
+            lambda tenant, key: self.zone,
+            self.place,
+            lambda value: "fixture:" + value[::-1],
+        )
+
+        async def verify(token):
+            if token not in {"reader", "owner", "second"}:
+                return None
+            rights = {"hosting.read"}
+            if token != "reader":
+                rights.add("hosting.manage")
+            tenant = self.other if token == "second" else self.first
+            return ProductSession(
+                "hosting",
+                str(self.user),
+                str(tenant),
+                frozenset(rights),
+                int(time.time()) + 120,
+            )
+
+        self.client = self.enterContext(
+            TestClient(create_app(verify=verify, service=self.service))
+        )
+        self.request = dict(
+            name="My project",
+            runtime="python",
+            accept_hosting_rules=True,
+            domain_id=str(self.domain),
+            hostname="App.Example.Invalid.",
+        )
+
+    def call(self, path, body=None, token="owner", tenant=None, method=None):
+        url = f"/api/v1/hosting/tenants/{tenant or self.first}/" + path
+        return self.client.request(
+            method or ("POST" if body else "GET"),
+            url,
+            json=body,
+            headers={"Authorization": "Bearer " + token},
+        )
+
+    def create(self):
+        response = self.call("projects", self.request)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["hostname"], "app.example.invalid")
+        return response.json()["id"]
+
+    def test_project_scope_and_lifecycle(self):
+        self.assertEqual(self.call("projects", token="none").status_code, 401)
+        self.assertEqual(self.call("projects", self.request, "reader").status_code, 403)
+        self.assertEqual(self.call("projects", tenant=self.other).status_code, 403)
+        self.assertFalse(self.place.called)
+        key = self.create()
+        self.assertEqual(self.call("projects", self.request).status_code, 409)
+        self.assertEqual(
+            self.call("projects", token="second", tenant=self.other).json()["items"], []
+        )
+        self.assertEqual(
+            self.call(
+                "projects/" + key,
+                {"status": "suspended"},
+                "second",
+                self.other,
+                "PATCH",
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.call(
+                "projects/" + key, {"status": "suspended"}, method="PATCH"
+            ).json()["status"],
+            "suspended",
+        )
+        with self.sessions() as db:
+            self.assertEqual(len(list(db.scalars(select(Audit)))), 2)
+
+    def test_domain_and_placement(self):
+        self.assertEqual(
+            self.call(
+                "projects", dict(self.request, hostname="notexample.invalid")
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.call(
+                "projects", dict(self.request, node_id=str(self.node))
+            ).status_code,
+            403,
+        )
+        self.zone = replace(self.zone, verified=False)
+        self.assertEqual(self.call("projects", self.request).status_code, 409)
+        self.zone = replace(self.zone, verified=True, tenant_id=self.other)
+        self.assertEqual(self.call("projects", self.request).status_code, 404)
+        self.assertFalse(self.place.called)
+
+    def test_billing_refusals(self):
+        self.assertEqual(
+            self.call("projects", dict(self.request, memory_mb=2048)).status_code, 422
+        )
+        self.plan = replace(self.plan, hosting_enabled=False)
+        self.assertEqual(self.call("projects", self.request).status_code, 402)
+        self.plan = replace(self.plan, hosting_enabled=True, tenant_id=self.other)
+        self.assertEqual(self.call("projects", self.request).status_code, 503)
+        self.assertFalse(self.place.called)
+
+    def test_usage_and_database_queue(self):
+        key = self.create()
+        request = dict(engine="postgresql", project_id=key, name="orders")
+        result = self.call("databases", request)
+        self.assertEqual(result.status_code, 201, result.text)
+        password = result.json()["password"]
+        self.assertEqual(result.json()["status"], "queued")
+        self.assertEqual(self.place.call_args.kwargs["preferred_node_id"], self.node)
+        self.assertNotIn(password, self.call("databases").text)
+        self.assertIn("no-store", result.headers["cache-control"])
+        with self.sessions.begin() as db:
+            self.assertNotEqual(
+                db.scalar(select(HostingDatabase)).encrypted_password, password
+            )
+            for tenant, status in (
+                (self.first, "ready"),
+                (self.first, "failed"),
+                (self.other, "ready"),
+            ):
+                db.add(
+                    Source(
+                        tenant_id=tenant,
+                        source_type="zip",
+                        size_bytes=77,
+                        status=status,
+                    )
+                )
+        self.assertEqual(
+            self.call("usage").json(),
+            dict(
+                hosted_projects=1,
+                hosting_storage_bytes=2**30,
+                hosting_database_count=1,
+                hosting_database_storage_bytes=2**30,
+                hosting_source_storage_bytes=77,
+            ),
+        )
+        self.assertEqual(
+            self.call("databases", dict(request, name="orders2")).status_code, 402
+        )
+        self.plan = replace(
+            self.plan, allow_metered_overages=True, overage_database_minor=3
+        )
+        self.assertEqual(
+            self.call("databases", dict(request, name="orders2")).status_code, 402
+        )
+        self.plan = replace(self.plan, overage_database_storage_gb_minor=3)
+        self.assertEqual(
+            self.call("databases", dict(request, name="orders2")).status_code, 201
+        )
+
+    def test_preview_only(self):
+        key = self.create()
+        path = f"projects/{key}/deployment-preview"
+        self.assertEqual(
+            self.call(path, dict(image_ref="other:latest")).status_code, 422
+        )
+        image = "ghcr.io/ithute-stak/hosted-test@sha256:" + "a" * 64
+        self.assertTrue(self.call(path, dict(image_ref=image)).json()["preview_only"])
+        self.assertEqual(
+            self.call("projects").json()["items"][0]["status"], "configured"
+        )
+        self.zone = replace(self.zone, verified=False)
+        self.assertEqual(self.call(path, dict(image_ref=image)).status_code, 409)
+
+    def test_server_allocation_participates_in_project_transaction(self):
+        server = uuid4()
+        allocate = Mock(side_effect=RuntimeError("simulated allocation failure"))
+        place = Mock(
+            return_value=(
+                Placement(self.first, self.node, "local", 90),
+                {
+                    "infrastructure_server_id": str(server),
+                    "score": 90,
+                    "location": {"server_region": "local", "region_match": True},
+                },
+            )
+        )
+        projects = replace(self.service.projects(), allocate=allocate, place=place)
+        payload = HostingProjectCreate(**self.request)
+        with self.sessions() as db:
+            with self.assertRaises(RuntimeError):
+                projects.create(db, self.first, payload, Actor(self.user))
+            db.rollback()
+            self.assertEqual(projects.listing(db, self.first)["items"], [])
+            allocate.assert_called_once_with(
+                db, tenant_id=self.first, server_id=server, actor_user_id=self.user
+            )
+            allocate.side_effect = None
+            created = projects.create(db, self.first, payload, Actor(self.user))
+            self.assertEqual(created["node_id"], str(self.node))
+            self.assertEqual(allocate.call_count, 2)

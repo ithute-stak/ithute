@@ -13,6 +13,7 @@ from app.models import (
     Mailbox,
     MailboxStatus,
 )
+from app.services.hosting_product import project_usage
 from app.services.hosting_metering import hosting_resource_usage
 from app.services.billing_policy import (
     Billing,
@@ -57,22 +58,7 @@ def tenant_usage(db: Session, tenant_id: UUID) -> dict:
         )
         or 0
     )
-    hosted_projects = (
-        db.scalar(
-            select(func.count(HostingProject.id)).where(
-                HostingProject.tenant_id == tenant_id
-            )
-        )
-        or 0
-    )
-    hosting_storage_mb = (
-        db.scalar(
-            select(func.coalesce(func.sum(HostingProject.storage_mb), 0)).where(
-                HostingProject.tenant_id == tenant_id
-            )
-        )
-        or 0
-    )
+    hosted_projects, hosting_storage_mb = project_usage(db, tenant_id, HostingProject)
     shared_usage = hosting_resource_usage(db, tenant_id)
     return {
         "mailboxes": int(mailboxes),

@@ -1,0 +1,220 @@
+"""Independent composition. Only tenant-scoped callbacks cross product boundaries."""
+
+import json
+from dataclasses import dataclass
+from typing import Callable
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from .databases import Databases, _safe_git_source
+from .metering import database_decision, hosting_usage, plan_meter, project_usage
+from .projects import Projects
+from .storage import (
+    HOSTING_RULES_VERSION,
+    Audit,
+    HostingDatabase,
+    HostingProject,
+    Source,
+)
+
+
+@dataclass(frozen=True)
+class Actor:
+    id: UUID
+    is_platform_owner: bool = False
+
+
+@dataclass(frozen=True)
+class VerifiedDomain:
+    tenant_id: UUID
+    id: UUID
+    ascii_name: str
+    verified: bool
+
+
+@dataclass(frozen=True)
+class Package:
+    tenant_id: UUID
+    id: UUID
+    code: str
+    name: str
+    hosting_enabled: bool
+    hosting_memory_mb_per_project: int
+    hosting_cpu_millicores_per_project: int
+    hosting_pids_per_project: int
+    included_hosted_projects: int
+    hosting_storage_mb: int
+    hosting_database_limit: int
+    hosting_database_storage_mb: int
+    hosting_source_storage_mb: int
+    allow_metered_overages: bool = False
+    overage_hosted_project_minor: int = 0
+    overage_hosting_storage_gb_minor: int = 0
+    overage_database_minor: int = 0
+    overage_database_storage_gb_minor: int = 0
+    overage_source_storage_gb_minor: int = 0
+
+
+@dataclass(frozen=True)
+class Placement:
+    tenant_id: UUID
+    id: UUID
+    region: str
+    score: int
+
+
+def usage(db, tenant_id):
+    count, mb = project_usage(db, tenant_id, HostingProject)
+    shared = hosting_usage(db, tenant_id, HostingDatabase, Source)
+    return dict(
+        hosted_projects=count,
+        hosting_storage_bytes=mb * 1024 * 1024,
+        hosting_database_count=shared["database_count"],
+        hosting_database_storage_bytes=shared["database_storage_bytes"],
+        hosting_source_storage_bytes=shared["source_storage_bytes"],
+    )
+
+
+def project(db, tenant_id, project_id):
+    row = db.scalar(
+        select(HostingProject).where(
+            HostingProject.id == project_id, HostingProject.tenant_id == tenant_id
+        )
+    )
+    if row is None:
+        raise HTTPException(404, "Hosted project not found")
+    return row
+
+
+def audit(db, current, action, resource, resource_id, tenant_id, metadata):
+    db.add(
+        Audit(
+            tenant_id=tenant_id,
+            actor=current.id,
+            action=action,
+            resource=resource,
+            resource_id=UUID(str(resource_id)),
+            details=json.dumps(metadata, sort_keys=True),
+        )
+    )
+
+
+def database_audit(db, current, tenant_id, action, resource, key, metadata):
+    audit(db, current, action, resource, key, tenant_id, metadata)
+
+
+def check_source(repository, branch):
+    if repository:
+        try:
+            _safe_git_source(repository, branch)
+        except ValueError:
+            raise HTTPException(422, "Invalid repository") from None
+
+
+@dataclass(frozen=True)
+class Hosting:
+    sessions: Callable
+    billing: Callable[[UUID], Package]
+    resolve_domain: Callable[[UUID, UUID], VerifiedDomain | None]
+    placement: Callable[..., Placement]
+    encrypt: Callable[[str], str]
+
+    def _domain(self, db, tenant, key):
+        row = self.resolve_domain(tenant, key)
+        if (
+            not isinstance(row, VerifiedDomain)
+            or row.tenant_id != tenant
+            or row.id != key
+        ):
+            raise HTTPException(404, "Hosting domain not found in this organization")
+        if row.verified is not True:
+            raise HTTPException(409, "A verified organization domain is required")
+        return row
+
+    def _place(self, db, *, tenant_id, **request):
+        result = self.placement(tenant_id=tenant_id, **request)
+        preferred = request.get("preferred_node_id")
+        if (
+            not isinstance(result, Placement)
+            or result.tenant_id != tenant_id
+            or (preferred and result.id != preferred)
+        ):
+            raise HTTPException(409, "No eligible hosting node")
+        region = request.get("preferred_region")
+        return result, dict(
+            infrastructure_server_id=None,
+            score=result.score,
+            location=dict(
+                server_region=result.region,
+                region_match=bool(region and result.region == region),
+            ),
+        )
+
+    def _package(self, tenant):
+        plan = self.billing(tenant)
+        if not isinstance(plan, Package) or plan.tenant_id != tenant:
+            raise HTTPException(503, "Hosting package unavailable")
+        if plan.hosting_enabled is not True:
+            raise HTTPException(402, "Organization subscription does not allow hosting")
+        return plan
+
+    @staticmethod
+    def _local_only(*args, **kwargs):
+        raise RuntimeError("External infrastructure allocation is disabled")
+
+    def projects(self):
+        def subscription(db, tenant):
+            return None, self._package(tenant)
+
+        def entitlement(db, tenant, plan, *, requested_storage_bytes):
+            count, mb = project_usage(db, tenant, HostingProject)
+            count_ok = count < plan.included_hosted_projects
+            storage_ok = (
+                mb * 1024 * 1024 + requested_storage_bytes
+                <= plan.hosting_storage_mb * 1024 * 1024
+            )
+            within = plan.included_hosted_projects > 0 and count_ok and storage_ok
+            priced = (
+                plan.allow_metered_overages
+                and (count_ok or plan.overage_hosted_project_minor > 0)
+                and (storage_ok or plan.overage_hosting_storage_gb_minor > 0)
+            )
+            return {
+                "allowed": within or priced,
+                "reason": "project count or storage exceeds plan",
+            }
+
+        return Projects(
+            HostingProject,
+            HOSTING_RULES_VERSION,
+            subscription,
+            entitlement,
+            self._domain,
+            self._place,
+            self._local_only,
+            audit,
+        )
+
+    def databases(self):
+        def allowed(db, tenant, mb):
+            plan = self._package(tenant)
+            reading = hosting_usage(db, tenant, HostingDatabase, Source)
+            return database_decision(plan_meter(reading, plan, "active"), mb)
+
+        def protected(password):
+            result = self.encrypt(password)
+            if not result or result == password:
+                raise HTTPException(503, "Credential storage unavailable")
+            return result
+
+        return Databases(
+            HostingDatabase,
+            allowed,
+            project,
+            self._place,
+            protected,
+            self._local_only,
+            database_audit,
+        )

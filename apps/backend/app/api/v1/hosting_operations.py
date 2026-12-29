@@ -16,6 +16,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_platform_owner, require_tenant_permission
 from app.core.security import decrypt_secret, encrypt_secret, hash_token
 from app.db.session import get_db
+from app.services.hosting_product import _validate_image_ref, _validate_source_commit, _APPROVED_IMAGE_PREFIX, _COMMIT_RE, _DIGEST_REF_RE
+from app.services.hosting_node_bootstrap import render_hosting_node_bootstrap
+from app.services.hosting_node_health import ensure_health_state, node_health_snapshot, evaluate_node_health, reconcile_node_health
 from app.services.resource_manager import node_resource_snapshot, release_reservation, reserve_capacity
 from app.models import (
     AuditLog,
@@ -37,9 +40,6 @@ from app.models import (
 router = APIRouter(tags=["hosting-operations"])
 
 _ENV_KEY_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
-_DIGEST_REF_RE = re.compile(r"^.+@sha256:([0-9a-f]{64})$")
-_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
-_APPROVED_IMAGE_PREFIX = "ghcr.io/ithute-stak/hosted-"
 ACTIVE_DEPLOYMENT_STATUSES = {"queued", "claimed", "running"}
 
 
@@ -167,31 +167,6 @@ def _deployment_out(row: HostingDeployment) -> dict:
         "origin_url": row.origin_url,
         "origin_reported_at": row.origin_reported_at.isoformat() if row.origin_reported_at else None,
     }
-
-
-def _validate_image_ref(value: str) -> tuple[str, str]:
-    image_ref = value.strip()
-    match = _DIGEST_REF_RE.fullmatch(image_ref)
-    if not match:
-        raise HTTPException(
-            status_code=422,
-            detail="Deployments require an immutable image reference ending in @sha256:<64 hex characters>",
-        )
-    if not image_ref.lower().startswith(_APPROVED_IMAGE_PREFIX):
-        raise HTTPException(
-            status_code=422,
-            detail="Deployments require an image from the approved Ithute hosting namespace",
-        )
-    return image_ref, f"sha256:{match.group(1)}"
-
-
-def _validate_source_commit(value: str | None) -> str | None:
-    if value is None or not value.strip():
-        return None
-    commit = value.strip()
-    if not _COMMIT_RE.fullmatch(commit):
-        raise HTTPException(status_code=422, detail="source_commit must be a hexadecimal Git commit id")
-    return commit.lower()
 
 
 def _active_deployment(db: Session, project_id: UUID) -> HostingDeployment | None:

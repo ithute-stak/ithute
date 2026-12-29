@@ -71,6 +71,7 @@ ENGINE_DEPS = {"fastapi>=0.115,<1", "sqlalchemy==2.1.1", "httpx==0.28.1", "pydan
                "cairocffi==1.7.1", "imagesize==2.0.1", "openpyxl==3.1.5"}
 
 BRIDGES = {
+    Path("apps/backend/app/services/hosting_product.py"): ("ithute_hosting.contracts", {'ACTIVE_WORKFLOW_STATUSES', 'AGING_INTERVAL_SECONDS', 'ALLOWED_RUNTIMES', 'DEFAULT_NODE_OPERATION_CONCURRENCY', 'Databases', 'HOSTING_RULES', 'HostingDatabaseCreate', 'HostingProjectCreate', 'HostingProjectUpdate', 'MAX_AGING_BONUS', 'MAX_NODE_OPERATION_CONCURRENCY', 'Projects', '_APPROVED_IMAGE_PREFIX', '_BASE_PRIORITY', '_COMMIT_RE', '_DIGEST_REF_RE', '_claim_sort_key', '_db_out', '_effective_limits', '_normalize_hostname', '_project_out', '_safe_db_name', '_safe_git_source', '_slug', '_validate_image_ref', '_validate_source_commit', 'database_decision', 'hosting_usage', 'operation_effective_priority', 'plan_meter', 'project_usage', 'reconcile', 'source_decision'}),
     **{
         Path("products/imail/backend/src/ithute_imail/business") / (name + ".py"):
             ("ithute_document_engine." + name, {"*", "_render"} if name == "documents" else {"*"})
@@ -352,6 +353,10 @@ def python_errors(file, own, names, *, uses_shared=False):
                     or (own == "business_documents" and root in {
                         "ithute_document_engine", "sqlalchemy", "httpx", "pydantic"
                     })
+                    or (own == "hosting" and (
+                        root in {"sqlalchemy", "pydantic"}
+                        or (root == "httpx" and file.is_relative_to("products/hosting/backend/tests"))
+                    ))
                     or (own == "billing" and root == "sqlalchemy" and (
                         file.name in {"models.py", "service.py", "database.py"} or file.is_relative_to("products/billing/backend/tests")
                     ))
@@ -424,6 +429,8 @@ def check_package(folder):
                 or engine["build-system"] != data["build-system"]
                 or set(engine["project"]) != {"name", "version", "dependencies", "requires-python"}):
             yield f"{ENGINE}: unapproved document engine manifest"
+    if folder.name == "hosting":
+        extra = {"sqlalchemy>=2,<3","psycopg[binary]==3.3.6","pydantic>=2.10,<3","httpx==0.28.1"}
     if folder.name == "billing":
         extra = {"sqlalchemy>=2,<3", "psycopg[binary]==3.3.6"}
     if folder.name == "office":

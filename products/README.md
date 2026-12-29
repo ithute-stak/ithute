@@ -17,7 +17,7 @@ The keys in [catalog.toml](catalog.toml) determine the directory names and CI ma
 | [business_documents](business_documents/README.md) | Mailbox invoices, receipts, statements, payslips and reminders |
 | accounting | Corporate posting, ledger and reporting |
 | [billing](billing/README.md) | Plans, subscriptions, usage, commercial invoices and payment events |
-| hosting | Provisioning, builds and resource usage |
+| [hosting](hosting/README.md) | Project management, resource metering and provisioning contracts |
 | domains | Registration and DNS |
 | hardware | Hardware inventory and intelligence |
 | customer_operations | Customer profiles, support, onboarding and incidents |
