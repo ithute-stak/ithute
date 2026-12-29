@@ -28,6 +28,7 @@ def sources(root, tree, product):
     roots = [
         prefix + "backend",
         prefix + "frontend",
+        prefix + "contracts",
         "shared/backend",
         "shared/frontend",
     ]
@@ -48,6 +49,8 @@ def sources(root, tree, product):
             continue
         meta, name = item.decode().split("\t", 1)
         mode, kind, oid = meta.split()
+        if name.startswith(prefix + "frontend/integrated/"):
+            continue
         path = PurePosixPath(name)
         if (
             mode not in {"100644", "100755"}

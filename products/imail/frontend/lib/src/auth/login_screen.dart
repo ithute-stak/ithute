@@ -110,10 +110,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                             12,
                                           ),
                                         ),
-                                        child: Text(
-                                          widget.error!,
-                                          style: TextStyle(
-                                            color: colors.onErrorContainer,
+                                        child: Semantics(
+                                          liveRegion: true,
+                                          child: Text(
+                                            widget.error!,
+                                            style: TextStyle(
+                                              color: colors.onErrorContainer,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -191,9 +194,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                       style: FilledButton.styleFrom(
                                         minimumSize: const Size.fromHeight(54),
                                       ),
-                                      child: const Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
+                                      child: const Wrap(
+                                        alignment: WrapAlignment.center,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
                                         children: [
                                           Text(
                                             'Sign in',

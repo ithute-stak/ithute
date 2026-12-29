@@ -1,0 +1,39 @@
+# Evaluating an individual Ithute product
+
+Use this guide for a private evaluation with synthetic records. Each product can be evaluated against a distinct business outcome. A standalone demonstration does not establish that every host feature, provider or operational dependency is ready for a customer.
+
+## Choose a product
+
+| Product and local setup | First task in an isolated trial | Confirm before offering the capability |
+| --- | --- | --- |
+| [iMail](../../products/imail/README.md) | Open a synthetic mailbox and review an existing conversation. | Verify IMAP, submission, Redis, storage, TLS and deliverability separately. Use fake transports for testing. |
+| [Office](../../products/office/README.md) | Create a document locally, edit it and reopen the export. | Distinguish browser editing from cloud version storage. Verify the private storage key recovery procedure separately. |
+| [Accounting](../../products/accounting/README.md) | Select a test company and review a balanced journal. | Verify company membership, role separation, fiscal controls and the accounting database extension. Never grant company access through a licence alone. |
+| [Business Documents](../../products/business_documents/README.md) | Review the document list. Use the API fixture to verify numbering and revision history. | Review tax, currency and branding rules. No outbound reminder or checkout service is implied. |
+| [Billing](../../products/billing/README.md) | Inspect the invoice list and verify a simulated subscription through its API. | Agree plan limits, bundle terms, grace periods and cancellation policy. Payment execution is outside this trial. |
+| [Hosting](../../products/hosting/README.md) | Inspect usage and verify a simulated project request against a quota. | Separate request acceptance from infrastructure provisioning. No agent or DNS write is enabled. |
+| [Domains](../../products/domains/README.md) | Review domain claims and validate a proposed record through the service. | Confirm ownership and authoritative provider separately. Do not publish changes. |
+| [Mail Operations](../../products/mail_operations/README.md) | Inspect the mailbox list and review a simulated queue request through the service. | Separate approval from execution. SMTP delivery, key installation and queue actions remain off. |
+| [Hardware](../../products/hardware/README.md) | Inspect equipment and check a simulated reading through the service. | Verify device ownership, signed ingestion and retention before connecting equipment. |
+| [Customer Operations](../../products/customer_operations/README.md) | Review the company profile. Use separate API identities to test approval history. | Agree support roles, retention and notification channels. In-app notices do not imply email delivery. |
+| [Developer](../../products/developer/README.md) | Review access requests and use the API to revoke a test grant. | Confirm portal ownership and token issuer. Test records do not issue central OAuth tokens. |
+| [Identity](../../products/identity/README.md) | Inspect local sign-in details. Link a simulated identity through the operator flow. | Verify issuer trust, recovery, enrolment and session revocation. Each product owns its sessions. |
+| [Security](../../products/security/README.md) | Review the security summary. Exercise approvals and MFA through the API. | Central oversight is optional, scoped and read-only. No shared administrator credentials. |
+| [Operations](../../products/operations/README.md) | Review server inventory and check a synthetic incident through the API. | Configure retention and collection independently. Monitoring does not imply remote command execution. |
+
+The eleven shared Flutter clients provide a scoped read-only overview when their service is installed. Editing, approvals and administrative workflows may require the API. Accounting uses a native company selector, Office has a standalone browser editor and iMail uses its own mailbox interface.
+
+## Set up a trial
+
+1. Choose the catalog key and identify the customer administrator, separate reviewer, support contact and data owner. Record which capabilities need a native client, an API integration or an optional provider. Treat untested features as exclusions.
+2. Follow [the isolated build guide](ISOLATED_OPERATIONS.md). Use a fresh product store and a separate, least-privilege application identity. Run the product's own setup in a disposable environment. Keep integrations disabled initially.
+3. Configure the product's own tenant and invite a synthetic user with minimum permissions. Verify access and denial from another tenant. Check password recovery and sign-out. An invitation does not grant a role. Existing memberships and credentials stay unchanged.
+4. Grant only the agreed trial features. Test activation, expiry, cancellation and bundle removal with synthetic subscription snapshots. Pricing and renewal terms require a separate commercial agreement. Confirm that a bundle never conveys a new user role or administrative access.
+5. Complete the first task above with optional providers unavailable. For a suite evaluation, enable one explicit integration at a time, link identities with consent and repeat the task with a simulated outage. Keep a local sign-in path. Never reuse a product token across applications.
+6. Check recovery, support access, keyboard navigation, narrow-screen layout and accessible labels with the customer-facing interface. Record evidence per product, including any actions available only through API clients.
+
+## Handoff and exit
+
+Record the evaluated commit, product and tenant, tested tasks, provider assumptions, unresolved gaps, exact licence scope and who owns support and recovery. Before any commercial handoff, agree on retention, export format, access revocation, service levels and escalation channels. A trial may end by disabling its grants and revoking its synthetic sessions. Preserve records and audit history. Never remove customer data as part of the exercise.
+
+Use the [16-category audit](MASTER_PLAN.md) to assess each product separately. A missing critical control blocks rollout even when the numeric target is met.

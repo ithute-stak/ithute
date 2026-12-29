@@ -27,8 +27,10 @@ class OfficeApp extends StatelessWidget {
                       children: [
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          leading: Icon(kind.icon, color: kind.color),
-                          title: Text(kind.label),
+                          leading: (MediaQuery.maybeSizeOf(context)?.width ?? 400) < 360
+                              ? null
+                              : Icon(kind.icon, color: kind.color),
+                          title: Semantics(header: true, child: Text(kind.label)),
                           subtitle: Text('.${kind.name}'),
                         ),
                         OfficeActions(kind: kind),

@@ -97,7 +97,7 @@ class _SelectorState extends State<CompanySelector> {
                         ),
                         const SizedBox(height: 20),
                         if (busy)
-                          const LinearProgressIndicator()
+                          const LinearProgressIndicator(semanticsLabel: 'Loading companies')
                         else if (companies == null) ...[
                           TextField(
                             controller: input,
@@ -111,10 +111,13 @@ class _SelectorState extends State<CompanySelector> {
                             onSubmitted: (_) => load(),
                           ),
                           if (error != null)
-                            Text(
-                              error!,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                error!,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
                               ),
                             ),
                           const SizedBox(height: 16),

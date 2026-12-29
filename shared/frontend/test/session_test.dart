@@ -29,6 +29,38 @@ void main() {
     await tester.pump();
   }
 
+  for (final width in [320.0, 1024.0]) {
+    testWidgets('accessible sign-in and recovery at width $width', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 480);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final semantics = tester.ensureSemantics();
+      addTearDown(semantics.dispose);
+      final client = MockClient((request) async {
+        expect(request.url.path, '/api/v1/billing/auth/methods');
+        return http.Response('{"local":true,"lifecycle":true}', 200);
+      });
+      addTearDown(client.close);
+      await tester.pumpWidget(view(client));
+      expect(find.bySemanticsLabel('billing'), findsOneWidget);
+      for (final label in ['Sign in to this product', 'Use recovery code']) {
+        final control = find.text(label);
+        await tester.ensureVisible(control);
+        await tester.pumpAndSettle();
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.text('Reset password'), findsOneWidget);
+      final save = find.text('Save password');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      expect(save.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('scoped bearer request and clearing', (tester) async {
     final client = MockClient((request) async {
       expect(

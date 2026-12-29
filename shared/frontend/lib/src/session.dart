@@ -241,105 +241,113 @@ class _ProductSessionState extends State<ProductSessionView> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     home: Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  widget.title,
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-                const SizedBox(height: 20),
-                if (account != null) Text(account!),
-                if (notice != null) Text(notice!),
-                if (purpose != null && !busy) ...[
-                  Text(purpose == 'register' ? 'Accept invitation' : 'Reset password'),
-                  TextField(controller: tenant, decoration: const InputDecoration(labelText: 'Tenant ID')),
-                  TextField(controller: ticket, obscureText: true, enableSuggestions: false, autocorrect: false,
-                    decoration: const InputDecoration(labelText: 'One-time code')),
-                  TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
-                    decoration: const InputDecoration(labelText: 'New password', helperText: 'Use 12 to 256 characters.')),
-                  FilledButton(onPressed: () => inspect(action: 'account/redeem'), child: const Text('Save password')),
-                  TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
-                ] else if (challenge && !busy) ...[
-                  TextField(controller: otp, obscureText: true, keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: 'Authenticator code', errorText: error),
-                    onSubmitted: (_) => inspect(action: 'sso/finish')),
-                  FilledButton(onPressed: () => inspect(action: 'sso/finish'), child: const Text('Verify code')),
-                  TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
-                ] else if (local && !busy) ...[
-                  TextField(controller: tenant, decoration: const InputDecoration(labelText: 'Tenant ID')),
-                  TextField(controller: username, autocorrect: false, decoration: const InputDecoration(labelText: 'Username')),
-                  TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
-                    decoration: const InputDecoration(labelText: 'Password'),
-                    onSubmitted: (_) => inspect(action: 'login')),
-                  if (security)
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.all((MediaQuery.maybeSizeOf(context)?.width ?? 400) < 360 ? 16 : 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      widget.title,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  if (account != null) Text(account!),
+                  if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+                  if (purpose != null && !busy) ...[
+                    Text(purpose == 'register' ? 'Accept invitation' : 'Reset password'),
+                    TextField(controller: tenant, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Tenant ID')),
+                    TextField(controller: ticket, textInputAction: TextInputAction.next, obscureText: true, enableSuggestions: false, autocorrect: false,
+                      decoration: const InputDecoration(labelText: 'One-time code')),
+                    TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
+                      decoration: const InputDecoration(labelText: 'New password', helperText: 'Use 12 to 256 characters.', helperMaxLines: 3)),
+                    FilledButton(onPressed: () => inspect(action: 'account/redeem'), child: const Text('Save password')),
+                    TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
+                  ] else if (challenge && !busy) ...[
                     TextField(controller: otp, obscureText: true, keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Authenticator code if enrolled'),
+                      decoration: InputDecoration(labelText: 'Authenticator code', errorText: error),
+                      onSubmitted: (_) => inspect(action: 'sso/finish')),
+                    FilledButton(onPressed: () => inspect(action: 'sso/finish'), child: const Text('Verify code')),
+                    TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
+                  ] else if (local && !busy) ...[
+                    TextField(controller: tenant, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Tenant ID')),
+                    TextField(controller: username, textInputAction: TextInputAction.next, autocorrect: false, decoration: const InputDecoration(labelText: 'Username')),
+                    TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
+                      decoration: const InputDecoration(labelText: 'Password'),
                       onSubmitted: (_) => inspect(action: 'login')),
-                  const SizedBox(height: 16),
-                  FilledButton(onPressed: () => inspect(action: 'login'), child: const Text('Sign in')),
-                  if (lifecycle)
-                    for (final mode in ['register', 'recover'])
-                      TextButton(onPressed: () => setState(() {
-                        password.clear();
-                        otp.clear();
-                        username.clear();
-                        purpose = mode;
-                      }), child: Text(mode == 'register' ? 'Use invitation' : 'Use recovery code')),
-                  if (sso) Builder(builder: (context) => TextButton(onPressed: () {
-                    if (tenant.text.trim().isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter your tenant ID.')));
-                      return;
-                    }
-                    password.clear();
-                    navigate(Uri.base.resolve('/api/v1/${widget.product}/auth/sso/start')
-                        .replace(queryParameters: {'tenant': tenant.text.trim()}));
-                  }, child: const Text('Continue with Ithute Identity'))),
-                  TextButton(onPressed: () => setState(clear), child: const Text('Use an access token')),
-                ] else if (account == null && !busy) ...[
-                  TextButton(onPressed: () => inspect(action: 'methods'), child: const Text('Sign in to this product')),
-                  TextField(
-                    controller: input,
-                    obscureText: true,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    decoration: InputDecoration(
-                      labelText: 'Product access token',
-                      errorText: error,
+                    if (security)
+                      TextField(controller: otp, obscureText: true, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Authenticator code if enrolled'),
+                        onSubmitted: (_) => inspect(action: 'login')),
+                    const SizedBox(height: 16),
+                    FilledButton(onPressed: () => inspect(action: 'login'), child: const Text('Sign in')),
+                    if (lifecycle)
+                      for (final mode in ['register', 'recover'])
+                        TextButton(onPressed: () => setState(() {
+                          password.clear();
+                          otp.clear();
+                          username.clear();
+                          purpose = mode;
+                        }), child: Text(mode == 'register' ? 'Use invitation' : 'Use recovery code')),
+                    if (sso) Builder(builder: (context) => TextButton(onPressed: () {
+                      if (tenant.text.trim().isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter your tenant ID.')));
+                        return;
+                      }
+                      password.clear();
+                      navigate(Uri.base.resolve('/api/v1/${widget.product}/auth/sso/start')
+                          .replace(queryParameters: {'tenant': tenant.text.trim()}));
+                    }, child: const Text('Continue with Ithute Identity'))),
+                    TextButton(onPressed: () => setState(clear), child: const Text('Use an access token')),
+                  ] else if (account == null && !busy) ...[
+                    TextButton(onPressed: () => inspect(action: 'methods'), child: const Text('Sign in to this product')),
+                    TextField(
+                      controller: input,
+                      obscureText: true,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                        labelText: 'Product access token',
+                        errorText: error,
+                        errorMaxLines: 5,
+                      ),
+                      onSubmitted: (_) => inspect(),
                     ),
-                    onSubmitted: (_) => inspect(),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: inspect,
-                    child: const Text('Verify session'),
-                  ),
-                ] else ...[
-                  if (busy) const CircularProgressIndicator(),
-                  if (widget.overview != null && verifiedToken != null && verifiedTenant != null)
-                    OverviewPanel(
-                      key: ValueKey(generation),
-                      config: widget.overview!,
-                      product: widget.product,
-                      tenant: verifiedTenant!,
-                      token: verifiedToken!,
-                      origin: widget.origin ?? Uri.base,
-                      client: widget.client,
-                      onExpired: () => setState(clear),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: inspect,
+                      child: const Text('Verify session'),
                     ),
-                  if (issued != null)
-                    TextButton(onPressed: () => inspect(action: 'logout'), child: const Text('Sign out'))
-                  else TextButton(
-                    onPressed: () => setState(clear),
-                    child: Text(busy ? 'Cancel' : 'Clear session'),
-                  ),
+                  ] else ...[
+                    if (busy) const CircularProgressIndicator(semanticsLabel: 'Checking session'),
+                    if (widget.overview != null && verifiedToken != null && verifiedTenant != null)
+                      OverviewPanel(
+                        key: ValueKey(generation),
+                        config: widget.overview!,
+                        product: widget.product,
+                        tenant: verifiedTenant!,
+                        token: verifiedToken!,
+                        origin: widget.origin ?? Uri.base,
+                        client: widget.client,
+                        onExpired: () => setState(clear),
+                      ),
+                    if (issued != null)
+                      TextButton(onPressed: () => inspect(action: 'logout'), child: const Text('Sign out'))
+                    else TextButton(
+                      onPressed: () => setState(clear),
+                      child: Text(busy ? 'Cancel' : 'Clear session'),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

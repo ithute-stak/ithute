@@ -41,10 +41,16 @@ class Packaging(unittest.TestCase):
         return output.getvalue()
 
     def test_isolated_and_repeatable(self):
+        self.add("products/one/frontend/integrated/nginx.conf", "host only")
+        self.add("products/one/contracts/api.json", "{}")
         kit = self.pack()
         (self.root / "products/one/frontend/lib/main.dart").write_text("unstaged")
         self.assertEqual(kit, self.pack())
         with zipfile.ZipFile(BytesIO(kit)) as archive:
+            self.assertIn("products/one/contracts/api.json", archive.namelist())
+            self.assertNotIn(
+                "products/one/frontend/integrated/nginx.conf", archive.namelist()
+            )
             manifest = json.loads(archive.read("manifest.json"))
             for path, digest in manifest["sha256"].items():
                 self.assertTrue(path.startswith(("shared/", "products/one/")))

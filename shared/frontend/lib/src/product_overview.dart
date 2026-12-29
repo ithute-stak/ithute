@@ -120,8 +120,8 @@ class _OverviewPanelState extends State<OverviewPanel> {
         icon: Icon(rows == null ? Icons.folder_open : Icons.refresh),
         label: Text(rows == null ? widget.config.title : 'Refresh ${widget.config.title}'),
       ),
-      if (loading) const LinearProgressIndicator(),
-      if (message != null) Text(message!),
+      if (loading) const LinearProgressIndicator(semanticsLabel: 'Loading records'),
+      if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       if (rows?.isEmpty == true) const Text('No records to display.'),
       for (final lines in rows ?? const <List<String>>[])
         Card(child: ListTile(

@@ -45,7 +45,7 @@ public = (
 )
 
 
-def authenticate(client, product, *, factor=None, **changes):
+def authenticate(client, product, *, factor=None, offline=False, **changes):
     base = "/api/v1/" + product + "/auth/sso"
     start = client.get(base + "/start", params={"tenant": tenant})
     url = urlsplit(start.headers["location"])
@@ -65,6 +65,8 @@ def authenticate(client, product, *, factor=None, **changes):
             .rstrip("=")
             == params["code_challenge"]
         )
+        if offline:
+            raise httpx.ConnectTimeout("Simulated provider outage")
         claims = dict(
             iss=issuer,
             sub=user,
@@ -90,7 +92,7 @@ def authenticate(client, product, *, factor=None, **changes):
         callback = client.get(base + "/callback", params=query)
         assert client.get(base + "/callback", params=query).status_code == 401
         assert mocked.call_count == 1
-    if changes:
+    if changes or offline:
         assert callback.status_code == 401
         return
     assert callback.status_code == 303
@@ -472,6 +474,12 @@ def run(secured=False):
         )
         assert issued.status_code == 200, issued.text
         tokens[product] = issued.json()["token"]
+        authenticate(client, product, offline=True)
+        existing = client.get(
+            base + "/session", headers={"Authorization": "Bearer " + tokens[product]}
+        )
+        assert existing.status_code == 200 and existing.json()["subject"] == local
+        assert login.resolve(tokens[product]).tenant == tenant
         if not i:
             for changes in [
                 dict(iss=origin),
@@ -617,6 +625,7 @@ def run(secured=False):
     engine.dispose()
     if secured:
         print("14 independent security, revocation and SSO MFA flows passed")
+    print("14 provider outage, replay and local session survival checks passed")
     print("14 login schema rollback and retry checks passed")
     print("14 integration and concurrent worker recovery checks passed")
     print("14 private file and reporting checks passed")

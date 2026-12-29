@@ -18,7 +18,7 @@ No native mail transport or scheduler changes are required. For rollback, stop i
 
 ## Source packaging
 
-Run `python scripts/independence/package_product.py billing /tmp/billing-kit.zip` from a clean, reviewed local checkout. Choose an absent output path and replace billing with a catalog key. The script reads committed Git objects at HEAD, excludes untracked material, rejects links and unsupported file names, and packages only the product backend, Flutter frontend, common libraries and the document engine where explicitly required. The JSON manifest records the commit and SHA-256 hashes. Review the source for embedded secrets before any distribution. Hashes support local integrity checks only.
+Run `python scripts/independence/package_product.py billing /tmp/billing-kit.zip` from a clean, reviewed local checkout. Choose an absent output path and replace billing with a catalog key. The script reads committed Git objects at HEAD, excludes untracked material, rejects links and unsupported file names, and packages only the product backend, Flutter frontend, product contracts, common libraries and the document engine where explicitly required. The JSON manifest records the commit and SHA-256 hashes. Review the source for embedded secrets before any distribution. Hashes support local integrity checks only.
 
 Run `python -m unittest discover -s scripts/independence` for packaging regressions. Build wheels inside an extracted disposable kit with an approved offline build environment. For Billing use `python -m pip wheel --no-index --no-deps --no-build-isolation shared/backend products/billing/backend -w wheels`. Include the engine for packages that require it. Run the selected product tests with the resulting wheels and compatible locally available dependencies. Use the product frontend's standalone build steps from Product architecture. The kit excludes platform deployment settings and desktop wrappers. It does not bundle third-party dependencies, images or compiled web assets.
 
@@ -54,3 +54,29 @@ PostgreSQL 16.2, Python 3.12.16, shared cloud executor with other regressions ac
 | identity | 428.55 | 269.37 | 1422.23 | 4.38 | 7.71 |
 | security | 524.26 | 268.22 | 1860.05 | 12.64 | 30.82 |
 | operations | 167.55 | 170.09 | 1641.26 | 2.69 | 4.99 |
+
+## Native table recovery checks
+
+With PostgreSQL's btree_gist extension available, each backend's dependencies and the shared security/test extras installed, run `python -I scripts/independence/rehearse.py --native` in a disposable test environment. The optional mode creates new source and recovery databases and compares every synthetic row in non-system tables using sorted PostgreSQL JSONB. Only counts are printed. The dump is private to the temporary cluster. This compares table contents, without testing every grant, sequence, function, index or external dependency.
+
+| Local exercise | Tables | Rows | Coverage |
+| --- | ---: | ---: | --- |
+| Billing | 5 | 9 | Concurrency and replay fixture |
+| Business Documents | 7 | 10 | Document numbering and ownership |
+| Customer Operations | 10 | 14 | Profile and approval fixture |
+| Developer | 6 | 8 | Quota and revocation fixture |
+| Domains | 8 | 9 | Zone ownership and quota fixture |
+| Hardware | 5 | 6 | Equipment and telemetry fixture |
+| Hosting | 5 | 6 | Project and database request fixture |
+| Mail Operations | 9 | 6 | Mail routing and review fixture |
+| Operations | 6 | 14 | Incidents and audit records |
+| iMail | 15 | 1 | Mailbox metadata only, no live mail store |
+| Office | 1 | 1 | Synthetic version handles only, no real codec |
+| Identity | 9 | 5 | Local login and security records |
+| Security | 9 | 5 | Local login and security records |
+
+These local results came from separate fixture runs. The local PostgreSQL distribution lacked btree_gist. The native check failed at Accounting's first migration, as required. Keep the extension prerequisite. The Accounting standalone CI script additionally snapshots each accounting table after its database regressions, restores the dump to a fresh database and compares both snapshots. Check the exact job result before reporting success.
+
+## Source kit verification
+
+Run `python scripts/independence/verify_kits.py` in a full Git checkout. It builds each catalog kit in memory, compares the manifest and hashes to its contents and requires a product backend. The integrated iMail host configuration is excluded. The check complements the separate Flutter and backend build matrix. It does not prove the server can run without the operating system libraries or provider configuration documented per product.

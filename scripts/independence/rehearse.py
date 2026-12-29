@@ -7,6 +7,7 @@ import socket
 import secrets
 from pathlib import Path
 import statistics
+import sys
 import subprocess
 import tempfile
 from time import perf_counter
@@ -38,7 +39,7 @@ def disposable():
             "HOME": path,
             "PGHOST": "127.0.0.1",
             "PGPASSWORD": password,
-            "PGUSER": "drill",
+            "PGUSER": "postgres",
             "PGPORT": str(port),
             "LC_ALL": "C",
         }
@@ -56,7 +57,7 @@ def disposable():
         run(
             "initdb",
             "-U",
-            "drill",
+            "postgres",
             "-D",
             "data",
             "--auth-local=trust",
@@ -83,7 +84,7 @@ def disposable():
                 return create_engine(
                     URL.create(
                         "postgresql+psycopg",
-                        username="drill",
+                        username="postgres",
                         database=name,
                         host="127.0.0.1",
                         port=port,
@@ -194,6 +195,172 @@ def drill(product, fresh, run):
         restored.dispose()
 
 
+def snapshot(engine):
+    """Compare the complete synthetic table contents without writing them to logs."""
+    from sqlalchemy import inspect, text
+
+    contents = {}
+    with engine.connect() as db:
+        inspector = inspect(db)
+        quote = engine.dialect.identifier_preparer.quote_identifier
+        for schema in inspector.get_schema_names():
+            if schema.startswith("pg_") or schema == "information_schema":
+                continue
+            for table in inspector.get_table_names(schema=schema):
+                qualified = quote(schema) + "." + quote(table)
+                rows = db.scalars(
+                    text(f"SELECT to_jsonb(t)::text FROM {qualified} AS t ORDER BY 1")
+                )
+                contents[(schema, table)] = list(rows)
+    return contents
+
+
+def seed_other(product, engine):
+    """Only called against the new databases created in disposable()."""
+    from datetime import datetime, timezone
+    from sqlalchemy import MetaData
+
+    if product == "office":
+        from ithute_office.cloud.store import register_versions
+
+        versions = register_versions(MetaData())
+        with engine.begin() as db:
+            versions.create(db)
+            db.execute(
+                versions.insert().values(
+                    owner="fixture",
+                    document=uuid4().hex,
+                    revision=1,
+                    kind="docx",
+                    created=datetime.now(timezone.utc),
+                    title="synthetic-handle",
+                    payload="synthetic-handle",
+                )
+            )
+    elif product == "imail":
+        from ithute_imail.persistence.models import Base, Mailbox
+
+        with engine.begin() as db:
+            Base.metadata.create_all(db)
+            db.execute(
+                Mailbox.__table__.insert().values(
+                    tenant_id=uuid4(),
+                    domain_id=uuid4(),
+                    created_by_user_id=uuid4(),
+                    address="synthetic@example.invalid",
+                    local_part="synthetic",
+                    password_hash="disabled",
+                )
+            )
+    elif product == "accounting":
+        from psycopg import sql
+        from ithute_accounting.configuration.settings import load
+        from ithute_accounting.persistence.migrate import migrate, bootstrap
+
+        secret = secrets.token_hex(32)
+        with engine.begin() as db:
+            with db.connection.driver_connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL("CREATE ROLE fixture_owner LOGIN PASSWORD {}").format(
+                        sql.Literal(secret)
+                    )
+                )
+                cursor.execute("CREATE ROLE fixture_runtime LOGIN")
+                cursor.execute("ALTER DATABASE accounting_tmp OWNER TO fixture_owner")
+        url = engine.url.set(username="fixture_owner", password=secret)
+        settings = load(
+            {"ACCOUNTING_DATABASE_URL": url.render_as_string(hide_password=False)}
+        )
+        company = settings.catalog.companies[0].model_copy(
+            update={"id": uuid4(), "slug": "fixture", "name": "Fixture"}
+        )
+        settings = settings.model_copy(
+            update={
+                "catalog": settings.catalog.model_copy(update={"companies": (company,)})
+            }
+        )
+        migrate(settings, "fixture_runtime")
+        bootstrap(settings)
+    elif product in ("identity", "security"):
+        from importlib import import_module
+        from fastapi.testclient import TestClient
+        from ithute_shared.security import initialize as setup, ProductSecurity
+
+        initialize(engine, product)
+        setup(engine, product)
+        login = ProductLogin(product, engine, security=ProductSecurity(product, engine))
+        secret = uuid4().hex
+        login.provision(
+            "synthetic",
+            "subject",
+            "fixture@example.org",
+            [product + ".read"],
+            password=secret,
+        )
+        app = import_module("ithute_" + product).create_app(verify=login)
+        with TestClient(app) as client:
+            token = login.local("synthetic", "fixture@example.org", secret)["token"]
+            response = client.get(
+                "/api/v1/" + product + "/session",
+                headers={"Authorization": "Bearer " + token},
+            )
+            assert response.status_code == 200 and response.json()["product"] == product
+            login.logout(token)
+    else:
+        raise ValueError("Unknown product fixture")
+
+
+def native(product, fresh, run):
+    """Run the existing synthetic regression in a separate product process."""
+    root = Path(__file__).resolve().parents[2]
+    name = "documents_tmp" if product == "business_documents" else product + "_tmp"
+    original = fresh(name)
+    target = "recovered_" + product
+    restored = fresh(target)
+    try:
+        src = root / "products" / product / "backend/src"
+        script = root / "scripts/regression" / (product + ".py")
+        paths = [str(src)]
+        if product == "business_documents":
+            paths.append(str(root / "products/business_documents/engine/src"))
+        if product in ("identity", "security", "office", "imail", "accounting"):
+            if product == "imail":
+                paths.append(str(root / "products/business_documents/engine/src"))
+            previous = sys.path[:]
+            try:
+                sys.path[:0] = paths
+                seed_other(product, original)
+            finally:
+                sys.path[:] = previous
+        else:
+            run(
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys,runpy; sys.path[:0]=sys.argv[2:]; runpy.run_path(sys.argv[1],run_name='__main__')",
+                str(script),
+                *paths,
+            )
+        before = snapshot(original)
+        assert before and any(before.values())
+        run("pg_dump", "-Fc", "-f", "native.dump", name)
+        run(
+            "pg_restore",
+            "--exit-on-error",
+            "--single-transaction",
+            "-d",
+            target,
+            "native.dump",
+        )
+        assert before == snapshot(restored)
+        return dict(
+            product=product, tables=len(before), rows=sum(map(len, before.values()))
+        )
+    finally:
+        original.dispose()
+        restored.dispose()
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -201,5 +368,11 @@ if __name__ == "__main__":
     products = tomllib.loads(catalog.read_text())["products"]
     assert len(products) == 14
     with disposable() as (fresh, run):
-        for product in products:
-            print(json.dumps(drill(product, fresh, run)), flush=True)
+        if sys.argv[1:] == ["--native"]:
+            for product in products:
+                print(json.dumps(native(product, fresh, run)), flush=True)
+        elif len(sys.argv) == 1:
+            for product in products:
+                print(json.dumps(drill(product, fresh, run)), flush=True)
+        else:
+            raise ValueError("Use --native or no arguments")
