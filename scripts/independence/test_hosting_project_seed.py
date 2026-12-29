@@ -1,0 +1,321 @@
+"""Run explicitly using python -m scripts.independence.test_hosting_project_seed."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import datetime, timezone
+from threading import Barrier
+from uuid import uuid4
+
+
+def run():
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    from sqlalchemy import select, text, func
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+    from sqlalchemy import MetaData
+    from ithute_hosting import storage as m
+    from ithute_hosting.service import usage
+    from ithute_shared.login import initialize
+    from ithute_shared.login.organisations import initialize as registry, organisations
+    from ithute_shared.login.storage import accounts
+    from .hosting_project_seed import SuspendedProjectV1, snapshot, stage
+    from .rehearse import disposable, snapshot as contents
+    from .test_customer_profile_seed import reject
+
+    tenant, user, membership, project, operator, other = [uuid4() for _ in range(6)]
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    approved = SuspendedProjectV1(
+        project,
+        tenant,
+        "Synthetic",
+        user,
+        membership,
+        "app-1",
+        "app-1",
+        "static",
+        8080,
+        1024,
+        512,
+        500,
+        128,
+        m.HOSTING_RULES_VERSION,
+        now,
+        now,
+        now,
+    )
+    params = dict(t=tenant, u=user, m=membership, k=project, created=now, other=other)
+    children = (
+        "resource_reservations",
+        "environment_variables",
+        "deployments",
+        "project_operations",
+        "provisioning_workflows",
+        "failover_attempts",
+        "databases",
+        "source_credentials",
+        "sources",
+        "builds",
+        "source_webhooks",
+    )
+    with disposable() as (fresh, pg):
+        source, target, wrong, restored = [
+            fresh("projects_" + n) for n in ("source", "target", "wrong", "restored")
+        ]
+        with source.begin() as db:
+            db.execute(text("""CREATE TABLE public.tenants(
+                id uuid primary key, name text, status text, approved_at timestamptz,
+                rejected_at timestamptz, rejection_reason text)"""))
+            db.execute(text("""CREATE TABLE public.users(
+                id uuid primary key, is_active boolean, created_at timestamptz)"""))
+            db.execute(
+                text(
+                    """CREATE TABLE public.tenant_memberships(
+                id uuid primary key, user_id uuid references public.users,
+                tenant_id uuid references public.tenants, status text, created_at timestamptz)"""
+                )
+            )
+            db.execute(
+                text(
+                    "INSERT INTO public.tenants VALUES (:t,'Synthetic','active',:created,NULL,NULL)"
+                ),
+                params,
+            )
+            db.execute(
+                text("INSERT INTO public.users VALUES (:u,true,:created)"), params
+            )
+            db.execute(
+                text(
+                    "INSERT INTO public.tenant_memberships VALUES (:m,:u,:t,'active',:created)"
+                ),
+                params,
+            )
+            # Mirror the host project column contract with no service dependencies.
+            table = m.HostingProject.__table__.to_metadata(MetaData(), schema="public")
+            table.create(db)
+            for suffix in children:
+                db.execute(text(f"""CREATE TABLE public.hosting_{suffix}(
+                    project_id uuid REFERENCES public.hosting_projects(id))"""))
+            original = dict(
+                id=project,
+                tenant_id=tenant,
+                name="app-1",
+                slug="app-1",
+                runtime="static",
+                storage_mb=1024,
+                memory_mb=512,
+                cpu_millicores=500,
+                pid_limit=128,
+                rules_accepted_at=now,
+                rules_accepted_by_user_id=user,
+                created_by_user_id=user,
+                created_at=now,
+                updated_at=now,
+                status="suspended",
+            )
+            db.execute(table.insert().values(**original))
+        batch = snapshot(source, approved)
+        assert batch == approved and "Synthetic" not in repr(batch)
+        for change in (
+            dict(tenant=other),
+            dict(membership=other),
+            dict(creator=other),
+            dict(storage=True),
+            dict(storage=2048),
+            dict(memory=0),
+            dict(rules="unknown"),
+            dict(port=80),
+            dict(runtime="invalid"),
+            dict(accepted=now.replace(tzinfo=None)),
+            dict(slug="app--1"),
+        ):
+            reject(lambda: snapshot(source, replace(approved, **change)))
+
+        def refuse(mutate, reset):
+            with source.begin() as db:
+                db.execute(mutate, params)
+            reject(lambda: snapshot(source, approved))
+            with source.begin() as db:
+                db.execute(reset, params)
+
+        for suffix in children:
+            refuse(
+                text(f"INSERT INTO public.hosting_{suffix} VALUES (:k)"),
+                text(f"DELETE FROM public.hosting_{suffix} WHERE project_id=:k"),
+            )
+        refuse(
+            text(
+                "CREATE TABLE public.unknown_link (id uuid REFERENCES public.hosting_projects(id))"
+            ),
+            text("DROP TABLE public.unknown_link"),
+        )
+        refuse(
+            text("ALTER TABLE public.hosting_sources ENABLE ROW LEVEL SECURITY"),
+            text("ALTER TABLE public.hosting_sources DISABLE ROW LEVEL SECURITY"),
+        )
+        refuse(
+            text("UPDATE public.tenant_memberships SET status='suspended'"),
+            text("UPDATE public.tenant_memberships SET status='active'"),
+        )
+        refuse(
+            text("UPDATE public.users SET is_active=false"),
+            text("UPDATE public.users SET is_active=true"),
+        )
+        refuse(
+            table.insert().values(**dict(original, id=other, slug=" APP-1 ")),
+            table.delete().where(table.c.id == other),
+        )
+        for field, value in (
+            ("hostname", "blocked.invalid"),
+            ("node_id", other),
+            ("domain_id", other),
+            ("source_repository", "blocked.invalid"),
+            ("image_ref", "fixture"),
+            ("start_command", "blocked"),
+            ("build_command", "blocked"),
+            ("source_branch", "other"),
+            ("rules_accepted_by_user_id", other),
+            ("status", "configured"),
+            ("failover_policy", "auto"),
+        ):
+            with source.begin() as db:
+                db.execute(table.update().values({field: value, "updated_at": now}))
+            reject(lambda: snapshot(source, approved))
+            with source.begin() as db:
+                db.execute(
+                    table.update().values(
+                        {
+                            field: original.get(
+                                field,
+                                {
+                                    "source_branch": "main",
+                                    "failover_policy": "manual",
+                                }.get(field),
+                            ),
+                            "updated_at": now,
+                        }
+                    )
+                )
+        assert snapshot(source, approved) == batch
+        initialize(wrong, "billing")
+        initialize(target, "hosting")
+        registry(target, "hosting")
+        m.initialize(target)
+
+        def apply(db):
+            return stage(db, batch, approved, apply=True, operator=operator)
+
+        with wrong.begin() as db:
+            reject(lambda: apply(db))
+        with target.connect() as db:
+            reject(lambda: apply(db))
+        with target.begin() as db:
+            reject(lambda: apply(db))
+            db.execute(
+                organisations.insert().values(
+                    tenant=str(tenant), name="Synthetic", active=False
+                )
+            )
+            reject(lambda: apply(db))
+            db.execute(m.Account.__table__.insert().values(tenant_id=tenant))
+            reject(lambda: apply(db))
+            db.execute(
+                accounts.insert().values(
+                    id=str(uuid4()),
+                    tenant=str(tenant),
+                    subject=str(user),
+                    username="fixture",
+                    active=False,
+                    permissions=[],
+                )
+            )
+            reject(lambda: stage(db, batch, approved, apply=True, operator=user))
+            reject(lambda: stage(db, batch, approved, apply=1, operator=operator))
+            reject(lambda: stage(db, replace(batch, storage=2048), approved))
+            assert stage(db, batch, approved) == dict(source=1, matched=0, inserted=0)
+        for table in (accounts, organisations):
+            with target.begin() as db:
+                db.execute(table.update().values(active=True))
+                reject(lambda: apply(db))
+                db.rollback()
+        with target.begin() as db:
+            assert apply(db)["inserted"] == 1
+            db.rollback()
+        with target.begin() as db:
+            db.execute(text("ALTER TABLE hosting.hosting_audit ADD CHECK (false)"))
+            try:
+                apply(db)
+            except IntegrityError:
+                assert not db.execute(select(m.HostingProject.id)).all()
+                assert not db.execute(select(m.Audit.id)).all()
+            else:
+                raise AssertionError("Audit failure must roll back the project")
+            db.rollback()
+        ready = Barrier(2)
+
+        def concurrent(_):
+            with target.begin() as db:
+                ready.wait(timeout=15)
+                return apply(db)["inserted"]
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(concurrent, range(2))) == [0, 1]
+        for table, changes in (
+            (m.HostingProject, dict(id=other)),
+            (m.HostingProject, dict(tenant_id=other)),
+            (m.HostingProject, dict(storage_mb=2048)),
+            (m.Audit, dict(details="changed")),
+        ):
+            with target.begin() as db:
+                db.execute(table.__table__.update().values(**changes))
+                reject(lambda: apply(db))
+                db.rollback()
+
+        def verify(engine):
+            with engine.begin() as db:
+                assert apply(db) == dict(source=1, matched=1, inserted=0)
+                for table in m.Base.metadata.tables.values():
+                    count = db.scalar(select(func.count()).select_from(table))
+                    assert count == int(
+                        table.name
+                        in ("hosting_accounts", "hosting_projects", "hosting_audit")
+                    )
+                assert db.execute(
+                    select(accounts.c.active, accounts.c.permissions)
+                ).one() == (False, [])
+                assert db.scalar(select(organisations.c.active)) is False
+            with Session(engine) as db:
+                row = db.get(m.HostingProject, project)
+                assert row.status == "suspended" and row.node_id is None
+                assert row.rules_accepted_by_user_id == user
+                assert usage(db, tenant) == dict(
+                    hosted_projects=1,
+                    hosting_storage_bytes=1024**3,
+                    hosting_database_count=0,
+                    hosting_database_storage_bytes=0,
+                    hosting_source_storage_bytes=0,
+                )
+                assert not any(usage(db, other).values())
+
+        verify(target)
+        pg("pg_dump", "-Fc", "-f", "fixture.dump", "projects_target")
+        pg(
+            "pg_restore",
+            "--single-transaction",
+            "--exit-on-error",
+            "-d",
+            "projects_restored",
+            "fixture.dump",
+        )
+        assert contents(target) == contents(restored)
+        verify(restored)
+        assert snapshot(source, approved) == batch
+        for engine in (source, target, wrong, restored):
+            engine.dispose()
+    print(
+        "Suspended project v1 passed 11 dependency vetoes, scope, rollback, race and restore"
+    )
+
+
+if __name__ == "__main__":
+    run()

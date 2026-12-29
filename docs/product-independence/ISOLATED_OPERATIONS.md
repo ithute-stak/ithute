@@ -222,3 +222,18 @@ Run `python -m scripts.independence.test_queue_recovery` from the repository roo
 4. Compare every restored table with the expected snapshot. Check separate operators, denial on contradictory decisions, idempotent replay during an outage, an empty pending list for these two items and no dispatch. Two restorers must collectively insert exactly two events. Roll back and isolate the target on discrepancies.
 
 This exercise covers explicit decision records for existing requests only. Account and request creation, historical permission proof, host-to-product migration, completeness of the selected set and actual transport outcomes remain separate. An approved record cannot establish whether a mail node acted. Keep unknown outcomes on hold until separately reconciled.
+
+## Verify Developer registration and suspended Hosting records
+
+Install the shared, Developer and Hosting backends in an isolated test environment. Run the following from the repository root with PostgreSQL tools available.
+
+```sh
+python -m unittest discover -s products/developer/backend/tests
+python -m unittest discover -s products/hosting/backend/tests
+python -I scripts/independence/rehearse.py --native developer hosting
+python -m scripts.independence.test_hosting_project_seed
+```
+
+The Developer drill checks a simulated policy outage and concurrent registration after an independent review. Expect one client, one registration audit, no webhook and no additional key. The unrelated synthetic key used earlier in the regression must remain revoked. Run Flutter tests in products/developer/frontend to check the 320px approval and registration flow, cancellation, stale data and uncertain receipts. A missing or inconsistent approval must never yield a new record.
+
+The Hosting rehearsal separately verifies an unplaced suspended project and its metered usage after restore. Read PHASE_71_SEEDS.md before interpreting its narrow coverage. Neither exercise contacts a provider.

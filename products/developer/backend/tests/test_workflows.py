@@ -121,6 +121,101 @@ class DeveloperCases(TestCase):
         self.assertIn("no-store", result.headers["Cache-Control"])
         return result.json()
 
+    def test_registration_requires_a_current_independent_approval(self):
+        path = self.submit()
+        request_id = path.split("/")[-2]
+        peek = self.root + "/clients/approval?request_id=" + request_id
+        register = self.root + "/clients/registration"
+        self.login("owner")
+        self.assertEqual(self.c.get(peek).status_code, 409)
+        self.assertEqual(
+            self.c.post(path, json={"decision": "approved"}).status_code, 200
+        )
+        result = self.c.get(peek)
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertEqual(
+            result.json(),
+            dict(
+                request_id=request_id,
+                tenant_id=str(self.tenant),
+                owner_user_id=str(self.user),
+                requested_product="email",
+                scopes=["events:mail.received", "mail.read"],
+            ),
+        )
+        data = dict(
+            result.json(), name="Local app", client_id="app.one", scopes=["mail.read"]
+        )
+        for actor in ("reader", "low", "user", "self", "other"):
+            self.login(actor)
+            self.assertEqual(self.c.get(peek).status_code, 403)
+            self.assertEqual(self.c.post(register, json=data).status_code, 403)
+        self.login("owner")
+        for change, status in (
+            (dict(request_id=str(uuid4())), 404),
+            (dict(tenant_id=str(self.other)), 409),
+            (dict(owner_user_id=str(self.owner)), 409),
+            (dict(requested_product="billing"), 409),
+            (dict(scopes=["mail.send"]), 403),
+            (dict(scopes=["mail.read"] * 2), 422),
+            (dict(client_id="../scope"), 422),
+            (dict(credential=True), 422),
+        ):
+            self.assertEqual(
+                self.c.post(register, json=data | change).status_code, status
+            )
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(Client)))
+        result = self.c.post(register, json=data)
+        self.assertEqual(result.status_code, 200)
+        receipt = result.json()
+        self.assertEqual(receipt, dict(data, id=receipt["id"], credential_issued=False))
+        self.assertEqual(self.c.post(register, json=data).json(), receipt)
+        self.assertEqual(
+            self.c.post(register, json=dict(data, name="Changed")).status_code, 409
+        )
+        initial = self.grant
+        for change in (
+            dict(active=False),
+            dict(product="billing"),
+            dict(scopes=frozenset()),
+        ):
+            self.grant = replace(initial, **change)
+            self.assertEqual(self.c.post(register, json=data).status_code, 403)
+        self.grant = initial
+        self.assertEqual(
+            self.c.delete(self.root + "/clients/" + receipt["id"]).status_code, 204
+        )
+        self.assertEqual(self.c.post(register, json=data).status_code, 409)
+        with self.sessions() as db:
+            self.assertFalse(db.scalars(select(Client)).one().active)
+            self.assertIsNone(db.scalar(select(ApiKey)))
+            self.assertIsNone(db.scalar(select(Subscription)))
+
+    def test_client_preview_rejects_contradictory_history(self):
+        path = self.submit()
+        request_id = path.split("/")[-2]
+        self.login("owner")
+        self.assertEqual(
+            self.c.post(path, json={"decision": "approved"}).status_code, 200
+        )
+        with self.sessions.begin() as db:
+            db.add(
+                AuditLog(
+                    actor_user_id=self.owner,
+                    tenant_id=self.tenant,
+                    action="access.rejected",
+                    resource_type="access_requests",
+                    resource_id=request_id,
+                )
+            )
+        self.assertEqual(
+            self.c.get(
+                self.root + "/clients/approval?request_id=" + request_id
+            ).status_code,
+            409,
+        )
+
     def test_approval(self):
         path = self.submit()
         self.assertEqual(self.c.post(self.req, json=self.apply).status_code, 409)

@@ -42,12 +42,13 @@ class _AccessReviewState extends State<AccessReview> {
   bool more = false;
   String? choice;
   String? message;
+  String? approvedId;
 
   void reset() {
     busy = true;
     requests = const [];
     index = 0;
-    choice = message = null;
+    choice = message = approvedId = null;
     more = false;
   }
 
@@ -90,9 +91,12 @@ class _AccessReviewState extends State<AccessReview> {
         'requested_product': row.product,
         'decision': decision,
       });
-      message = receipt['request_id'] == row.id && receipt['status'] == decision
-          ? 'Request $decision. No credential was created.'
-          : uncertain;
+      if (receipt['request_id'] == row.id && receipt['status'] == decision) {
+        if (decision == 'approved') approvedId = row.id;
+        message = 'Request $decision. No credential was created.';
+      } else {
+        message = uncertain;
+      }
     } on ProductRejected catch (e) {
       message = switch (e.status) {
         403 => 'Check your reviewer permissions and the applicant’s eligibility.',
@@ -158,6 +162,10 @@ class _AccessReviewState extends State<AccessReview> {
           else if (choice == null)
             OutlinedButton(onPressed: load, child: const Text('Load access requests')),
           if (message != null) Semantics(liveRegion: true, child: Text(message!)),
+          if (approvedId != null) ...[
+            const Text('Approved request ID'),
+            SelectableText(approvedId!),
+          ],
           if (requests.isNotEmpty) review(requests[index]),
         ],
       ),

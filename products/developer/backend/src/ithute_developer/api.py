@@ -1,4 +1,5 @@
 from functools import partial
+import re
 from types import SimpleNamespace
 from uuid import UUID
 from typing import Annotated, Literal
@@ -50,6 +51,16 @@ class Resource(Input):
 class Client(Resource):
     owner_user_id: UUID
     client_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]{1,159}$")
+
+
+class Registration(Input):
+    request_id: UUID
+    tenant_id: UUID
+    owner_user_id: UUID
+    requested_product: Name
+    client_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]{1,159}$")
+    name: str = Field(min_length=2, max_length=100)
+    scopes: list[Name] = Field(min_length=1, max_length=50)
 
 
 class Key(Resource):
@@ -206,6 +217,127 @@ def install(app, access, service):
     def revoke(key: UUID, scope=keys):
         db, tenant, actor = scope
         revoke_key(key, db, actor, m.ApiKey, m.AuditLog, tenant)
+
+    def approved_client(scope, request_id):
+        db, tenant, actor = scope
+        request = db.scalar(
+            select(m.Request).where(
+                m.Request.tenant_id == tenant,
+                m.Request.id == request_id,
+            )
+        )
+        if not request:
+            raise HTTPException(404, "Unknown request")
+        if actor.id == request.owner_user_id:
+            raise HTTPException(403, "Independent operator required")
+        if (
+            request.status != "approved"
+            or request.decided_at is None
+            or request.reviewer in (None, request.owner_user_id)
+        ):
+            raise HTTPException(409, "Independent approval required")
+        evidence = db.execute(
+            select(m.AuditLog.action, m.AuditLog.actor_user_id)
+            .where(
+                m.AuditLog.tenant_id == tenant,
+                m.AuditLog.resource_type == m.Request.__tablename__,
+                m.AuditLog.resource_id == str(request.id),
+                m.AuditLog.action.in_(
+                    ("access.request", "access.approved", "access.rejected")
+                ),
+            )
+            .limit(3)
+        ).all()
+        if len(evidence) != 2 or set(evidence) != {
+            ("access.request", request.owner_user_id),
+            ("access.approved", request.reviewer),
+        }:
+            raise HTTPException(409, "Approval history requires reconciliation")
+        grant = service.grant(tenant, request.owner_user_id, request.product)
+        if (
+            not isinstance(grant.scopes, frozenset)
+            or not grant.scopes
+            or any(
+                not isinstance(value, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_.:-]{0,99}", value)
+                for value in grant.scopes
+            )
+        ):
+            raise HTTPException(403, "No permitted scopes")
+        return request, grant.scopes
+
+    @app.get(root + "/clients/approval")
+    def preview_client(request_id: UUID, scope=scoped("developer.clients", admin=True)):
+        request, scopes = approved_client(scope, request_id)
+        return dict(
+            request_id=request.id,
+            tenant_id=request.tenant_id,
+            owner_user_id=request.owner_user_id,
+            requested_product=request.product,
+            scopes=sorted(scopes),
+        )
+
+    @app.post(root + "/clients/registration")
+    def register_approved(payload: Registration, scope=clients):
+        db, tenant, actor = scope
+        request, permitted = approved_client(scope, payload.request_id)
+        if (tenant, request.owner_user_id, request.product) != (
+            payload.tenant_id,
+            payload.owner_user_id,
+            payload.requested_product,
+        ):
+            raise HTTPException(409, "Approval details changed")
+        if (
+            len(set(payload.scopes)) != len(payload.scopes)
+            or not payload.name.isprintable()
+        ):
+            raise HTTPException(422, "Invalid client fields")
+        if not set(payload.scopes) <= permitted:
+            raise HTTPException(403, "Scope not granted")
+        scopes = sorted(payload.scopes)
+        # Serialize with legacy registration and disabling via the tenant lock.
+        row = db.scalar(
+            select(m.Client).where(
+                m.Client.tenant_id == tenant, m.Client.client_id == payload.client_id
+            )
+        )
+        action = f"client.register.{request.id}"
+        if row is None:
+            row = m.Client(
+                tenant_id=tenant,
+                owner_user_id=request.owner_user_id,
+                client_id=payload.client_id,
+                name=payload.name,
+                product=request.product,
+                scopes=scopes,
+            )
+            key = save(scope, row, action)
+        else:
+            history = db.execute(
+                select(m.AuditLog.action, m.AuditLog.actor_user_id)
+                .where(
+                    m.AuditLog.tenant_id == tenant,
+                    m.AuditLog.resource_type == m.Client.__tablename__,
+                    m.AuditLog.resource_id == str(row.id),
+                )
+                .limit(2)
+            ).all()
+            if (
+                not row.active
+                or row.owner_user_id != request.owner_user_id
+                or row.product != request.product
+                or row.name != payload.name
+                or row.scopes != scopes
+                or history != [(action, actor.id)]
+            ):
+                raise HTTPException(409, "Client registration conflict")
+            key = row.id
+        return dict(
+            **payload.model_dump(exclude={"scopes"}),
+            id=key,
+            scopes=scopes,
+            credential_issued=False,
+        )
 
     @app.post(root + "/clients", status_code=201)
     def register(payload: Client, scope=clients):

@@ -15,6 +15,14 @@ Under /api/v1/developer/tenants/{tenant_id} the standalone API uses these grants
 - developer.keys permits separately issuing and revoking owned keys. Issuance requires approval and permitted scopes. Only the creation response contains the raw key. Store it securely on receipt. Developer.authenticate checks expiration, revocation, tenant, product, required scope and current eligibility on every call.
 - developer.clients and developer.webhooks also require elevated platform ownership. Client registration targets an approved subject. Webhooks require an authorized event scope and a matching signing reference. They remain disabled and there is no dispatcher. Standalone client records do not issue central OAuth tokens.
 
-The default backend and Flutter screen expose sessions only. The existing web developer portal remains in the host. No automatic production cutover is included.
+The standalone Flutter screen includes independent access review and client registration. The default backend requires injected verification and service adapters to enable these tasks. The existing web developer portal remains in the host. No automatic production cutover is included.
 
 Run python -m unittest discover -s products/developer/backend/tests and use scripts/regression/developer.py only against a fresh loopback developer_tmp database with PGPORT set. Tests use synthetic credentials only.
+
+## Register from an approved request
+
+Copy the request ID after approval. Check the approval in the registration panel, confirm the organisation, applicant and product, and select only the required scopes. Use a stable local client ID. Review the name and permissions before confirming. Elevated owner access and developer.clients are required, and the applicant cannot register their own client through this flow.
+
+Under the tenant prefix, GET /clients/approval?request_id=UUID checks the request and decision audit pair and returns the current policy scopes. POST /clients/registration checks the same evidence and the explicit tenant, owner, requested product and selected scopes again under the tenant lock. It creates a local active client record with a request-bound audit, without creating a key, OAuth token or webhook. The existing POST /clients route is unchanged.
+
+If the response is lost, verify the client record. The same operator can repeat the exact approved submission to recover the receipt. A changed request, different operator, changed client fields, disabled client or inconsistent history cannot reuse that ID. Resolve conflicts before creating another client. Do not paste credentials into client fields.

@@ -102,9 +102,19 @@ Run `python -m scripts.independence.test_domain_order_seed` from the repository 
 
 No claim, approval, membership, licence, registrar action or zone record is created. The recheck covers a single order and its provenance. It does not resolve changes after a snapshot, prove external ownership or authorise a migration.
 
+## Hosting suspended project v1
+
+Run `python -m scripts.independence.test_hosting_project_seed` in a disposable Python environment with the shared and Hosting backends, psycopg and PostgreSQL tools. The fixture uses the standalone project columns, current hosting rules version and the static app defaults from scripts/regression/hosting.py. It models a suspended project after placement has been removed. This synthetic case establishes no real inventory count.
+
+1. Independently verify the frozen host schema, original project UUID, tenant UUID and name, original creator and membership, terms acceptance, timestamps and approved resource limits. The creator must also be the recorded terms acceptor. Active membership alone cannot prove authority at the time. Keep the reviewed manifest outside the repository.
+2. Use `scripts.independence.hosting_project_seed.snapshot` on the trusted offline source. It checks public.hosting_projects against tenants, users and tenant_memberships in a read-only repeatable-read transaction. It rejects non-suspended projects, unexpected rules, attached nodes, domains, hostnames, repositories, custom branches, commands, images, non-default health paths and automatic failover. It checks the foreign key inventory against the host hosting, hosting_operations, hosting_builds, shared_hosting and hosting_webhooks models. A missing, extra or row-filtered dependency relation requires review.
+3. A reference from any reservation, environment variable, deployment, project operation, provisioning workflow, failover attempt, database, credential, source, build or source webhook excludes the project. Only existence is checked. No payload or credential is exported. Independently review relationships outside these declared foreign keys, including historical and external links.
+4. Use `stage(db, batch, approved)` for a dry run with an explicit transaction, a dedicated Hosting target, matching inactive organisation, Hosting account and inactive creator mapping. Application requires `apply=True` and a separate operator UUID. It locks the staging dependencies and inserts the original project plus one provenance event in a savepoint. The caller owns commit or rollback. Conflict or incomplete evidence requires investigation. Never allow writes to a live target.
+5. The rehearsal checks rollback after an audit error, concurrent replay, conflicting IDs and fields, inactive mappings, wrong product rejection and complete table comparison after a dump and restore. The project remains suspended. Its storage is still metered, so keep billing and provisioning offline and review quota effects separately. Rehearse rollback by discarding the isolated target or returning to its verified pre-import snapshot. Do not remove individual records from an existing installation.
+
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Billing has a separate hidden legacy catalog rehearsal. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing has a separate hidden legacy catalog rehearsal. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
@@ -114,12 +124,12 @@ The directory rehearsal applies to 14 products. Billing has a separate hidden le
 | Business Documents | Issuers, document numbering, revisions and encrypted assets |
 | iMail | Mailbox owners, messages, folders, attachment references and queue decisions |
 | Office | Owners, encrypted revisions, key references and access history |
-| Hosting | Tenant projects, placements, databases and pending operations |
+| Hosting | Placed, configured or linked projects, historical permissions, plan and quota approval, databases, sources and pending operations |
 | Domains | Verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
 | Hardware | Devices, site ownership and ordered telemetry |
 | Operations | The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
-| Developer | Application owners, reviewed scopes and revocation history |
+| Developer | The host developer client uses owner_ref and a list of products. Resolve tenant, local subject, per-product scope approvals and revocation history independently before splitting any record. |
 | Security | Local role bindings, reviewer history and policy versions |
 | Identity | Account references, linkage consent and revocation history |
 

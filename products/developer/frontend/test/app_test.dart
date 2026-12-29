@@ -61,6 +61,8 @@ void main() {
         'decision': decision,
       });
       expect(find.textContaining('No credential was created'), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is SelectableText && w.data == row['id']),
+          approve ? findsOneWidget : findsNothing);
       expect(find.text(row['justification']!), findsNothing);
       expect(tester.takeException(), isNull);
     });

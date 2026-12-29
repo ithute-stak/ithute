@@ -10,7 +10,15 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import sessionmaker
 from ithute_shared import ProductSession
 from ithute_developer import create_app
-from ithute_developer.storage import initialize, Account, AuditLog, ApiKey, Request
+from ithute_developer.storage import (
+    initialize,
+    Account,
+    AuditLog,
+    ApiKey,
+    Request,
+    Client,
+    Subscription,
+)
 from ithute_developer.service import Developer, Entitlement, digest
 
 
@@ -28,7 +36,12 @@ def run():
 
     async def verify(token):
         rights = (
-            {"developer.review", "developer.step_up", "platform.owner"}
+            {
+                "developer.review",
+                "developer.step_up",
+                "platform.owner",
+                "developer.clients",
+            }
             if token in {"owner", "self", "other_owner", "low"}
             else {"developer.request", "developer.keys", "developer.read"}
         )
@@ -223,6 +236,38 @@ def run():
         assert db.scalars(select(ApiKey)).one().revoked_at is not None
     print(
         "Independent Developer review scope, outage, audit and decision replay passed"
+    )
+    with TestClient(create_app(service=service, verify=verify)) as client:
+        client.headers["Authorization"] = "Bearer owner"
+        preview = root + "/clients/approval?request_id=" + str(request_id)
+        path = root + "/clients/registration"
+        data = dict(client.get(preview).json(), client_id="local.app", name="Fixture")
+        assert data["scopes"] == ["billing.read"]
+        offline = True
+        assert client.get(preview).status_code == 503
+        assert client.post(path, json=data).status_code == 503
+        offline = False
+        result = race(lambda: client.post(path, json=data), [200, 200])
+        receipt = result.json()
+        assert receipt == dict(data, id=receipt["id"], credential_issued=False)
+        assert client.post(path, json=dict(data, name="Changed")).status_code == 409
+        assert client.post(path, json=data).json() == receipt
+        client.headers["Authorization"] = "Bearer other_owner"
+        assert client.get(preview.replace(str(tenant), str(other))).status_code == 404
+    with sessions() as db:
+        row = db.scalars(select(Client)).one()
+        assert str(row.id) == receipt["id"] and row.owner_user_id == user
+        event = db.scalars(
+            select(AuditLog).where(AuditLog.resource_id == str(row.id))
+        ).one()
+        assert (
+            event.actor_user_id == owner
+            and event.action == f"client.register.{request_id}"
+        )
+        assert db.scalars(select(ApiKey)).one().revoked_at is not None
+        assert db.scalar(select(Subscription)) is None
+    print(
+        "Developer scoped client race and entitlement outage passed without issuing credentials"
     )
     print("Developer request, approval, quota, isolation and revocation races passed")
 
