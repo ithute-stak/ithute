@@ -63,6 +63,7 @@ class ProductAccess:
             raise ValueError("Invalid product")
         self.product = product
         self._verify = verify
+        self.licenses = None
         self._path = os.getenv(f"ITHUTE_{product.upper()}_SESSIONS_FILE")
 
     async def authenticate(self, request: Request) -> ProductSession:
@@ -106,6 +107,8 @@ class ProductAccess:
             session = await self.authenticate(request)
             if session.tenant != tenant_id or permission not in session.permissions:
                 raise HTTPException(403, "Access denied", headers={"Cache-Control":"no-store"})
+            if self.licenses is not None and not self.licenses.permits(session.tenant, permission):
+                raise HTTPException(403, "Feature unavailable", headers={"Cache-Control":"no-store"})
             return session
         return authorize
 

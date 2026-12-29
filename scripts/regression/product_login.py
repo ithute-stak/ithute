@@ -20,11 +20,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.schema import CreateSchema
-from ithute_shared.login import ProductLogin, initialize
+from ithute_shared.login import initialize
+from ithute_shared.settings import ProductSettings
+from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login.storage import metadata, deployment
 from ithute_shared.login.oidc import Identity
 from ithute_shared.login.organisations import Organisations
-from ithute_shared.login.lifecycle import Lifecycle
 from ithute_shared.login.upgrades import apply as upgrade_login, plan as plan_login
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,8 +237,20 @@ def run(secured=False):
         registry.create(tenant, "First fixture")
         registry.create(other_tenant, "Second fixture")
         registries[product] = registry
-        login = ProductLogin(
+        prefix = f"ITHUTE_{product.upper()}_PRODUCT_"
+        settings = ProductSettings.load(
             product,
+            {
+                prefix + "SECURITY": "true" if secured else "false",
+                prefix + "SESSION_SECONDS": str(1200 + i),
+                prefix + "TICKET_SECONDS": str(600 + i),
+                prefix + "SSO": "true",
+                prefix + "ORGANISATIONS": "true",
+                prefix + "ACCOUNT_TICKETS": "true",
+                "ITHUTE_UNRELATED_PRODUCT_SESSION_SECONDS": "invalid",
+            },
+        )
+        login = settings.login(
             db,
             security=security,
             organisations=registry,
@@ -262,8 +275,19 @@ def run(secured=False):
             if product in rights
             else import_module("ithute_" + product).create_app(verify=login)
         )
-        lifecycle = Lifecycle(login)
-        lifecycle.install(app)
+        lifecycle = settings.install_accounts(app, login)
+        assert login.ttl == 1200 + i and lifecycle.lifetime == 600 + i
+        bundle = {item: [item + ".usage"] for item in PRODUCTS}
+        policy = ProductLicenses(
+            product,
+            {"suite": bundle, "single": {product: ["local"]}},
+            [
+                Subscription(tenant, "suite", "active", 0, int(time()) + 3600),
+                Subscription(other_tenant, "single", "trialing", 0, int(time()) + 3600),
+            ],
+        )
+        policy.install(app)
+        assert policy.features(other_tenant) == {"local"}
         client = TestClient(app, base_url=origin, follow_redirects=False)
         clients[product] = client
         base = "/api/v1/" + product
@@ -322,6 +346,14 @@ def run(secured=False):
             grant["subject"] == local
             and grant["permissions"] == [permission]
             and grant["tenant"] == tenant
+        )
+        licensed = client.get(base + "/tenants/" + tenant + "/license", headers=headers)
+        assert licensed.json()["features"] == [product + ".usage"]
+        assert (
+            client.get(
+                base + "/tenants/" + other_tenant + "/license", headers=headers
+            ).status_code
+            == 403
         )
         account_url = base + "/tenants/" + tenant + "/account"
         current = client.get(account_url, headers=headers)
@@ -428,6 +460,8 @@ def run(secured=False):
     if secured:
         print("14 independent security, revocation and SSO MFA flows passed")
     print("14 login schema rollback and retry checks passed")
+    print("14 license, bundle and tenant entitlement checks passed")
+    print("14 product configuration isolation checks passed")
     print("14 organisation isolation and suspension checks passed")
     print("14 registration, recovery, replay and session revocation checks passed")
     print("14 local and federated product flows and 196 audience checks passed")
