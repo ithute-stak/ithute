@@ -31,6 +31,8 @@ def _message(db, receipt, *, lock):
         select(
             box.domain_id,
             box.address,
+            box.created_by_user_id,
+            box.created_at.label("mailbox_created"),
             box.password_changed_at,
             job.source_key,
             job.created_at,
@@ -63,6 +65,11 @@ def _message(db, receipt, *, lock):
             query.add_columns(
                 account.address.label("external_address"),
                 account.provider,
+                account.created_at.label("account_created"),
+                account.auth_type,
+                account.smtp_host,
+                account.smtp_port,
+                account.smtp_security,
             )
             .join_from(job, account, account.id == job.connected_account_id)
             .where(

@@ -533,6 +533,7 @@ def seed_mail(engine):
     from ithute_imail.productivity.scheduler import bind
     from ithute_imail.workers.delivery import Authority
     from ithute_imail.workers.recovery import AcceptanceV1, reconcile_acceptance
+    from ithute_imail.workers.inventory import queue_inventory
 
     key = Fernet.generate_key()
     hosted_secret, provider_secret = secrets.token_hex(20), secrets.token_hex(20)
@@ -672,6 +673,9 @@ def seed_mail(engine):
             for receipt in receipts:
                 source = db.get(m.ScheduledMail, receipt.job)
                 source.status, source.sent_at, source.auth_secret_encrypted = "sent", sent_at, None
+        # Presence of an encrypted field alone cannot verify delivery authority.
+        unresolved = dict(unresolved_queued=3, unresolved_sending=1)
+        assert queue_inventory(restored, engine, tenant) == dict(unresolved, needs_receipt=2)
         for receipt in receipts:
             for wrong in (
                 dict(tenant=uuid4()), dict(mailbox=other), dict(account=uuid4()),
@@ -710,6 +714,7 @@ def seed_mail(engine):
                 assert job.status == "sent" and job.sent_at == sent_at
                 assert job.auth_secret_encrypted is None
                 assert job.attachments_json == payload["attachments_json"]
+        assert queue_inventory(restored, engine, tenant) == dict(unresolved, matching_sent=2)
 
         attempts = []
 

@@ -141,3 +141,17 @@ with disposable() as (fresh, _):
 ```
 
 Repeat with larger fixtures and capture query, CPU and connection wait times before setting service targets. Measure authenticated iMail reads and restricted-role Accounting ledger queries separately. These synthetic runs leave operator acceptance and scores unchanged.
+
+## Authenticated iMail signature reads
+
+From the repository root run `python -m scripts.independence.measure_imail` three times sequentially. Use an isolated environment with iMail and its document engine, the shared test dependencies, FastAPI TestClient and a local redis-server executable. The program creates a fresh password-protected Redis process on loopback with persistence disabled, checks its process ID and shuts it down. It accepts no service address. The sample used Redis 6.2.14 and Python 3.12. IMAP was simulated. No message was fetched or sent.
+
+Each run signs in four synthetic mailbox users with different signatures. Four TestClients share the temporary Redis store. After one warm-up per client, the first client makes 30 serial reads of GET /api/v1/webmail/signature. All four then make ten reads each in parallel. Every response must match that mailbox and carry no-store. The 210 measured reads exclude login, setup, response assertions and the outage drill. Times below are milliseconds.
+
+| Run | Serial median | Serial p95 | Serial max | Parallel median | Parallel p95 | Parallel max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.59 | 11.91 | 16.90 | 11.36 | 46.80 | 79.19 |
+| 2 | 8.21 | 14.54 | 16.02 | 31.25 | 55.44 | 73.92 |
+| 3 | 2.15 | 7.29 | 131.17 | 11.91 | 42.90 | 50.01 |
+
+The drill rejects unauthenticated reads, a wrong password, a foreign account header and a cross-origin update. A signed-out cookie must fail on replay while a second session still works. Stopping Redis must return 503 without leaking the signature. The 131.17 ms serial maximum is retained. This is a settings route with an authenticated session. Inbox rendering, IMAP, attachment download, public networks and production load are outside this measurement.

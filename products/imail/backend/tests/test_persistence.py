@@ -197,6 +197,19 @@ class Persistence(unittest.TestCase):
             self.assertEqual(item.status, "queued")
             self.assertIsNotNone(item.auth_secret_encrypted)
             item.attachments_json = fields["attachments_json"]
+            db.flush()
+            for model, ident, field, changed in (
+                (m.Mailbox, self.owner, "created_by_user_id", uuid4()),
+                (m.ConnectedMailAccount, self.account, "smtp_host", "other.invalid"),
+                (m.ConnectedMailAccount, self.account, "smtp_port", 25251),
+            ):
+                with db.begin_nested() as trial:
+                    setattr(db.get(model, ident), field, changed)
+                    db.flush()
+                    with self.assertRaises(ValueError):
+                        check()
+                    self.assertEqual(item.status, "queued")
+                    trial.rollback()
             self.assertEqual(check(), "reconciled")
             self.assertEqual(check(), "matched")
             self.assertEqual(item.sent_at, now)
@@ -204,6 +217,99 @@ class Persistence(unittest.TestCase):
             db.rollback()
         with self.db.sessions() as db:
             self.assertIsNone(db.get(m.ScheduledMail, receipt.job))
+
+    def test_queue_inventory_counts_each_uuid_once_without_disclosing_messages(self):
+        from ithute_imail.workers.inventory import queue_inventory
+
+        tenant, owner, peer, domain = (uuid4() for _ in range(4))
+        stamp = datetime.now(UTC)
+        jobs = [uuid4() for _ in range(10)]
+        table = m.ScheduledMail.__table__
+        boxes = m.Mailbox.__table__
+
+        def cleanup(engine):
+            with engine.begin() as db:
+                db.execute(table.delete().where(table.c.id.in_(jobs)))
+                db.execute(boxes.delete().where(boxes.c.tenant_id == tenant))
+
+        for current, engine in enumerate((self.db.engine, self.origin)):
+            self.addCleanup(cleanup, engine)
+            with engine.begin() as db:
+                for mailbox in (owner, peer):
+                    db.execute(
+                        boxes.insert().values(
+                            id=mailbox,
+                            tenant_id=tenant,
+                            domain_id=domain,
+                            address=f"{mailbox}@example.test",
+                            local_part=str(mailbox),
+                            created_by_user_id=owner,
+                            password_hash="disabled",
+                            password_changed_at=stamp,
+                            created_at=stamp,
+                        )
+                    )
+                for i, ident in enumerate(jobs):
+                    if i == current:
+                        continue
+                    item = dict(
+                        id=ident,
+                        mailbox_id=owner,
+                        source_key="hosted",
+                        scheduled_at=stamp,
+                        created_at=stamp,
+                        status="queued",
+                        auth_secret_encrypted="opaque",
+                        body_text="Private fixture",
+                        attachments_json=[{"filename": "a", "part": False}],
+                    )
+                    if i == 2 and current:
+                        item["mailbox_id"] = peer
+                    if i == 3 and current:
+                        item["attachments_json"] = [{"filename": "a", "part": 0}]
+                    if i == 4 and current:
+                        item["body_text"] = "Changed"
+                    if i == 5 and current:
+                        item["status"] = "sending"
+                    if i == 6 and current:
+                        item.update(
+                            status="sent", sent_at=stamp, auth_secret_encrypted=None
+                        )
+                    if i == 7:
+                        item["source_key"] = "hosted:draft:1:2"
+                    if i == 8:
+                        item["status"] = "sending"
+                    db.execute(table.insert().values(**item))
+
+        with self.assertRaises(IntegrityError) as failure:
+            with self.db.engine.begin() as db:
+                db.execute(
+                    table.update()
+                    .where(table.c.id == jobs[9])
+                    .values(
+                        connected_account_id=self.account, source_key=str(self.account)
+                    )
+                )
+        self.assertEqual(failure.exception.orig.sqlstate, "23503")
+        expected = dict(
+            restore_only=1,
+            newer_only=1,
+            owner_changed=1,
+            content_changed=2,
+            state_changed=1,
+            needs_receipt=1,
+            unsupported=1,
+            unresolved_queued=1,
+            unresolved_sending=1,
+        )
+        for _ in range(2):
+            self.assertEqual(
+                queue_inventory(self.db.engine, self.origin, tenant), expected
+            )
+        with self.assertRaises(ValueError):
+            queue_inventory(self.db.engine, self.origin, uuid4())
+        with self.assertRaises(ValueError):
+            queue_inventory(self.origin, self.origin, tenant)
 
     def test_migration_matches_models(self):
         from alembic.autogenerate import compare_metadata
