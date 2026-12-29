@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'product_overview.dart';
+import 'session_devices.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 
 /// Product credentials stay in memory and are cleared on scope changes.
@@ -100,6 +101,7 @@ class _ProductSessionState extends State<ProductSessionView> {
   }
 
   Future<void> inspect({String? action}) async {
+    final showSessions = security || challenge;
     var token = issued ?? input.text;
     final data = {'tenant': tenant.text.trim(), 'username': username.text.trim(), 'password': password.text};
     final code = otp.text.trim();
@@ -210,7 +212,8 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (!mounted || generation != attempt) return;
       setState(() {
         if (action != null) issued = token;
-        if (widget.overview != null) {
+        security = showSessions;
+        if (widget.overview != null || (showSessions && issued != null)) {
           verifiedToken = token;
           verifiedTenant = tenant;
         }
@@ -336,6 +339,16 @@ class _ProductSessionState extends State<ProductSessionView> {
                         tenant: verifiedTenant!,
                         token: verifiedToken!,
                         origin: widget.origin ?? Uri.base,
+                        client: widget.client,
+                        onExpired: () => setState(clear),
+                      ),
+                    if (security && issued != null && verifiedTenant != null)
+                      SessionDevices(
+                        key: ValueKey('devices-$generation'),
+                        origin: widget.origin ?? Uri.base,
+                        product: widget.product,
+                        tenant: verifiedTenant!,
+                        token: issued!,
                         client: widget.client,
                         onExpired: () => setState(clear),
                       ),

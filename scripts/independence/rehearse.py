@@ -215,28 +215,81 @@ def snapshot(engine):
     return contents
 
 
+def seed_office(engine):
+    """Check the restored native store with a synthetic key kept outside the dump."""
+    from cryptography.fernet import Fernet, InvalidToken
+    from fastapi import HTTPException
+    from sqlalchemy import MetaData
+    from sqlalchemy.orm import Session
+    from ithute_office.cloud.models import Revision, Snapshot
+    from ithute_office.cloud.store import VersionStore, register_versions
+
+    versions = register_versions(MetaData())
+    versions.create(engine)
+    key = Fernet.generate_key()
+    owner = secrets.token_hex(32)
+    documents_to_check = []
+
+    def service(material):
+        codec = Fernet(material)
+        return VersionStore(
+            versions,
+            lambda value: codec.encrypt(value.encode()).decode(),
+            lambda value: codec.decrypt(value.encode()).decode(),
+        )
+
+    with Session(engine) as db:
+        store = service(key)
+        for kind in ("docx", "xlsx", "pptx"):
+            item = dict(
+                address="fixture@example.invalid",
+                scope=owner,
+                kind=kind,
+                document=uuid4().hex,
+            )
+            for revision in (1, 2):
+                text = f"sample {kind} revision {revision}"
+                page = dict(
+                    title="Example",
+                    text="" if kind == "xlsx" else text,
+                    cells={"A1": text} if kind == "xlsx" else {},
+                )
+                request = Snapshot(
+                    **item, title=text, pages=[page], previous=revision - 1
+                )
+                assert store.write(db, owner, request)["revision"] == revision
+                documents_to_check.append(
+                    (Revision(**item, revision=revision), text, page)
+                )
+        for row in db.execute(select(versions)):
+            assert "sample " not in row.title and "sample " not in row.payload
+
+    def reopen(target):
+        restored = service(key)
+        with Session(target) as db:
+            for request, title, page in documents_to_check:
+                value = restored.read(db, owner, request)
+                assert value["title"] == title and value["pages"] == [page]
+                try:
+                    restored.read(db, secrets.token_hex(32), request)
+                except HTTPException as exc:
+                    assert exc.status_code == 403
+                else:
+                    raise AssertionError("Wrong Office owner accepted")
+            try:
+                service(Fernet.generate_key()).read(db, owner, request)
+            except InvalidToken:
+                pass
+            else:
+                raise AssertionError("Unexpected Office codec accepted")
+
+    return reopen
+
+
 def seed_other(product, engine):
     """Only called against the new databases created in disposable()."""
-    from datetime import datetime, timezone
-    from sqlalchemy import MetaData
-
     if product == "office":
-        from ithute_office.cloud.store import register_versions
-
-        versions = register_versions(MetaData())
-        with engine.begin() as db:
-            versions.create(db)
-            db.execute(
-                versions.insert().values(
-                    owner="fixture",
-                    document=uuid4().hex,
-                    revision=1,
-                    kind="docx",
-                    created=datetime.now(timezone.utc),
-                    title="synthetic-handle",
-                    payload="synthetic-handle",
-                )
-            )
+        return seed_office(engine)
     elif product == "imail":
         from ithute_imail.persistence.models import Base, Mailbox
 
@@ -323,13 +376,14 @@ def native(product, fresh, run):
         paths = [str(src)]
         if product == "business_documents":
             paths.append(str(root / "products/business_documents/engine/src"))
+        reopen = None
         if product in ("identity", "security", "office", "imail", "accounting"):
             if product == "imail":
                 paths.append(str(root / "products/business_documents/engine/src"))
             previous = sys.path[:]
             try:
                 sys.path[:0] = paths
-                seed_other(product, original)
+                reopen = seed_other(product, original)
             finally:
                 sys.path[:] = previous
         else:
@@ -353,6 +407,8 @@ def native(product, fresh, run):
             "native.dump",
         )
         assert before == snapshot(restored)
+        if reopen is not None:
+            reopen(restored)
         return dict(
             product=product, tables=len(before), rows=sum(map(len, before.values()))
         )
@@ -368,8 +424,13 @@ if __name__ == "__main__":
     products = tomllib.loads(catalog.read_text())["products"]
     assert len(products) == 14
     with disposable() as (fresh, run):
-        if sys.argv[1:] == ["--native"]:
-            for product in products:
+        if sys.argv[1:2] == ["--native"]:
+            selection = sys.argv[2:] or list(products)
+            if len(set(selection)) != len(selection) or not set(selection) <= set(
+                products
+            ):
+                raise ValueError("Expected distinct catalog products")
+            for product in selection:
                 print(json.dumps(native(product, fresh, run)), flush=True)
         elif len(sys.argv) == 1:
             for product in products:

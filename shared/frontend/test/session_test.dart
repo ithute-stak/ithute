@@ -64,6 +64,69 @@ void main() {
     });
   }
 
+  testWidgets('only another session can be signed out after confirmation', (tester) async {
+    const remote = '0123456789abcdef0123456789abcdef';
+    const current = 'abcdef0123456789abcdef0123456789';
+    const path = '/api/v1/billing/tenants/a/security/sessions';
+    var deleted = 0;
+    var lists = 0;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/methods')) {
+        return http.Response('{"local":true,"security":true}', 200);
+      }
+      if (request.url.path.endsWith('/login')) {
+        return http.Response('{"token":"local.billing.synthetic"}', 200);
+      }
+      expect(request.followRedirects, isFalse);
+      expect(request.headers['Authorization'], 'Bearer local.billing.synthetic');
+      if (request.url.path.endsWith('/session')) return grant('billing');
+      if (request.method == 'DELETE') {
+        expect(request.url.path, '$path/$remote');
+        deleted++;
+        return http.Response('{"revoked":true}', 200);
+      }
+      expect(request.url.path, path);
+      lists++;
+      return http.Response(jsonEncode([
+        {'id': current, 'issued': 1000, 'device': 'linux',
+          'current': true, 'method': 'password', 'mfa': true},
+        if (deleted == 0)
+          {'id': remote, 'issued': 900, 'device': 'android',
+            'current': false, 'method': 'sso', 'mfa': true},
+      ]), 200);
+    });
+    addTearDown(client.close);
+    Future<void> press(String label) async {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    await tester.pumpWidget(view(client));
+    await press('Sign in to this product');
+    for (final field in ['a', 'member', 'test password'].asMap().entries) {
+      await tester.enterText(find.byType(TextField).at(field.key), field.value);
+    }
+    await press('Sign in');
+    expect(lists, 0);
+    await press('Active sessions');
+    expect(find.text('Linux · This session'), findsOneWidget);
+    expect(find.text('Sign out this device'), findsOneWidget);
+    expect(find.textContaining(remote), findsNothing);
+    await press('Sign out this device');
+    await press('Cancel');
+    expect(deleted, 0);
+    await press('Sign out this device');
+    await press('Confirm sign-out');
+    expect(deleted, 1);
+    expect(lists, 2);
+    expect(find.text('Other session signed out.'), findsOneWidget);
+    expect(find.text('Android'), findsNothing);
+    expect(find.text('Linux · This session'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('scoped bearer request and clearing', (tester) async {
     final client = MockClient((request) async {
       expect(

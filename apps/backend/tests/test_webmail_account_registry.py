@@ -21,9 +21,9 @@ def accounts():
         token = secrets.token_urlsafe(48)
         key = _session_key(token)
         keys.extend([key, registry._owner_key(token)])
-        store.setex(key, 300, json.dumps({
+        store.set(key, json.dumps({
             "address": address, "password": encrypt_secret("test-only-password"),
-        }))
+        }), ex=300)
         return token
     yield store, browser, session
     if keys:

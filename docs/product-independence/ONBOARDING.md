@@ -32,6 +32,10 @@ The eleven shared Flutter clients provide a scoped read-only overview when their
 5. Complete the first task above with optional providers unavailable. For a suite evaluation, enable one explicit integration at a time, link identities with consent and repeat the task with a simulated outage. Keep a local sign-in path. Never reuse a product token across applications.
 6. Check recovery, support access, keyboard navigation, narrow-screen layout and accessible labels with the customer-facing interface. Record evidence per product, including any actions available only through API clients.
 
+## Reviewing signed-in devices
+
+When product security is enabled, use the shared password sign-in or complete the product MFA challenge. Open **Active sessions** to load the list from this product. Check the device, method, local sign-in time and MFA status. The current session is marked and has no remote sign-out control. On another device entry, choose **Sign out this device**, review the prompt and confirm or cancel. If the service cannot confirm the action, refresh the list before trying again. The main **Sign out** control ends the current product session. Other products and the central Identity session are separate.
+
 ## Handoff and exit
 
 Record the evaluated commit, product and tenant, tested tasks, provider assumptions, unresolved gaps, exact licence scope and who owns support and recovery. Before any commercial handoff, agree on retention, export format, access revocation, service levels and escalation channels. A trial may end by disabling its grants and revoking its synthetic sessions. Preserve records and audit history. Never remove customer data as part of the exercise.

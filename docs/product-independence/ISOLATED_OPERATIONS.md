@@ -71,11 +71,13 @@ With PostgreSQL's btree_gist extension available, each backend's dependencies an
 | Mail Operations | 9 | 6 | Mail routing and review fixture |
 | Operations | 6 | 14 | Incidents and audit records |
 | iMail | 15 | 1 | Mailbox metadata only, no live mail store |
-| Office | 1 | 1 | Synthetic version handles only, no real codec |
+| Office | 1 | 6 | Two encrypted revisions of each supported Office format |
 | Identity | 9 | 5 | Local login and security records |
 | Security | 9 | 5 | Local login and security records |
 
-These local results came from separate fixture runs. The local PostgreSQL distribution lacked btree_gist. The native check failed at Accounting's first migration, as required. Keep the extension prerequisite. The Accounting standalone CI script additionally snapshots each accounting table after its database regressions, restores the dump to a fresh database and compares both snapshots. Check the exact job result before reporting success.
+The 13 results above were reproduced in a single run. To exercise a subset, supply distinct catalog names after --native. The Office drill uses a disposable Fernet key retained outside the dump and reopens every revision through the native VersionStore. A different owner and an unrelated key are rejected. This does not demonstrate recovery from an external key service. 
+
+The local PostgreSQL distribution lacked btree_gist. The native check failed at Accounting's first migration, as required. Keep the extension prerequisite. The Accounting standalone CI script additionally snapshots each accounting table after its database regressions, restores the dump to a fresh database and compares both snapshots. The comparison passed at 999388e in the standalone Accounting job.
 
 ## Source kit verification
 
