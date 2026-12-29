@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-from ithute_shared import ProductSession
+from ithute_shared import ProductSession, ProductAccess
 from ithute_shared.login import ProductLogin
 from ithute_shared.login.lifecycle import Lifecycle, initialize as install_tickets
 from ithute_shared.login.organisations import Organisations, initialize
@@ -83,3 +83,18 @@ class OrganisationTests(TestCase):
         with self.assertRaises(ValueError):
             lifecycle.redeem("one", "recover", ticket, secret)
         self.assertTrue(self.login.local("one", "user", secret))
+
+    def test_direct_access_composition(self):
+        app = FastAPI()
+        ProductAccess("billing", self.login).install(app)
+        path = "/api/v1/billing/tenants/one/organisation"
+        with TestClient(app) as client:
+            response = client.get(path, headers={"Authorization": "Bearer one"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["name"], "First company")
+        self.assertEqual(
+            sum(
+                route.path.endswith("/{tenant_id}/organisation") for route in app.routes
+            ),
+            1,
+        )

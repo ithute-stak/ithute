@@ -115,6 +115,8 @@ class ProductAccess:
         if isinstance(self._verify, ProductLogin):
             from .login.routes import install
             install(app, self, self._verify)
+            if self._verify.organisations is not None:
+                self._verify.organisations.install(app, self)
 
         @app.get(f"/api/v1/{self.product}/session")
         async def current(request: Request):

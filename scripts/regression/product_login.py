@@ -324,7 +324,9 @@ def run(secured=False):
             and grant["tenant"] == tenant
         )
         profile = base + "/tenants/" + tenant + "/organisation"
-        assert client.get(profile, headers=headers).json()["name"] == "First fixture"
+        result = client.get(profile, headers=headers)
+        assert result.status_code == 200, (product, result.status_code)
+        assert result.json()["name"] == "First fixture"
         denied = client.get(
             base + "/tenants/" + other_tenant + "/organisation", headers=headers
         )

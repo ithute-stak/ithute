@@ -90,8 +90,6 @@ class ProductLogin:
             raise ValueError("Wrong product")
         access = ProductAccess(product, self)
         access.install(app)
-        if self.organisations is not None:
-            self.organisations.install(app, access)
         return access
 
     def provision(
