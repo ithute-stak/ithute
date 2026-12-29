@@ -273,6 +273,49 @@ def verify_private_services(client, login, other_tenant):
     assert client.get(path, headers=headers).status_code == 401
 
 
+def verify_workers(engine, product, tenant):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ithute_shared.integrations import Event, Integrations, Receipt, Result
+    from ithute_shared.workers import Worker, metadata as workers, owner, jobs
+    from sqlalchemy import select
+
+    schema = "fixture_workers_" + product
+    storage = engine.execution_options(schema_translate_map={"product_workers": schema})
+    with storage.begin() as db:
+        db.execute(CreateSchema(schema))
+        workers.create_all(db, checkfirst=False)
+        db.execute(owner.insert().values(product=product))
+
+    routes = Integrations(product, timeout=1)
+    event = Event(product, tenant, "fixture", "notice.created", uuid4())
+    seen = set()
+
+    async def receive(item):
+        assert item == event
+        seen.add(item)
+        return Receipt(item, Result.ACCEPTED)
+
+    routes.register(tenant, "fixture", "notice.created", receive)
+    now = 100
+    worker = Worker(storage, routes, attempts=3, lease_seconds=5, clock=lambda: now)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        created = list(pool.map(worker.enqueue, (event, event)))
+        assert sum(created) == 1
+        claimed = list(pool.map(lambda _: worker.claim(), range(2)))
+        assert claimed.count(None) == 1
+    stale = next(item for item in claimed if item is not None)
+    now += 5
+    assert asyncio.run(worker.run_once())
+    assert not worker.finish(stale, Result.ACCEPTED)
+    assert seen == {event}
+    with storage.connect() as db:
+        assert db.execute(select(jobs.c.state)).scalar_one() == "done"
+    assert not worker.enqueue(event)
+    assert not worker.claim()
+
+
 def run(secured=False):
     database = "guard_login_tmp" if secured else "login_tmp"
     port = int(os.environ["PGPORT"])
@@ -382,6 +425,7 @@ def run(secured=False):
         policy.install(app)
         inbox = ProductInbox(login)
         inbox.install(app)
+        verify_workers(engine, product, tenant)
         mount_private_services(app, login, inbox, engine)
         notice = inbox.post(tenant, local, "fixture", "Ready", "Local only")
         assert inbox.post(tenant, local, "fixture", "Ready", "Local only") == notice
@@ -574,6 +618,7 @@ def run(secured=False):
     if secured:
         print("14 independent security, revocation and SSO MFA flows passed")
     print("14 login schema rollback and retry checks passed")
+    print("14 integration and concurrent worker recovery checks passed")
     print("14 private file and reporting checks passed")
     print("14 private notification checks passed")
     print("14 license, bundle and tenant entitlement checks passed")
