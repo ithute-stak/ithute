@@ -5,13 +5,6 @@ from dataclasses import replace
 from pathlib import Path
 import tomllib
 from uuid import UUID, uuid4
-from sqlalchemy import text, select
-from ithute_shared.login import initialize
-from ithute_shared.login.organisations import initialize as registry, organisations
-from ithute_shared.security import initialize as controls
-from ithute_shared.security.storage import events
-from .organisation_seed import stage, snapshot
-from .rehearse import disposable
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +18,15 @@ def reject(fn):
 
 
 def run():
+    # Packaging discovery runs before the database dependencies are installed.
+    from sqlalchemy import text, select
+    from ithute_shared.login import initialize
+    from ithute_shared.login.organisations import initialize as registry, organisations
+    from ithute_shared.security import initialize as controls
+    from ithute_shared.security.storage import events
+    from .organisation_seed import stage, snapshot
+    from .rehearse import disposable
+
     if not __debug__:
         raise RuntimeError("Assertions required")
     products = tomllib.loads((ROOT / "products/catalog.toml").read_text())["products"]
