@@ -151,6 +151,16 @@ Placement, package and queue simulations initially raised unhandled connection e
 
 The [explicit profile rehearsal](PHASE_71_SEEDS.md) passed locally on isolated PostgreSQL with two approved synthetic tenant and profile pairs out of three. Wrong product, missing inactive organisation or account, owner and field conflicts, rollback, concurrent replay, separate restore and matching audit counts were exercised. The existing directory importer was used as a dependency and remains unchanged. No account was activated. Run this module explicitly because the packaging job only discovers unit tests.
 
+## Verified at 1ccc7a1
+
+All 16 workflows and 20 architecture jobs passed. Host backend passed 1,168 with three warnings, native and Chrome passed 18 and 117, shared backend and Flutter passed 58 and 23. Both login modes passed 196 audience checks and 14 issuer sign-out and unlink checks each. The security run passed 14 MFA flows. The Hosting, Domains and Mail Operations unit jobs passed 7, 8 and 11 backend tests. The profile import test runs separately on disposable PostgreSQL.
+
+## Phase 70 client reviews and Phase 71 thread rehearsal
+
+The shared editor now accepts fixed nested paths and an optional display permission. Mail Operations adds a separate approval screen. Hosting checks database reservations and project placement. Domains compares registrar status, ownership and draft revision. These client changes passed local Dart syntax checks. Verify the widget tests in CI before adjusting the matrix.
+
+The explicit [thread rehearsal](PHASE_71_SEEDS.md) passed locally. Inactive actor scope, internal-note privacy, number collisions, incomplete threads, transaction rollback, forced child failure, concurrent insert, readback and separate restore were exercised. Remaining ownership mappings require individual review. No activation, communication or production migration occurred.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

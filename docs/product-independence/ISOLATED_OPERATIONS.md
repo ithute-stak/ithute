@@ -127,3 +127,9 @@ With the shared package, PostgreSQL tools and product dependencies installed, ru
 - Mail Operations needs a fresh tenant queue snapshot. A user with `mail.queue.review` can request an action. Another user with `mail.queue.approve` lists pending requests at `GET /queue/reviews` under the tenant prefix and posts the exact snapshot, queue ID, action and decision (approved or rejected) to `/queue/reviews/decision`. The tenant account lock serializes decisions. The audit entry is the decision record. Retain audit history with the requests. The service never dispatches from an approval. A separate fixture simulates a lost transport reply. Treat an uncertain outcome as unresolved and reconcile before retrying.
 
 The placement, package and queue callbacks translate operating system connectivity failures to 503. Restore checks compare native table contents, including the resulting audit records. They do not restore provider state.
+
+## Review interface checks
+
+Run `flutter test` inside `shared/frontend` and each of the Hosting, Domains and Mail Operations frontend directories after installing their declared dependencies. Check provider outages, inconsistent revisions, project placement, ambiguous database names, stale queue snapshots, narrow screens, pending-list pagination, cancellation and expired sessions. The Mail Operations editor uses a fixed tenant route with no redirects. Its client grant check controls visibility. The server independently checks permission, tenant and reviewer identity.
+
+The Hosting lookup suppresses hostnames, usernames and raw provider messages in the view. The underlying authenticated listing API still carries connection metadata for compatibility. Domains compares the claimed revision with an unpublished local draft. It does not inspect authoritative public DNS.

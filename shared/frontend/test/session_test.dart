@@ -213,6 +213,47 @@ void main() {
     expect(writes.length, 1);
   });
 
+  for (final permitted in [true, false]) {
+    testWidgets('fixed nested route follows editor grants $permitted', (tester) async {
+      ProductSave? submitDecision;
+      final writes = <http.Request>[];
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/session')) {
+          final data = jsonDecode(grant('sample').body) as Map<String, dynamic>;
+          data['permissions'] = [if (permitted) 'review'];
+          return http.Response(jsonEncode(data), 200);
+        }
+        writes.add(request);
+        return http.Response('{}', 200);
+      });
+      addTearDown(client.close);
+      await tester.pumpWidget(ProductSessionView(
+        product: 'sample',
+        title: 'Sample',
+        origin: Uri.parse('https://example.test'),
+        client: client,
+        editor: ProductEditor('queue', (read, send) {
+          submitDecision = send;
+          return const Text('Decide');
+        }, path: const ['reviews', 'decision'], permission: 'review'),
+      ));
+      await submit(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Decide'), permitted ? findsOneWidget : findsNothing);
+      if (permitted) {
+        await submitDecision!({'decision': 'approved'});
+        expect(writes.single.url.path, '/api/v1/sample/tenants/a/queue/reviews/decision');
+        expect(writes.single.followRedirects, isFalse);
+      } else {
+        expect(submitDecision, isNull);
+        expect(writes, isEmpty);
+      }
+      await tester.tap(find.text('Clear session'));
+      await tester.pumpAndSettle();
+      if (permitted) await expectLater(submitDecision!({}), throwsFormatException);
+    });
+  }
+
   testWidgets('tenant validation covers every row of product lists', (tester) async {
     late ProductRead read;
     var calls = 0;

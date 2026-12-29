@@ -54,13 +54,21 @@ The source contract is `CustomerProfile` in `apps/backend/app/models/business.py
 4. Call `stage(connection, batch, approved)` in a caller-owned target transaction. Reconcile counts, IDs, ownership, billing address, contacts, registration and tax strings including leading zeros, null values and both original timestamps. Only exact matches are retained. A conflict blocks the batch.
 5. In a disposable rehearsal, repeat with `apply=True` and an explicit operator UUID. The module locks the target deployment, organisations, accounts and matching profiles. It inserts missing profiles and local audit entries within a savepoint. Reconcile all fields before accepting the transaction. Roll back if counts or permissions differ. Restore to a separate clean target to verify recovery after commit. Never remove source records.
 
+## Customer Operations support threads v1
+
+Run `python -m scripts.independence.test_support_thread_seed` explicitly with the profile test prerequisites. This rehearsal uses one approved ticket from two synthetic tenants. It tests a two-message thread with a customer message and an internal note. Customer and staff views are exercised through the product service, including after a separate PostgreSQL restore. The test does not sign users in or assign permissions.
+
+The host support tables in `apps/backend/app/models/business.py` map to `SupportTicket` and `SupportTicketMessage` in the Customer Operations store. Use `scripts.independence.support_thread_seed` only with a trusted frozen source and separately approved `ScopeV1`. Record the exact tenant and ticket UUIDs, all actor IDs, all message IDs and the internal subset. The source snapshot reads no credentials or user table. A mismatch in ownership, visibility, participants or message set blocks the batch. Existing inactive local subject IDs must match the approved UUIDs in the same inactive organisation, with a pre-existing product account. Escalate unresolved legacy staff mappings for review. Never invent a replacement author or silently expose an internal note.
+
+Use `snapshot(source, scope)` and review `stage(connection, batch, scope)` in a target transaction. Compare status, priority, ticket number, assignment, timestamps, text and message counts privately. Require explicit operator authorisation before the apply option. Exact replay inserts nothing. A partial target, mismatched child, changed field or collision stops the import. The parent, children and one audit record share a savepoint. An injected child constraint failure left all three tables empty. Preserve the original source and target backup. This test does not cover real attachments, production data, changing source snapshots or staff identity mapping.
+
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. The profile mapping covers one entity in one product. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Profiles and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
-| Customer Operations | Applications, support ticket actors and message threads |
+| Customer Operations | Applications, verified staff identity links, attachments and changes after the snapshot |
 | Accounting | Companies, posting periods, accounts, journals and reconciled balances |
 | Billing | Plan versions, subscriptions, invoice lines and usage history |
 | Business Documents | Issuers, document numbering, revisions and encrypted assets |

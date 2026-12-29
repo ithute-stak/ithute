@@ -20,7 +20,12 @@ typedef ProductSave = Future<Map<String, dynamic>> Function(Map<String, dynamic>
 class ProductEditor {
   final String resource;
   final Widget Function(ProductRead read, ProductSave save) build;
-  const ProductEditor(this.resource, this.build);
+  final List<String> path;
+  final String? permission;
+  const ProductEditor(this.resource, this.build, {
+    this.path = const [],
+    this.permission,
+  });
 }
 
 class ProductRejected implements Exception {
@@ -83,6 +88,7 @@ class _ProductSessionState extends State<ProductSessionView> {
   int generation = 0;
   String? account;
   String? reviewer;
+  Set<String> permissions = const {};
   String? error;
   bool busy = false;
 
@@ -101,6 +107,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     issued = verifiedToken = verifiedTenant = null;
     local = sso = false;
     reviewer = account = error = null;
+    permissions = const {};
     busy = false;
   }
 
@@ -129,7 +136,7 @@ class _ProductSessionState extends State<ProductSessionView> {
       (resource, query) => exchange(scope, resource, query);
 
   ProductSave scopedSave(int scope, ProductEditor editor) =>
-      (fields) => exchange(scope, [editor.resource], const {}, fields);
+      (fields) => exchange(scope, [editor.resource, ...editor.path], const {}, fields);
 
   Future<Map<String, dynamic>> exchange(
     int scope, List<String> resource, Map<String, String> query,
@@ -317,7 +324,8 @@ class _ProductSessionState extends State<ProductSessionView> {
         if (action != null) issued = token;
         security = showSessions;
         final rights = body['permissions'];
-        if (rights is List && rights.contains('guard.review')) reviewer = subject;
+        permissions = rights is List ? rights.whereType<String>().toSet() : const {};
+        if (permissions.contains('guard.review')) reviewer = subject;
         if (reviewer != null || widget.overview != null || widget.workspace != null || widget.editor != null || (showSessions && issued != null)) {
           verifiedToken = token;
           verifiedTenant = tenant;
@@ -436,7 +444,9 @@ class _ProductSessionState extends State<ProductSessionView> {
                     ),
                   ] else ...[
                     if (busy) const CircularProgressIndicator(semanticsLabel: 'Checking session'),
-                    if (widget.editor != null && verifiedToken != null)
+                    if (widget.editor != null && verifiedToken != null &&
+                        (widget.editor!.permission == null ||
+                            permissions.contains(widget.editor!.permission)))
                       KeyedSubtree(
                         key: ValueKey('editor-$generation'),
                         child: widget.editor!.build(

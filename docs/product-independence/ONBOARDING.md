@@ -74,4 +74,6 @@ Use the [16-category audit](MASTER_PLAN.md) to assess each product separately. A
 - For a domain order, check registrar progress separately from the TXT challenge. A completed order does not prove domain control. Check the draft zone only after verification.
 - For a deferred mail item, use separate requester and approver accounts. Assign `mail.queue.approve` explicitly to a designated reviewer. Approval records intent only. It does not send or delete messages. If the snapshot changes, collect a fresh review.
 
-These are API and operator workflows. The simulated adapters cannot provision infrastructure or establish provider readiness.
+In Hosting, enter the exact database name or request ID and select **Check reservation**. Use the ID to distinguish duplicate names. In Domains, select **Check domain order** with a bare domain name to compare orders with the separate ownership and draft status. In Mail Operations, authorised reviewers can load outstanding queue reviews, select a decision, then confirm or cancel. Unconfirmed decisions require reconciliation before retrying.
+
+The simulated adapters cannot provision infrastructure or establish provider readiness.
