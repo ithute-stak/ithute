@@ -251,6 +251,12 @@ On 71ec4ba the same autosave test failed in both browser jobs. Fourteen of 16 wo
 - iMail compared nine rows across 15 tables and reconciled two simulated post-backup acceptances without replay. The trial covered rollback, concurrency, body, attachment and tenant mismatches. Missing or ambiguous evidence never confirms a send. Seven local persistence tests passed using the pinned Alembic 1.20.0 after adding the isolated dependency directory to the test path. No external receipt verification or live delivery took place.
 - The Starlette TestClient deprecation remains. Local Dart syntax, three packaging tests and focused dependency checks passed. Verify all Flutter behavior and the full workflow matrix against the new head. Local Accounting still lacks btree_gist. See ISOLATED_OPERATIONS.md for the additional offline drills.
 
+## Phase 70 workflow sampling across the catalog
+
+- [1a8bee2](https://github.com/ithute-stak/ithute/commit/1a8bee27b24d176ee585e1e66feb5469486b3078) passed all 16 workflows and 20 architecture jobs. Host regression passed 1,168 cases with three warnings. Flutter passed 18 native and 117 Chrome tests. Shared passed 60 backend and 26 Flutter cases. Both 196-pair audience checks and 14 product MFA flows passed. Security passed six backend and nine widget cases including the 320px requester. Seven iMail persistence cases and Accounting restored runtime checks passed.
+- The separate local recovery run reconciled 406 rows across 95 tables in 13 disposable product databases. Local Accounting restore still needs btree_gist. The Accounting directory sample does not exercise that extension.
+- See [workflow timings](PERFORMANCE.md) for the two orderings, sample sizes and isolation checks. Run the sampler separately from CI with disposable PostgreSQL. The Starlette TestClient deprecation remains. Full iMail request times, ledger reads and larger datasets remain open. No readiness score changes.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

@@ -70,4 +70,74 @@ The expanded `python -m scripts.independence.measure_workflows` run requires the
 
 This run kept the same 30 serial and 40 concurrent reads, four warm-ups per product and one new database per product. The first three operations used the earlier fixture sizes. Identity listed two active sessions and excluded a second tenant. Security summarized a simulated 25-signal window. Billing checked a local synthetic subscription and simulated meter. Operations looked up one of 25 servers with identical hostnames in two tenants and different thresholds. Hosting counted 24 pending reservations and excluded one cancelled request. No other local test suite ran alongside the timings. No production latency, throughput or readiness score follows from these measurements.
 
-Dedicated workflow timings remain outstanding for Accounting, Business Documents, Domains, iMail, Mail Operations and Office.
+## Catalog workflow sample following 1a8bee2
+
+Run `python -m scripts.independence.measure_workflows` from the repository root with assertions enabled in a disposable environment. Include all 14 backend packages, the Business Documents engine, cryptography and the shared test dependencies above. Use only the temporary cluster created by the script. It accepts no connection string. This run used PostgreSQL 16.2 and no concurrent test suite. The script checks the product set against the catalog before allocating databases.
+
+Each product used its own database. Four warm-ups precede 30 serial reads and four parallel lanes of ten reads each. All 980 timed reads passed. Times are milliseconds. The final row measures a different layer and should be evaluated separately.
+
+| Product | Serial median | Serial p95 | Serial max | Parallel median | Parallel p95 | Parallel max |
+|---|---:|---:|---:|---:|---:|---:|
+| Customer Operations | 19.13 | 28.71 | 30.80 | 53.70 | 78.94 | 97.05 |
+| Developer | 18.12 | 27.09 | 27.23 | 65.06 | 97.55 | 108.59 |
+| Hardware | 19.12 | 25.30 | 28.28 | 60.87 | 83.38 | 98.13 |
+| Identity | 17.75 | 29.57 | 31.96 | 72.45 | 187.71 | 208.03 |
+| Security | 7.81 | 11.73 | 17.27 | 29.09 | 61.48 | 71.08 |
+| Billing | 21.03 | 54.01 | 97.54 | 58.47 | 230.43 | 240.41 |
+| Operations | 20.23 | 69.02 | 108.01 | 53.97 | 72.11 | 97.88 |
+| Hosting | 30.95 | 37.78 | 43.54 | 76.77 | 102.88 | 106.04 |
+| Domains | 23.91 | 36.97 | 46.12 | 62.05 | 177.01 | 197.62 |
+| Business Documents | 28.18 | 43.01 | 91.94 | 69.44 | 106.79 | 120.73 |
+| Mail Operations | 13.87 | 26.96 | 27.10 | 48.09 | 89.52 | 97.25 |
+| Office | 15.12 | 18.03 | 20.78 | 52.36 | 84.94 | 109.74 |
+| Accounting | 14.34 | 20.67 | 22.35 | 31.29 | 62.23 | 86.47 |
+| iMail (storage only) | 7.26 | 11.57 | 95.72 | 14.64 | 41.45 | 45.68 |
+
+The first 13 rows cover 910 in-process TestClient requests. Each product uses a local login and four clients sharing that session. Successful responses must have the expected scoped data and a no-store policy. After timing, each fixture checks foreign access (404 for Accounting and 403 elsewhere) and a revoked session (401). Login time is excluded. The first eight fixtures use the workloads above.
+
+- Domains lists 25 draft records, checking the TTL and revision and excluding record contents.
+- Business Documents reads 25 delivery notes for a subject with different owners in two organisations. The fixture stores encrypted documents.
+- Mail Operations reads 25 deferred identifiers from a simulated queue, with two identifiers in the other organisation.
+- Office opens revision two of an encrypted Word document. Two owners share the same synthetic address and document ID. The returned text and scope must belong to the requested owner.
+- Accounting reads a configured company by ID. The viewer has two grants and a session limited to one company. This excludes ledger work and restored runtime privileges.
+
+The 70 iMail reads time a new SQLAlchemy session and a mailbox-scoped scheduled message lookup through the repository. Each read checks the cancelled state, body and three-byte attachment. The fixture separately rejects a foreign mailbox and hides a foreign job. This excludes HTTP, authentication, Redis and mail transport.
+
+## Reverse-order validation
+
+Run `python -m scripts.independence.measure_workflows --reverse` in a fresh temporary cluster. The same 980 reads and access checks passed, starting with iMail and finishing with Customer Operations. Rows below follow the first table for comparison.
+
+| Product | Serial median | Serial p95 | Serial max | Parallel median | Parallel p95 | Parallel max |
+|---|---:|---:|---:|---:|---:|---:|
+| Customer Operations | 17.48 | 25.37 | 28.09 | 45.08 | 96.01 | 114.14 |
+| Developer | 22.12 | 30.78 | 32.23 | 58.17 | 106.11 | 142.60 |
+| Hardware | 20.20 | 43.79 | 135.02 | 63.11 | 99.76 | 101.88 |
+| Identity | 21.57 | 27.59 | 29.01 | 56.52 | 86.35 | 117.33 |
+| Security | 11.08 | 19.95 | 22.35 | 26.54 | 61.13 | 70.73 |
+| Billing | 24.49 | 49.78 | 167.63 | 51.70 | 95.50 | 119.09 |
+| Operations | 28.27 | 55.87 | 107.42 | 61.08 | 108.01 | 128.03 |
+| Hosting | 32.04 | 61.38 | 89.77 | 76.90 | 117.71 | 147.89 |
+| Domains | 32.05 | 93.07 | 104.77 | 66.33 | 99.76 | 111.75 |
+| Business Documents | 24.66 | 35.46 | 37.18 | 57.34 | 408.84 | 419.70 |
+| Mail Operations | 16.25 | 24.42 | 26.09 | 42.48 | 75.99 | 81.15 |
+| Office | 20.62 | 108.99 | 118.24 | 56.33 | 86.23 | 89.40 |
+| Accounting | 11.84 | 20.03 | 52.46 | 47.56 | 80.83 | 98.35 |
+| iMail (storage only) | 3.86 | 7.87 | 11.10 | 11.26 | 38.12 | 78.78 |
+
+The highest parallel HTTP p95 shifted from Billing (230.43 ms) to Business Documents (408.84 ms). Three isolated repeats of the Business Documents fixture produced parallel p95 values of 143.58, 108.88 and 113.18 ms. All 210 extra reads passed. The slower observation is retained. These samples cannot establish the cause of the variation.
+
+To repeat that focused check with the same disposable setup, run the following with assertions enabled from the repository root.
+
+```python
+from scripts.independence.measure_workflows import disposable, measure
+
+with disposable() as (fresh, _):
+    for i in range(3):
+        engine = fresh(f"workflow_documents_{i}")
+        try:
+            print(measure("business_documents", engine))
+        finally:
+            engine.dispose()
+```
+
+Repeat with larger fixtures and capture query, CPU and connection wait times before setting service targets. Measure authenticated iMail reads and restricted-role Accounting ledger queries separately. These synthetic runs leave operator acceptance and scores unchanged.
