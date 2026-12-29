@@ -133,3 +133,13 @@ The placement, package and queue callbacks translate operating system connectivi
 Run `flutter test` inside `shared/frontend` and each of the Hosting, Domains and Mail Operations frontend directories after installing their declared dependencies. Check provider outages, inconsistent revisions, project placement, ambiguous database names, stale queue snapshots, narrow screens, pending-list pagination, cancellation and expired sessions. The Mail Operations editor uses a fixed tenant route with no redirects. Its client grant check controls visibility. The server independently checks permission, tenant and reviewer identity.
 
 The Hosting lookup suppresses hostnames, usernames and raw provider messages in the view. The underlying authenticated listing API still carries connection metadata for compatibility. Domains compares the claimed revision with an unpublished local draft. It does not inspect authoritative public DNS.
+
+## Accounting statement checks
+
+In products/accounting/backend, run the unit suite with the package installed and then run `bash tests/postgres.sh` in a fresh isolated PostgreSQL development environment with btree_gist. The latter creates its own loopback cluster. Confirm it compares all restored tables, rejects elevated runtime privileges and compares the same viewer's period and closing results in source and restore. The script also compares statement fields with the existing ledger reports. Run Flutter tests from products/accounting/frontend.
+
+Only an existing authenticated company grant can read the new GET operation at `/api/v1/accounting/companies/{company_id}/statements`. Both starts and ends are required dates. A single aggregate query reads posted entries for the company and rejects inconsistent currencies or unbalanced results. Values ending in _minor are signed decimal integer strings. Do not convert them to floating point. Missing data access does not imply a zero balance.
+
+## Separate Office recovery material
+
+Run `python -I scripts/independence/rehearse.py --native office` in a disposable environment. The fixture generates a fresh content key and a separate recovery key in memory. The restore path receives a wrapped content key and the recovery material outside the database archive. It opens both owners' content under overlapping document IDs, validates all six primary revisions and three secondary copies, and rejects unrelated keys or owner scopes. This simulates key recovery in one process. No real escrow service, key custodian or browser has been tested.

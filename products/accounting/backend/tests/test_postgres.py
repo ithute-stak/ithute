@@ -272,6 +272,9 @@ class DatabaseTests(PostgresCase):
             client.get(f"{path}/{self.a.company.id}", headers=headers).status_code, 404
         )
         self.assertEqual(client.get(chart, headers=headers).status_code, 404)
+        report = f"{path}/{self.a.company.id}/statements"
+        self.assertEqual(client.get(report, headers=headers,
+            params={"starts": str(JAN.starts), "ends": str(JAN.ends)}).status_code, 404)
         self.assertEqual(len(client.get(path, headers=headers).json()), 2)
         with self.assertRaises(PermissionError), transaction(self.api, self.a):
             self.fail()
@@ -417,6 +420,39 @@ class LedgerTests(PostgresCase):
     def approve(self, jid):
         with self.books(self.approver) as books:
             books.ledger.approve(jid)
+
+    def test_read_only_statements(self):
+        client = TestClient(create_app(self.settings.model_copy(update={"database_url": self.api})))
+        headers = {"Authorization": "Bearer " + self.token}
+        path = "/api/v1/accounting/companies"
+        def get(company, starts=JAN.starts, ends=JAN.ends):
+            return client.get(
+                f"{path}/{company}/statements", headers=headers,
+                params={"starts": str(starts), "ends": str(ends)},
+            )
+
+        cid = self.a.company.id
+        self.assertEqual(get(uuid4()).status_code, 404)
+        self.assertEqual(get(cid, JAN.ends, JAN.starts).status_code, 422)
+        self.assertEqual(client.post(f"{path}/{cid}/statements", headers=headers).status_code, 405)
+        pending = self.sale_id()
+        self.assertEqual(get(cid).json()["profit_minor"], "0")
+        self.approve(pending)
+        response = get(cid)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        report = response.json()
+        self.assertEqual(report["company_id"], str(cid))
+        self.assertEqual(report["currency"], self.a.company.currency)
+        self.assertEqual(report["profit_minor"], "150")
+        self.assertEqual(report["assets_minor"], "150")
+        self.assertEqual(get(self.viewer.company.id).json()["assets_minor"], "0")
+        later = get(cid,date(2027,2,1),YEAR.ends).json()
+        self.assertEqual(later["profit_minor"], "0")
+        self.assertEqual(later["unclosed_earnings_minor"], "150")
+        self.assertEqual(later["assets_minor"], "150")
+        with self.books(self.reader) as books:
+            self.assertEqual(books.ledger.reports.statements(JAN,self.a.company.currency),report)
 
     def test_review_and_reports(self):
         jid = self.sale_id()

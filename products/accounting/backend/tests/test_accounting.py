@@ -217,6 +217,53 @@ class AccountingTests(unittest.TestCase):
             self.assertEqual(revoked.status_code, 404)
             self.assertNotIn("fixture revocation", revoked.text)
 
+    def test_statement_access_and_scope(self):
+        from unittest.mock import patch
+
+        params = {"starts": "2027-01-01", "ends": "2027-01-31"}
+        url = f"{URL}/{self.first.id}/statements"
+        client = self.client()
+        self.assertEqual(client.get(url, params=params).status_code, 401)
+        self.assertEqual(client.get(url, headers=self.headers).status_code, 422)
+        self.assertEqual(client.get(
+            url, headers=self.headers, params=dict(params, ends="2026-12-31")
+        ).status_code, 422)
+        self.assertEqual(client.get(
+            url, headers=self.headers, params=params
+        ).status_code, 503)
+        settings = Settings(
+            catalog=self.catalog, access=Access(members=[self.member]),
+            database_url="postgresql://localhost/accounting_fixture",
+        )
+        client = TestClient(create_app(settings))
+        with (
+            patch("ithute_accounting.persistence.repository.DatabaseDirectory._checked",
+                  side_effect=lambda scopes: scopes),
+            patch("ithute_accounting.api.directory.transaction") as tx,
+        ):
+            other = f"{URL}/{self.second.id}/statements"
+            self.assertEqual(client.get(
+                other, headers=self.headers, params=params
+            ).status_code, 404)
+            tx.assert_not_called()
+            report = tx.return_value.__enter__.return_value.ledger.reports.statements
+            report.return_value = {"company_id": str(self.first.id), **params}
+            response = client.get(url, headers=self.headers, params=params)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(tx.call_args.args[1].company, self.first)
+            dates, currency = report.call_args.args
+            self.assertEqual(dates.model_dump(mode="json"), params)
+            self.assertEqual(currency, self.first.currency)
+            report.side_effect = ArithmeticError("private fixture totals")
+            response = client.get(url, headers=self.headers, params=params)
+            self.assertEqual(response.status_code, 409)
+            self.assertNotIn("private fixture", response.text)
+            tx.side_effect = PermissionError("fixture revocation")
+            self.assertEqual(client.get(
+                url, headers=self.headers, params=params
+            ).status_code, 404)
+
     def test_contracts(self):
         folder = Path(__file__).resolve().parents[2] / "contracts"
         for name, actual in [

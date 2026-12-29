@@ -94,3 +94,46 @@ class Reports:
             "equity_minor": -amounts["equity"],
             "unclosed_earnings_minor": -amounts["income"] - amounts["expense"],
         }
+
+    def statements(self, dates: Dates, currency: str):
+        """Period results and closing balances from a single posted-ledger snapshot."""
+        rows = self._conn.execute(
+            """
+            SELECT a.kind,j.currency,
+                   sum(l.debit_minor::numeric - l.credit_minor) AS closing,
+                   coalesce(sum(l.debit_minor::numeric - l.credit_minor)
+                            FILTER (WHERE j.posted_on >= %s), 0) AS movement
+            FROM accounting.journal_lines l JOIN accounting.journals j
+              ON j.company_id=l.company_id AND j.id=l.journal_id
+            JOIN accounting.accounts a ON a.company_id=l.company_id AND a.id=l.account_id
+            WHERE j.company_id=%s AND j.posted_on<=%s AND j.status='posted'
+            GROUP BY a.kind,j.currency
+            """,
+            (dates.starts, self._id, dates.ends),
+        )
+        closing = dict.fromkeys(
+            ("asset", "liability", "equity", "income", "expense"), 0
+        )
+        change = closing.copy()
+        for row in rows:
+            kind = row["kind"]
+            if kind not in closing or row["currency"] != currency:
+                raise ArithmeticError("Unexpected statement classification or currency")
+            closing[kind] += int(row["closing"])
+            change[kind] += int(row["movement"])
+        if sum(closing.values()) or sum(change.values()):
+            raise ArithmeticError("Ledger does not balance")
+        # Strings preserve integer precision in web clients, including large totals.
+        return {
+            "company_id": str(self._id),
+            "currency": currency,
+            "starts": dates.starts.isoformat(),
+            "ends": dates.ends.isoformat(),
+            "income_minor": str(-change["income"]),
+            "expenses_minor": str(change["expense"]),
+            "profit_minor": str(-change["income"] - change["expense"]),
+            "assets_minor": str(closing["asset"]),
+            "liabilities_minor": str(-closing["liability"]),
+            "equity_minor": str(-closing["equity"]),
+            "unclosed_earnings_minor": str(-closing["income"] - closing["expense"]),
+        }

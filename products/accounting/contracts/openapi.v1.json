@@ -287,6 +287,75 @@
         "summary": "Accounts"
       }
     },
+    "/api/v1/accounting/companies/{company_id}/statements": {
+      "get": {
+        "operationId": "statements_api_v1_accounting_companies__company_id__statements_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "starts",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Starts",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ends",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Ends",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Statements Api V1 Accounting Companies  Company Id  Statements Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Statements"
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health_health_get",

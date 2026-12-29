@@ -310,14 +310,19 @@ def seed_office(engine):
     from fastapi import HTTPException
     from sqlalchemy import MetaData
     from sqlalchemy.orm import Session
-    from ithute_office.cloud.models import Revision, Snapshot
+    from ithute_office.cloud.models import Document, Library, Revision, Snapshot
     from ithute_office.cloud.store import VersionStore, register_versions
 
     versions = register_versions(MetaData())
     versions.create(engine)
     key = Fernet.generate_key()
+    # Model an independent recovery secret and a separately held wrapped key.
+    recovery = Fernet.generate_key()
+    wrapped = Fernet(recovery).encrypt(key)
     owner = secrets.token_hex(32)
+    second = secrets.token_hex(32)
     documents_to_check = []
+    other_copies = []
 
     def service(material):
         codec = Fernet(material)
@@ -350,11 +355,27 @@ def seed_office(engine):
                 documents_to_check.append(
                     (Revision(**item, revision=revision), text, page)
                 )
+            # Deliberately reuse a document ID under another owner.
+            alternate = dict(item, scope=second, address="other@example.invalid")
+            private = Snapshot(
+                **alternate, previous=0, title="sample other",
+                pages=[dict(title="Private", text="", cells={})],
+            )
+            assert store.write(db, second, private)["revision"] == 1
+            other_copies.append(Revision(**alternate, revision=1))
         for row in db.execute(select(versions)):
             assert "sample " not in row.title and "sample " not in row.payload
 
+    del store, key
+
     def reopen(target):
-        restored = service(key)
+        try:
+            Fernet(Fernet.generate_key()).decrypt(wrapped)
+        except InvalidToken:
+            pass
+        else:
+            raise AssertionError("Unrelated recovery key accepted")
+        restored = service(Fernet(recovery).decrypt(wrapped))
         with Session(target) as db:
             for request, title, page in documents_to_check:
                 value = restored.read(db, owner, request)
@@ -365,6 +386,22 @@ def seed_office(engine):
                     assert exc.status_code == 403
                 else:
                     raise AssertionError("Wrong Office owner accepted")
+            for other in other_copies:
+                assert restored.read(db, second, other)["title"] == "sample other"
+                listing = restored.listing(
+                    db, owner, Library(address="fixture@example.invalid", kind=other.kind)
+                )
+                assert len(listing["items"]) == 1
+                assert listing["items"][0]["revision"] == 2
+                assert listing["items"][0]["title"] != "sample other"
+                item = Document(**other.model_dump(exclude={"revision"}))
+                assert len(restored.history(db, second, item)["items"]) == 1
+                try:
+                    restored.history(db, owner, item)
+                except HTTPException as exc:
+                    assert exc.status_code == 403
+                else:
+                    raise AssertionError("Cross-owner history returned")
             try:
                 service(Fernet.generate_key()).read(db, owner, request)
             except InvalidToken:

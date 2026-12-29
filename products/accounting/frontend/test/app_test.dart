@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ithute_accounting/ithute_accounting.dart';
 import 'package:ithute_accounting/src/api/directory.dart';
+import 'package:ithute_accounting/src/companies/company.dart';
 
 const first = {
   'id': '10000000-1234-1234-1234-123456789012',
@@ -115,4 +116,71 @@ void main() {
       }
     });
   }
+
+  for (final mismatch in ['company_id', 'currency', 'starts', 'profit_minor', 'liabilities_minor']) {
+    test('statement rejects mismatched $mismatch', () async {
+      final client = MockClient((_) async {
+        final response = statement();
+        response[mismatch] = switch (mismatch) {
+          'company_id' => second['id']!,
+          'currency' => 'USD',
+          'starts' => '2026-01-01',
+          _ => '10',
+        };
+        return http.Response(jsonEncode(response), 200);
+      });
+      addTearDown(client.close);
+      final api = CompanyDirectory(client, Uri.https('example.test'));
+      await expectLater(api.statements('test', Company.fromJson(first), '2027-01-01', '2027-01-31'),
+          throwsFormatException);
+    });
+  }
+
+  testWidgets('statements validate the period, preserve precision and clear on revocation', (tester) async {
+    var reads = 0;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/companies')) return http.Response(jsonEncode([first]), 200);
+      if (request.url.path.endsWith('/statements')) {
+        reads++;
+        expect(request.method, 'GET');
+        expect(request.followRedirects, isFalse);
+        expect(request.url.queryParameters, {'starts': '2027-01-01', 'ends': '2027-01-31'});
+        expect(request.url.path, '/api/v1/accounting/companies/${first["id"]}/statements');
+        return http.Response(jsonEncode(statement()), reads == 1 ? 200 : 404);
+      }
+      return http.Response(jsonEncode(first), 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(AccountingApp(directory: CompanyDirectory(client, Uri.https('example.test'))));
+    Future<void> press(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    await tester.enterText(find.byType(TextField), 'test');
+    await press('View companies');
+    await press('Example One');
+    await press('Financial statements');
+    await tester.enterText(find.byType(TextField).first, '2027-01-01');
+    await tester.enterText(find.byType(TextField).last, '2027-02-30');
+    await press('View statements');
+    expect(reads, 0);
+    expect(find.textContaining('valid dates'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '2027-01-31');
+    await press('View statements');
+    expect(find.text('Profit · 9007199254740993'), findsOneWidget);
+    expect(find.text('LSL · integer minor units'), findsOneWidget);
+    await press('View statements');
+    expect(reads, 2);
+    expect(find.textContaining('Unable to verify statements'), findsOneWidget);
+    expect(find.textContaining('9007199254740993'), findsNothing);
+  });
 }
+
+Map<String, String> statement() => {
+  'company_id': first['id']!, 'currency': 'LSL',
+  'starts': '2027-01-01', 'ends': '2027-01-31',
+  'income_minor': '9007199254740995', 'expenses_minor': '2',
+  'profit_minor': '9007199254740993', 'unclosed_earnings_minor': '9007199254740993',
+  'assets_minor': '9007199254740993', 'liabilities_minor': '0', 'equity_minor': '0',
+};

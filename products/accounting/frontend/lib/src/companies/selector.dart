@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../api/directory.dart';
 import 'company.dart';
+import 'statements.dart';
 
 class CompanySelector extends StatefulWidget {
   const CompanySelector(this.directory, {super.key});
@@ -183,6 +184,17 @@ class _SelectorState extends State<CompanySelector> {
                                   title: Text('${account.code} · ${account.name}'),
                                   subtitle: Text(account.kind),
                                 ),
+                            StatementPanel(
+                              key: ValueKey(company.id),
+                              company: company,
+                              fetch: (starts, ends) => widget.directory.statements(
+                                token!, company, starts, ends,
+                              ),
+                              onUnavailable: () => setState(() {
+                                reset();
+                                error = 'Unable to verify statements. Check access and try again.';
+                              }),
+                            ),
                             if (companies!.length > 1)
                               OutlinedButton(
                                 onPressed: () => load(),

@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
@@ -6,7 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..access.membership import Directory, Scope
 from ..companies.model import Company
-from ..persistence.models import ChartEntry
+from ..persistence.models import ChartEntry, Dates
 from ..persistence.repository import DatabaseDirectory, transaction
 
 
@@ -70,5 +71,29 @@ def routes(directory: Directory | DatabaseDirectory, login=None) -> APIRouter:
                 return books.accounts()
         except PermissionError:
             raise HTTPException(404, "Company unavailable") from None
+
+    @router.get("/companies/{company_id}/statements")
+    def statements(
+        company_id: UUID,
+        starts: date,
+        ends: date,
+        scopes: tuple[Scope, ...] = Depends(memberships),
+    ) -> dict[str, str]:
+        scope = next((row for row in scopes if row.company.id == company_id), None)
+        if scope is None:
+            raise HTTPException(404, "Company unavailable")
+        if ends < starts:
+            raise HTTPException(422, "End date precedes start date")
+        if not isinstance(directory, DatabaseDirectory):
+            raise HTTPException(503, "Statements unavailable")
+        try:
+            with transaction(directory.url, scope) as books:
+                return books.ledger.reports.statements(
+                    Dates(starts=starts, ends=ends), scope.company.currency
+                )
+        except PermissionError:
+            raise HTTPException(404, "Company unavailable") from None
+        except ArithmeticError:
+            raise HTTPException(409, "Statements require reconciliation") from None
 
     return router

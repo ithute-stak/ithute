@@ -161,6 +161,18 @@ The shared editor now accepts fixed nested paths and an optional display permiss
 
 The explicit [thread rehearsal](PHASE_71_SEEDS.md) passed locally. Inactive actor scope, internal-note privacy, number collisions, incomplete threads, transaction rollback, forced child failure, concurrent insert, readback and separate restore were exercised. Remaining ownership mappings require individual review. No activation, communication or production migration occurred.
 
+## Verified at 977ed2f
+
+All 16 workflows and 20 architecture jobs passed. The 14 products passed both 196-pair login runs, issuer sign-out and unlink checks, and the security run passed all 14 MFA workflows. Host backend passed 1,168 tests with three warnings, native 18 and Chrome 117. Shared Flutter passed 25 tests. The Mail Operations job passed 11 backend and six Flutter tests, Hosting seven and three, Domains eight and three. See READINESS.md for the three score changes.
+
+## Phase 70 Accounting statements
+
+Added an authorised company statement read, explicit dates, posted-only movement and closing totals, exact integer strings and reconciliation before display. The first local contract test detected the missing OpenAPI path. All original operations and schemas were verified unchanged when adding the new path. The local rerun passed 24 Accounting cases and skipped 68 database cases. A separate SELECT-only PostgreSQL fixture checked two companies, prior, pending and future records and exact amounts above the JavaScript safe integer range. The full Accounting schema requires btree_gist, absent locally. Restore script syntax and Dart parsing passed. The full database, viewer restore and Flutter runs remain pending CI.
+
+## Phase 70 Office ownership after restore
+
+A synthetic Office restore passed with nine rows in one native table. A separate recovery key opened the wrapped document key. Two owners deliberately shared three document identifiers. Listings, history and recovered content remained scoped, and an unrelated key was rejected. The rehearsal uses no live key store. Full CI on the new head remains pending.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

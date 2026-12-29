@@ -55,6 +55,33 @@ class CompanyDirectory {
     return (rows as List).map((row) => ChartAccount.fromJson(row, company)).toList();
   }
 
+  Future<Map<String, BigInt>?> statements(
+    String token, Company company, String starts, String ends,
+  ) async {
+    final query = Uri(queryParameters: {'starts': starts, 'ends': ends}).query;
+    final data = await _get(token, '/${company.id}/statements?$query', allowUnavailable: true);
+    if (identical(data, _unavailable)) return null;
+    final row = data as Map<String, dynamic>;
+    if (row['company_id'] != company.id || row['currency'] != company.currency ||
+        row['starts'] != starts || row['ends'] != ends) {
+      throw const FormatException('Wrong statement scope');
+    }
+    final amounts = <String, BigInt>{};
+    for (final key in [
+      'income', 'expenses', 'profit', 'assets', 'liabilities', 'equity', 'unclosed_earnings',
+    ]) {
+      final value = row['${key}_minor'] as String;
+      if (!RegExp(r'^-?(0|[1-9][0-9]*)$').hasMatch(value)) throw const FormatException();
+      amounts[key] = BigInt.parse(value);
+    }
+    if (amounts['income']! - amounts['expenses']! != amounts['profit']! ||
+        amounts['assets']! != amounts['liabilities']! + amounts['equity']! +
+            amounts['unclosed_earnings']!) {
+      throw const FormatException('Inconsistent statements');
+    }
+    return amounts;
+  }
+
   Future<Company> select(String token, Company requested) async {
     final result = Company.fromJson(await _get(token, '/${requested.id}'));
     if (result.id != requested.id) throw StateError('Invalid company');

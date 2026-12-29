@@ -77,3 +77,7 @@ Use the [16-category audit](MASTER_PLAN.md) to assess each product separately. A
 In Hosting, enter the exact database name or request ID and select **Check reservation**. Use the ID to distinguish duplicate names. In Domains, select **Check domain order** with a bare domain name to compare orders with the separate ownership and draft status. In Mail Operations, authorised reviewers can load outstanding queue reviews, select a decision, then confirm or cancel. Unconfirmed decisions require reconciliation before retrying.
 
 The simulated adapters cannot provision infrastructure or establish provider readiness.
+
+## Read a company statement
+
+Select a company in Accounting, open **Financial statements** and enter both dates in YYYY-MM-DD format. **View statements** shows period income, expenses and profit, followed by closing balances through the end date. Check the company and currency before reading the amounts. All amounts are displayed as integer minor units to preserve precision. The result excludes unposted journals. Editing a date clears the previous totals. Switch company or sign out to clear the selection. The statement screen cannot post entries or initiate payments.

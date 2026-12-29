@@ -7,8 +7,8 @@
 | Product | Points / 160 | Readiness | Points to target | Evidence and next acceptance task |
 | --- | ---: | ---: | ---: | --- |
 | [imail](../../products/imail/README.md) | 131 | 81.9% | 21 | Hosted mail, compose, search and inbox workflows. A local restore recovered queued message bodies, attachments and encrypted delegated credentials. Rehearse separate inbox storage and event recovery with simulated IMAP and Redis. |
-| [accounting](../../products/accounting/README.md) | 130 | 81.3% | 22 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Extend the read-only workspace to financial statements with explicit periods and currency. |
-| [office](../../products/office/README.md) | 127 | 79.4% | 25 | A disposable key reopened two revisions of each Office format after native database restore. Repeat with an independently recovered key and a browser workflow. Cloud access remains opt-in. |
+| [accounting](../../products/accounting/README.md) | 130 | 81.3% | 22 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Confirm statement access, currency and period handling and restored viewer totals on the new commit. |
+| [office](../../products/office/README.md) | 127 | 79.4% | 25 | The nine-row synthetic restore reopened three formats for two owners with a separately wrapped key. Verify the browser workflow and independently managed key recovery. Cloud access remains opt-in. |
 | [business_documents](../../products/business_documents/README.md) | 122 | 76.3% | 30 | Document numbering and ownership are local. Encrypted delivery note recovery and PDF regeneration passed locally. The standalone delivery editor passed CI. Extend coverage beyond delivery notes. |
 | [billing](../../products/billing/README.md) | 122 | 76.3% | 30 | The standalone plan preview passed the Billing job. Subscriptions, invoices and usage snapshots work with simulated records. Complete independent plan and trial administration. Keep all payment rails disabled. |
 | [customer_operations](../../products/customer_operations/README.md) | 120 | 75.0% | 32 | The [profile rehearsal](PHASE_71_SEEDS.md) passed locally, including inactive ownership, replay and restore. Support thread ownership and internal-note filtering passed locally after restore. Applications remain unmapped. Exercise support assignment, tenant plan rules and approval from the standalone client. |
@@ -16,9 +16,9 @@
 | [security](../../products/security/README.md) | 122 | 76.3% | 30 | Local controls and optional aggregate oversight preserve product ownership. Scoped audit recovery passed locally. The paginated history viewer passed CI. Exercise a separate reviewer workflow. |
 | [operations](../../products/operations/README.md) | 119 | 74.4% | 33 | Server inventory, incidents and review history are local. The incident view passed shared widget tests. Local simulated failures retained incident state. CI passed. Test scoped monitoring policies. |
 | [hardware](../../products/hardware/README.md) | 118 | 73.8% | 34 | Equipment and telemetry are product-owned. Embedded incident history passed shared widget tests. Synthetic failed and mismatched readings passed local checks. CI passed. Exercise the maintenance window. |
-| [hosting](../../products/hosting/README.md) | 117 | 73.1% | 35 | The service stores project and database requests and checks quotas. The earlier login delay did not recur across 15 timed logins. Initial database receipts passed replay and conflict checks on disposable PostgreSQL. Verify the new receipt and placement checks in CI. |
-| [domains](../../products/domains/README.md) | 117 | 73.1% | 35 | Claims and zone validation are local. Registrar receipts and independent TXT verification passed with simulated records. Verify the new client order lookup in CI. Do not publish records. |
-| [mail_operations](../../products/mail_operations/README.md) | 117 | 73.1% | 35 | Mailboxes and routing reviews are scoped. Concurrent independent approvals and an uncertain simulated transport reply passed locally. Verify the new separate reviewer screen in CI. Never flush a live queue or install live keys. |
+| [hosting](../../products/hosting/README.md) | 119 | 74.4% | 33 | The service stores project and database requests and checks quotas. The earlier login delay did not recur across 15 timed logins. Initial database receipts passed replay and conflict checks on disposable PostgreSQL. The reservation lookup passed CI. Verify cancellation and quota release using synthetic requests. |
+| [domains](../../products/domains/README.md) | 119 | 74.4% | 33 | Claims and zone validation are local. Registrar receipts and independent TXT verification passed with simulated records. Order lookup passed CI. Extend the draft editor with revision conflict handling. Do not publish records. |
+| [mail_operations](../../products/mail_operations/README.md) | 119 | 74.4% | 33 | Mailboxes and routing reviews are scoped. Concurrent independent approvals and an uncertain simulated transport reply passed locally. The reviewer screen passed CI. Add a separate requester workflow. Never flush a live queue or install live keys. |
 | [identity](../../products/identity/README.md) | 118 | 73.8% | 34 | The product owns session and policy checks. Recovery covered scoped audit history, MFA and revoked tokens locally. Trusted logout and unlink hooks passed local checks with a simulated issuer. A production event adapter is still outside the evidence boundary. |
 
 ## Evidence matrix
@@ -32,9 +32,9 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 | accounting | 9 | 8 | 8 | 9 | 9 | 7 | 8 | 9 |
 | business_documents | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 8 |
 | billing | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 8 |
-| hosting | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 6 |
-| domains | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 6 |
-| mail_operations | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 6 |
+| hosting | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 6 |
+| domains | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 6 |
+| mail_operations | 8 | 9 | 8 | 8 | 8 | 7 | 8 | 6 |
 | hardware | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 7 |
 | customer_operations | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 8 |
 | developer | 8 | 9 | 8 | 8 | 8 | 6 | 8 | 7 |
@@ -49,9 +49,9 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 | accounting | 9 | 7 | 7 | 9 | 6 | 7 | 9 | 9 |
 | business_documents | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 8 |
 | billing | 8 | 6 | 7 | 8 | 6 | 7 | 8 | 8 |
-| hosting | 8 | 6 | 7 | 8 | 5 | 6 | 8 | 8 |
-| domains | 8 | 6 | 7 | 8 | 5 | 6 | 8 | 8 |
-| mail_operations | 8 | 6 | 7 | 8 | 5 | 6 | 8 | 8 |
+| hosting | 8 | 6 | 7 | 8 | 5 | 7 | 8 | 8 |
+| domains | 8 | 6 | 7 | 8 | 5 | 7 | 8 | 8 |
+| mail_operations | 8 | 6 | 7 | 8 | 5 | 7 | 8 | 8 |
 | hardware | 8 | 6 | 7 | 8 | 5 | 6 | 8 | 8 |
 | customer_operations | 8 | 6 | 7 | 8 | 6 | 6 | 8 | 8 |
 | developer | 8 | 6 | 7 | 8 | 6 | 6 | 8 | 8 |
@@ -79,6 +79,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 16. **Documentation** — 9 for extensive native setup, migration and workflow guidance. 8 for product-specific setup plus the common operations and evaluation guides. There is no signed operator acceptance.
 
 ## Verification record
+
+- [977ed2f](https://github.com/ithute-stak/ithute/commit/977ed2f04b366ee0fb929e6b703d2696e3e97b93) passed all 16 workflows and 20 architecture jobs. Hosting and Domains each passed three widget tests, Mail Operations six and shared Flutter 25. Each of these three products moves from 117 to 119. Each earns one frontend and one UI point for a focused native task beyond the generic overview. The reservation check compares placement and receipt status, the domain lookup separates ownership and registration, and the independent reviewer can confirm or reject a scoped request. No increase for live service integration or provider operations. The new Accounting work is pending its own checks.
 
 - [1ccc7a1](https://github.com/ithute-stak/ithute/commit/1ccc7a111fed6fab18fde73cda86a9fb42708c4f) passed all 16 workflows and 20 architecture jobs. Provider receipt and approval tests used synthetic data. The three new client workflows await their own CI evidence. Keep the earlier matrix pending verification.
 

@@ -89,3 +89,51 @@ BEGIN
 END $$;
 SQL
 echo "Accounting restored runtime privileges and viewer isolation passed"
+
+# Read the same nonempty posted period through the restricted runtime on each side.
+python - <<'PY'
+import os
+
+import psycopg
+from psycopg.rows import dict_row
+
+from ithute_accounting.access.membership import Grant, Scope
+from ithute_accounting.companies.model import Company
+from ithute_accounting.configuration.settings import database
+from ithute_accounting.persistence.models import Dates
+from ithute_accounting.persistence.repository import transaction
+
+if not __debug__ or not os.path.isfile(os.path.join(os.environ["ACCOUNTING_TEST_CLUSTER"], "db/postmaster.pid")):
+    raise RuntimeError("Disposable Accounting cluster required")
+with psycopg.connect(dbname="books_tmp", row_factory=dict_row) as admin:
+    sample = admin.execute("""
+        SELECT c.company_id AS id,c.slug,c.name,c.currency,c.timezone,m.subject,
+               min(j.posted_on) AS starts, max(j.posted_on) AS ends
+        FROM accounting.companies c
+        JOIN accounting.memberships m ON m.company_id=c.company_id
+        JOIN accounting.journals j ON j.company_id=c.company_id
+        WHERE m.active AND m.role='viewer' AND j.status='posted'
+        GROUP BY c.company_id,c.slug,c.name,c.currency,c.timezone,m.subject
+        ORDER BY count(*) DESC, c.company_id, m.subject LIMIT 1
+    """).fetchone()
+assert sample
+dates = Dates(starts=sample.pop("starts"), ends=sample.pop("ends"))
+subject = sample.pop("subject")
+company = Company(**sample)
+scope = Scope(company=company, subject=subject, grant=Grant(company_id=company.id,role="viewer"))
+
+def read(name):
+    url = database({"ACCOUNTING_DATABASE_URL":
+        f"postgresql://books_api@127.0.0.1:{os.environ['PGPORT']}/{name}"})
+    with transaction(url,scope) as books:
+        reports = books.ledger.reports
+        result = reports.statements(dates, company.currency)
+        expected = {**reports.income_statement(dates), **reports.balance_sheet(dates.ends)}
+        assert all(result[k]==str(v) for k,v in expected.items())
+        assert reports.trial_balance(dates.ends)
+        assert books.audit() == []
+        return result
+
+assert read("books_tmp") == read("recovery_tmp")
+print("Restricted viewer statement totals and company scope matched after restore")
+PY
