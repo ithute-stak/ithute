@@ -21,6 +21,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.schema import CreateSchema
 from ithute_shared.login import initialize
+from ithute_shared.login.notices import ProductInbox
 from ithute_shared.settings import ProductSettings
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login.storage import metadata, deployment
@@ -185,6 +186,93 @@ def native(name, login):
     return app
 
 
+def mount_private_services(app, login, inbox, engine):
+    from ithute_shared.documents import ProductDocuments, metadata as files, owner
+    from ithute_shared.reports import document_summary, inbox_summary, install
+
+    product = login.product
+    schema = "fixture_files_" + product
+    storage = engine.execution_options(
+        schema_translate_map={"product_documents": schema}
+    )
+    with storage.begin() as db:
+        db.execute(CreateSchema(schema))
+        files.create_all(db, checkfirst=False)
+        db.execute(owner.insert().values(product=product))
+    # Synthetic object vault. Bytes never leave this process.
+    vault = {}
+
+    def seal(context, body):
+        handle = uuid4().bytes
+        vault[(context, handle)] = body
+        return handle
+
+    documents = ProductDocuments(
+        storage,
+        product,
+        seal=seal,
+        unseal=lambda context, key: vault.get((context, key)),
+        max_bytes=4096,
+        quota_bytes=8192,
+    )
+    documents.install(app)
+    install(
+        app,
+        "documents",
+        document_summary(documents),
+        permissions=[product + ".files.read"],
+    )
+    install(app, "inbox", inbox_summary(inbox), permissions=[product + ".inbox.read"])
+    login.provision(
+        tenant,
+        "workspace",
+        "workspace@example.org",
+        [
+            product + suffix
+            for suffix in (
+                ".reports.read",
+                ".files.read",
+                ".files.write",
+                ".inbox.read",
+            )
+        ],
+        password="workspace fixture password",
+    )
+    inbox.post(tenant, "workspace", "setup", "First notice", "Test message")
+
+
+def verify_private_services(client, login, other_tenant):
+    grant = login.local(tenant, "workspace@example.org", "workspace fixture password")
+    headers = {"Authorization": "Bearer " + grant["token"]}
+    base = "/api/v1/" + login.product + "/tenants/"
+    path = base + tenant + "/private-files/" + str(uuid4())
+    put = {**headers, "Content-Type": "application/octet-stream", "If-None-Match": "*"}
+    assert client.put(path, content=b"local fixture", headers=put).status_code == 201
+    assert client.put(path, content=b"stale", headers=put).status_code == 412
+    assert client.get(path, headers=headers).content == b"local fixture"
+    assert (
+        client.get(path.replace(tenant, other_tenant), headers=headers).status_code
+        == 403
+    )
+    report = base + tenant + "/reports/"
+    assert (
+        client.get(report + "documents", headers=headers).json()["metrics"]["documents"]
+        == 1
+    )
+    assert (
+        client.get(report + "inbox", headers=headers).json()["metrics"]["unread"] == 1
+    )
+    assert (
+        "stored_bytes,13" in client.get(report + "documents.csv", headers=headers).text
+    )
+    assert (
+        client.get(base + other_tenant + "/reports/inbox", headers=headers).status_code
+        == 403
+    )
+    login.logout(grant["token"])
+    assert client.get(path, headers=headers).status_code == 401
+
+
 def run(secured=False):
     database = "guard_login_tmp" if secured else "login_tmp"
     port = int(os.environ["PGPORT"])
@@ -223,7 +311,12 @@ def run(secured=False):
             install_security(db, product)
             security = ProductSecurity(product, db, secret=lambda *_, value=seed: value)
             controls[product] = (security, seed)
-        requested = ("account_tickets", "organisations")
+        requested = (
+            "account_tickets",
+            "organisations",
+            "notice_preferences",
+            "notices",
+        )
         with db.connect() as connection:
             with connection.begin() as trial:
                 assert upgrade_login(connection, product, requested) == requested
@@ -287,9 +380,15 @@ def run(secured=False):
             ],
         )
         policy.install(app)
+        inbox = ProductInbox(login)
+        inbox.install(app)
+        mount_private_services(app, login, inbox, engine)
+        notice = inbox.post(tenant, local, "fixture", "Ready", "Local only")
+        assert inbox.post(tenant, local, "fixture", "Ready", "Local only") == notice
         assert policy.features(other_tenant) == {"local"}
         client = TestClient(app, base_url=origin, follow_redirects=False)
         clients[product] = client
+        verify_private_services(client, login, other_tenant)
         base = "/api/v1/" + product
         endpoint = base + "/auth/account/redeem"
         name = "new@example.org"
@@ -346,6 +445,21 @@ def run(secured=False):
             grant["subject"] == local
             and grant["permissions"] == [permission]
             and grant["tenant"] == tenant
+        )
+        inbox_path = base + "/tenants/" + tenant + "/inbox"
+        messages = client.get(inbox_path, headers=headers).json()["items"]
+        assert [item["id"] for item in messages] == [notice]
+        assert (
+            client.post(
+                inbox_path + "/" + notice + "/read", headers=headers
+            ).status_code
+            == 200
+        )
+        assert (
+            client.get(
+                base + "/tenants/" + other_tenant + "/inbox", headers=headers
+            ).status_code
+            == 403
         )
         licensed = client.get(base + "/tenants/" + tenant + "/license", headers=headers)
         assert licensed.json()["features"] == [product + ".usage"]
@@ -460,6 +574,8 @@ def run(secured=False):
     if secured:
         print("14 independent security, revocation and SSO MFA flows passed")
     print("14 login schema rollback and retry checks passed")
+    print("14 private file and reporting checks passed")
+    print("14 private notification checks passed")
     print("14 license, bundle and tenant entitlement checks passed")
     print("14 product configuration isolation checks passed")
     print("14 organisation isolation and suspension checks passed")

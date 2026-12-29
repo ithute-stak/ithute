@@ -8,10 +8,16 @@ from sqlalchemy import inspect, select
 
 from .storage import deployment, metadata
 from .lifecycle import tickets
+from .notices import notices, preferences
 from .organisations import organisations
 from ..security.storage import schema
 
-extensions = {"account_tickets": tickets, "organisations": organisations}
+extensions = {
+    "account_tickets": tickets,
+    "organisations": organisations,
+    "notice_preferences": preferences,
+    "notices": notices,
+}
 
 
 def _check_table(inspector, namespace, table):
