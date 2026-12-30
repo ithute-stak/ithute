@@ -124,6 +124,8 @@ def run():
             )
             db.execute(m.Account.__table__.insert().values(tenant_id=tenant))
 
+        exercise_owner(fresh, pg, prepare, approved, actor, other)
+
         def apply(db, operator=actor):
             return stage(db, batch, approved, apply=True, operator=operator)
 
@@ -236,6 +238,202 @@ def run():
             engine.dispose()
     print(
         "Disabled Developer client passed ownership, scope, dependencies, race, rollback and restore"
+    )
+
+
+def exercise_owner(fresh, pg, prepare, approved, actor, other):
+    """Use the original empty target as a template for an independent restore."""
+    from sqlalchemy import text, select, func
+    from sqlalchemy.exc import IntegrityError
+    from ithute_developer import storage as m
+    from .developer_client_seed import snapshot_owner, stage_owner, stage
+    from .rehearse import snapshot as inventory
+    from .test_customer_profile_seed import reject, check_visibility
+
+    owner, tenant = approved.owner, approved.tenant
+    params = dict(k=approved.key, u=owner, other=other, d=approved.created)
+    many, candidate, recovered = [
+        fresh("portfolio_" + name) for name in ("source", "target", "restored")
+    ]
+    prepare(many)
+    pg("pg_dump", "-Fc", "-f", "parents.dump", "client_target")
+    pg("pg_restore", "-e", "-1", "-d", "portfolio_target", "parents.dump")
+    second = replace(
+        approved,
+        key=uuid4(),
+        client_id="second-app",
+        name="Second",
+        product="billing",
+        scopes=("billing.read",),
+    )
+    review = tuple(sorted((approved, second), key=lambda item: item.key))
+    with many.begin() as db:
+        db.execute(
+            text("""
+            INSERT INTO public.ithute_developer_clients VALUES
+                (:id,'second-app','Second',CAST(:u AS text),'["billing"]',
+                 '["billing.read"]',false,'{}',:d)
+        """),
+            dict(params, id=second.key),
+        )
+    captured = snapshot_owner(many, review)
+    assert captured == review
+    for invalid in (
+        (),
+        (approved,),
+        review[::-1],
+        (approved, approved),
+        (review[0], replace(review[1], client_id=review[0].client_id)),
+        (review[0], replace(review[1], membership=other)),
+        (review[0], replace(review[1], tenant=other)),
+        (review[0], replace(review[1], owner=other)),
+    ):
+        reject(lambda: snapshot_owner(many, invalid))
+        with candidate.begin() as db:
+            reject(
+                lambda: stage_owner(db, invalid, invalid, apply=True, operator=actor)
+            )
+
+    def update(*, active=False, ref=str(owner), name="Second"):
+        with many.begin() as db:
+            db.execute(
+                text("""
+                UPDATE public.ithute_developer_clients
+                SET is_active=:active, owner_ref=:ref, name=:name
+                WHERE id=:id
+            """),
+                dict(id=second.key, active=active, ref=ref, name=name),
+            )
+
+    for change in (
+        dict(active=True),
+        dict(ref=" " + str(owner)),
+        dict(name="Different"),
+    ):
+        update(**change)
+        reject(lambda: snapshot_owner(many, review))
+    update()
+    assert snapshot_owner(many, review) == captured
+
+    def transfer(db, who=actor):
+        return stage_owner(db, captured, review, apply=True, operator=who)
+
+    preview = dict(source=2, matched=0, inserted=0)
+    replay = dict(source=2, matched=2, inserted=0)
+    check_visibility(
+        many,
+        candidate,
+        lambda store: snapshot_owner(store, review),
+        lambda db: stage_owner(db, captured, review),
+        transfer,
+    )
+    with candidate.begin() as db:
+        assert stage_owner(db, captured, review) == preview
+        reject(lambda: transfer(db, owner))
+        changed = (review[0], replace(review[1], name="Changed"))
+        reject(lambda: stage_owner(db, changed, review, apply=True, operator=actor))
+        assert transfer(db) == dict(preview, inserted=2)
+        db.rollback()
+    with candidate.begin() as db:
+        # A failure on the second audit must also undo the first pair.
+        db.execute(
+            text(
+                f"ALTER TABLE developer.audit ADD CHECK(resource_id <> '{review[1].key}')"
+            )
+        )
+        try:
+            transfer(db)
+        except IntegrityError:
+            assert not db.execute(select(m.Client.id)).first()
+            assert not db.execute(select(m.AuditLog.id)).first()
+        else:
+            raise AssertionError("Partial portfolio accepted")
+        db.rollback()
+    with candidate.begin() as db:
+        stage(db, approved, approved, apply=True, operator=actor)
+        reject(lambda: transfer(db))
+        reject(lambda: stage_owner(db, captured, review))
+        assert list(db.scalars(select(m.Client.id))) == [approved.key]
+        db.rollback()
+
+    start = Barrier(2, timeout=15)
+
+    def simultaneous(_):
+        with candidate.begin() as db:
+            start.wait()
+            return transfer(db)["inserted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(simultaneous, range(2))) == [0, 2]
+    pg("pg_dump", "-Fc", "-f", "portfolio.dump", "portfolio_target")
+    pg("pg_restore", "-e", "-1", "-d", "portfolio_restored", "portfolio.dump")
+    assert inventory(candidate) == inventory(recovered)
+    assert snapshot_owner(many, review) == captured
+    with recovered.begin() as db:
+        assert transfer(db) == replay
+        assert stage_owner(db, captured, review) == replay
+        reject(lambda: transfer(db, other))
+        assert set(db.execute(select(m.Client.id, m.Client.active))) == {
+            (item.key, False) for item in review
+        }
+        assert db.scalar(select(func.count()).select_from(m.AuditLog)) == 2
+        for model in (m.Request, m.ApiKey, m.Subscription):
+            assert not db.scalar(select(func.count()).select_from(model))
+    assert inventory(candidate) == inventory(recovered)
+    for change in (
+        m.Request.__table__.insert().values(
+            tenant_id=tenant,
+            owner_user_id=owner,
+            product="office",
+            justification="Unreviewed",
+            status="rejected",
+        ),
+        m.Client.__table__.insert().values(
+            tenant_id=tenant,
+            owner_user_id=owner,
+            product="office",
+            client_id="extra",
+            name="Extra",
+            scopes=["office.read"],
+            active=False,
+        ),
+        m.Client.__table__.update()
+        .where(m.Client.id == second.key)
+        .values(active=True),
+        m.AuditLog.__table__.update()
+        .where(m.AuditLog.resource_id == str(second.key))
+        .values(actor_user_id=other),
+    ):
+        with recovered.begin() as db:
+            db.execute(change)
+            reject(lambda: transfer(db))
+            reject(lambda: stage_owner(db, captured, review))
+            db.rollback()
+    with many.begin() as db:
+        db.execute(
+            text("""
+            INSERT INTO public.ithute_developer_clients
+            SELECT :other,'omitted-app',name,owner_ref,allowed_products_json,
+                   scopes_json,true,metadata_json,created_at
+            FROM public.ithute_developer_clients WHERE id=:k
+        """),
+            params,
+        )
+    reject(lambda: snapshot_owner(many, review))
+    # A malformed alias outside the reviewed keys must not evade coverage.
+    with many.begin() as db:
+        db.execute(
+            text("""
+            UPDATE public.ithute_developer_clients SET owner_ref=' ' || owner_ref
+            WHERE id=:other
+        """),
+            params,
+        )
+    reject(lambda: snapshot_owner(many, review))
+    for engine in many, candidate, recovered:
+        engine.dispose()
+    print(
+        "Two disabled clients reconciled atomically across race, rollback and restore"
     )
 
 

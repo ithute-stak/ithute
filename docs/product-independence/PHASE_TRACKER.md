@@ -619,6 +619,14 @@ The preceding draft head `3d57b7f6451c11888f7ba41f6b12bce3192e9130` passed 16 wo
 
 Nine local Billing tests passed. Concurrent reads with the meter unavailable, foreign-tenant rejection and native restore (five tables, 20 fixture rows) passed on disposable PostgreSQL. The separate signed-in exercise passed with MFA both enabled and disabled. Verify the new Flutter cases and full regressions against this change's own SHA. Operator assistive-technology validation and independent plan administration remain open.
 
+## Phase 71 Multiple disabled Developer clients for one owner
+
+[752ebef](https://github.com/ithute-stak/ithute/commit/752ebef1c304c870f1bfd246f1ebd718b79ba3fd) passed all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52744248322). Nine Billing backend and ten Flutter cases passed along with concurrent meter outage checks. The host suite passed 1,168 tests with three warnings. Native and Chrome regressions passed 18 and 117 tests. The initial Accounting and iMail runs skipped 71 and 32 service-dependent tests respectively. Separate CI jobs exercised PostgreSQL, restricted Accounting recovery, Redis and disposable Dovecot. Local authentication passed 196 audience checks per security mode. Common restores passed for 14 products and native restores for 13 locally. The local PostgreSQL installation lacks the btree_gist extension needed for Accounting.
+
+One reviewed Developer client did not cover sibling records. The [owner inventory rehearsal](PHASE_71_SEEDS.md#complete-disabled-client-inventory-for-one-owner-v1) checks all source IDs before filtering, refuses partial targets and writes the full set under one savepoint. A negative case exposed a preview accepting mixed audit operators. Preview and replay now both reject that case. Running `python -m scripts.independence.test_developer_client_seed` with only Developer and shared sources passed for a single client and a two-client owner. The race inserted two rows once. A forced second audit failure left zero clients and zero audit rows. After restore, both clients matched with zero inserts. Eleven Developer unit tests and the isolated approval and quota regressions passed locally. Verify the new head separately.
+
+[Two workflow orders](PERFORMANCE.md#workflow-repeat-at-752ebef) covered all products. Keep the Accounting variance and earlier timing exceptions open. No ownership proof, grants or score increases follow from the synthetic evidence.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

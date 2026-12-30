@@ -297,6 +297,16 @@ The hosted `ithute_developer_clients` model has no tenant key. Use a separately 
 3. Recheck the source before any rehearsal write. Pass `apply=True` and a separate operator UUID. The importer inserts a disabled client and a membership-bound audit record together. It creates no request, entitlement, key or webhook. Roll back the outer transaction on divergence. An exact retry by that operator must report one match and zero inserts.
 4. Compare the restored inventory with the original candidate. Recheck the source, reviewer evidence and exact replay before accepting the result. Isolate mismatches. Do not activate the record or infer consent, entitlement or revocation history from this fixture.
 
+### Complete disabled client inventory for one owner v1
+
+The same disposable test also covers two independently reviewed single-product clients for one owner. The source contract is the hosted `IthuteDeveloperClient` and its webhook dependency in `apps/backend/app/models/ithute_operating.py`. The target is the Developer product's own clients and audit tables.
+
+1. Supply a tuple of at least two reviewed `DisabledClientV1` records in ascending original UUID order. Require the same tenant, organisation name, user and membership throughout. Obtain separate evidence of the complete inventory at the snapshot date. Keep it outside the repository.
+2. Call `snapshot_owner(source, approved)` on a complete isolated extract. The repeatable read first checks that every owner reference resolves to a canonical user UUID. It compares all client IDs for the reviewed owner before applying any eligibility filters. Even a single omitted or active sibling stops the entire rehearsal. Every item must independently pass the single-client checks.
+3. In a separate target transaction preview `stage_owner(connection, batch, approved)`. Accept only an empty owner inventory or a complete exact match. Other clients, requests, keys or webhooks for this owner require separate review, including those tied to other products. Do not fill partial restores by replaying individual rows.
+4. Repeat the frozen source check and confirm the independent approval before applying with `apply=True, operator=reviewer_id`. The operator must be distinct from the owner. Reconcile the source, matched and inserted counts, disabled flags, original IDs and per-client audit receipts. The entire set must have one consistent operator. Roll back the outer transaction on a discrepancy. A late audit failure rolls back the set together within a savepoint.
+5. Restore to a fresh disposable database, compare inventories and require zero inserts on replay by the same operator. The rehearsal cannot certify that an external capture was complete or that the operator had historical authority. It issues no credentials or grants.
+
 ## Remaining mappings
 
 The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or an entire eligible single-creator tenant history. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
@@ -314,7 +324,7 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
 | Hardware | Non-retired devices, independent site and retirement evidence, ordered telemetry and incident history. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |
 | Operations | Shared or enabled servers, active allocations, linked nodes, historical reviews and provider records. The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
-| Developer | Active or multi-product clients, non-UUID owners, multiple memberships, historical grants, revocations, key custody, linked webhooks and tenant or operator provenance remain outside the disabled-client rehearsal. |
+| Developer | Active or multi-product clients, non-UUID owners, multiple memberships, historical grants, revocations, key custody, linked webhooks and tenant or operator provenance remain outside the single-client and complete-owner rehearsals. Mixed or partially captured inventories remain blocked. |
 | Security | Local role bindings, reviewer history and policy versions |
 | Identity | Account references, linkage consent and revocation history |
 

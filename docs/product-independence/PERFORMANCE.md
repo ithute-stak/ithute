@@ -316,3 +316,26 @@ python -m scripts.independence.measure_tenant_sessions
 Each workflow run exercised 980 reads. The iMail workflow reads a repository fixture and the Accounting workflow uses a synthetic company directory. Neither establishes provider or ledger throughput. The separate `python -m scripts.independence.measure_imail` run used disposable Redis and four synthetic mailboxes. Concurrent attachment, message and signature p95 values were 72.73, 134.24 and 113.15 ms. The harness checked loss of Redis and cross-mailbox isolation. No real messages were sent.
 
 The login exercise checked tenant denial and independent revocation with matching usernames. All 84 samples were under two seconds in this repeat. Retain earlier exceptions. Investigate Business Documents paging and Hosting workflow variance on a dedicated runner before assigning any service target.
+
+## Workflow repeat at 752ebef
+
+Run `python -m scripts.independence.measure_workflows` and then the same command with `--reverse`, each in its own disposable cluster. Both orders finished for all 14 products. Each used 30 timed serial reads and 40 timed reads from four concurrent clients per product, giving 1,960 timed reads across both orders. Warmups are excluded. These are local fixture results in milliseconds. Accounting reads the synthetic company directory, iMail uses scheduled repository records and Billing reads its summary with simulated usage. No external providers are involved.
+
+| Product | Serial p95 forward | Serial p95 reverse | Concurrent p95 forward | Concurrent p95 reverse |
+| --- | ---: | ---: | ---: | ---: |
+| customer_operations | 22.12 | 104.75 | 249.43 | 105.91 |
+| developer | 26.89 | 31.16 | 166.44 | 107.93 |
+| hardware | 74.18 | 17.75 | 128.65 | 183.16 |
+| identity | 32.83 | 30.85 | 212.45 | 145.91 |
+| security | 21.69 | 17.08 | 61.78 | 67.06 |
+| billing | 24.92 | 29.01 | 170.05 | 100.66 |
+| operations | 36.99 | 36.86 | 142.93 | 288.98 |
+| hosting | 43.28 | 43.94 | 140.72 | 124.21 |
+| domains | 34.26 | 41.86 | 58.52 | 186.84 |
+| business_documents | 47.24 | 44.42 | 186.79 | 147.96 |
+| mail_operations | 13.87 | 28.24 | 144.97 | 310.93 |
+| office | 18.13 | 23.48 | 63.67 | 122.94 |
+| accounting | 17.91 | 18.59 | 511.77 | 174.70 |
+| imail | 15.53 | 3.24 | 38.02 | 30.77 |
+
+The earlier slow Billing reverse and Customer Operations forward samples remain in the evidence. They did not recur at the same magnitude here. Accounting's forward concurrent p95 reached 511.77 ms, compared with 174.70 ms in reverse. To isolate the variation, run `measure("accounting", engine)` from the same module three times using a fresh database per call in another disposable cluster. The concurrent p95 values were 467.62, 103.39 and 52.63 ms in order. The workload is too small to attribute the difference to a cause. Retain all samples and profile the directory and session path under sustained contention before making throughput claims. No ledger writes, live traffic or score changes were involved.

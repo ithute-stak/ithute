@@ -1,4 +1,4 @@
-"""Offline v1 mapping for one disabled Developer client, without access grants."""
+"""Offline v1 mapping for disabled Developer clients, without access grants."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -69,64 +69,116 @@ def snapshot(source, approved):
         raise ValueError("Independent client review required")
     approved.validate()
     with source.begin() as db:
-        freeze_source(db)
-        db.execute(text("""
-            LOCK TABLE ONLY public.ithute_developer_clients,
-                ONLY public.ithute_webhook_subscriptions, ONLY public.tenants,
-                ONLY public.users, ONLY public.tenant_memberships IN ACCESS SHARE MODE NOWAIT
-        """))
-        require_keys(
-            db,
-            {
-                "ithute_developer_clients",
-                "ithute_webhook_subscriptions",
-                "tenants",
-                "users",
-                "tenant_memberships",
-            },
-            {
-                ("ithute_developer_clients", ("client_id",)),
-                ("tenant_memberships", ("tenant_id", "user_id")),
-            },
-            {
-                ("tenant_memberships", "tenant_id", "tenants"),
-                ("tenant_memberships", "user_id", "users"),
-            },
-        )
-        # Only the known, validated cascading webhook dependency is supported.
-        if db.execute(text("""
-            SELECT f.conrelid='public.ithute_webhook_subscriptions'::regclass,
-                   f.convalidated, f.confdeltype, cardinality(f.conkey), a.attname, b.attname
-            FROM pg_catalog.pg_constraint f
-            JOIN pg_catalog.pg_attribute a ON a.attrelid=f.conrelid AND a.attnum=f.conkey[1]
-            JOIN pg_catalog.pg_attribute b ON b.attrelid=f.confrelid AND b.attnum=f.confkey[1]
-            WHERE f.contype='f' AND f.confrelid='public.ithute_developer_clients'::regclass
-        """)).all() != [(True, True, "c", 1, "developer_client_id", "id")]:
-            raise ValueError("Unexpected Developer client dependencies")
-        rows = db.execute(
+        _prepare_source(db)
+        return _read_client(db, approved)
+
+
+def _owner(rows):
+    """One ordered and independently reviewed set of disabled v1 records."""
+    if type(rows) is not tuple or len(rows) < 2:
+        raise ValueError("Use the single-client rehearsal for one record")
+    for row in rows:
+        if type(row) is not DisabledClientV1:
+            raise ValueError("Expected a disabled client review")
+        row.validate()
+    if (
+        len({(r.tenant, r.company, r.owner, r.membership) for r in rows}) != 1
+        or len({r.client_id for r in rows}) != len(rows)
+        or [r.key for r in rows] != sorted({r.key for r in rows})
+    ):
+        raise ValueError("Mixed owner, duplicate or unordered client review")
+    return rows[0].owner
+
+
+def snapshot_owner(source, approved):
+    """Freeze the entire owner scope before filtering by status or product."""
+    owner = _owner(approved)
+    with source.begin() as db:
+        _prepare_source(db)
+        # A free-form reference could be an alias of this owner. Require a
+        # canonical user mapping for every client in this bounded extract.
+        if db.scalar(text("""
+            SELECT EXISTS (
+                SELECT FROM public.ithute_developer_clients c
+                LEFT JOIN public.users u ON u.id::text=c.owner_ref
+                WHERE u.id IS NULL
+            )
+        """)):
+            raise ValueError("Unresolved client ownership in source")
+        keys = db.scalars(
             text("""
-            SELECT c.id,t.id,t.name,u.id,m.id,c.client_id,c.name,
-                   c.allowed_products_json,c.scopes_json,c.created_at
-            FROM public.ithute_developer_clients c
-            JOIN public.users u ON c.owner_ref=u.id::text
-            JOIN public.tenant_memberships m ON m.user_id=u.id
-            JOIN public.tenants t ON t.id=m.tenant_id
-            WHERE c.id=:key AND c.is_active IS FALSE
-              AND c.metadata_json::jsonb='{}'::jsonb
-              AND t.status::text='active' AND t.approved_at<=c.created_at
-              AND t.rejected_at IS NULL AND t.rejection_reason IS NULL
-              AND u.is_active AND u.created_at<=c.created_at
-              AND m.status::text='active' AND m.created_at<=c.created_at
-              AND NOT EXISTS (SELECT FROM public.tenant_memberships also
-                              WHERE also.user_id=u.id AND also.id<>m.id)
-              AND NOT EXISTS (SELECT FROM public.ithute_webhook_subscriptions w
-                              WHERE w.developer_client_id=c.id)
-              AND NOT EXISTS (SELECT FROM public.ithute_developer_clients other
-                              WHERE other.id<>c.id AND lower(btrim(other.client_id,:pad))=c.client_id)
-            LIMIT 2
+            SELECT id FROM public.ithute_developer_clients
+            WHERE owner_ref=:owner ORDER BY id
         """),
-            {"key": approved.key, "pad": " \t\r\n\f\v"},
+            {"owner": str(owner)},
         ).all()
+        if keys != [row.key for row in approved]:
+            raise ValueError("Incomplete client inventory")
+        return tuple(_read_client(db, row) for row in approved)
+
+
+def _prepare_source(db):
+    freeze_source(db)
+    db.execute(text("""
+        LOCK TABLE ONLY public.ithute_developer_clients,
+            ONLY public.ithute_webhook_subscriptions, ONLY public.tenants,
+            ONLY public.users, ONLY public.tenant_memberships IN ACCESS SHARE MODE NOWAIT
+    """))
+    require_keys(
+        db,
+        {
+            "ithute_developer_clients",
+            "ithute_webhook_subscriptions",
+            "tenants",
+            "users",
+            "tenant_memberships",
+        },
+        {
+            ("ithute_developer_clients", ("client_id",)),
+            ("tenant_memberships", ("tenant_id", "user_id")),
+        },
+        {
+            ("tenant_memberships", "tenant_id", "tenants"),
+            ("tenant_memberships", "user_id", "users"),
+        },
+    )
+    # Only the known, validated cascading webhook dependency is supported.
+    if db.execute(text("""
+        SELECT f.conrelid='public.ithute_webhook_subscriptions'::regclass,
+               f.convalidated, f.confdeltype, cardinality(f.conkey), a.attname, b.attname
+        FROM pg_catalog.pg_constraint f
+        JOIN pg_catalog.pg_attribute a ON a.attrelid=f.conrelid AND a.attnum=f.conkey[1]
+        JOIN pg_catalog.pg_attribute b ON b.attrelid=f.confrelid AND b.attnum=f.confkey[1]
+        WHERE f.contype='f' AND f.confrelid='public.ithute_developer_clients'::regclass
+    """)).all() != [(True, True, "c", 1, "developer_client_id", "id")]:
+        raise ValueError("Unexpected Developer client dependencies")
+
+
+def _read_client(db, approved):
+    rows = db.execute(
+        text("""
+        SELECT c.id,t.id,t.name,u.id,m.id,c.client_id,c.name,
+               c.allowed_products_json,c.scopes_json,c.created_at
+        FROM public.ithute_developer_clients c
+        JOIN public.users u ON c.owner_ref=u.id::text
+        JOIN public.tenant_memberships m ON m.user_id=u.id
+        JOIN public.tenants t ON t.id=m.tenant_id
+        WHERE c.id=:key AND c.is_active IS FALSE
+          AND c.metadata_json::jsonb='{}'::jsonb
+          AND t.status::text='active' AND t.approved_at<=c.created_at
+          AND t.rejected_at IS NULL AND t.rejection_reason IS NULL
+          AND u.is_active AND u.created_at<=c.created_at
+          AND m.status::text='active' AND m.created_at<=c.created_at
+          AND NOT EXISTS (SELECT FROM public.tenant_memberships also
+                          WHERE also.user_id=u.id AND also.id<>m.id)
+          AND NOT EXISTS (SELECT FROM public.ithute_webhook_subscriptions w
+                          WHERE w.developer_client_id=c.id)
+          AND NOT EXISTS (SELECT FROM public.ithute_developer_clients other
+                          WHERE other.id<>c.id AND lower(btrim(other.client_id,:pad))=c.client_id)
+        LIMIT 2
+    """),
+        {"key": approved.key, "pad": " \t\r\n\f\v"},
+    ).all()
     if (
         len(rows) != 1
         or rows[0].allowed_products_json != [approved.product]
@@ -144,6 +196,62 @@ def snapshot(source, approved):
 
 def stage(db, batch, approved, *, apply=False, operator=None):
     """Caller owns the outer transaction. No API keys, active clients or webhooks."""
+    _check_target(db, batch, approved, apply, operator)
+    with db.begin_nested():
+        require_history_store(db, *m.Base.metadata.tables.values(), apply=apply)
+        return _reconcile(db, batch, apply, operator)
+
+
+def stage_owner(db, batch, approved, *, apply=False, operator=None):
+    """Stage one complete owner inventory, or reconcile its exact replay."""
+    owner = _owner(batch)
+    if _owner(approved) != owner or batch != approved:
+        raise ValueError("Client inventory differs from review")
+    _check_target(db, batch[0], approved[0], apply, operator)
+    with db.begin_nested():
+        require_history_store(db, *m.Base.metadata.tables.values(), apply=apply)
+        expected = {row.key for row in batch}
+        keys = _owner_inventory(db, owner)
+        if keys and keys != expected:
+            raise ValueError("Partial or conflicting target client inventory")
+        results = [_reconcile(db, row, apply, operator) for row in batch]
+        matched = sum(r["matched"] for r in results)
+        inserted = sum(r["inserted"] for r in results)
+        if matched != len(keys) or (apply and matched + inserted != len(expected)):
+            raise ValueError("Owner inventory changed during reconciliation")
+        if apply or matched:
+            actors = db.scalars(
+                select(m.AuditLog.actor_user_id).where(
+                    m.AuditLog.resource_id.in_([str(key) for key in expected])
+                )
+            ).all()
+            if (
+                len(actors) != len(expected)
+                or len(set(actors)) != 1
+                or (apply and actors[0] != operator)
+                or _owner_inventory(db, owner) != expected
+            ):
+                raise ValueError(
+                    "Incomplete inventory or inconsistent operator history"
+                )
+            if inserted:
+                for row in batch:
+                    if not _reconcile(db, row, False, operator)["matched"]:
+                        raise ValueError("Incomplete staged inventory")
+        return dict(source=len(batch), matched=matched, inserted=inserted)
+
+
+def _owner_inventory(db, owner):
+    for model in (m.Request, m.ApiKey, m.Subscription):
+        if (
+            db.scalar(select(model.id).where(model.owner_user_id == owner).limit(1))
+            is not None
+        ):
+            raise ValueError("Owner access or webhook history requires review")
+    return set(db.scalars(select(m.Client.id).where(m.Client.owner_user_id == owner)))
+
+
+def _check_target(db, batch, approved, apply, operator):
     require_current_target(db)
     if (
         type(apply) is not bool
@@ -184,6 +292,9 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         != [(False, [])]
     ):
         raise ValueError("Inactive mapped organisation and owner required")
+
+
+def _reconcile(db, batch, apply, operator):
     client = m.Client.__table__
     audit = m.AuditLog.__table__
     values = dict(
@@ -259,23 +370,19 @@ def stage(db, batch, approved, *, apply=False, operator=None):
             raise ValueError("Developer client or audit conflict")
         return True
 
-    with db.begin_nested():
-        require_history_store(db, *m.Base.metadata.tables.values(), apply=apply)
-        existing = matches()
-        if apply and not existing:
-            db.execute(client.insert().values(**values))
-            db.execute(
-                audit.insert().values(
-                    tenant_id=batch.tenant,
-                    id=event_id,
-                    actor_user_id=operator,
-                    resource_type=client.name,
-                    resource_id=str(batch.key),
-                    action=action,
-                )
+    existing = matches()
+    if apply and not existing:
+        db.execute(client.insert().values(**values))
+        db.execute(
+            audit.insert().values(
+                tenant_id=batch.tenant,
+                id=event_id,
+                actor_user_id=operator,
+                resource_type=client.name,
+                resource_id=str(batch.key),
+                action=action,
             )
-            if not matches():
-                raise ValueError("Missing staged client")
-        return dict(
-            source=1, matched=int(existing), inserted=int(apply and not existing)
         )
+        if not matches():
+            raise ValueError("Missing staged client")
+    return dict(source=1, matched=int(existing), inserted=int(apply and not existing))
