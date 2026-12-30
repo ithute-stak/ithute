@@ -354,6 +354,7 @@ def stage(db, batch, scope, *, apply=False, operator=None):
             {scope.tenant: scope.ticket},
             {scope.tenant} if stored else set(),
             participants=scope.actors,
+            operator=operator if apply else None,
         )
         if not stored and not children:
             return False

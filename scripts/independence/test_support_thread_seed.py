@@ -460,6 +460,8 @@ def run():
 
         def verify(engine):
             with engine.begin() as db:
+                reject(lambda: stage(db, bound, approval, apply=True, operator=uuid4()))
+                reject(lambda: stage(db, batch, scope, apply=True, operator=uuid4()))
                 assert stage(db, bound, approval, apply=True, operator=operator)[
                     "matching"
                 ]

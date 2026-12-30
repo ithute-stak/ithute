@@ -380,6 +380,14 @@ The same disposable test also covers two independently reviewed single-product c
 4. Repeat the frozen source check and confirm the independent approval before applying with `apply=True, operator=reviewer_id`. The operator must be distinct from the owner. Reconcile the source, matched and inserted counts, disabled flags, original IDs and per-client audit receipts. The entire set must have one consistent operator. Roll back the outer transaction on a discrepancy. A late audit failure rolls back the set together within a savepoint.
 5. Restore to a fresh disposable database, compare inventories and require zero inserts on replay by the same operator. The rehearsal cannot certify that an external capture was complete or that the operator had historical authority. It issues no credentials or grants.
 
+## Operator checks on retry
+
+Use `python -m scripts.independence.test_asset_seed` for retired Hardware and disabled Operations inventory. Also repeat `test_hosting_project_seed`, `test_domain_order_seed`, `test_customer_profile_seed`, `test_application_seed`, `test_rejected_application_seed` and `test_support_thread_seed` under the same module prefix. Each command creates a temporary cluster. Never supply a live endpoint or export real operator identities.
+
+For these mappings, compare the approved operator UUID against the original import event on every explicit apply, including a retry after restore. A preview can still inspect complete records without claiming operator authority. If the operator changed, stop and independently reconcile the request. Never edit a receipt, impersonate a previous operator or discard audit history to make a retry pass. The check applies to the specific import event. A prerequisite profile, application decision and application import can legitimately have different actors. The caller must authenticate the operator independently.
+
+The disposable cases reject a different operator on the original and restored stores and retain the zero-insert result for the original operator. The inventory exercise also races both operators against the same completed record. The two-profile exercise changes one audit actor in a rolled-back savepoint. Matching row counts alone cannot satisfy either case.
+
 ## Repeatable offline evidence in the architecture job
 
 Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following fourteen checks after the independent adapters are installed.

@@ -353,6 +353,7 @@ def stage(db, source, approved, *, apply=False, operator=None):
                 or events[0]["reference"] != unit.review
                 or events[0]["actor"] in (unit.creator, unit.reviewer)
                 or not events[0]["actor"].int
+                or (apply and events[0]["actor"] != operator)
                 or events[0]["id"] != _event_id(unit, events[0]["actor"])
             ):
                 raise ValueError("Conflicting inventory or approval record")

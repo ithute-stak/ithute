@@ -153,7 +153,14 @@ def stage(db, batch, approved, *, apply=False, operator=None):
             ):
                 raise ValueError("Existing profile or owner differs")
             seen.add(found.tenant_id)
-        require_events(read, "profile.seed.v1", "customer_profile", scope, seen)
+        require_events(
+            read,
+            "profile.seed.v1",
+            "customer_profile",
+            scope,
+            seen,
+            operator=operator if apply else None,
+        )
         return seen
 
     present = compare()

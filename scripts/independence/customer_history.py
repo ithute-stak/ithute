@@ -5,7 +5,9 @@ from ithute_customer_operations.storage import AuditLog
 from ithute_shared.login.storage import accounts
 
 
-def require_events(read, action, resource_type, scope, present, *, participants=()):
+def require_events(
+    read, action, resource_type, scope, present, *, participants=(), operator=None
+):
     """Match each tenant's existing destination to exactly one v1 import record."""
     keys = [str(resource) for resource in scope.values()]
     query = (
@@ -28,6 +30,7 @@ def require_events(read, action, resource_type, scope, present, *, participants=
             or resource != str(scope[tenant])
             or not actor.int
             or actor in participants
+            or (operator is not None and actor != operator)
         ):
             raise ValueError("Conflicting customer import evidence")
         seen.add(tenant)

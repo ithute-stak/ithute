@@ -763,6 +763,12 @@ The failure occurred at 16:52:00 UTC, immediately after a code interval changed.
 
 The [inactive owner rehearsal](PHASE_71_SEEDS.md#inactive-member-mappings-v1) checked two synthetic members per product, preserved membership and user IDs, and denied password and simulated SSO access after restore. An initial test discovery failure was corrected by deferring fixture imports. The local Domains repeat staged two reviewed creators and three closed orders. A changed membership ID or a source platform grant stopped the exercise before any order was inserted. Rollback and restored replay passed. Check the new persistence step on the next head. Independent source provenance, SSO consent, authority history and activation remain open.
 
+## Phase 71 original operator on replay
+
+[4c541e3](https://github.com/ithute-stak/ithute/commit/4c541e3c64423091f6f3be19d927cc10acc0f8d0) passed 16 workflows and all [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52801130325). The [persistence log](https://github.com/ithute-stak/ithute/actions/runs/52801130325/job/163439495577) confirms 28 inactive mappings across 14 products and restored replay of three closed registrations.
+
+At that head, synthetic retries using another operator returned matches for disabled servers, retired equipment, suspended projects, closed registrations, customer profiles, pending and rejected applications and support threads. They inserted no duplicate rows. All seven local [operator retry checks](PHASE_71_SEEDS.md#operator-checks-on-retry) now reject that retry before and after restore. Original-operator replay, audit rollback, the competing inventory retries and a single changed actor among two profile receipts passed. No existing audit row is repaired. Verify the full new head, including the additional inventory step.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

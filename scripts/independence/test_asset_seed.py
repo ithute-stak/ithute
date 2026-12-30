@@ -204,10 +204,26 @@ def run():
 
             with ThreadPoolExecutor(2) as pool:
                 assert sorted(pool.map(attempt, range(2))) == [0, 1]
+
+            # A second operator must not get an exact-replay result while
+            # an authorised retry of the same record succeeds.
+            def retry(actor):
+                with target.begin() as db:
+                    gate.wait(timeout=10)
+                    if actor == operator:
+                        return apply(db)["matching"]
+                    reject(lambda: stage(db, source, unit, apply=True, operator=actor))
+                    return 0
+
+            with ThreadPoolExecutor(2) as pool:
+                assert list(pool.map(retry, (operator, other))) == [1, 0]
             pg("pg_dump", "-Fc", "-f", name + ".dump", name)
             pg("pg_restore", "-e", "-1", "-d", name + "_restore", name + ".dump")
             for engine in (target, restored):
                 with engine.begin() as db:
+                    reject(
+                        lambda: stage(db, source, unit, apply=True, operator=uuid4())
+                    )
                     assert apply(db) == dict(source=1, matching=1, inserted=0)
                     row = db.execute(select(record.__table__)).mappings().one()
                     assert row["tenant_id"] == tenant

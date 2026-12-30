@@ -261,6 +261,7 @@ def run():
 
         def verify(engine):
             with engine.begin() as db:
+                reject(lambda: stage(db, batch, selected, apply=True, operator=uuid4()))
                 check_provenance(
                     db,
                     audit,
@@ -273,6 +274,20 @@ def run():
                     ]
                     == 2
                 )
+                # Both rows still exist, but only one receipt changed.
+                with db.begin_nested() as drift:
+                    key = db.scalar(select(audit.c.id).order_by(audit.c.id).limit(1))
+                    db.execute(
+                        audit.update()
+                        .where(audit.c.id == key)
+                        .values(actor_user_id=uuid4())
+                    )
+                    reject(
+                        lambda: stage(
+                            db, batch, selected, apply=True, operator=operator
+                        )
+                    )
+                    drift.rollback()
                 rows = db.execute(select(profiles)).all()
                 assert {(p.tenant_id, p.id) for p in rows} == set(selected)
                 assert {p.tax_number for p in rows} == {"0000", "0001"}

@@ -314,6 +314,7 @@ def _stage(db, evidence, operator, apply):
                     or event.resource_id != str(tenant)
                     or event.actor_user_id in participants
                     or not event.actor_user_id.int
+                    or (apply and event.actor_user_id != operator)
                 ):
                     raise ValueError("Invalid rejection import record")
                 imported = True

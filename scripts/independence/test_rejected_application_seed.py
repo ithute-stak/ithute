@@ -337,6 +337,7 @@ def run():
         assert snapshot(target) == snapshot(restored)
         for engine in (target, restored):
             with engine.begin() as db:
+                reject(lambda: stage(db, actor=uuid4()))
                 assert stage(db) == dict(source=3, matched=3, inserted=0)
                 assert len(db.execute(select(audit)).all()) == 4
                 assert not db.execute(select(m.TrialRequest)).all()

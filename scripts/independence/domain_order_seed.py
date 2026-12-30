@@ -227,6 +227,7 @@ def _stage(db, batch, approved, *, apply, operator, history):
             or events[0].tenant_id != batch.tenant
             or type(events[0].actor) is not UUID
             or not events[0].actor.int
+            or (apply and events[0].actor != operator)
             or events[0].actor == batch.creator
             or (history is not None and events[0].actor != history.operator)
             or events[0].details != details

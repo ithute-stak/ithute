@@ -277,6 +277,7 @@ def run():
                         lambda: stage(db, batch, scope, apply=True, operator=operator)
                     )
                     simulated.rollback()
+                reject(lambda: stage(db, batch, scope, apply=True, operator=uuid4()))
                 assert stage(db, batch, scope, apply=True, operator=operator) == dict(
                     source=1, matching=1, inserted=0
                 )

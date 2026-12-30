@@ -322,6 +322,7 @@ def _stage_locked(db, batch, *, apply, operator, capacity=None, reviewer=None):
             or events[0].resource != "hosting_project"
             or events[0].actor == batch.creator
             or not events[0].actor.int
+            or (apply and events[0].actor != operator)
             or events[0].details != details
         ):
             raise ValueError("Project or provenance conflict")

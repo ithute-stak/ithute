@@ -868,6 +868,7 @@ def run():
 
         def verify(engine):
             with engine.begin() as db:
+                reject(lambda: stage(db, batch, approved, apply=True, operator=uuid4()))
                 assert apply(db) == dict(source=1, matched=1, inserted=0)
                 for table in m.Base.metadata.tables.values():
                     count = db.scalar(select(func.count()).select_from(table))

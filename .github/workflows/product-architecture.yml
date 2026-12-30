@@ -383,6 +383,12 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.test_member_seed
 
+      - name: Rehearse disabled Operations and retired Hardware inventory offline
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_asset_seed
+
       - name: Check session expiry during tenant contention in isolated PostgreSQL
         timeout-minutes: 8
         run: |

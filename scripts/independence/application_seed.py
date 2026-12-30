@@ -166,6 +166,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
             {tenant: tenant},
             {tenant} if row is not None else set(),
             participants=(batch.applicant,),
+            operator=operator if apply else None,
         )
         return row is not None
 
