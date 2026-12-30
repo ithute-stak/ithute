@@ -70,3 +70,102 @@ class RecoveryContent(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 require_content(self.fields | changes)
+
+    def test_evidence_binds_content_order_schedule_and_scope(self):
+        from dataclasses import replace
+        from datetime import datetime, timedelta, timezone
+        from uuid import uuid4
+        from ithute_imail.workers.content import measure_content
+
+        tenant = uuid4()
+        now = datetime.now(timezone.utc)
+        extra = self.part | dict(
+            content_b64=b64encode(bytes(range(256)) * 193).decode()
+        )
+        fields = self.fields | dict(
+            id=uuid4(),
+            mailbox_id=uuid4(),
+            connected_account_id=None,
+            request_read_receipt=False,
+            scheduled_at=now,
+            attachments_json=[self.part, extra],
+        )
+        expected = measure_content(tenant, fields)
+        expected.validate()
+        self.assertEqual(expected.lengths, (1, 49408))
+        self.assertNotIn(expected.digest, repr(expected))
+        self.assertNotIn(str(fields["id"]), repr(expected))
+        other_zone = now.astimezone(timezone(timedelta(hours=2)))
+        self.assertEqual(
+            expected, measure_content(tenant, fields | dict(scheduled_at=other_zone))
+        )
+        self.assertNotEqual(expected, measure_content(uuid4(), fields))
+        for change in (
+            dict(id=uuid4()),
+            dict(mailbox_id=uuid4()),
+            dict(connected_account_id=uuid4()),
+            dict(scheduled_at=now + timedelta(microseconds=1)),
+            dict(request_read_receipt=True),
+            dict(subject="Other"),
+            dict(body_text="Other"),
+            dict(body_html="<b>Other</b>"),
+            dict(to_json=["other@example.invalid"]),
+            dict(cc_json=["other@example.invalid"]),
+            dict(bcc_json=["other@example.invalid"]),
+            dict(attachments_json=[extra, self.part]),
+            dict(attachments_json=[self.part | dict(content_b64="Ag=="), extra]),
+            dict(attachments_json=[self.part | dict(filename="changed"), extra]),
+            dict(attachments_json=[self.part | dict(content_type="text/plain"), extra]),
+        ):
+            self.assertNotEqual(expected, measure_content(tenant, fields | change))
+        for bad in (
+            dict(lengths=(True,)),
+            dict(lengths=[1]),
+            dict(lengths=(0,)),
+            dict(digest="x" * 64),
+            dict(job=None),
+        ):
+            with self.assertRaises(ValueError):
+                replace(expected, **bad).validate()
+        for bad in (
+            dict(request_read_receipt=0),
+            dict(scheduled_at=now.replace(tzinfo=None)),
+        ):
+            with self.assertRaises(ValueError):
+                measure_content(tenant, fields | bad)
+
+    def test_evidence_v1_interoperability(self):
+        from datetime import datetime, timezone
+        from uuid import UUID
+        from ithute_imail.workers.content import measure_content
+
+        # Fixed vector from an independently serialized v1 record. Attachment
+        # bytes are 41 00 ff. The evidence must not hash the Base64 spelling.
+        proof = measure_content(
+            UUID(int=1),
+            dict(
+                id=UUID(int=2),
+                mailbox_id=UUID(int=3),
+                connected_account_id=None,
+                scheduled_at=datetime(2026, 12, 30, 1, 2, 3, 4, tzinfo=timezone.utc),
+                to_json=["a@example.invalid"],
+                cc_json=[],
+                bcc_json=[],
+                subject="Receipt",
+                body_text="Body",
+                body_html="",
+                request_read_receipt=False,
+                attachments_json=[
+                    dict(
+                        filename="data.bin",
+                        content_type="application/octet-stream",
+                        content_b64="QQD/",
+                    )
+                ],
+            ),
+        )
+        self.assertEqual(proof.lengths, (3,))
+        self.assertEqual(
+            proof.digest,
+            "a85d20ac3a21c2aa8dd864336bef08181e4e0be5ee5b8d04f31c7ffd71c36cad",
+        )

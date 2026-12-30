@@ -592,8 +592,13 @@ def seed_mail(engine):
     from ithute_imail.persistence.repositories import MailboxRepository
     from ithute_imail.productivity.scheduler import bind
     from ithute_imail.workers.delivery import Authority
-    from ithute_imail.workers.recovery import AcceptanceV1, reconcile_acceptance
-    from ithute_imail.workers.inventory import MailScopeV1, checked_queue_inventory, queue_inventory
+    from ithute_imail.workers.recovery import (
+        AcceptanceV1, reconcile_acceptance, reconcile_reviewed_acceptance,
+    )
+    from ithute_imail.workers.content import measure_content
+    from ithute_imail.workers.inventory import (
+        MailScopeV1, checked_queue_inventory, queue_inventory, reviewed_queue_inventory,
+    )
 
     key = Fernet.generate_key()
     hosted_secret, provider_secret = secrets.token_hex(20), secrets.token_hex(20)
@@ -751,6 +756,18 @@ def seed_mail(engine):
         assert checked_queue_inventory(
             restored, engine, tenant, before=scope, after=scope
         ) == dict(unresolved, needs_receipt=2)
+        evidence = tuple(
+            measure_content(tenant, dict(
+                payload, id=job_id, mailbox_id=mailbox, connected_account_id=link,
+                scheduled_at=past, cc_json=[], bcc_json=[], request_read_receipt=False,
+            ))
+            for job_id, mailbox, link in scope.jobs
+        )
+        assert all(item.lengths == (256,) for item in evidence)
+        assert reviewed_queue_inventory(
+            restored, engine, tenant, before=scope, after=scope,
+            prior_content=evidence, later_content=evidence,
+        ) == dict(unresolved, needs_receipt=2)
         for jobs in (scope.jobs[:-1], scope.jobs + scope.jobs[:1]):
             try:
                 checked_queue_inventory(
@@ -762,6 +779,7 @@ def seed_mail(engine):
                 raise AssertionError("Invalid job coverage accepted")
         assert queue_inventory(restored, engine, tenant) == dict(unresolved, needs_receipt=2)
         for receipt in receipts:
+            proof = next(item for item in evidence if item.job == receipt.job)
             for wrong in (
                 dict(tenant=uuid4()), dict(mailbox=other), dict(account=uuid4()),
                 dict(job=uuid4()), dict(sent_at=sent_at + timedelta(seconds=1)),
@@ -782,6 +800,9 @@ def seed_mail(engine):
                         raise AssertionError("Receipt overwrote a changed message")
             with sessions.begin() as db:
                 assert reconcile_acceptance(db, engine, receipt, policy) == "would_reconcile"
+                assert reconcile_reviewed_acceptance(
+                    db, engine, receipt, policy, evidence=proof,
+                ) == "would_reconcile"
                 assert reconcile_acceptance(db, engine, receipt, policy, apply=True) == "reconciled"
                 db.rollback()
             ready = Barrier(2)
@@ -789,7 +810,9 @@ def seed_mail(engine):
             def reconcile(_):
                 with sessions.begin() as db:
                     ready.wait(timeout=15)
-                    return reconcile_acceptance(db, engine, receipt, policy, apply=True)
+                    return reconcile_reviewed_acceptance(
+                        db, engine, receipt, policy, evidence=proof, apply=True,
+                    )
 
             with ThreadPoolExecutor(2) as pool:
                 assert sorted(pool.map(reconcile, range(2))) == ["matched", "reconciled"]

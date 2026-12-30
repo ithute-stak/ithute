@@ -289,6 +289,107 @@ class Persistence(unittest.TestCase):
                     session.commit()
 
         self.assertEqual(compare(), {"needs_receipt": 1})
+        from dataclasses import replace
+        from ithute_imail.workers.content import measure_content
+        from ithute_imail.workers.inventory import reviewed_queue_inventory
+        from ithute_imail.workers.recovery import reconcile_reviewed_acceptance
+
+        # These values come from the original synthetic author, not either database.
+        evidence = measure_content(
+            tenant,
+            dict(
+                id=job,
+                mailbox_id=owner,
+                connected_account_id=None,
+                scheduled_at=stamp,
+                to_json=["recipient@example.invalid"],
+                cc_json=[],
+                bcc_json=[],
+                subject="",
+                body_text="",
+                body_html="",
+                attachments_json=[valid],
+                request_read_receipt=False,
+            ),
+        )
+
+        def reviewed(prior=(evidence,), later=(evidence,)):
+            return reviewed_queue_inventory(
+                self.db.engine,
+                self.origin,
+                tenant,
+                before=scope,
+                after=scope,
+                prior_content=prior,
+                later_content=later,
+            )
+
+        self.assertEqual(reviewed(), {"needs_receipt": 1})
+        for invalid in (
+            (),
+            [evidence],
+            (evidence, evidence),
+            (replace(evidence, job=uuid4()),),
+            (replace(evidence, lengths=(1,)),),
+            (replace(evidence, digest="0" * 64),),
+        ):
+            with self.assertRaises(ValueError):
+                reviewed(prior=invalid)
+            with self.assertRaises(ValueError):
+                reviewed(later=invalid)
+        for change in (
+            dict(attachments_json=[valid | dict(content_b64="AA==")]),
+            dict(attachments_json=[valid | dict(content_b64="AAI=")]),
+            dict(body_text="private change"),
+        ):
+            for engine in (self.db.engine, self.origin):
+                with engine.begin() as db:
+                    db.execute(
+                        jobs.update()
+                        .where(jobs.c.id == job)
+                        .values(dict(body_text="", attachments_json=[valid]) | change)
+                    )
+                with self.assertRaises(ValueError) as failure:
+                    reviewed()
+                self.assertNotIn("private", str(failure.exception))
+            self.assertEqual(compare(), {"needs_receipt": 1})
+            with self.db.sessions() as db, db.begin():
+                with self.assertRaisesRegex(ValueError, "content evidence"):
+                    reconcile_reviewed_acceptance(
+                        db, self.origin, receipt, policy, evidence=evidence, apply=True
+                    )
+                current = db.get(m.ScheduledMail, job)
+                self.assertEqual(current.status, "queued")
+                self.assertIsNotNone(current.auth_secret_encrypted)
+                self.assertIsNone(current.sent_at)
+        for engine in (self.db.engine, self.origin):
+            with engine.begin() as db:
+                db.execute(
+                    jobs.update()
+                    .where(jobs.c.id == job)
+                    .values(body_text="", attachments_json=[valid])
+                )
+        self.assertEqual(reviewed(), {"needs_receipt": 1})
+        with self.db.sessions() as db, db.begin():
+
+            def reconcile(evidence):
+                return reconcile_reviewed_acceptance(
+                    db, self.origin, receipt, policy, evidence=evidence, apply=True
+                )
+
+            with self.assertRaises(ValueError):
+                reconcile(None)
+            with db.begin_nested() as trial:
+                db.get(m.ScheduledMail, job).body_text = "after review"
+                db.flush()
+                with self.assertRaisesRegex(ValueError, "content evidence"):
+                    reconcile(evidence)
+                trial.rollback()
+            self.assertEqual(reconcile(evidence), "reconciled")
+            self.assertEqual(reconcile(evidence), "matched")
+            with self.assertRaisesRegex(ValueError, "content evidence"):
+                reconcile(replace(evidence, lengths=(3,)))
+            db.rollback()
         for attachment in [
             {"filename": "fixture"},
             valid | {"content_b64": "bad!"},

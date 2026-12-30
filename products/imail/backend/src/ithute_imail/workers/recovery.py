@@ -14,7 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..persistence import models as m
-from .content import require_content
+from .content import ContentV1, measure_content, require_content
 
 
 @dataclass(frozen=True, repr=False)
@@ -26,7 +26,7 @@ class AcceptanceV1:
     sent_at: datetime
 
 
-def _message(db, receipt, *, lock):
+def _message(db, receipt, evidence, *, lock):
     box, account, job = m.Mailbox, m.ConnectedMailAccount, m.ScheduledMail
     query = (
         select(
@@ -85,7 +85,21 @@ def _message(db, receipt, *, lock):
     if result is None:
         raise ValueError("Missing or mismatched message owner")
     fields = dict(result)
-    require_content(fields)
+    if evidence is None:
+        require_content(fields)
+    elif (
+        measure_content(
+            receipt.tenant,
+            dict(
+                fields,
+                id=receipt.job,
+                mailbox_id=receipt.mailbox,
+                connected_account_id=receipt.account,
+            ),
+        )
+        != evidence
+    ):
+        raise ValueError("Message does not match independent content evidence")
     status, sent, error, secret = (
         fields.pop(key) for key in ("status", "sent_at", "error", "has_secret")
     )
@@ -103,6 +117,20 @@ def _message(db, receipt, *, lock):
 
 def reconcile_acceptance(db, newer, receipt, authority, *, apply=False):
     """Check one receipt against a frozen newer store and the isolated restore."""
+    return _reconcile(db, newer, receipt, authority, None, apply)
+
+
+def reconcile_reviewed_acceptance(
+    db, newer, receipt, authority, *, evidence, apply=False
+):
+    """Recheck externally reviewed bytes under lock, including on exact replay."""
+    if type(evidence) is not ContentV1:
+        raise ValueError("Independent content evidence required")
+    evidence.validate()
+    return _reconcile(db, newer, receipt, authority, evidence, apply)
+
+
+def _reconcile(db, newer, receipt, authority, evidence, apply):
     if (
         not db.in_transaction()
         or type(apply) is not bool
@@ -124,11 +152,11 @@ def reconcile_acceptance(db, newer, receipt, authority, *, apply=False):
         source.execute(
             text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         )
-        original, state = _message(source, receipt, lock=False)
+        original, state = _message(source, receipt, evidence, lock=False)
         if state != expected:
             raise ValueError("Missing authoritative sent record")
     with db.begin_nested():
-        fields, state = _message(db, receipt, lock=True)
+        fields, state = _message(db, receipt, evidence, lock=True)
         if fields != original:
             raise ValueError("Message content or sender changed")
         if state == expected:
@@ -146,6 +174,6 @@ def reconcile_acceptance(db, newer, receipt, authority, *, apply=False):
         row.sent_at = receipt.sent_at
         row.auth_secret_encrypted = None
         db.flush()
-        if _message(db, receipt, lock=True) != (original, expected):
+        if _message(db, receipt, evidence, lock=True) != (original, expected):
             raise ValueError("Receipt reconciliation failed")
         return "reconciled"

@@ -13,7 +13,7 @@ from uuid import UUID
 from sqlalchemy import select, text
 
 from ..persistence import models as m
-from .content import require_content
+from .content import ContentV1, measure_content, require_content
 
 
 @dataclass(frozen=True, repr=False)
@@ -105,7 +105,7 @@ class MailScopeV1:
         )
 
 
-def _jobs(db, tenant, scope):
+def _jobs(db, tenant, scope, evidence):
     job, box, account = m.ScheduledMail, m.Mailbox, m.ConnectedMailAccount
     db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     if scope is not None:
@@ -163,7 +163,10 @@ def _jobs(db, tenant, scope):
     )
     with db.execute(statement) as result:
         for record in result.mappings():
-            if scope is not None:
+            if evidence is not None:
+                if measure_content(tenant, record) != evidence.get(record.id):
+                    raise ValueError("Unverified scheduled message content")
+            elif scope is not None:
                 require_content(record)
             yield record
 
@@ -266,15 +269,56 @@ def checked_queue_inventory(
     return _compare(restored, newer, tenant, before, after)
 
 
-def _compare(restored, newer, tenant, before, after):
+def reviewed_queue_inventory(
+    restored,
+    newer,
+    tenant: UUID,
+    *,
+    before: MailScopeV1,
+    after: MailScopeV1,
+    prior_content: tuple[ContentV1, ...],
+    later_content: tuple[ContentV1, ...],
+) -> dict[str, int]:
+    """Check both independently reviewed manifests in the scope transactions."""
+    if type(tenant) is not UUID or not tenant.int or restored is newer:
+        raise ValueError("Distinct snapshots and explicit tenant required")
+
+    def approved(scope, evidence):
+        if type(scope) is not MailScopeV1 or type(evidence) is not tuple:
+            raise ValueError("Immutable scope and content evidence required")
+        scope.validate(tenant)
+        indexed = {}
+        for item in evidence:
+            if type(item) is not ContentV1:
+                raise ValueError("Duplicate or unsupported content evidence")
+            item.validate()
+            if item.job in indexed:
+                raise ValueError("Duplicate content evidence")
+            indexed[item.job] = item
+        if indexed.keys() != {job for job, _, _ in scope.jobs}:
+            raise ValueError("Content evidence does not cover the approved jobs")
+        return indexed
+
+    return _compare(
+        restored,
+        newer,
+        tenant,
+        before,
+        after,
+        approved(before, prior_content),
+        approved(after, later_content),
+    )
+
+
+def _compare(restored, newer, tenant, before, after, prior=None, later=None):
     counts = Counter()
     with (
         restored.connect() as a,
         newer.connect() as b,
         a.begin(),
         b.begin(),
-        closing(_jobs(a, tenant, before)) as old,
-        closing(_jobs(b, tenant, after)) as new,
+        closing(_jobs(a, tenant, before, prior)) as old,
+        closing(_jobs(b, tenant, after, later)) as new,
     ):
         left, right = next(old, None), next(new, None)
         while left is not None or right is not None:
