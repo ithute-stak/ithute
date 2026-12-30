@@ -419,6 +419,12 @@ The iMail rehearsal checks sender and relay metadata against independent approva
 
 Across shared and product backend suites 318 passed locally. The 71 skips comprise 69 Accounting PostgreSQL cases delegated to CI and two iMail Dovecot cases. All 13 non-Accounting native and 14 common restore rehearsals passed. A supplementary minimal PostgreSQL fixture identified one ungranted company, rejected hidden lines under runtime row security and rejected an unexpected company. Use the full migrated schema job for authoritative counts.
 
+## Phases 70 and 71 · Reader isolation and closed subscription dependencies
+
+All 16 workflows and 20 architecture jobs passed at 53a3cae. The PostgreSQL restore matched 208 companies, 126 journals and 285 lines. Restricted readers verified 205 companies. Three lacked a reader. The updated drill compares source and restored counts for inactive-only membership and absent membership, checks for unfiltered row leakage before and during reader selection and rejects a synthetic overbroad policy. No permissions are granted to close gaps.
+
+The Billing manual rehearsal now rejects subscriptions predating tenant approval and usage or invoice rows with unknown owners. Each additional case reproduced unsafe acceptance before correction. The ten business seed rehearsals passed locally including concurrent replay, rollback and restore checks. Local backend totals were 319 passed and 71 skipped (69 Accounting cluster cases and two Dovecot cases). Eleven recovery unit tests passed. A supplementary three-company PostgreSQL fixture rejected scoped and unscoped line leakage and distinguished both unavailable reader cases. Confirm full-schema counts in the Accounting job.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

@@ -233,7 +233,7 @@ else:
     raise AssertionError("Unmatched journal digest accepted")
 approved = GrantReviewV1(active, active)
 from ithute_accounting.persistence.journal_recovery import (
-    review_journal_portfolio, verify_journal_portfolio, verify_runtime_portfolio,
+    classify_reader_gaps, review_journal_portfolio, verify_journal_portfolio, verify_runtime_portfolio,
 )
 
 source_owner = database({"ACCOUNTING_DATABASE_URL":
@@ -249,10 +249,36 @@ except ValueError as exc:
     assert str(exc) == "Restored company portfolio differs"
 else:
     raise AssertionError("Incomplete company evidence accepted")
+from time import perf_counter
+gaps = classify_reader_gaps(source_owner, portfolio, approved)
+assert classify_reader_gaps(restored_owner, portfolio, approved) == gaps
+assert gaps["inactive_only"] > 0 and gaps["no_memberships"] > 0
+started = perf_counter()
 coverage = verify_runtime_portfolio(restored_api, portfolio, approved)
+print("Accounting reader exclusions", gaps, "runtime ms", round((perf_counter()-started)*1000))
+assert sum(gaps.values()) == coverage["without_reader"]
 assert coverage["verified"] == len({s.company.id for s in active})
 assert coverage["verified"] + coverage["without_reader"] == len(portfolio)
 print("Accounting portfolio", totals, coverage)
+
+# A permissive policy can expose lines only after a reader selects a company.
+# Exercise that fault in the disposable restored copy and remove it afterwards.
+with psycopg.connect(dbname="recovery_tmp") as admin:
+    admin.execute("""
+        CREATE POLICY synthetic_scope_leak ON accounting.journal_lines
+        FOR SELECT TO books_api USING (nullif(current_setting('accounting.company', true),'') IS NOT NULL)
+    """)
+try:
+    try:
+        verify_runtime_portfolio(restored_api, portfolio, approved)
+    except PermissionError as exc:
+        assert str(exc) == "Runtime reader exceeded approved scope"
+    else:
+        raise AssertionError("Overly broad scoped journal visibility accepted")
+finally:
+    with psycopg.connect(dbname="recovery_tmp") as admin:
+        admin.execute("DROP POLICY synthetic_scope_leak ON accounting.journal_lines")
+assert verify_runtime_portfolio(restored_api, portfolio, approved) == coverage
 assert verify_grant_inventory(restored_owner, approved) == {"active": len(active)}
 try:
     verify_grant_inventory(restored_api, approved)

@@ -151,6 +151,20 @@ def run():
         def challenge_source():
             for mutation, undo in (
                 (
+                    "ALTER TABLE billing_invoices ALTER COLUMN tenant_id DROP NOT NULL; "
+                    "INSERT INTO billing_invoices(id) VALUES(gen_random_uuid())",
+                    "DELETE FROM billing_invoices; "
+                    "ALTER TABLE billing_invoices ALTER COLUMN tenant_id SET NOT NULL",
+                ),
+                (
+                    "INSERT INTO usage_snapshots VALUES(gen_random_uuid(),NULL)",
+                    "DELETE FROM usage_snapshots",
+                ),
+                (
+                    "UPDATE tenants SET approved_at=(SELECT current_period_end FROM tenant_subscriptions)",
+                    "UPDATE tenants SET approved_at=(SELECT created_at FROM tenant_subscriptions)",
+                ),
+                (
                     "UPDATE tenant_subscriptions SET status='active'",
                     "UPDATE tenant_subscriptions SET status='canceled'",
                 ),

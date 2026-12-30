@@ -232,9 +232,9 @@ def _check(db, approved, *, origin):
         parents = db.execute(
             text("""
             SELECT name FROM public.tenants WHERE id=:tenant AND status::text IN ('active','suspended')
-              AND approved_at IS NOT NULL AND approved_at<=:captured AND rejected_at IS NULL
+              AND approved_at IS NOT NULL AND approved_at<=:created AND rejected_at IS NULL
         """),
-            dict(tenant=approved.tenant, captured=approved.captured),
+            dict(tenant=approved.tenant, created=approved.created),
         ).all()
         if parents != [(approved.organisation,)]:
             raise ValueError("Unmatched source tenant")
@@ -259,9 +259,9 @@ def _check(db, approved, *, origin):
     # Schema names are constants, never user input. Do not read event payloads or provider IDs.
     if db.scalar(
         text(f"""
-        SELECT EXISTS(SELECT FROM {schema}.billing_invoices WHERE tenant_id=:tenant OR subscription_id=:sub)
+        SELECT EXISTS(SELECT FROM {schema}.billing_invoices WHERE tenant_id=:tenant OR tenant_id IS NULL OR subscription_id=:sub)
             OR EXISTS(SELECT FROM {schema}.billing_payment_events WHERE tenant_id=:tenant OR tenant_id IS NULL)
-            OR EXISTS(SELECT FROM {schema}.usage_snapshots WHERE tenant_id=:tenant)
+            OR EXISTS(SELECT FROM {schema}.usage_snapshots WHERE tenant_id=:tenant OR tenant_id IS NULL)
     """),
         ids,
     ):

@@ -8,7 +8,7 @@ from uuid import UUID
 from ..access.membership import Scope
 from ..companies.model import Company
 from .database import connect, revisions, verify
-from .recovery import GrantReviewV1, require_owner_visibility
+from .recovery import GrantReviewV1, _compare_active, require_owner_visibility
 from .repository import authorize
 
 
@@ -186,6 +186,49 @@ def verify_journal_portfolio(maintenance_url, approved):
     )
 
 
+def classify_reader_gaps(maintenance_url, approved, grants):
+    """Count only companies with no active grant, without changing access."""
+    expected = _index(approved)
+    if type(grants) is not GrantReviewV1:
+        raise ValueError("Reviewed Accounting grants required")
+    _, current = grants.index()
+    with connect(maintenance_url, maintenance=True, read_snapshot=True) as db:
+        if verify(db) != len(revisions()):
+            raise ValueError("Accounting migrations required")
+        require_owner_visibility(db, "companies")
+        _compare_active(db, current)
+        rows = db.execute("""
+            SELECT c.company_id, count(m.subject) AS members, bool_or(m.active) AS active
+            FROM accounting.companies c FULL JOIN accounting.memberships m
+            ON m.company_id=c.company_id GROUP BY c.company_id
+        """).fetchall()
+    if {row["company_id"] for row in rows} != set(expected):
+        raise ValueError("Company coverage differs")
+    gaps = [row for row in rows if not row["active"]]
+    empty = sum(row["members"] == 0 for row in gaps)
+    return dict(no_memberships=empty, inactive_only=len(gaps) - empty)
+
+
+def _require_scope(db, company=None, subject=None):
+    # A WHERE company_id filter in the digest query can hide permissive RLS.
+    # Exercise the actual reader without relying on such a filter.
+    if (
+        db.execute(
+            """
+        SELECT EXISTS(SELECT FROM accounting.companies WHERE company_id IS DISTINCT FROM %s)
+          OR EXISTS(SELECT FROM accounting.memberships WHERE company_id IS DISTINCT FROM %s
+                    OR subject IS DISTINCT FROM %s OR NOT active)
+          OR EXISTS(SELECT FROM accounting.journals WHERE company_id IS DISTINCT FROM %s)
+          OR EXISTS(SELECT FROM accounting.journal_lines WHERE company_id IS DISTINCT FROM %s)
+          AS escaped
+    """,
+            (company, company, subject, company, company),
+        ).fetchone()["escaped"]
+        is not False
+    ):
+        raise PermissionError("Runtime reader exceeded approved scope")
+
+
 def verify_runtime_portfolio(runtime_url, approved, grants):
     """Check one approved reader per accessible company under runtime row security.
 
@@ -206,9 +249,11 @@ def verify_runtime_portfolio(runtime_url, approved, grants):
     if not readers:
         raise ValueError("No approved runtime reader")
     with connect(runtime_url, read_snapshot=True) as db:
+        _require_scope(db)
         for cid, scope in readers.items():
             if not authorize(db, scope):
                 raise PermissionError("Company unavailable")
+            _require_scope(db, cid, scope.subject)
             if _inventory(db, cid) != expected[cid].history:
                 raise ValueError("Runtime journal visibility differs")
     return dict(verified=len(readers), without_reader=len(expected) - len(readers))

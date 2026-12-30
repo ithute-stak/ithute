@@ -101,6 +101,9 @@ class JournalEvidenceTests(TestCase):
             with self.assertRaises(ValueError):
                 recovery.verify_runtime_portfolio(None, (extra,), grants)
             connect.assert_not_called()
+            db = connect.return_value.__enter__.return_value
+            fetched = db.execute.return_value.fetchone
+            fetched.return_value = {"escaped": False}
             self.assertEqual(
                 recovery.verify_runtime_portfolio(None, (item, extra), grants),
                 dict(verified=1, without_reader=1),
@@ -112,3 +115,20 @@ class JournalEvidenceTests(TestCase):
             auth.return_value = False
             with self.assertRaises(PermissionError):
                 recovery.verify_runtime_portfolio(None, (item,), grants)
+
+    def test_unscoped_and_scoped_reader_leaks_fail_before_digest(self):
+        from ithute_accounting.persistence.recovery import GrantReviewV1
+
+        item = recovery.CompanyBooksV1(self.scope.company, self.approved)
+        grants = GrantReviewV1((), (self.scope,))
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "authorize", return_value=True
+        ), patch.object(recovery, "_inventory") as measure:
+            db = connect.return_value.__enter__.return_value
+            for leaks in ([True], [False, True]):
+                db.execute.return_value.fetchone.side_effect = [
+                    {"escaped": leak} for leak in leaks
+                ]
+                with self.assertRaisesRegex(PermissionError, "exceeded"):
+                    recovery.verify_runtime_portfolio(None, (item,), grants)
+            measure.assert_not_called()
