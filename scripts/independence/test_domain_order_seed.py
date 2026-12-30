@@ -297,6 +297,7 @@ def run():
             reject(lambda: apply(db))
             db.rollback()
         history_case(fresh, pg, approved, operator)
+        multi_creator_case(fresh, pg, approved, operator)
         ready = Barrier(2)
 
         def concurrent(_):
@@ -364,6 +365,24 @@ def run():
     )
 
 
+def copy_fixture(fresh, pg, prefix):
+    # Clone only this disposable fixture, before the original v1 replay race.
+    source, target, restored = [
+        fresh(prefix + key) for key in ("source", "target", "restored")
+    ]
+    for key in ("source", "target"):
+        pg("pg_dump", "-Fc", "-f", key + ".dump", "orders_" + key)
+        pg(
+            "pg_restore",
+            "--single-transaction",
+            "--exit-on-error",
+            "-d",
+            prefix + key,
+            key + ".dump",
+        )
+    return source, target, restored
+
+
 def history_case(fresh, pg, first, operator):
     from sqlalchemy import select, text, func
     from sqlalchemy.exc import IntegrityError
@@ -377,20 +396,7 @@ def history_case(fresh, pg, first, operator):
     )
     from .test_customer_profile_seed import check_visibility, reject
 
-    # Clone only this disposable fixture, before the original v1 replay race.
-    source, target, restored = [
-        fresh("history_" + key) for key in ("source", "target", "restored")
-    ]
-    for key in ("source", "target"):
-        pg("pg_dump", "-Fc", "-f", key + ".dump", "orders_" + key)
-        pg(
-            "pg_restore",
-            "--single-transaction",
-            "--exit-on-error",
-            "-d",
-            "history_" + key,
-            key + ".dump",
-        )
+    source, target, restored = copy_fixture(fresh, pg, "history_")
     second = replace(
         first, key=uuid4(), domain="second.invalid", years=2, status="failed"
     )
@@ -564,6 +570,261 @@ def history_case(fresh, pg, first, operator):
         engine.dispose()
     print(
         "Tenant history v1 passed complete inventory, partial replay, second audit rollback, race and restore"
+    )
+
+
+def multi_creator_case(fresh, pg, first, operator):
+    from datetime import timedelta
+    from sqlalchemy import select, text, func
+    from sqlalchemy.exc import IntegrityError
+    from ithute_domains import storage as m
+    from ithute_shared.login.storage import accounts
+    from .domain_order_seed import (
+        ACTION,
+        HISTORY_ACTION,
+        RegistrationCreatorV2,
+        RegistrationHistoryV1,
+        RegistrationHistoryV2,
+        snapshot_history,
+        stage_history,
+        stage,
+    )
+    from .test_customer_profile_seed import check_visibility, reject
+
+    source, target, restored = copy_fixture(fresh, pg, "multi_")
+    start = first.created
+    later = start + timedelta(days=1)
+    second = replace(
+        first,
+        key=uuid4(),
+        creator=uuid4(),
+        membership=uuid4(),
+        domain="second.invalid",
+        status="failed",
+        created=later,
+    )
+    third = replace(first, key=uuid4(), domain="third.invalid", created=later)
+    admin = RegistrationCreatorV2(
+        first.creator, first.membership, "tenant_admin", start, start
+    )
+    dns = RegistrationCreatorV2(
+        second.creator, second.membership, "dns_admin", start, later
+    )
+    approved = RegistrationHistoryV2(
+        (first, second, third), (admin, dns), start, later, operator
+    )
+    params = dict(
+        u=second.creator,
+        m=second.membership,
+        t=first.tenant,
+        k=second.key,
+        a=third.key,
+        owner=first.creator,
+        start=start,
+        later=later,
+    )
+    with source.begin() as db:
+        db.execute(text("ALTER TABLE public.tenant_memberships ADD COLUMN role text"))
+        db.execute(text("UPDATE public.tenant_memberships SET role='tenant_admin'"))
+        db.execute(text("INSERT INTO public.users VALUES (:u,true,:start)"), params)
+        db.execute(
+            text("""
+            INSERT INTO public.tenant_memberships VALUES (:m,:u,:t,'active',:later,'dns_admin')
+        """),
+            params,
+        )
+        db.execute(
+            text("""
+            INSERT INTO public.domain_orders VALUES
+            (:k,:t,NULL,'second.invalid','register',1,'manual',NULL,'failed',NULL,:u,:later),
+            (:a,:t,NULL,'third.invalid','register',1,'manual',NULL,'canceled',NULL,:owner,:later)
+        """),
+            params,
+        )
+    batch = snapshot_history(source, approved)
+    assert batch == approved and second.domain not in repr(batch)
+    reject(lambda: snapshot_history(source, RegistrationHistoryV1(batch.orders)))
+    for change in (
+        dict(orders=(first, second)),
+        dict(orders=(first, second, second)),
+        dict(orders=(first, second, replace(third, tenant=uuid4()))),
+        dict(orders=(first, second, replace(third, domain=second.domain))),
+        dict(orders=(first, replace(second, membership=first.membership), third)),
+        dict(operator=second.creator),
+        dict(operator=UUID(int=0)),
+        dict(captured=start),
+        dict(captured=later.replace(tzinfo=None)),
+        dict(approved_at=start - timedelta(days=1)),
+        dict(creators=(admin,)),
+        dict(creators=(admin, dns, replace(dns, creator=uuid4(), membership=uuid4()))),
+        dict(creators=(admin, replace(dns, creator=first.creator))),
+        dict(creators=(admin, replace(dns, membership=first.membership))),
+        dict(creators=(admin, replace(dns, role="member"))),
+        dict(creators=(admin, replace(dns, role="tenant_admin"))),
+        dict(creators=(admin, replace(dns, joined=start))),
+    ):
+        reject(lambda: snapshot_history(source, replace(approved, **change)))
+    # Even a replacement role with dns.manage is different from the reviewed role.
+    for field, invalid, original in [
+        ("role", "tenant_admin", "dns_admin"),
+        ("status", "suspended", "active"),
+        ("created_at", start, later),
+    ]:
+
+        def change(value):
+            with source.begin() as db:
+                db.execute(
+                    text(
+                        f"UPDATE public.tenant_memberships SET {field}=:value WHERE id=:m"
+                    ),
+                    dict(value=value, m=dns.membership),
+                )
+
+        change(invalid)
+        reject(lambda: snapshot_history(source, approved))
+        change(original)
+    assert snapshot_history(source, approved) == batch
+
+    def preview(db):
+        return stage_history(db, batch, approved)
+
+    def apply(db):
+        return stage_history(db, batch, approved, apply=True, operator=operator)
+
+    def counts(db):
+        return tuple(
+            db.scalar(select(func.count()).select_from(table))
+            for table in (m.DomainOrder, m.Audit)
+        )
+
+    with target.begin() as db:
+        # Missing second creator must also roll back the first insert.
+        reject(lambda: apply(db))
+        assert counts(db) == (0, 0)
+        db.execute(
+            accounts.insert().values(
+                id=str(uuid4()),
+                tenant=str(first.tenant),
+                subject=str(second.creator),
+                username="fixture-second",
+                active=False,
+                permissions=[],
+            )
+        )
+    check_visibility(
+        source,
+        target,
+        lambda engine: snapshot_history(engine, approved),
+        preview,
+        apply,
+    )
+    with target.begin() as db:
+        assert preview(db) == dict(source=3, matched=0, inserted=0)
+        for actor in (first.creator, second.creator, uuid4(), None):
+            reject(
+                lambda: stage_history(db, batch, approved, apply=True, operator=actor)
+            )
+        reject(lambda: stage_history(db, batch, replace(approved, operator=uuid4())))
+        for drift in (dict(active=True), dict(permissions=["domains.manage"])):
+            with db.begin_nested() as test:
+                db.execute(
+                    accounts.update()
+                    .where(accounts.c.subject == str(second.creator))
+                    .values(**drift)
+                )
+                reject(lambda: preview(db))
+                reject(lambda: apply(db))
+                assert counts(db) == (0, 0)
+                test.rollback()
+        stage(db, first, first, apply=True, operator=operator)
+        reject(lambda: preview(db))
+        reject(lambda: apply(db))
+        assert counts(db) == (1, 1)
+        db.rollback()
+    with target.begin() as db:
+        db.execute(
+            text("ALTER TABLE domains.audit ADD CHECK (details->>'status' <> 'failed')")
+        )
+        try:
+            apply(db)
+        except IntegrityError as error:
+            assert error.orig.sqlstate == "23514" and counts(db) == (0, 0)
+        else:
+            raise AssertionError(
+                "Second creator audit failure left a partial inventory"
+            )
+        db.rollback()
+    with target.begin() as db:
+        assert apply(db) == dict(source=3, matched=0, inserted=3)
+        db.rollback()
+    with target.begin() as db:
+        assert counts(db) == (0, 0)
+    gate = Barrier(2)
+
+    def race(_):
+        with target.begin() as db:
+            gate.wait(timeout=15)
+            return apply(db)["inserted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(race, range(2))) == [0, 3]
+    pg("pg_dump", "-Fc", "-f", "multi.dump", "multi_target")
+    pg("pg_restore", "-e", "-1", "-d", "multi_restored", "multi.dump")
+    for engine in (target, restored):
+        with engine.begin() as db:
+            assert preview(db) == apply(db) == dict(source=3, matched=3, inserted=0)
+            assert counts(db) == (3, 3)
+            assert dict(
+                db.execute(
+                    select(m.DomainOrder.id, m.DomainOrder.created_by_user_id)
+                ).all()
+            ) == {order.key: order.creator for order in batch.orders}
+            assert all(
+                not active and not rights
+                for active, rights in db.execute(
+                    select(accounts.c.active, accounts.c.permissions)
+                )
+            )
+            row = db.execute(
+                select(m.Audit.__table__).where(m.Audit.resource == second.key)
+            ).one()
+            assert row.action == HISTORY_ACTION and row.actor == operator
+            assert (
+                row.details["membership"] == str(dns.membership)
+                and row.details["role"] == dns.role
+            )
+            for drift in [
+                dict(actor=uuid4()),
+                dict(action=ACTION),
+                dict(details={**row.details, "role": "tenant_admin"}),
+            ]:
+                with db.begin_nested() as test:
+                    db.execute(
+                        m.Audit.__table__.update()
+                        .where(m.Audit.resource == second.key)
+                        .values(**drift)
+                    )
+                    reject(lambda: preview(db))
+                    reject(lambda: apply(db))
+                    test.rollback()
+            with db.begin_nested() as test:
+                db.execute(
+                    m.DomainOrder.__table__.delete().where(
+                        m.DomainOrder.id == second.key
+                    )
+                )
+                db.execute(
+                    m.Audit.__table__.delete().where(m.Audit.resource == second.key)
+                )
+                reject(lambda: preview(db))
+                reject(lambda: apply(db))
+                assert counts(db) == (2, 2)
+                test.rollback()
+            assert preview(db)["matched"] == 3
+        engine.dispose()
+    source.dispose()
+    print(
+        "Three closed registrations for two creators passed role, rollback, race and restore checks"
     )
 
 

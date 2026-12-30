@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import func, or_, select, text
@@ -16,6 +16,7 @@ from .source_contract import freeze_source, require_current_target, require_keys
 from .target_contract import require_history_store, require_owner_store
 
 ACTION = "seed.domain.closed.v1"
+HISTORY_ACTION = "seed.domain.closed.v2"
 
 
 @dataclass(frozen=True, repr=False)
@@ -126,6 +127,10 @@ def _read_order(db, approved):
 
 def stage(db, batch, approved, *, apply=False, operator=None):
     """Use one caller-owned transaction per reviewed order. Never commit or dispatch."""
+    return _stage(db, batch, approved, apply=apply, operator=operator, history=None)
+
+
+def _stage(db, batch, approved, *, apply, operator, history):
     require_current_target(db)
     if (
         not db.in_transaction()
@@ -184,7 +189,10 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         provider_order_id=None,
         response_json=None,
     )
+    action = ACTION if history is None else HISTORY_ACTION
     details = dict(membership=str(batch.membership), status=batch.status)
+    if history is not None:
+        details.update(history.evidence(batch.creator))
 
     def matches():
         existing = rows(
@@ -215,11 +223,12 @@ def stage(db, batch, approved, *, apply=False, operator=None):
             len(existing) != 1
             or dict(existing[0]._mapping) != values
             or len(events) != 1
-            or events[0].action != ACTION
+            or events[0].action != action
             or events[0].tenant_id != batch.tenant
             or type(events[0].actor) is not UUID
             or not events[0].actor.int
             or events[0].actor == batch.creator
+            or (history is not None and events[0].actor != history.operator)
             or events[0].details != details
         ):
             raise ValueError("Order or provenance conflict")
@@ -234,7 +243,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
                 audit.insert().values(
                     tenant_id=batch.tenant,
                     actor=operator,
-                    action=ACTION,
+                    action=action,
                     resource=batch.key,
                     details=details,
                 )
@@ -269,10 +278,134 @@ class RegistrationHistoryV1:
             raise ValueError("Ambiguous registration history")
 
 
+@dataclass(frozen=True, repr=False)
+class RegistrationCreatorV2:
+    creator: UUID
+    membership: UUID
+    role: str
+    user_created: datetime
+    joined: datetime
+
+
+@dataclass(frozen=True, repr=False)
+class RegistrationHistoryV2:
+    """One complete tenant inventory, independently approved before extraction."""
+
+    orders: tuple[ClosedOrderV1, ...]
+    creators: tuple[RegistrationCreatorV2, ...]
+    approved_at: datetime
+    captured: datetime
+    operator: UUID
+
+    def validate(self):
+        from ithute_identity.policy import has_permission
+
+        def instant(value):
+            return type(value) is datetime and value.utcoffset() is not None
+
+        if (
+            type(self.orders) is not tuple
+            or not self.orders
+            or type(self.creators) is not tuple
+            or len(self.creators) < 2
+            or not instant(self.approved_at)
+            or not instant(self.captured)
+            or self.approved_at > self.captured
+            or type(self.operator) is not UUID
+            or not self.operator.int
+        ):
+            raise ValueError(
+                "Expected an approved multi-creator registration inventory"
+            )
+        owners, memberships = {}, set()
+        for record in self.creators:
+            if (
+                type(record) is not RegistrationCreatorV2
+                or type(record.creator) is not UUID
+                or not record.creator.int
+                or type(record.membership) is not UUID
+                or not record.membership.int
+                or record.creator in owners
+                or record.membership in memberships
+                or record.creator == self.operator
+                or type(record.role) is not str
+                or not has_permission(record.role, "dns.manage")
+                or not instant(record.user_created)
+                or not instant(record.joined)
+                or not max(record.user_created, self.approved_at)
+                <= record.joined
+                <= self.captured
+            ):
+                raise ValueError("Invalid or ambiguous registration authority")
+            owners[record.creator] = record
+            memberships.add(record.membership)
+
+        keys, domains, used = set(), set(), set()
+        for order in self.orders:
+            if type(order) is not ClosedOrderV1:
+                raise ValueError("Expected a closed manual registration")
+            order.validate()
+            record = owners.get(order.creator)
+            if (
+                order.tenant != self.orders[0].tenant
+                or order.company != self.orders[0].company
+                or order.key in keys
+                or order.domain in domains
+                or record is None
+                or record.membership != order.membership
+                or not record.joined <= order.created <= self.captured
+            ):
+                raise ValueError("Unapproved registration or owner")
+            keys.add(order.key)
+            domains.add(order.domain)
+            used.add(order.creator)
+        if used != owners.keys():
+            raise ValueError("Unexpected registration authority")
+
+    def evidence(self, creator):
+        record = next(row for row in self.creators if row.creator == creator)
+
+        def utc(when):
+            return when.astimezone(timezone.utc).isoformat()
+
+        return dict(
+            creator=str(creator),
+            role=record.role,
+            joined=utc(record.joined),
+            user_created=utc(record.user_created),
+            approved_at=utc(self.approved_at),
+            captured=utc(self.captured),
+        )
+
+
+def _read_creator(db, tenant, approved_at, record):
+    rows = db.execute(
+        text("""
+        SELECT u.id, m.id, m.role::text, u.created_at, m.created_at
+        FROM public.tenant_memberships m
+        JOIN public.users u ON u.id=m.user_id
+        JOIN public.tenants t ON t.id=m.tenant_id
+        WHERE t.id=:tenant AND t.approved_at=:approved
+          AND u.id=:creator AND m.id=:membership
+          AND u.is_active AND m.status::text='active'
+        LIMIT 2
+    """),
+        dict(
+            tenant=tenant,
+            approved=approved_at,
+            creator=record.creator,
+            membership=record.membership,
+        ),
+    ).all()
+    if len(rows) != 1 or RegistrationCreatorV2(*rows[0]) != record:
+        raise ValueError("Registration creator authority changed since review")
+    return RegistrationCreatorV2(*rows[0])
+
+
 def snapshot_history(source, approved):
     """Count all orders in scope before extracting just the approved IDs."""
-    if type(approved) is not RegistrationHistoryV1:
-        raise ValueError("Expected a v1 registration history")
+    if type(approved) not in (RegistrationHistoryV1, RegistrationHistoryV2):
+        raise ValueError("Expected a versioned registration history")
     approved.validate()
     with _frozen_orders(source) as db:
         count = db.scalar(
@@ -281,23 +414,36 @@ def snapshot_history(source, approved):
         )
         if count != len(approved.orders):
             raise ValueError("Unexpected source order inventory")
-        return RegistrationHistoryV1(
-            tuple(_read_order(db, order) for order in approved.orders)
+        orders = tuple(_read_order(db, order) for order in approved.orders)
+        if type(approved) is RegistrationHistoryV1:
+            return RegistrationHistoryV1(orders)
+        creators = tuple(
+            _read_creator(db, orders[0].tenant, approved.approved_at, record)
+            for record in approved.creators
+        )
+        return RegistrationHistoryV2(
+            orders, creators, approved.approved_at, approved.captured, approved.operator
         )
 
 
 def stage_history(db, batch, approved, *, apply=False, operator=None):
     """Accept only an empty destination or an exact replay of the whole history."""
     require_current_target(db)
-    if (
-        type(batch) is not RegistrationHistoryV1
-        or type(approved) is not RegistrationHistoryV1
-    ):
-        raise ValueError("Expected two v1 registration histories")
+    if type(batch) not in (RegistrationHistoryV1, RegistrationHistoryV2) or type(
+        approved
+    ) is not type(batch):
+        raise ValueError("Expected registration histories of the same version")
     approved.validate()
     batch.validate()
     if batch != approved:
         raise ValueError("Registration history changed since review")
+    history = approved if type(approved) is RegistrationHistoryV2 else None
+    if (
+        history is not None
+        and (apply or operator is not None)
+        and operator != history.operator
+    ):
+        raise ValueError("Unapproved registration operator")
     tenant = batch.orders[0].tenant
     size = len(batch.orders)
     # The first stage takes the product, ownership and history locks. An outer
@@ -305,7 +451,9 @@ def stage_history(db, batch, approved, *, apply=False, operator=None):
     with db.begin_nested():
         matched = inserted = 0
         for order, review in zip(batch.orders, approved.orders, strict=True):
-            result = stage(db, order, review, apply=apply, operator=operator)
+            result = _stage(
+                db, order, review, apply=apply, operator=operator, history=history
+            )
             matched += result["matched"]
             inserted += result["inserted"]
         if matched not in (0, size):
@@ -318,7 +466,10 @@ def stage_history(db, batch, approved, *, apply=False, operator=None):
         audit_count, actors = db.execute(
             select(func.count(), func.count(m.Audit.actor.distinct()))
             .select_from(m.Audit)
-            .where(m.Audit.tenant_id == tenant, m.Audit.action == ACTION)
+            .where(
+                m.Audit.tenant_id == tenant,
+                m.Audit.action.in_((ACTION, HISTORY_ACTION)),
+            )
         ).one()
         if (
             order_count != matched + inserted

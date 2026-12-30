@@ -164,6 +164,16 @@ Run `python -m scripts.independence.test_domain_order_seed` for the single order
 
 The fixture covers one canceled and one failed registration. Partial target histories cannot be topped up with this operation. Membership chronology, operator provenance, completeness of the original extract and changes after capture still require independent review. Multiple creators, repeat registrations of one name, renewals, transfers, reseller and external histories remain outside this path.
 
+### Complete closed registration history v2
+
+Use the same command as v1 with the Identity backend installed for its local permission policy. This separate manifest covers at least two creators in one complete tenant inventory. It excludes all registrations except canceled or failed, unfulfilled manual orders on distinct synthetic names. It never grants a role, activates an account or contacts a registrar.
+
+1. Retain an independently approved `RegistrationHistoryV2` with the ordered `ClosedOrderV1` tuple, exactly one `RegistrationCreatorV2` per creator, tenant approval time, capture time and an operator UUID distinct from every creator. Record the source user and membership IDs, role, user creation and join times. Require unique memberships and timezone-aware times. Membership must follow or coincide with user creation and tenant approval, and precede or coincide with each associated order. Capture cannot precede any order.
+2. Run `snapshot_history(source, approved)` on the frozen synthetic copy. The membership must match the tenant and creator, be active and carry the approved role with `dns.manage`. A role change blocks capture even if both roles have that permission. Compare the entire inventory to the approved tuple. A current role alone cannot establish the role held when an order was created.
+3. Preview `stage_history(db, batch, approved)` in a caller-owned transaction. Verify one inactive local mapping without permissions for each creator. To rehearse insertion explicitly supply `apply=True` and the approved operator. Each `seed.domain.closed.v2` audit binds its creator, membership, role and chronology. Reconcile the full group after restore. Reject partial inventories, changed audits, a different operator or a v1 replay. Roll back the caller transaction on discrepancy.
+
+The three-order fixture exercises repeated use of one creator, a second creator, conflicting role evidence, two simultaneous imports, caller rollback and failure of the second audit. Separate historical role changes, repeat registrations of one name, independently authenticated source inventories and ownership transfers still require review.
+
 ## Order and project target checks
 
 Run `python -m scripts.independence.test_domain_order_seed` and `python -m scripts.independence.test_hosting_project_seed` separately. Use disposable PostgreSQL with the corresponding product and shared packages. Do not point these tests at a running installation.
@@ -309,13 +319,15 @@ The same disposable test also covers two independently reviewed single-product c
 
 ## Repeatable offline evidence in the architecture job
 
-Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following five checks after the independent adapters are installed.
+Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following seven checks after the independent adapters are installed.
 
 - `python -m scripts.independence.test_accounting_chart_seed`
 - `python -m scripts.independence.test_office_seed`
 - `python -m scripts.independence.test_office_hosted_seed`
 - `python -m scripts.independence.test_maildir_group_seed`
 - `python -m scripts.independence.test_queue_recovery`
+- `python -m scripts.independence.test_domain_order_seed`
+- `python -m scripts.independence.test_domain_review`
 
 At 89a0dad the local repeats covered the unused chart projection, encrypted two-owner histories, split authority across two tenants, four multipart messages in two Maildirs, and offline queue decisions. The projection is separate from the restricted Accounting runtime restore in the standalone job. No rehearsal authorizes a real account, proves independent source provenance, sends mail or applies a production migration.
 
@@ -338,7 +350,7 @@ python -m scripts.independence.test_usage_history_seed
 
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or an entire eligible single-creator tenant history. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or a complete eligible tenant inventory with one creator (v1) or multiple creators (v2). Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
@@ -349,7 +361,7 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | iMail | Independent mailbox and capture provenance, cross-tenant moves, shared mailboxes, non-hosted or changed owners, provider-specific folders and metadata, externally referenced attachments and queue decisions |
 | Office | Independent provenance, historical and delegated creator permissions, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
 | Hosting | Placed, configured or linked projects, historical permissions, plan and quota approval, databases, sources and pending operations |
-| Domains | Verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
+| Domains | Role changes over time, repeat registrations, verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
 | Hardware | Non-retired devices, independent site and retirement evidence, ordered telemetry and incident history. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |
 | Operations | Shared or enabled servers, active allocations, linked nodes, historical reviews and provider records. The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |

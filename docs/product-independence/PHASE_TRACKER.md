@@ -651,6 +651,12 @@ At [7ffe272](https://github.com/ithute-stak/ithute/commit/7ffe272142e361efc50b41
 
 The static Accounting directory now indexes exact subject and canonical tenant ID instead of scanning every configured grant. Existing credential checks and database verification remain in place. See the [performance record](PERFORMANCE.md#extended-product-reads-and-accounting-directory-review) for both extended runs, 12,040 timed reads and the separate 2,048-member sample. Test the new head against PostgreSQL and the full regression suite before relying on these changes.
 
+## Phase 71 Domains creator and order reconciliation
+
+At [3a17b84](https://github.com/ithute-stak/ithute/commit/3a17b846b5ada8b1bf334a95f0ee7389c1dd5a7e) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52755392975) passed, including 115 Accounting PostgreSQL tests.
+
+The local [Domains v2 rehearsal](PHASE_71_SEEDS.md#complete-closed-registration-history-v2) preserved three orders across two creators. A second audit failure left zero rows and competing imports inserted three orders in total. The separate signed-in review exercised 1,024 orders, licence denial, logout and 40 restored lookups with four readers (p95 149.44 ms). The fixtures cannot prove historical authority or independent acceptance. Domains remains at 120/160. The architecture persistence job now runs both Domains modules. Verify them against the new commit before crediting CI.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
