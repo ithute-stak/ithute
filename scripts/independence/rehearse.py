@@ -218,6 +218,8 @@ def snapshot(engine):
 
 def reviewed_customer_decisions(engine):
     """Compare both synthetic approval routes with the plan provider unavailable."""
+    from datetime import datetime
+    import re
     from time import time
     from fastapi.testclient import TestClient
     from sqlalchemy.orm import sessionmaker
@@ -234,9 +236,10 @@ def reviewed_customer_decisions(engine):
     def unavailable(*args):
         raise AssertionError("Decision reads must not contact a provider")
 
-    def reopen(restored):
-        before = snapshot(restored)
-        service = Customers(sessionmaker(restored), unavailable, unavailable, unavailable)
+    def receipts(database):
+        before = snapshot(database)
+        observed = {}
+        service = Customers(sessionmaker(database), unavailable, unavailable, unavailable)
         for row, other in zip(rows, reversed(rows), strict=True):
             async def verify(token):
                 if token not in {"reviewer", "applicant"}:
@@ -254,16 +257,38 @@ def reviewed_customer_decisions(engine):
                     response = client.get(path)
                     assert response.status_code == 200
                     assert "no-store" in response.headers["cache-control"]
-                    assert response.json() == dict(
+                    # Compare the complete API response on both copies. Independently
+                    # verify its instant and offset without assuming a UTC suffix.
+                    body = response.json()
+                    assert type(body) is dict
+                    stamp = body.get("created_at")
+                    assert type(stamp) is str and re.fullmatch(
+                        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                        r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", stamp,
+                    ), "Expected an explicit offset on the application timestamp"
+                    instant = datetime.fromisoformat(stamp)
+                    assert instant.utcoffset() == row.created_at.utcoffset()
+                    assert instant == row.created_at, "Application creation instant changed"
+                    expected = dict(
                         tenant_id=str(row.tenant_id), applicant=str(row.applicant),
                         plan_code=row.plan_code, company_name=row.company_name,
-                        created_at=row.created_at.isoformat().replace("+00:00", "Z"),
-                        status="approved", trial_days=14, reviewed_by_me=True,
+                        created_at=stamp, status="approved", trial_days=14, reviewed_by_me=True,
                     )
+                    assert set(body) == set(expected)
+                    for key, value in expected.items():
+                        assert type(body[key]) is type(value) and body[key] == value, key
+                    assert observed.setdefault(row.tenant_id, body) == body
                 assert client.get(path.replace(str(row.tenant_id), str(other.tenant_id))).status_code == 403
                 client.headers["Authorization"] = "Bearer applicant"
                 assert client.get(path).status_code == 403
-        assert snapshot(restored) == before
+        assert snapshot(database) == before
+        assert len(observed) == 2
+        return observed
+
+    original = receipts(engine)
+
+    def reopen(restored):
+        assert receipts(restored) == original
         print("Two restored Customer decisions matched without a provider, trial replay or notification")
 
     return reopen
