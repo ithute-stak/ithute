@@ -340,6 +340,12 @@ jobs:
           python -m scripts.independence.test_domain_order_seed
           python -m scripts.independence.test_domain_review
 
+      - name: Check session expiry during tenant contention in isolated PostgreSQL
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_session_cleanup
+
   backend-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 25

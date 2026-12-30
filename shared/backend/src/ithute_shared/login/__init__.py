@@ -14,6 +14,9 @@ from .storage import accounts as a, sessions as s, check, initialize
 __all__ = ["ProductLogin", "initialize"]
 
 
+_EXPIRY_BATCH = 128
+
+
 def fingerprint(value):
     return sha256(value.encode()).hexdigest()
 
@@ -175,7 +178,17 @@ class ProductLogin:
         ):
             return None
         token = self.prefix + secrets.token_urlsafe(32)
-        db.execute(s.delete().where(s.c.expires <= now))
+        # Expiry is enforced on every read. A sign-in can defer housekeeping
+        # for busy rows without waiting on a different tenant's transaction.
+        expired = (
+            select(s.c.fingerprint)
+            .where(s.c.expires <= now)
+            .order_by(s.c.expires)
+            .limit(_EXPIRY_BATCH)
+            .with_for_update(skip_locked=True)
+            .cte("expired_sessions")
+        )
+        db.execute(s.delete().where(s.c.fingerprint.in_(select(expired.c.fingerprint))))
         db.execute(
             s.insert().values(
                 fingerprint=fingerprint(token),

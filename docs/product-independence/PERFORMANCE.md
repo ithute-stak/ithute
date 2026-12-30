@@ -397,3 +397,30 @@ Both extended runs passed locally. Each performed 30 serial reads and 400 reads 
 Use the same measure_directory module with the Accounting package at [7ffe272](https://github.com/ithute-stak/ithute/commit/7ffe272142e361efc50b413b1946bf4dc9acb790) and with the updated package. The module creates two synthetic grants per member, checks both roles and a foreign company, then reports the median of six batch times divided by 300 checks. Each configuration performs 1,800 checks. The previous implementation took 3.07, 17.05 and 632.85 microseconds per lookup for 1, 128 and 2,048 members respectively. The configuration index took 0.75, 0.82 and 1.47 microseconds in the same order. The two runs shared the runner with other tests. Results include scope assertions and exclude constructing the index. Index storage grows with configured grants. No database decision, membership status or session is cached. DatabaseDirectory still checks current grants on every call.
 
 This component cost does not explain the full variation in HTTP times. The two-company workflow uses a single configured member. No external load test or service objective has been established. Keep the historical performance scores pending independent measurements.
+
+## Session cleanup under contention
+
+The shared login at 717963a attempted to remove all expired sessions on each successful sign-in. On a disposable Hosting database, hold a row lock on a committed expired session for tenant A, then sign in as tenant B on another connection with a 350 ms PostgreSQL lock timeout. The earlier delete blocked with SQLSTATE 55P03. The same isolated exercise passed with bounded cleanup. This demonstrates one source of contention. It cannot establish why earlier uninstrumented sign-ins were slow.
+
+Run `python -m scripts.independence.test_session_cleanup` from the repository root with the shared backend, security and test dependencies, psycopg and local PostgreSQL tools. Each disposable product store is exercised first with local credentials and then with security enabled. The first tenant has a locked expired session, 129 other expired sessions and a valid session. The second tenant signs in while the lock is held. Exactly two expired rows must remain and the locked token must still be denied. The next sign-in after release removes the backlog, leaving valid sessions usable until explicit logout. Cross-tenant reads must fail. The lock timeout belongs to the fixture only. Password processing, MFA, token expiry and explicit revocation are unchanged.
+
+The first two columns below show one local sign-in per security mode while the row was locked. The last two show maximum latency across six sign-ins per product from two runs of `python -m scripts.independence.measure_tenant_sessions`. This separate workload pairs two tenants with equal usernames and distinct passwords. The first run overlapped local regressions and the second ran after they exited. All values are milliseconds.
+
+| Product | Locked row, security off | Locked row, security on | Paired maximum with other tests | Paired maximum on repeat |
+| --- | ---: | ---: | ---: | ---: |
+| accounting | 786.03 | 1276.12 | 770.88 | 1513.42 |
+| billing | 922.23 | 1041.47 | 1188.5 | 1135.12 |
+| business_documents | 862.52 | 1326.83 | 1024.09 | 1280.99 |
+| customer_operations | 917.29 | 730.85 | 1207.22 | 1019.47 |
+| developer | 1003.88 | 558.44 | 913.95 | 933.83 |
+| domains | 872.16 | 1205.15 | 1494.19 | 1789.48 |
+| hardware | 1322.48 | 626.9 | 3173.67 | 1588.37 |
+| hosting | 1027.78 | 1435.4 | 1642.15 | 1690.12 |
+| identity | 1110.24 | 1200.16 | 1821.63 | 1735.21 |
+| imail | 615.01 | 1032.22 | 1085.68 | 782.15 |
+| mail_operations | 765.8 | 720.0 | 1489.93 | 814.87 |
+| office | 639.19 | 667.85 | 934.89 | 1287.13 |
+| operations | 1109.69 | 815.45 | 1659.34 | 1439.66 |
+| security | 763.83 | 1182.48 | 1940.04 | 1303.58 |
+
+All 28 locked-row checks and 168 paired sign-ins passed identity, tenant and revocation checks. Two Hardware sign-ins in the first paired run exceeded two seconds. Retain earlier timing flags for all products. A login may defer cleanup if rows stay locked, and idle products do no login-driven cleanup. Check expired backlog and lock duration under sustained representative load before assessing capacity. Never count an expired row as an active session solely because it is still stored.

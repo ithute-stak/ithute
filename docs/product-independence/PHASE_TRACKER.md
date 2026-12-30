@@ -657,6 +657,12 @@ At [3a17b84](https://github.com/ithute-stak/ithute/commit/3a17b846b5ada8b1bf334a
 
 The local [Domains v2 rehearsal](PHASE_71_SEEDS.md#complete-closed-registration-history-v2) preserved three orders across two creators. A second audit failure left zero rows and competing imports inserted three orders in total. The separate signed-in review exercised 1,024 orders, licence denial, logout and 40 restored lookups with four readers (p95 149.44 ms). The fixtures cannot prove historical authority or independent acceptance. Domains remains at 120/160. The architecture persistence job now runs both Domains modules. Verify them against the new commit before crediting CI.
 
+## Phase 70 Cross-tenant sign-in during session expiry
+
+At [717963a](https://github.com/ithute-stak/ithute/commit/717963a6021a99d3419e5b915415584ba8ae7003) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52758005020) passed. The [PostgreSQL job](https://github.com/ithute-stak/ithute/actions/runs/52758005020/job/163292099653) verified the three-order Domains history with two creators, rollback, concurrent import and restore. It also confirmed the 1,024-order review with 40 restored lookups at p95 50.86 ms.
+
+A sign-in on a different tenant timed out when a transaction held an expired session. The shared login now skips busy rows and removes at most 128 expired sessions per issue. The [local regression](PERFORMANCE.md#session-cleanup-under-contention) passed on all 14 product databases with security off and on. Two Hardware logins exceeded two seconds during overlapping tests. All 84 sign-ins in the separate repeat stayed below two seconds. The cause of earlier latency remains open. No performance points changed. Verify the new architecture step at the next exact draft SHA.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
