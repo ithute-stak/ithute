@@ -38,6 +38,19 @@ def _require_queue_schema(db):
           AND c.relname=ANY(CAST(:names AS text[]))
           AND c.relkind='r' AND NOT c.relispartition AND NOT c.relrowsecurity
           AND NOT c.relhasrules AND pg_catalog.pg_table_is_visible(c.oid)
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger t
+                          WHERE t.tgrelid=c.oid AND NOT t.tgisinternal
+                          AND NOT (
+                              t.tgname='imail_owner_guard' AND t.tgtype=19
+                              AND t.tgenabled='O' AND t.tgnargs=0
+                              AND t.tgfoid IN (SELECT oid FROM pg_catalog.pg_proc
+                                  WHERE pronamespace='public'::regnamespace AND proname='imail_owner_guard')
+                              AND cardinality(t.tgattr)=1 AND t.tgattr[0] IN (
+                                  SELECT attnum FROM pg_catalog.pg_attribute
+                                  WHERE attrelid=c.oid AND NOT attisdropped
+                                  AND attname=CASE WHEN c.relname='mailboxes' THEN 'tenant_id'
+                                                   ELSE 'mailbox_id' END)
+                          ))
           AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
           AND i.indnkeyatts=1 AND a.attname='id'
           AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits

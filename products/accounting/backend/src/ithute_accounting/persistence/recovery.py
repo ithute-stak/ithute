@@ -64,10 +64,13 @@ def verify_grants(url, approved):
     return dict(active=len(current), revoked=len(captured.keys() - current.keys()))
 
 
-def _compare_active(db, approved):
+def require_owner_visibility(db, relation):
+    if relation not in ("memberships", "companies", "journals", "journal_lines"):
+        raise ValueError("Unexpected Accounting relation")
     # A maintenance login is useful only if this is the original, unfiltered
     # table. An empty result under a restrictive policy is not an inventory.
-    visible = db.execute("""
+    visible = db.execute(
+        """
         SELECT c.relkind='r' AND NOT c.relispartition AND NOT c.relhasrules
            AND c.relrowsecurity AND c.relforcerowsecurity
            AND pg_get_userbyid(c.relowner) = current_user
@@ -85,10 +88,16 @@ def _compare_active(db, approved):
                SELECT FROM pg_policy p WHERE p.polrelid=c.oid
                AND NOT p.polpermissive AND p.polcmd IN ('r','*')
            ) AS complete
-        FROM pg_class c WHERE c.oid='accounting.memberships'::regclass
-    """).fetchone()
+        FROM pg_class c WHERE c.oid=%s::regclass
+    """,
+        ("accounting." + relation,),
+    ).fetchone()
     if not visible or visible["complete"] is not True:
-        raise ValueError("Incomplete Accounting membership visibility")
+        raise ValueError("Incomplete Accounting inventory visibility")
+
+
+def _compare_active(db, approved):
+    require_owner_visibility(db, "memberships")
     # Reject extra subjects even if they belong to an entirely unlisted company.
     pending = dict(approved)
     for row in db.execute(

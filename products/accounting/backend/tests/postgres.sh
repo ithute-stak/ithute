@@ -232,6 +232,27 @@ except ValueError as exc:
 else:
     raise AssertionError("Unmatched journal digest accepted")
 approved = GrantReviewV1(active, active)
+from ithute_accounting.persistence.journal_recovery import (
+    review_journal_portfolio, verify_journal_portfolio, verify_runtime_portfolio,
+)
+
+source_owner = database({"ACCOUNTING_DATABASE_URL":
+    f"postgresql://books_owner@127.0.0.1:{os.environ['PGPORT']}/books_tmp"})
+portfolio = review_journal_portfolio(source_owner)
+assert len(portfolio) >= 2
+totals = verify_journal_portfolio(restored_owner, portfolio)
+assert totals["companies"] == len(portfolio)
+assert totals["journals"] >= baseline.journals and totals["lines"] >= baseline.lines
+try:
+    verify_journal_portfolio(restored_owner, portfolio[:-1])
+except ValueError as exc:
+    assert str(exc) == "Restored company portfolio differs"
+else:
+    raise AssertionError("Incomplete company evidence accepted")
+coverage = verify_runtime_portfolio(restored_api, portfolio, approved)
+assert coverage["verified"] == len({s.company.id for s in active})
+assert coverage["verified"] + coverage["without_reader"] == len(portfolio)
+print("Accounting portfolio", totals, coverage)
 assert verify_grant_inventory(restored_owner, approved) == {"active": len(active)}
 try:
     verify_grant_inventory(restored_api, approved)
@@ -264,6 +285,7 @@ else:
 assert counts == verify_journals(restored_api, scope, baseline)
 print("Restored Accounting journal evidence and revoked clerk checks passed")
 updated = GrantReviewV1(active, remaining)
+assert verify_runtime_portfolio(restored_api, portfolio, updated) == coverage
 assert verify_grant_inventory(restored_owner, updated) == {"active": len(remaining)}
 assert verify_grants(restored_api, updated) == {"active": len(remaining), "revoked": 1}
 print("Accounting inventory rejected an unlisted grant and reconciled revocation")

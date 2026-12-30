@@ -410,6 +410,15 @@ The [closed subscription exercise](PHASE_71_SEEDS.md#billing-closed-manual-subsc
 
 Local regression passed 316 product and shared backend cases and skipped 69 Accounting database cases and two Dovecot cases requiring additional local dependencies. Recheck their dedicated jobs on the new SHA. TestClient and Redis deprecations remain. Both local login runs passed 196 pairs each, including 14 protected MFA flows. All 14 common and 13 native recovery fixtures passed, plus 10 API checks, queue reconciliation, three packaging unit tests and 14 architecture unit tests. No real telemetry, subscription changes or delivery.
 
+## Phase 70 · Whole-company Accounting and iMail sender checks
+
+At 6b8fb7a all 16 workflows and 20 architecture jobs passed, including 10 Hardware backend and 28 widget tests. The ten explicit business seed exercises ran separately on disposable stores.
+
+The Accounting maintenance review now includes the full company list and each company's journal and line history. A second pass checks restricted runtime visibility and reports companies without an approved reader. Ten local recovery unit tests passed. Check the new portfolio counts in the PostgreSQL job.
+The iMail rehearsal checks sender and relay metadata against independent approval, rejects filtered queue visibility and races two reviewers per receipt without delivery. The local iMail run passed 108 tests with two Dovecot skips. Keep unconfirmed work quarantined.
+
+Across shared and product backend suites 318 passed locally. The 71 skips comprise 69 Accounting PostgreSQL cases delegated to CI and two iMail Dovecot cases. All 13 non-Accounting native and 14 common restore rehearsals passed. A supplementary minimal PostgreSQL fixture identified one ungranted company, rejected hidden lines under runtime row security and rejected an unexpected company. Use the full migrated schema job for authoritative counts.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

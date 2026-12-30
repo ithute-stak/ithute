@@ -345,3 +345,9 @@ Use frozen, disposable stores and the same PostgreSQL and schema versions. Keep 
 3. For iMail run the disposable imail-persistence job's `test_persistence.py` suite. A checked empty queue requires visible ordinary tables, primary keys and validated ownership links on both sides. Investigate any filtered schema or missing dependency before comparing messages. Never disable row security to obtain a pass.
 
 These comparisons cannot establish source authority, prove delivery, or reconcile activity after capture. Keep workers offline until separate reconciliation and approval.
+
+## Verify all Accounting companies and iMail senders
+
+On the frozen synthetic source, capture `review_journal_portfolio` with the dedicated Accounting maintenance role. Keep its immutable result separate from the restore. Compare with `verify_journal_portfolio` as restored owner. Run `verify_grant_inventory` and `verify_grants` with their respective roles. Then use `verify_runtime_portfolio` with the restricted runtime and the same approved grants. Treat any mismatch as a failed recovery. Record the count without a reader as an unresolved access gap. Never create a grant to satisfy this check. Run `bash products/accounting/backend/tests/postgres.sh` in the disposable PostgreSQL environment with btree_gist.
+
+For iMail use `reconcile_approved_delivery` with independent `DeliveryReviewV1` evidence for the receipt, sender, relay where applicable and message content. Start with the default dry run. In disposable stores only, repeat with `apply=True` and verify replay. Stop for unexpected triggers, row filtering or sender drift even when both copies agree. Never transfer credentials with the evidence. Keep delivery workers stopped. Exercise the two synthetic cases with `python -m scripts.independence.rehearse --native imail`.

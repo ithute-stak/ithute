@@ -599,7 +599,8 @@ def seed_mail(engine):
     from ithute_imail.productivity.scheduler import bind
     from ithute_imail.workers.delivery import Authority
     from ithute_imail.workers.recovery import (
-        AcceptanceV1, reconcile_acceptance, reconcile_reviewed_acceptance,
+        AcceptanceV1, DeliveryReviewV1, RelayV1, SenderV1,
+        reconcile_acceptance, reconcile_approved_delivery, reconcile_reviewed_acceptance,
     )
     from ithute_imail.workers.content import measure_content
     from ithute_imail.workers.inventory import (
@@ -647,7 +648,7 @@ def seed_mail(engine):
                     created_by_user_id=ownership[ident][1],
                     address=local + "@example.invalid",
                     local_part=local,
-                    password_hash="disabled",
+                    password_hash="disabled", created_at=past, password_changed_at=past,
                 )
             )
         db.flush()
@@ -656,7 +657,7 @@ def seed_mail(engine):
                 id=account,
                 tenant_id=tenant,
                 mailbox_id=owner,
-                address="remote@example.invalid",
+                address="remote@example.invalid", created_at=past,
                 imap_host="imap.example.invalid",
                 smtp_host="smtp.example.invalid",
                 sync_enabled=False,
@@ -685,7 +686,7 @@ def seed_mail(engine):
             item = m.ScheduledMail(
                 id=ident, mailbox_id=owner, connected_account_id=linked_id,
                 source_key=str(linked_id) if linked_id else "hosted",
-                scheduled_at=past, status="sending" if linked_id else "queued", **payload,
+                created_at=past, scheduled_at=past, status="sending" if linked_id else "queued", **payload,
             )
             original.seal(item, box, hosted_secret)
             db.add(item)
@@ -786,6 +787,27 @@ def seed_mail(engine):
         assert queue_inventory(restored, engine, tenant) == dict(unresolved, needs_receipt=2)
         for receipt in receipts:
             proof = next(item for item in evidence if item.job == receipt.job)
+            relay = RelayV1("remote@example.invalid", "custom", past, "password",
+                            "smtp.example.invalid", 587, "starttls") if receipt.account else None
+            sender = SenderV1(*ownership[owner], address, past, past, past, relay)
+            approval = DeliveryReviewV1(receipt, sender, proof)
+            if relay is not None:
+                # Change both copies of the route, leaving content and job IDs intact.
+                for store in (engine, restored):
+                    with sessionmaker(store).begin() as db:
+                        db.get(m.ConnectedMailAccount, account).smtp_host = "different.example.invalid"
+                with sessions.begin() as db:
+                    try:
+                        reconcile_approved_delivery(db, engine, approval, policy, apply=True)
+                    except ValueError as error:
+                        assert str(error) == "Sender differs from independent evidence"
+                    else:
+                        raise AssertionError("Unapproved relay accepted")
+                    held = db.get(m.ScheduledMail, receipt.job)
+                    assert held.status == "sending" and held.auth_secret_encrypted and held.sent_at is None
+                for store in (engine, restored):
+                    with sessionmaker(store).begin() as db:
+                        db.get(m.ConnectedMailAccount, account).smtp_host = relay.smtp_host
             for wrong in (
                 dict(tenant=uuid4()), dict(mailbox=other), dict(account=uuid4()),
                 dict(job=uuid4()), dict(sent_at=sent_at + timedelta(seconds=1)),
@@ -816,13 +838,12 @@ def seed_mail(engine):
             def reconcile(_):
                 with sessions.begin() as db:
                     ready.wait(timeout=15)
-                    return reconcile_reviewed_acceptance(
-                        db, engine, receipt, policy, evidence=proof, apply=True,
-                    )
+                    return reconcile_approved_delivery(db, engine, approval, policy, apply=True)
 
             with ThreadPoolExecutor(2) as pool:
                 assert sorted(pool.map(reconcile, range(2))) == ["matched", "reconciled"]
             with sessions.begin() as db:
+                assert reconcile_approved_delivery(db, engine, approval, policy, apply=True) == "matched"
                 assert reconcile_acceptance(db, engine, receipt, policy, apply=True) == "matched"
                 job = db.get(m.ScheduledMail, receipt.job)
                 assert job.status == "sent" and job.sent_at == sent_at

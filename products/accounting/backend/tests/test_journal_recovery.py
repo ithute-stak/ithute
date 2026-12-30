@@ -54,3 +54,61 @@ class JournalEvidenceTests(TestCase):
                 recovery.verify_journals(None, self.scope, self.approved),
                 {"journals": 1, "lines": 2},
             )
+
+    def test_portfolio_requires_unique_reviewed_companies(self):
+        item = recovery.CompanyBooksV1(self.scope.company, self.approved)
+        self.assertNotIn(self.scope.company.name, repr(item))
+        with patch.object(recovery, "connect") as connect:
+            for bad in (
+                (),
+                [item],
+                (item, item),
+                (replace(item, history=replace(self.approved, company=uuid4())),),
+            ):
+                with self.assertRaises(ValueError):
+                    recovery.verify_journal_portfolio(None, bad)
+            connect.assert_not_called()
+        with patch.object(recovery, "review_journal_portfolio", return_value=(item,)):
+            self.assertEqual(
+                recovery.verify_journal_portfolio(None, (item,)),
+                dict(companies=1, journals=1, lines=2),
+            )
+            with self.assertRaisesRegex(ValueError, "differs"):
+                recovery.verify_journal_portfolio(
+                    None,
+                    (
+                        replace(
+                            item,
+                            company=item.company.model_copy(
+                                update={"name": "Renamed fixture"}
+                            ),
+                        ),
+                    ),
+                )
+
+    def test_runtime_portfolio_distinguishes_unavailable_companies(self):
+        from ithute_accounting.persistence.recovery import GrantReviewV1
+
+        item = recovery.CompanyBooksV1(self.scope.company, self.approved)
+        other = self.scope.company.model_copy(update={"id": uuid4()})
+        extra = recovery.CompanyBooksV1(other, replace(self.approved, company=other.id))
+        grants = GrantReviewV1((), (self.scope,))
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "authorize", return_value=True
+        ) as auth, patch.object(
+            recovery, "_inventory", return_value=self.approved
+        ) as measure:
+            with self.assertRaises(ValueError):
+                recovery.verify_runtime_portfolio(None, (extra,), grants)
+            connect.assert_not_called()
+            self.assertEqual(
+                recovery.verify_runtime_portfolio(None, (item, extra), grants),
+                dict(verified=1, without_reader=1),
+            )
+            connect.assert_called_once_with(None, read_snapshot=True)
+            measure.return_value = replace(self.approved, digest="c" * 64)
+            with self.assertRaisesRegex(ValueError, "visibility"):
+                recovery.verify_runtime_portfolio(None, (item,), grants)
+            auth.return_value = False
+            with self.assertRaises(PermissionError):
+                recovery.verify_runtime_portfolio(None, (item,), grants)

@@ -325,6 +325,93 @@ class Persistence(unittest.TestCase):
             )
 
         self.assertEqual(reviewed(), {"needs_receipt": 1})
+        from ithute_imail.workers.recovery import (
+            DeliveryReviewV1,
+            SenderV1,
+            reconcile_approved_delivery,
+        )
+
+        sender = SenderV1(
+            domain, creator, f"{owner}@example.test", stamp, stamp, stamp, None
+        )
+        approval = DeliveryReviewV1(receipt, sender, evidence)
+        self.assertNotIn(sender.address, repr(approval))
+        for engine in (self.origin, self.db.engine):
+            with engine.begin() as db:
+                db.execute(
+                    boxes.update()
+                    .where(boxes.c.id == owner)
+                    .values(created_by_user_id=uuid4())
+                )
+            with self.db.sessions() as db, db.begin():
+                with self.assertRaisesRegex(ValueError, "Sender differs"):
+                    reconcile_approved_delivery(
+                        db, self.origin, approval, policy, apply=True
+                    )
+                current = db.get(m.ScheduledMail, job)
+                self.assertEqual(current.status, "queued")
+                self.assertIsNotNone(current.auth_secret_encrypted)
+        for engine in (self.origin, self.db.engine):
+            with engine.begin() as db:
+                db.execute(
+                    boxes.update()
+                    .where(boxes.c.id == owner)
+                    .values(created_by_user_id=creator)
+                )
+        with self.db.sessions() as db, db.begin():
+            for wrong in (
+                replace(approval, sender=None),
+                replace(approval, content=replace(evidence, job=uuid4())),
+                replace(
+                    approval, sender=replace(sender, address="other@example.invalid")
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    reconcile_approved_delivery(
+                        db, self.origin, wrong, policy, apply=True
+                    )
+            self.assertEqual(
+                reconcile_approved_delivery(db, self.origin, approval, policy),
+                "would_reconcile",
+            )
+            self.assertEqual(
+                reconcile_approved_delivery(
+                    db, self.origin, approval, policy, apply=True
+                ),
+                "reconciled",
+            )
+            self.assertEqual(
+                reconcile_approved_delivery(
+                    db, self.origin, approval, policy, apply=True
+                ),
+                "matched",
+            )
+            with self.assertRaises(ValueError):
+                reconcile_approved_delivery(
+                    db,
+                    self.origin,
+                    replace(approval, sender=replace(sender, creator=uuid4())),
+                    policy,
+                    apply=True,
+                )
+            db.rollback()
+
+        # Reconciliation itself must enforce structural checks, even if an
+        # earlier inventory was valid. No trigger may run on the status update.
+        from sqlalchemy import text
+
+        for change in (
+            "ALTER TABLE public.scheduled_mail ENABLE ROW LEVEL SECURITY",
+            "CREATE TRIGGER extra BEFORE UPDATE ON public.scheduled_mail FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+        ):
+            with self.db.sessions() as db, db.begin():
+                db.execute(text(change))
+                with self.assertRaises(ValueError):
+                    reconcile_reviewed_acceptance(
+                        db, self.origin, receipt, policy, evidence=evidence, apply=True
+                    )
+                self.assertEqual(db.get(m.ScheduledMail, job).status, "queued")
+                db.rollback()
         for invalid in (
             (),
             [evidence],

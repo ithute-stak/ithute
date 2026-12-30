@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+At [6b8fb7a](https://github.com/ithute-stak/ithute/commit/6b8fb7a4b7f15d557317ee1abc0eda288bf5b893) all 16 workflows and 20 architecture jobs passed. Backend regression recorded 1,168 passes with three warnings. Flutter recorded 18 native and 117 browser passes. Accounting ran 101 tests with PostgreSQL. Authentication covered 196 audience pairs in each mode. The new Accounting portfolio and iMail sender checks need separate head verification. Synthetic history cannot establish completeness of future source records or provider receipts. Scores unchanged.
+
 - [92636b1](https://github.com/ithute-stak/ithute/commit/92636b130b904363d048053eacb9054ca523bb53) passed 16 workflows and 20 architecture jobs. The later Hardware and Billing exercises use isolated data. They do not verify a live directory or customer history. Scores remain unchanged.
 
 - At [7b13255](https://github.com/ithute-stak/ithute/commit/7b132551f4336b14da0455398b654e2ec2c046e7) all 16 workflows and 20 architecture jobs passed. The Accounting job ran 101 PostgreSQL tests and verified restored journal evidence, clerk revocation and rejection of an unlisted grant. Hosted Office identity checks are a separate local exercise. No readiness scores changed.

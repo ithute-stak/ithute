@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..persistence import models as m
 from .content import ContentV1, measure_content, require_content
+from .inventory import _require_queue_schema
 
 
 @dataclass(frozen=True, repr=False)
@@ -26,7 +27,91 @@ class AcceptanceV1:
     sent_at: datetime
 
 
-def _message(db, receipt, evidence, *, lock):
+@dataclass(frozen=True, repr=False)
+class RelayV1:
+    address: str
+    provider: str
+    created: datetime
+    auth_type: str
+    smtp_host: str
+    smtp_port: int
+    smtp_security: str
+
+
+@dataclass(frozen=True, repr=False)
+class SenderV1:
+    """Externally reviewed sender metadata. No credentials or provider tokens."""
+
+    domain: UUID
+    creator: UUID
+    address: str
+    mailbox_created: datetime
+    password_changed: datetime
+    job_created: datetime
+    relay: RelayV1 | None
+
+    def check(self, receipt, fields):
+        if any(
+            type(key) is not UUID or not key.int for key in (self.domain, self.creator)
+        ) or (self.relay is None) != (receipt.account is None):
+            raise ValueError("Incomplete sender evidence")
+        relay = self.relay
+        expected = dict(
+            domain_id=self.domain,
+            created_by_user_id=self.creator,
+            address=self.address,
+            mailbox_created=self.mailbox_created,
+            password_changed_at=self.password_changed,
+            created_at=self.job_created,
+        )
+        if relay is not None:
+            if (
+                type(relay) is not RelayV1
+                or type(relay.smtp_port) is not int
+                or not 1 <= relay.smtp_port <= 65535
+            ):
+                raise ValueError("Invalid relay evidence")
+            expected.update(
+                external_address=relay.address,
+                provider=relay.provider,
+                account_created=relay.created,
+                auth_type=relay.auth_type,
+                smtp_host=relay.smtp_host,
+                smtp_port=relay.smtp_port,
+                smtp_security=relay.smtp_security,
+            )
+        for key, value in expected.items():
+            if (
+                type(value) is not type(fields[key])
+                or fields[key] != value
+                or (
+                    type(value) is str
+                    and (not value.strip() or not value.isprintable())
+                )
+                or (type(value) is datetime and value.utcoffset() is None)
+            ):
+                raise ValueError("Sender differs from independent evidence")
+        if (
+            not self.mailbox_created
+            <= self.password_changed
+            <= self.job_created
+            <= receipt.sent_at
+            or (
+                relay is not None
+                and not self.mailbox_created <= relay.created <= self.job_created
+            )
+        ):
+            raise ValueError("Invalid sender chronology")
+
+
+@dataclass(frozen=True, repr=False)
+class DeliveryReviewV1:
+    receipt: AcceptanceV1
+    sender: SenderV1
+    content: ContentV1
+
+
+def _message(db, receipt, evidence, *, lock, sender=None):
     box, account, job = m.Mailbox, m.ConnectedMailAccount, m.ScheduledMail
     query = (
         select(
@@ -85,6 +170,8 @@ def _message(db, receipt, evidence, *, lock):
     if result is None:
         raise ValueError("Missing or mismatched message owner")
     fields = dict(result)
+    if sender is not None:
+        sender.check(receipt, fields)
     if evidence is None:
         require_content(fields)
     elif (
@@ -130,7 +217,23 @@ def reconcile_reviewed_acceptance(
     return _reconcile(db, newer, receipt, authority, evidence, apply)
 
 
-def _reconcile(db, newer, receipt, authority, evidence, apply):
+def reconcile_approved_delivery(db, newer, review, authority, *, apply=False):
+    """Require independent sender, content and acceptance evidence on both sides."""
+    if (
+        type(review) is not DeliveryReviewV1
+        or type(review.content) is not ContentV1
+        or type(review.sender) is not SenderV1
+        or type(review.receipt) is not AcceptanceV1
+        or review.content.job != review.receipt.job
+    ):
+        raise ValueError("Complete delivery approval required")
+    review.content.validate()
+    return _reconcile(
+        db, newer, review.receipt, authority, review.content, apply, review.sender
+    )
+
+
+def _reconcile(db, newer, receipt, authority, evidence, apply, sender=None):
     if (
         not db.in_transaction()
         or type(apply) is not bool
@@ -152,11 +255,21 @@ def _reconcile(db, newer, receipt, authority, evidence, apply):
         source.execute(
             text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         )
-        original, state = _message(source, receipt, evidence, lock=False)
+        _require_queue_schema(source)
+        origin = source.scalar(text("SELECT current_database()"))
+        original, state = _message(source, receipt, evidence, lock=False, sender=sender)
         if state != expected:
             raise ValueError("Missing authoritative sent record")
     with db.begin_nested():
-        fields, state = _message(db, receipt, evidence, lock=True)
+        if db.scalar(text("SELECT current_database()")) == origin:
+            raise ValueError("Separately named frozen mail stores required")
+        # Block new write hooks until the caller finishes. Separate workers
+        # can still compete on the same job under its ordinary row lock.
+        db.execute(
+            text("LOCK TABLE ONLY public.scheduled_mail IN ROW EXCLUSIVE MODE NOWAIT")
+        )
+        _require_queue_schema(db)
+        fields, state = _message(db, receipt, evidence, lock=True, sender=sender)
         if fields != original:
             raise ValueError("Message content or sender changed")
         if state == expected:
@@ -174,6 +287,9 @@ def _reconcile(db, newer, receipt, authority, evidence, apply):
         row.sent_at = receipt.sent_at
         row.auth_secret_encrypted = None
         db.flush()
-        if _message(db, receipt, evidence, lock=True) != (original, expected):
+        if _message(db, receipt, evidence, lock=True, sender=sender) != (
+            original,
+            expected,
+        ):
             raise ValueError("Receipt reconciliation failed")
         return "reconciled"

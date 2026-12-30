@@ -1,4 +1,4 @@
-"""Offline company journal comparison using only restricted runtime access."""
+"""Offline company journal comparison under separate maintenance and runtime roles."""
 
 from dataclasses import dataclass
 from hashlib import sha256
@@ -6,7 +6,9 @@ import re
 from uuid import UUID
 
 from ..access.membership import Scope
-from .database import connect
+from ..companies.model import Company
+from .database import connect, revisions, verify
+from .recovery import GrantReviewV1, require_owner_visibility
 from .repository import authorize
 
 
@@ -117,3 +119,96 @@ def verify_journals(runtime_url, scope, approved):
     if actual != approved:
         raise ValueError("Restored journal history differs")
     return {"journals": actual.journals, "lines": actual.lines}
+
+
+@dataclass(frozen=True, repr=False)
+class CompanyBooksV1:
+    company: Company
+    history: JournalReviewV1
+
+
+def _index(approved):
+    if type(approved) is not tuple or not approved:
+        raise ValueError("Immutable company evidence required")
+    result = {}
+    for item in approved:
+        if (
+            type(item) is not CompanyBooksV1
+            or type(item.history) is not JournalReviewV1
+            or type(item.company) is not Company
+        ):
+            raise ValueError("Invalid company evidence")
+        company = Company.model_validate(item.company.model_dump())
+        if company != item.company or company.id in result:
+            raise ValueError("Ambiguous company evidence")
+        item.history.validate(company.id)
+        result[company.id] = item
+    return result
+
+
+def review_journal_portfolio(maintenance_url):
+    """Capture every company, including those without a current runtime grant."""
+    with connect(maintenance_url, maintenance=True, read_snapshot=True) as db:
+        if verify(db) != len(revisions()):
+            raise ValueError("Accounting migrations required")
+        for relation in ("companies", "journals", "journal_lines"):
+            require_owner_visibility(db, relation)
+        if db.execute("""
+            SELECT 1 FROM (
+                SELECT company_id FROM accounting.journals
+                UNION ALL SELECT company_id FROM accounting.journal_lines
+            ) item WHERE NOT EXISTS (
+                SELECT FROM accounting.companies c WHERE c.company_id=item.company_id
+            ) LIMIT 1
+        """).fetchone():
+            raise ValueError("Ledger history outside company inventory")
+        companies = db.execute("""
+            SELECT company_id AS id,slug,name,currency,timezone
+            FROM accounting.companies ORDER BY company_id
+        """).fetchall()
+        records = tuple(
+            CompanyBooksV1(Company(**row), _inventory(db, row["id"]))
+            for row in companies
+        )
+        _index(records)
+        return records
+
+
+def verify_journal_portfolio(maintenance_url, approved):
+    """Compare all companies with independent evidence on a frozen restore."""
+    expected = _index(approved)
+    if _index(review_journal_portfolio(maintenance_url)) != expected:
+        raise ValueError("Restored company portfolio differs")
+    return dict(
+        companies=len(expected),
+        journals=sum(item.history.journals for item in approved),
+        lines=sum(item.history.lines for item in approved),
+    )
+
+
+def verify_runtime_portfolio(runtime_url, approved, grants):
+    """Check one approved reader per accessible company under runtime row security.
+
+    Return the number of companies lacking a current grant separately. Never
+    provision access to close a gap. Use verify_grants for the entire grant set.
+    """
+    expected = _index(approved)
+    if type(grants) is not GrantReviewV1:
+        raise ValueError("Reviewed Accounting grants required")
+    _, current = grants.index()
+    readers = {}
+    for key in sorted(current):
+        scope = current[key]
+        cid = scope.company.id
+        if cid not in expected or scope.company != expected[cid].company:
+            raise ValueError("Grant outside approved company portfolio")
+        readers.setdefault(cid, scope)
+    if not readers:
+        raise ValueError("No approved runtime reader")
+    with connect(runtime_url, read_snapshot=True) as db:
+        for cid, scope in readers.items():
+            if not authorize(db, scope):
+                raise PermissionError("Company unavailable")
+            if _inventory(db, cid) != expected[cid].history:
+                raise ValueError("Runtime journal visibility differs")
+    return dict(verified=len(readers), without_reader=len(expected) - len(readers))
