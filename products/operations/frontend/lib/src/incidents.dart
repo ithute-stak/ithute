@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 Widget incidentPanel(ProductRead read, ProductSave save) =>
@@ -21,6 +22,9 @@ const _keys = {
 
 class _IncidentPanelState extends State<IncidentPanel> {
   final host = TextEditingController();
+  final lookupFocus = FocusNode();
+  final cancelFocus = FocusNode();
+  final firstReview = FocusNode();
   bool busy = false;
   String? notice;
   List<Map<String, dynamic>> items = [];
@@ -29,7 +33,31 @@ class _IncidentPanelState extends State<IncidentPanel> {
   @override
   void dispose() {
     host.dispose();
+    lookupFocus.dispose();
+    cancelFocus.dispose();
+    firstReview.dispose();
     super.dispose();
+  }
+
+  void cancelReview() {
+    if (busy || selection == null) return;
+    setState(() => selection = null);
+    lookupFocus.requestFocus();
+  }
+
+  void focusAfterLayout(FocusNode node) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || node.context?.mounted != true) return;
+      final current = FocusManager.instance.primaryFocus;
+      // A delayed lookup must not take focus from a different editor.
+      if (current != null && current is! FocusScopeNode &&
+          current != lookupFocus && current.context?.mounted == true &&
+          current.context?.findAncestorStateOfType<_IncidentPanelState>() != this) {
+        return;
+      }
+      node.requestFocus();
+      Scrollable.ensureVisible(node.context!, alignment: 0.5);
+    });
   }
 
   void clear() {
@@ -68,6 +96,7 @@ class _IncidentPanelState extends State<IncidentPanel> {
         alerts.add(row);
       }
       items = alerts;
+      if (items.isNotEmpty) focusAfterLayout(firstReview);
       if (items.isEmpty) notice = 'No open incidents found for this hostname.';
     } catch (_) {
       notice = 'Unable to verify incidents. Check the hostname and your access.';
@@ -112,7 +141,11 @@ class _IncidentPanelState extends State<IncidentPanel> {
       Text('Incident ${row['incident_id']}'),
       if (selection == null)
         OutlinedButton(
-          onPressed: () => setState(() => selection = row),
+          focusNode: identical(items.first, row) ? firstReview : null,
+          onPressed: () {
+            setState(() => selection = row);
+            focusAfterLayout(cancelFocus);
+          },
           child: Text('Review ${row['code']}'),
         ),
     ],
@@ -123,9 +156,18 @@ class _IncidentPanelState extends State<IncidentPanel> {
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Open incidents', style: Theme.of(context).textTheme.titleLarge),
+        Semantics(
+            header: true,
+            child: Text('Open incidents', style: Theme.of(context).textTheme.titleLarge),
+          ),
         TextField(
-          controller: host, enabled: !busy, onChanged: (_) => setState(clear),
+          controller: host,
+          focusNode: lookupFocus,
+          onSubmitted: (_) {
+            if (selection == null) load();
+          },
+          enabled: !busy,
+          onChanged: (_) => setState(clear),
           decoration: const InputDecoration(labelText: 'Incident server hostname'),
         ),
         if (busy)
@@ -135,11 +177,19 @@ class _IncidentPanelState extends State<IncidentPanel> {
           for (final item in items) details(item),
         ] else ...[
           details(selection!),
-          Text('Acknowledge this incident on ${selection!['hostname']}? '
-              'The action is recorded and the alert remains unresolved.'),
-          FilledButton(onPressed: confirm, child: const Text('Confirm acknowledgement')),
-          TextButton(onPressed: () => setState(() => selection = null),
-            child: const Text('Cancel')),
+          Semantics(
+            liveRegion: true,
+            child: Text('Acknowledge ${selection!['code']} on ${selection!['hostname']}? '
+                'The action is recorded and the alert remains unresolved.'),
+          ),
+          CallbackShortcuts(
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancelReview},
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextButton(focusNode: cancelFocus, onPressed: cancelReview,
+                child: const Text('Cancel')),
+              FilledButton(onPressed: confirm, child: const Text('Confirm acknowledgement')),
+            ]),
+          ),
         ],
         if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
       ]),

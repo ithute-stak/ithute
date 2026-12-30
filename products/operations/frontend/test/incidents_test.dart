@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ithute_operations/src/incidents.dart';
 import 'package:ithute_shared/ithute_shared.dart';
@@ -43,6 +46,86 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Node.Example.Invalid.');
     await press(tester, 'Load incidents');
   }
+
+  testWidgets('late lookup keeps focus in the other editor', (tester) async {
+    final result = Completer<Map<String, dynamic>>();
+    final other = FocusNode();
+    addTearDown(other.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(
+        child: Column(children: [
+          incidentPanel((_, _) => result.future,
+            (_) async => throw StateError('Unexpected save')),
+          TextField(focusNode: other),
+        ]),
+      )),
+    ));
+    await tester.enterText(find.byType(TextField).first, 'node.example.invalid');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    other.requestFocus();
+    await tester.pump();
+    expect(other.hasPrimaryFocus, isTrue);
+    result.complete({'items': [item]});
+    await tester.pumpAndSettle();
+    expect(find.text('Review disk_pressure'), findsOneWidget);
+    expect(other.hasPrimaryFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('keyboard review starts on Cancel and requires deliberate confirmation', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final calls = <Map<String, dynamic>>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(
+        child: incidentPanel((path, query) async {
+          expect(path, ['incident-review']);
+          expect(query, {'hostname': item['hostname']});
+          return {'items': [item]};
+        }, (payload) async {
+          calls.add(payload);
+          return receipt;
+        }),
+      )),
+    ));
+
+    Future<void> pressKey(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> reviewFromField() async {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      final review = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, 'Review disk_pressure'));
+      expect(review.focusNode!.hasPrimaryFocus, isTrue);
+      await pressKey(LogicalKeyboardKey.enter);
+      final prompt = find.textContaining('Acknowledge disk_pressure on node.example.invalid?');
+      expect(prompt, findsOneWidget);
+      final announcements = tester.widgetList<Semantics>(
+        find.ancestor(of: prompt, matching: find.byType(Semantics)));
+      expect(announcements.any((node) => node.properties.liveRegion == true), isTrue);
+      final cancel = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Cancel'));
+      expect(cancel.focusNode!.hasPrimaryFocus, isTrue);
+      expect(calls, isEmpty);
+    }
+
+    await tester.enterText(find.byType(TextField), 'Node.Example.Invalid.');
+    await reviewFromField();
+    await pressKey(LogicalKeyboardKey.escape);
+    expect(find.text('Confirm acknowledgement'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasPrimaryFocus, isTrue);
+    expect(calls, isEmpty);
+    await reviewFromField();
+    await pressKey(LogicalKeyboardKey.tab);
+    expect(calls, isEmpty);
+    await pressKey(LogicalKeyboardKey.enter);
+    expect(calls.single, item);
+    expect(find.textContaining(receipt['audit_id'] as String), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('narrow confirmation preserves the reviewed incident and audit', (tester) async {
     final calls = <Map<String, dynamic>>[];

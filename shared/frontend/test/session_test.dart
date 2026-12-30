@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -552,6 +553,76 @@ void main() {
       expect(find.text('Password saved. Sign in to continue.'), findsOneWidget);
       expect(find.text('Sign in to this product'), findsOneWidget);
       expect(find.text('test-code'), findsNothing);
+    });
+  }
+
+  for (final product in ['operations', 'hardware']) {
+    testWidgets('$product keyboard session clears a rejected review', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final target = product == 'operations' ? 'incident-review' : 'retirement';
+      final other = product == 'operations' ? 'hardware' : 'operations';
+      final checks = <http.Request>[];
+      var granted = false;
+      var rejected = false;
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/v1/$product/session') {
+          final scope = jsonDecode(grant(product).body) as Map<String, dynamic>;
+          scope['permissions'] = [granted ? '$product.manage' : '$other.manage'];
+          return http.Response(jsonEncode(scope), 200);
+        }
+        checks.add(request);
+        return http.Response('{"message":"private"}', 401);
+      });
+      addTearDown(client.close);
+      await tester.pumpWidget(ProductSessionView(
+        product: product, title: product, origin: Uri.parse('https://example.test'),
+        client: client,
+        additionalEditors: [
+          ProductEditor(target, (read, save) => OutlinedButton(
+            focusNode: focus,
+            onPressed: () async {
+              try {
+                await read([target], const {});
+              } on ProductRejected catch (error) {
+                rejected = error.status == 401;
+              }
+            },
+            child: const Text('Review action'),
+          ), permission: '$product.manage'),
+        ],
+      ));
+      Future<void> verify() async {
+        await tester.enterText(find.byType(TextField), 'test-token');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+      }
+
+      await verify();
+      expect(find.text('Review action'), findsNothing);
+      expect(checks, isEmpty);
+      await tester.ensureVisible(find.text('Clear session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear session'));
+      await tester.pumpAndSettle();
+      granted = true;
+      await verify();
+      expect(find.text('Review action'), findsOneWidget);
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(rejected, isTrue);
+      expect(checks.single.method, 'GET');
+      expect(checks.single.url.path, '/api/v1/$product/tenants/a/$target');
+      expect(checks.single.followRedirects, isFalse);
+      expect(checks.single.headers['Authorization'], 'Bearer test-token');
+      expect(find.text('Review action'), findsNothing);
+      expect(find.text('Verify session'), findsOneWidget);
+      expect(find.textContaining('private'), findsNothing);
+      expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, isEmpty);
     });
   }
 }

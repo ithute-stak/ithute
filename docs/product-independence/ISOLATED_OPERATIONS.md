@@ -310,3 +310,12 @@ Run `bash tests/postgres.sh` from the Accounting backend in its disposable envir
 Build a private `GrantReviewV1` with two immutable tuples of active Scope records, one from capture and one from the latest independent approval. Include every relevant company and subject, including removals. Supply the restricted disposable runtime URL to `verify_grants`. It checks the union under row security in one read-only snapshot. A removed grant must have no visible active role. Active entries require the exact role and approved company details. Results contain counts only. No grant is changed.
 
 The restricted role cannot discover unlisted subjects. Empty evidence, duplicates, inconsistent records, missing current access or unexpected active roles require review. Check both lists against independent audit history and reconcile post-snapshot financial activity separately before any recovery decision.
+
+## Exercise Hardware and Operations keyboard reviews
+
+Use only a disposable product session with synthetic incidents or equipment. Run `flutter test --no-pub` in each installed product frontend and the shared frontend. The product panel fixtures use in-memory data. The shared fixture checks editor permissions and simulated session rejection separately.
+
+1. With a keyboard at 320 pixels wide, submit a tag or hostname. For Operations, verify that the first incident review button receives focus and open it with Enter. Confirm the correct incident code or equipment tag and identifier before continuing.
+2. Verify that Cancel receives focus first. Escape must return focus to the lookup field and leave history unchanged. Repeat the lookup and review. Tab to Confirm and activate it once. Check the returned audit reference and the exact reviewed identity. Acknowledgement leaves the incident unresolved.
+3. Delay the directory reply and move to another editor before it arrives. Verify focus remains in that editor. Check that a grant for a different product does not expose the action. A rejected session must clear the editor and token.
+4. Repeat manually in a signed-in standalone build with a screen reader, keyboard-only navigation, zoom and high contrast. Record focus visibility, reading order, notices and any clipped controls separately. Widget tests cannot replace this step.

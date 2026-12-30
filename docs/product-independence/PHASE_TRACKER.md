@@ -354,6 +354,16 @@ Accounting checks the union of active grants from two approved points in time us
 
 Local runs passed 309 shared and product backend cases, 14 architecture checks, three packaging checks, ten API scope checks, both 196-pair matrices, all eight manual business seed drills, 14 common restores and 13 native restores. Local discovery skipped 69 Accounting PostgreSQL cases without btree_gist and two Dovecot cases. Starlette TestClient warnings remain. Recheck CI on the new head before continuing.
 
+## Phase 70 keyboard access for reviewed actions
+
+[976ba70](https://github.com/ithute-stak/ithute/commit/976ba7053f6be067f803e1e766eb3e0efc8b7742) passed all 96 Accounting database cases including stale grants, reassigned roles and revocation with two other companies retained. Restored viewer and clerk access passed separately. Office passed 12 backend and ten Flutter tests.
+
+All 16 workflows and 20 architecture jobs passed at 976ba70, including the two 196-pair matrices and 14 MFA cases.
+
+Hardware retirement and Operations acknowledgement now accept keyboard lookup, focus the non-destructive Cancel action on review and support Escape without a write. A delayed lookup should leave the keyboard in another editor if the user moved on. New 320-pixel widget checks exercise the review, cancellation, repeat lookup, keyboard confirmation, audit receipt and delayed response. The shared session tests separately use simulated editor callbacks to check wrong product grants, keyboard activation and clearing a rejected session.
+
+Thirteen Dart files parsed locally. Fourteen architecture and three packaging checks passed. The six new cases still require hosted Flutter execution. This is separate from manual keyboard, screen-reader and signed-in device acceptance.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

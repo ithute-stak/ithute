@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 Widget retirementPanel(ProductRead read, ProductSave save) =>
@@ -20,12 +21,37 @@ class _RetirementPanelState extends State<_RetirementPanel> {
   final tag = TextEditingController();
   Map<String, dynamic>? pending;
   String? notice;
+  final lookupFocus = FocusNode();
+  final cancelFocus = FocusNode();
   bool busy = false;
 
   @override
   void dispose() {
     tag.dispose();
+    lookupFocus.dispose();
+    cancelFocus.dispose();
     super.dispose();
+  }
+
+  void cancelReview() {
+    if (busy || pending == null) return;
+    setState(clear);
+    lookupFocus.requestFocus();
+  }
+
+  void focusAfterLayout(FocusNode node) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || node.context?.mounted != true) return;
+      final current = FocusManager.instance.primaryFocus;
+      // A delayed lookup must not take focus from a different editor.
+      if (current != null && current is! FocusScopeNode &&
+          current != lookupFocus && current.context?.mounted == true &&
+          current.context?.findAncestorStateOfType<_RetirementPanelState>() != this) {
+        return;
+      }
+      node.requestFocus();
+      Scrollable.ensureVisible(node.context!, alignment: 0.5);
+    });
   }
 
   void clear() {
@@ -55,6 +81,7 @@ class _RetirementPanelState extends State<_RetirementPanel> {
         throw const FormatException();
       }
       pending = Map<String, dynamic>.unmodifiable(row);
+      focusAfterLayout(cancelFocus);
     } on ProductRejected catch (error) {
       notice = switch (error.status) {
         403 => 'Equipment read access and owner permission required.',
@@ -105,9 +132,16 @@ class _RetirementPanelState extends State<_RetirementPanel> {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Retire equipment', style: Theme.of(context).textTheme.titleLarge),
+          Semantics(
+            header: true,
+            child: Text('Retire equipment', style: Theme.of(context).textTheme.titleLarge),
+          ),
           TextField(
             controller: tag,
+            focusNode: lookupFocus,
+            onSubmitted: (_) {
+              if (pending == null) review();
+            },
             enabled: !busy,
             onChanged: (_) => setState(clear),
             decoration: const InputDecoration(labelText: 'Tag to retire'),
@@ -120,10 +154,20 @@ class _RetirementPanelState extends State<_RetirementPanel> {
             Text('${row['name']} · ${row['tag']}'),
             SelectableText('Equipment · ${row['equipment_id']}'),
             SelectableText('Server · ${row['server_id']}'),
-            const Text('Retirement permanently stops new readings and maintenance changes. '
-                'History stays available. The server will keep running.'),
-            TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
-            FilledButton(onPressed: confirm, child: const Text('Confirm retirement')),
+            Semantics(
+              liveRegion: true,
+              child: Text('Retire equipment ${row['tag']}? '
+                  'Retirement permanently stops new readings and maintenance changes. '
+                  'History stays available. The server will keep running.'),
+            ),
+            CallbackShortcuts(
+              bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancelReview},
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                TextButton(focusNode: cancelFocus, onPressed: cancelReview,
+                  child: const Text('Cancel')),
+                FilledButton(onPressed: confirm, child: const Text('Confirm retirement')),
+              ]),
+            ),
           ],
           if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
         ]),
