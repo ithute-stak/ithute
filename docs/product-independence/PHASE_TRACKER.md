@@ -364,6 +364,12 @@ Hardware retirement and Operations acknowledgement now accept keyboard lookup, f
 
 Thirteen Dart files parsed locally. Fourteen architecture and three packaging checks passed. The six new cases still require hosted Flutter execution. This is separate from manual keyboard, screen-reader and signed-in device acceptance.
 
+## Phase 71 · Domains and Hosting target history
+
+On the previous code a disposable Domains snapshot accepted a new inbound order reference, and a Hosting preview accepted a row-filterable audit table. Both now stop. Run the two explicit modules in [the rehearsal guide](PHASE_71_SEEDS.md#order-and-project-target-checks). Local PostgreSQL rejected five target changes for Domains and ten for Hosting, in both preview and apply. A second connection could not acquire a competing write lock before rollback. Audit failure, concurrent import, no-op replay and restore passed on both fixtures. Coverage remains one closed manual registration and one unplaced suspended project. No operational cutover or ownership transfer is authorised.
+
+At af68bee GitHub verified 16 workflows and 20 architecture jobs including 15 Hardware, 14 Operations and 28 shared widget cases, 1,168 backend tests with three warnings, 18 native and 117 Chrome frontend cases, both 196-pair audience matrices and restricted Accounting restore. The local performance runs sampled 980 requests and 70 logins per order across 14 products. These are synthetic observations only.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

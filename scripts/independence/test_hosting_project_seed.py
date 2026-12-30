@@ -11,7 +11,7 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import select, text, func
-    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.exc import IntegrityError, OperationalError
     from sqlalchemy.orm import Session
     from sqlalchemy import MetaData
     from ithute_hosting import storage as m
@@ -319,8 +319,47 @@ def run():
             reject(lambda: apply(db))
             assert not db.execute(select(m.HostingProject.id)).all()
             db.rollback()
+        # A matching row count alone cannot prove a safe destination.
+        for change in (
+            "ALTER TABLE hosting.hosting_audit ENABLE ROW LEVEL SECURITY",
+            "CREATE TABLE public.unmapped (parent uuid REFERENCES hosting.hosting_projects(id))",
+            "CREATE TABLE public.inherited () INHERITS (hosting.hosting_projects)",
+            "CREATE TRIGGER unexpected BEFORE UPDATE ON hosting.hosting_projects "
+            "FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+            "ALTER TABLE hosting.hosting_audit DROP CONSTRAINT hosting_audit_pkey",
+            "ALTER TABLE hosting.hosting_databases DROP CONSTRAINT hosting_databases_tenant_id_project_id_fkey",
+            "ALTER TABLE hosting.hosting_databases ENABLE ROW LEVEL SECURITY",
+            "ALTER TABLE hosting.hosting_projects DROP CONSTRAINT uq_hosting_project_tenant_slug",
+            "ALTER TABLE hosting.hosting_databases DROP CONSTRAINT hosting_databases_tenant_id_project_id_fkey, "
+            "ADD FOREIGN KEY (project_id, tenant_id) REFERENCES hosting.hosting_projects(tenant_id,id)",
+            "ALTER TABLE hosting.hosting_databases DROP CONSTRAINT hosting_databases_tenant_id_project_id_fkey, "
+            "ADD FOREIGN KEY (tenant_id, project_id) REFERENCES hosting.hosting_projects(tenant_id,id) NOT VALID",
+        ):
+            with target.begin() as db:
+                db.execute(text(change))
+                reject(lambda: stage(db, batch, approved))
+                reject(lambda: apply(db))
+                assert not db.execute(select(m.HostingProject.id)).all()
+                assert not db.execute(select(m.Audit.id)).all()
+                db.rollback()
         with target.begin() as db:
+            db.execute(text("SET LOCAL lock_timeout = '8s'"))
             assert apply(db)["inserted"] == 1
+            assert db.scalar(text("SHOW lock_timeout")) == "8s"
+            # A competing writer must not be able to attach new state after
+            # reconciliation and before the caller decides whether to commit.
+            with target.begin() as competitor:
+                try:
+                    competitor.execute(
+                        text(
+                            "LOCK TABLE hosting.hosting_databases IN ROW EXCLUSIVE MODE NOWAIT"
+                        )
+                    )
+                except OperationalError as error:
+                    assert error.orig.sqlstate == "55P03"
+                    competitor.rollback()
+                else:
+                    raise AssertionError("Competing write lock was granted")
             db.rollback()
         with target.begin() as db:
             db.execute(text("ALTER TABLE hosting.hosting_audit ADD CHECK (false)"))

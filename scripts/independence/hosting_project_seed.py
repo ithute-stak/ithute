@@ -14,6 +14,7 @@ from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
 from .source_contract import require_keys
+from .target_contract import require_history_store
 
 ACTION = "seed.hosting.suspended.v1"
 # Each of these host relations can still own state even after a node is detached.
@@ -298,6 +299,9 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         return True
 
     with db.begin_nested():
+        require_history_store(
+            db, projects, audit, m.HostingDatabase.__table__, apply=apply
+        )
         existing = matches()
         if apply and not existing:
             db.execute(projects.insert().values(**values))

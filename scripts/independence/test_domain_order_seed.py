@@ -12,7 +12,7 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import select, text, func
-    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.exc import IntegrityError, OperationalError
     from sqlalchemy.orm import Session
     from fastapi import HTTPException
     from ithute_domains import storage as m
@@ -92,6 +92,10 @@ def run():
         ):
             reject(lambda: snapshot(source, replace(approved, **change)))
         for change, restore in (
+            (
+                "CREATE TABLE public.unmapped (parent uuid REFERENCES public.domain_orders(id))",
+                "DROP TABLE public.unmapped",
+            ),
             (
                 "ALTER TABLE public.domain_orders ADD CONSTRAINT composite_creator "
                 "FOREIGN KEY (reseller_id, created_by_user_id) "
@@ -219,8 +223,38 @@ def run():
             reject(lambda: apply(db))
             assert not db.execute(select(m.DomainOrder.id)).all()
             db.rollback()
+        # A matching row count alone cannot prove a safe destination.
+        for change in (
+            "ALTER TABLE domains.audit ENABLE ROW LEVEL SECURITY",
+            "CREATE TABLE public.unmapped (parent uuid REFERENCES domains.orders(id))",
+            "CREATE TABLE public.inherited () INHERITS (domains.orders)",
+            "CREATE TRIGGER unexpected BEFORE UPDATE ON domains.orders "
+            "FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+            "ALTER TABLE domains.audit DROP CONSTRAINT audit_pkey",
+        ):
+            with target.begin() as db:
+                db.execute(text(change))
+                reject(lambda: stage(db, batch, approved))
+                reject(lambda: apply(db))
+                assert not db.execute(select(m.DomainOrder.id)).all()
+                assert not db.execute(select(m.Audit.id)).all()
+                db.rollback()
         with target.begin() as db:
+            db.execute(text("SET LOCAL lock_timeout = '8s'"))
             assert apply(db)["inserted"] == 1
+            assert db.scalar(text("SHOW lock_timeout")) == "8s"
+            # A competing writer must not be able to attach new state after
+            # reconciliation and before the caller decides whether to commit.
+            with target.begin() as competitor:
+                try:
+                    competitor.execute(
+                        text("LOCK TABLE domains.orders IN ROW EXCLUSIVE MODE NOWAIT")
+                    )
+                except OperationalError as error:
+                    assert error.orig.sqlstate == "55P03"
+                    competitor.rollback()
+                else:
+                    raise AssertionError("Competing write lock was granted")
             db.rollback()
         with target.begin() as db:
             db.execute(text("ALTER TABLE domains.audit ADD CHECK (false)"))

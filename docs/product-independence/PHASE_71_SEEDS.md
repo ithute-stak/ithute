@@ -114,6 +114,14 @@ Run `python -m scripts.independence.test_domain_order_seed` from the repository 
 
 No claim, approval, membership, licence, registrar action or zone record is created. The recheck covers a single order and its provenance. It does not resolve changes after a snapshot, prove external ownership or authorise a migration.
 
+## Order and project target checks
+
+Run `python -m scripts.independence.test_domain_order_seed` and `python -m scripts.independence.test_hosting_project_seed` separately. Use disposable PostgreSQL with the corresponding product and shared packages. Do not point these tests at a running installation.
+
+Both rehearsals require a complete view of the product history and audit tables. Hosting also checks the database table. Before matching rows, compare primary keys, required uniqueness and all incoming and outgoing foreign keys with the product schema. Reject row security, inheritance, rewrite rules and custom triggers on these tables. In particular, Hosting requires the validated tenant and project pair in order. A new inbound reference to a source domain order requires separate mapping before any extract. These checks cannot discover undeclared references or prove the original operator's authority.
+
+Preview takes access share locks. Apply excludes competing writers on these tables until the caller ends the transaction. The explicit table lock wait is capped at five seconds or the caller's shorter timeout. On conflict, roll back the outer transaction and review the dependency inventory and approved manifest before retrying. Keep the target isolated. Do not remove existing constraints, filters or triggers to make the check pass.
+
 ## Hosting suspended project v1
 
 Run `python -m scripts.independence.test_hosting_project_seed` in a disposable Python environment with the shared and Hosting backends, psycopg and PostgreSQL tools. The fixture uses the standalone project columns, current hosting rules version and the static app defaults from scripts/regression/hosting.py. It models a suspended project after placement has been removed. This synthetic case establishes no real inventory count.

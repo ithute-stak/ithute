@@ -12,6 +12,7 @@ from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
 from .source_contract import require_keys
+from .target_contract import require_history_store
 
 ACTION = "seed.domain.closed.v1"
 
@@ -71,6 +72,11 @@ def snapshot(source, approved):
                 ("tenant_memberships", "user_id", "users"),
             },
         )
+        if db.scalar(text("""
+            SELECT EXISTS (SELECT FROM pg_catalog.pg_constraint
+                           WHERE contype='f' AND confrelid='public.domain_orders'::regclass)
+        """)):
+            raise ValueError("Unmapped order dependency")
         rows = db.execute(
             text("""
             SELECT o.id, t.id, t.name, u.id, m.id, o.domain_name, o.years,
@@ -205,6 +211,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         return True
 
     with db.begin_nested():
+        require_history_store(db, orders, audit, apply=apply)
         existing = matches()
         if apply and not existing:
             db.execute(orders.insert().values(**values))
