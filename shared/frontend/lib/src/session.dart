@@ -315,7 +315,10 @@ class _ProductSessionState extends State<ProductSessionView> {
       final remaining = DateTime.fromMillisecondsSinceEpoch(
         (body['expires_at'] as int) * 1000,
       ).difference(DateTime.now());
+      // Bind the verified session to the tenant submitted before clear().
+      // Federated and pasted tokens have no locally submitted tenant.
       if (body['product'] != widget.product ||
+          (action == 'login' && tenant != data['tenant']) ||
           subject.trim().isEmpty ||
           tenant.trim().isEmpty ||
           remaining <= Duration.zero) {

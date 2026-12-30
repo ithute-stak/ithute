@@ -19,7 +19,7 @@ def run():
     from ithute_customer_operations import storage as m
     from ithute_customer_operations.desk import CustomerDesk
     from .rehearse import disposable
-    from .support_thread_seed import ScopeV1, snapshot, stage
+    from .support_thread_seed import AssignedScopeV2, ScopeV1, snapshot, stage
     from .test_customer_profile_seed import check_visibility, check_provenance, reject
 
     tenant, other, ticket, user, staff, public, internal, operator = [
@@ -119,6 +119,121 @@ def run():
             )
         batch = snapshot(source, scope)
         assert "fixture" not in repr(batch) + repr(batch.messages)
+        approval = AssignedScopeV2(
+            **vars(scope),
+            creator=user,
+            assignee=staff,
+            membership=uuid4(),
+            staff_messages=((internal, staff),)
+        )
+        with source.begin() as db:
+            for sql in (
+                "CREATE TABLE public.tenants(id uuid PRIMARY KEY)",
+                "CREATE TABLE public.users(id uuid PRIMARY KEY,is_active boolean,is_platform_owner boolean)",
+                """CREATE TABLE public.tenant_memberships(id uuid PRIMARY KEY,
+                tenant_id uuid REFERENCES public.tenants, user_id uuid REFERENCES public.users,
+                status text, UNIQUE (tenant_id,user_id))""",
+                "INSERT INTO public.tenants VALUES (:tenant),(:other)",
+                "INSERT INTO public.users VALUES (:member,true,false),(:staff,true,true)",
+                "INSERT INTO public.tenant_memberships VALUES (:membership,:tenant,:member,'active')",
+                """ALTER TABLE public.support_tickets
+                   ADD FOREIGN KEY(tenant_id) REFERENCES public.tenants,
+                   ADD FOREIGN KEY(created_by_user_id) REFERENCES public.users,
+                   ADD FOREIGN KEY(assigned_to_user_id) REFERENCES public.users""",
+                "ALTER TABLE public.support_ticket_messages ADD FOREIGN KEY(author_user_id) REFERENCES public.users",
+            ):
+                db.execute(
+                    text(sql),
+                    dict(
+                        tenant=tenant,
+                        other=other,
+                        member=user,
+                        staff=staff,
+                        membership=approval.membership,
+                    ),
+                )
+        bound = snapshot(source, approval)
+        assert bound.membership == approval.membership
+        for changes in [
+            dict(creator=staff, assignee=user),
+            dict(membership=uuid4()),
+            dict(staff_messages=()),
+            dict(staff_messages=(public, internal)),
+            dict(staff_messages=((public, staff), (internal, staff))),
+            dict(staff_messages=((internal, staff), (internal, staff))),
+            dict(staff_messages=((internal, user),)),
+        ]:
+            reject(lambda: snapshot(source, replace(approval, **changes)))
+        with source.begin() as db:
+            db.execute(text("""ALTER TABLE public.support_tickets
+                DROP CONSTRAINT support_tickets_assigned_to_user_id_fkey,
+                ADD CONSTRAINT staff_fk FOREIGN KEY (assigned_to_user_id)
+                REFERENCES public.users(id) NOT VALID"""))
+        reject(lambda: snapshot(source, approval))
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.support_tickets VALIDATE CONSTRAINT staff_fk")
+            )
+        assert snapshot(source, approval) == bound
+        for fault in (
+            "UPDATE public.users SET is_active=false WHERE is_platform_owner",
+            "UPDATE public.users SET is_active=false WHERE NOT is_platform_owner",
+            "UPDATE public.users SET is_active=false",
+            "UPDATE public.users SET is_platform_owner=false",
+            "UPDATE public.tenant_memberships SET status='suspended'",
+            "UPDATE public.tenant_memberships SET tenant_id=:other",
+            "UPDATE public.support_tickets SET assigned_to_user_id=created_by_user_id, created_by_user_id=assigned_to_user_id",
+            "UPDATE public.support_ticket_messages SET author_role='customer' WHERE is_internal",
+            "ALTER TABLE public.users ENABLE ROW LEVEL SECURITY",
+        ):
+            with source.begin() as db:
+                db.execute(text(fault), dict(other=other))
+            reject(lambda: snapshot(source, approval))
+            with source.begin() as db:
+                for reset in (
+                    "UPDATE public.users SET is_active=true,is_platform_owner=(id=:staff)",
+                    "UPDATE public.tenant_memberships SET tenant_id=:tenant,status='active'",
+                    "UPDATE public.support_tickets SET assigned_to_user_id=:staff,created_by_user_id=:member",
+                    "UPDATE public.support_ticket_messages SET author_role='platform' WHERE is_internal",
+                    "ALTER TABLE public.users DISABLE ROW LEVEL SECURITY",
+                ):
+                    db.execute(
+                        text(reset), dict(staff=staff, member=user, tenant=tenant)
+                    )
+            assert snapshot(source, approval) == bound
+        reviewer = uuid4()
+        team = replace(
+            approval,
+            actors=(user, staff, reviewer),
+            staff_messages=((internal, reviewer),),
+        )
+        with source.begin() as db:
+            db.execute(
+                text("INSERT INTO public.users VALUES (:id,true,false)"),
+                {"id": reviewer},
+            )
+            db.execute(
+                text(
+                    "UPDATE public.support_ticket_messages SET author_user_id=:id WHERE is_internal"
+                ),
+                {"id": reviewer},
+            )
+        reject(lambda: snapshot(source, team))
+        with source.begin() as db:
+            db.execute(
+                text("UPDATE public.users SET is_platform_owner=true WHERE id=:id"),
+                {"id": reviewer},
+            )
+        reject(lambda: snapshot(source, approval))
+        reviewed = snapshot(source, team)
+        with source.begin() as db:
+            db.execute(
+                text(
+                    "UPDATE public.support_ticket_messages SET author_user_id=:id WHERE is_internal"
+                ),
+                {"id": staff},
+            )
+        reject(lambda: snapshot(source, team))
         initialize(target, product)
         registry(target, product)
         m.initialize(target)
@@ -143,6 +258,61 @@ def run():
                     )
                 )
         audit = m.AuditLog.__table__
+        # A separate reviewer must already have an inactive, grant-free subject.
+        with target.begin() as db:
+            reject(lambda: stage(db, reviewed, team))
+            db.execute(
+                accounts.insert().values(
+                    id=str(uuid4()),
+                    tenant=str(tenant),
+                    subject=str(reviewer),
+                    username="reviewer-fixture",
+                    active=False,
+                    permissions=[],
+                )
+            )
+        reviewer_row = accounts.c.subject == str(reviewer)
+        with target.connect() as db:
+            tx = db.begin()
+            reject(lambda: stage(db, reviewed, team, apply=True, operator=reviewer))
+            assert stage(db, reviewed, team, apply=True, operator=operator)["inserted"]
+            assert stage(db, reviewed, team, apply=True, operator=operator)["matching"]
+            assert (
+                db.scalar(
+                    select(m.SupportTicketMessage.author_user_id).where(
+                        m.SupportTicketMessage.id == internal
+                    )
+                )
+                == reviewer
+            )
+            # A concurrent grant must not slip in between the actor check and commit.
+            from sqlalchemy.exc import OperationalError
+
+            try:
+                with target.begin() as writer:
+                    writer.execute(text("SET LOCAL lock_timeout='400ms'"))
+                    writer.execute(
+                        accounts.update()
+                        .where(reviewer_row)
+                        .values(permissions=["customer.read"])
+                    )
+            except OperationalError as err:
+                assert err.orig.sqlstate == "55P03"
+            else:
+                raise AssertionError("Import lost reviewer lock")
+            tx.rollback()
+        with target.begin() as db:
+            db.execute(accounts.update().where(reviewer_row).values(active=True))
+            reject(lambda: stage(db, reviewed, team, apply=True, operator=operator))
+            db.execute(
+                accounts.update()
+                .where(reviewer_row)
+                .values(active=False, permissions=["customer.read"])
+            )
+            reject(lambda: stage(db, reviewed, team, apply=True, operator=operator))
+            db.execute(accounts.update().where(reviewer_row).values(permissions=[]))
+            assert not db.execute(select(audit)).all()
+            assert not db.execute(select(m.SupportTicket)).all()
         check_visibility(
             source,
             target,
@@ -168,6 +338,35 @@ def run():
                 reject(lambda: stage(db, batch, scope, apply=True, operator=operator))
                 orphan.rollback()
             reject(lambda: stage(db, batch, scope, apply=True))
+            reject(lambda: stage(db, batch, approval))
+            reject(lambda: stage(db, bound, scope))
+            reject(lambda: stage(db, replace(bound, membership=uuid4()), approval))
+            switched = replace(
+                bound,
+                ticket=replace(
+                    bound.ticket, created_by_user_id=staff, assigned_to_user_id=user
+                ),
+            )
+            reject(lambda: stage(db, switched, approval, apply=True, operator=operator))
+            forged = tuple(
+                replace(row, author_user_id=user) if row.is_internal else row
+                for row in bound.messages
+            )
+            reject(
+                lambda: stage(
+                    db,
+                    replace(bound, messages=forged),
+                    approval,
+                    apply=True,
+                    operator=operator,
+                )
+            )
+            with db.begin_nested() as exercise:
+                assert stage(db, bound, approval, apply=True, operator=operator)[
+                    "inserted"
+                ]
+                assert stage(db, bound, approval)["matching"]
+                exercise.rollback()
             plan = stage(db, batch, scope)
             assert plan == dict(
                 tickets=1, messages=2, internal=1, matching=False, inserted=False
@@ -258,6 +457,9 @@ def run():
 
         def verify(engine):
             with engine.begin() as db:
+                assert stage(db, bound, approval, apply=True, operator=operator)[
+                    "matching"
+                ]
                 check_provenance(
                     db,
                     audit,
@@ -312,7 +514,7 @@ def run():
         for engine in (source, target, restored):
             engine.dispose()
     print(
-        "Support thread v1 passed ownership, privacy, rollback, replay and restored read checks"
+        "Support thread v1 and assigned v2 passed multi-author checks, reviewer lock, ownership, privacy, rollback, replay and restored read checks"
     )
 
 

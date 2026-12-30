@@ -469,6 +469,18 @@ All 14 Customer Operations backend cases passed locally. Across shared and produ
 
 At 7477091, 15 of 16 workflows and 19 of 20 architecture jobs passed. The Customer Operations Flutter test checked the old widget tree after editing the number. Advance one frame before the unchanged absence check and also require the priority preview to disappear. A second case switches between two valid numbers and requires a fresh review before saving only the second. Verify both in CI because Flutter is unavailable locally.
 
+## Phases 70 and 71 · Support authors and restore visibility
+
+At 2472a77 all 16 workflows and 20 architecture jobs passed. The host backend reported 1,168 passes and three warnings. Customer Operations passed 14 backend and 10 Flutter cases, including both number edits. The original thread actor set accepted swapped assignment and a customer-authored internal note. The v2 rehearsal bound the creator, active membership, assignee and individual authors to approved IDs. A third actor remained distinct, with concurrent grants blocked during insertion. The two-actor case matched the restored thread. The corresponding historical role evidence is still outstanding.
+
+An unscoped synthetic account row escaped the old Accounting recovery check. The expanded probe passed 25 tables, including membership and same-company audit restrictions. Verify the deliberately widened policies on the restored PostgreSQL fixture in CI. The iMail autocommit case originally surfaced a database lock error. Both comparisons and receipt application now check actual transaction modes first.
+
+Local evidence includes 12 business seed modules, 13 native and 14 common restores, 196 authentication audience pairs per mode and 14 MFA flows. Shared and product suites passed 330 tests with 69 Accounting database and two Dovecot skips. The packaging and architecture tests initially failed to import from the workspace root. Discovery from their individual directories passed all three and 14 cases respectively. Ten provider checks, queue replay and the 364-file backend boundary scan passed. Flutter, btree_gist and Dovecot require CI. Starlette and Redis deprecation notices remain. No score changes.
+
+### Shared sign-in tenant binding
+
+After a password login the shared Flutter view now compares the verified tenant to the submitted tenant before saving the session or showing a workspace. Pasted tokens and SSO continue to use the verified session tenant. The two new widget tests use simulated responses with security disabled and enabled. Verify both in the shared CI job.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

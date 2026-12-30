@@ -65,6 +65,47 @@ void main() {
     });
   }
 
+  for (final security in [false, true]) {
+    testWidgets('local login rejects another tenant before loading data (security $security)', (tester) async {
+      final paths = <String>[];
+      final client = MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.url.path.endsWith('/methods')) {
+          return http.Response(jsonEncode({'local': true, 'security': security}), 200);
+        }
+        if (request.url.path.endsWith('/login')) {
+          final fields = jsonDecode(request.body);
+          expect(fields['tenant'], 'requested');
+          if (security) expect(fields['code'], '123456');
+          return http.Response('{"token":"local.billing.synthetic"}', 200);
+        }
+        return grant('billing'); // Same product, different tenant.
+      });
+      addTearDown(client.close);
+      await tester.pumpWidget(ProductSessionView(
+        product: 'billing', title: 'Billing',
+        client: client, origin: Uri.parse('https://example.test'),
+        workspace: (_) => const Text('Tenant workspace'),
+      ));
+      await tester.tap(find.text('Sign in to this product'));
+      await tester.pumpAndSettle();
+      final fields = [' requested ', 'member', 'synthetic password', if (security) '123456'];
+      for (final entry in fields.asMap().entries) {
+        await tester.enterText(find.byType(TextField).at(entry.key), entry.value);
+      }
+      await tester.ensureVisible(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(paths, ['/api/v1/billing/auth/methods', '/api/v1/billing/auth/login',
+        '/api/v1/billing/session']);
+      expect(find.text('Sign-in failed.'), findsOneWidget);
+      expect(find.text('member · a'), findsNothing);
+      expect(find.text('Tenant workspace'), findsNothing);
+      expect(find.text('Clear session'), findsNothing);
+    });
+  }
+
   testWidgets('only another session can be signed out after confirmation', (tester) async {
     const remote = '0123456789abcdef0123456789abcdef';
     const current = 'abcdef0123456789abcdef0123456789';

@@ -15,7 +15,12 @@ from sqlalchemy.orm import Session
 
 from ..persistence import models as m
 from .content import ContentV1, measure_content, require_content
-from .inventory import MailScopeV1, _compare, _require_queue_schema
+from .inventory import (
+    MailScopeV1,
+    _compare,
+    _require_queue_schema,
+    _require_transaction,
+)
 
 
 @dataclass(frozen=True, repr=False)
@@ -342,11 +347,10 @@ def _reconcile(db, newer, receipt, authority, evidence, apply, sender=None):
         or receipt.sent_at.utcoffset() is None
     ):
         raise ValueError("Explicit transaction and scoped acceptance required")
+    _require_transaction(db.connection(), snapshot=False)
     expected = ("sent", receipt.sent_at, False)
     with Session(newer) as source, source.begin():
-        source.execute(
-            text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        )
+        _require_transaction(source.connection(), snapshot=True)
         _require_queue_schema(source)
         origin = source.scalar(text("SELECT current_database()"))
         original, state = _message(source, receipt, evidence, lock=False, sender=sender)

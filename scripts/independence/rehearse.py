@@ -793,6 +793,16 @@ def seed_mail(engine):
         prior, latest = manifest(False), manifest(True)
         assert verify_queue_reviews(restored, engine, tenant, prior, latest) == dict(
             unresolved, needs_receipt=2)
+        for first, second in (
+            (restored.execution_options(isolation_level="AUTOCOMMIT"), engine),
+            (restored, engine.execution_options(isolation_level="AUTOCOMMIT")),
+        ):
+            try:
+                verify_queue_reviews(first, second, tenant, prior, latest)
+            except ValueError as exc:
+                assert str(exc) == "Explicit mail recovery transaction required"
+            else:
+                raise AssertionError("Queue accepted autocommit snapshot")
         # An identical edit to both stores must not silently turn a sending job
         # into a queued job. No receipt is available for this unresolved item.
         for store in (engine, restored):
@@ -824,6 +834,22 @@ def seed_mail(engine):
                             "smtp.example.invalid", 587, "starttls") if receipt.account else None
             sender = SenderV1(*ownership[owner], address, past, past, past, relay)
             approval = DeliveryReviewV1(receipt, sender, proof)
+            for mode in ("AUTOCOMMIT", "REPEATABLE READ"):
+                with sessionmaker(restored.execution_options(isolation_level=mode)).begin() as db:
+                    try:
+                        reconcile_approved_delivery(db, engine, approval, policy, apply=True)
+                    except ValueError as exc:
+                        assert str(exc) == "Explicit mail recovery transaction required"
+                    else:
+                        raise AssertionError("Unsafe target isolation accepted")
+            with sessions.begin() as db:
+                try:
+                    reconcile_approved_delivery(db, engine.execution_options(isolation_level="AUTOCOMMIT"),
+                                                approval, policy, apply=True)
+                except ValueError as exc:
+                    assert str(exc) == "Explicit mail recovery transaction required"
+                else:
+                    raise AssertionError("Autocommit receipt source accepted")
             if relay is not None:
                 # Change both copies of the route, leaving content and job IDs intact.
                 for store in (engine, restored):

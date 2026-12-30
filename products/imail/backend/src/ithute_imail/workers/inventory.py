@@ -16,6 +16,29 @@ from ..persistence import models as m
 from .content import ContentV1, measure_content, require_content
 
 
+def _require_transaction(connection, *, snapshot):
+    """SQLAlchemy's logical transaction alone does not exclude DBAPI autocommit."""
+    if (
+        connection.dialect.name != "postgresql"
+        or not connection.in_transaction()
+        or getattr(connection.connection.driver_connection, "autocommit", None)
+        is not False
+    ):
+        raise ValueError("Explicit mail recovery transaction required")
+    if snapshot:
+        connection.execute(
+            text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        )
+    mode = connection.execute(
+        text(
+            "SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')"
+        )
+    ).one()
+    expected = ("repeatable read", "on") if snapshot else ("read committed", "off")
+    if tuple(mode) != expected:
+        raise ValueError("Explicit mail recovery transaction required")
+
+
 def _require_queue_schema(db):
     """An empty inventory is meaningful only with visible rows and intact links."""
     db.execute(text("""
@@ -412,9 +435,7 @@ def _compare(
         closing(_jobs(b, tenant, after, later, later_check)) as new,
     ):
         for db in (a, b):
-            db.execute(
-                text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            )
+            _require_transaction(db, snapshot=True)
         if (prior_check or later_check) and a.scalar(
             text("SELECT current_database()")
         ) == b.scalar(text("SELECT current_database()")):

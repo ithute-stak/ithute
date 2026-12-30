@@ -70,6 +70,100 @@ class ThreadV1:
     messages: tuple[Message, ...] = field(repr=False)
 
 
+@dataclass(frozen=True, repr=False)
+class AssignedScopeV2(ScopeV1):
+    """One member, one assignee and an explicit staff author for each staff reply."""
+
+    creator: UUID
+    assignee: UUID
+    membership: UUID
+    staff_messages: tuple[tuple[UUID, UUID], ...]
+
+    def validate(self):
+        super().validate()
+        if (
+            not all(
+                isinstance(x, UUID) and x.int
+                for x in (self.creator, self.assignee, self.membership)
+            )
+            or self.creator == self.assignee
+            or not isinstance(self.staff_messages, tuple)
+            or not all(
+                isinstance(pair, tuple)
+                and len(pair) == 2
+                and all(isinstance(x, UUID) and x.int for x in pair)
+                for pair in self.staff_messages
+            )
+        ):
+            raise ValueError("Ambiguous support actor approval")
+        authors = dict(self.staff_messages)
+        if (
+            len(authors) != len(self.staff_messages)
+            or self.creator in authors.values()
+            or set(self.actors) != {self.creator, self.assignee, *authors.values()}
+            or not set(self.internal) <= authors.keys() <= set(self.messages)
+        ):
+            raise ValueError("Missing or conflicting staff assignment")
+
+
+@dataclass(frozen=True, repr=False)
+class AssignedThreadV2(ThreadV1):
+    membership: UUID
+
+
+def require_authority(db, scope):
+    from .source_contract import require_keys
+
+    db.execute(text("""
+        LOCK TABLE ONLY public.tenants, ONLY public.tenant_memberships, ONLY public.users
+        IN ACCESS SHARE MODE
+    """))
+    require_keys(
+        db,
+        (*THREAD, "tenants", "tenant_memberships", "users"),
+        {("tenant_memberships", ("tenant_id", "user_id"))},
+        {
+            ("support_tickets", "tenant_id", "tenants"),
+            ("support_tickets", "created_by_user_id", "users"),
+            ("support_tickets", "assigned_to_user_id", "users"),
+            ("support_ticket_messages", "author_user_id", "users"),
+            ("tenant_memberships", "user_id", "users"),
+            ("tenant_memberships", "tenant_id", "tenants"),
+        },
+    )
+    membership = db.scalar(
+        text("""
+        SELECT m.id FROM public.tenant_memberships m
+        JOIN public.users u ON u.id=m.user_id
+        JOIN public.users staff ON staff.id=:staff
+        JOIN public.tenants t ON t.id=m.tenant_id
+        WHERE m.tenant_id=:tenant AND m.user_id=:creator AND m.id=:membership
+          AND m.status::text='active' AND u.is_active IS TRUE
+          AND u.is_platform_owner IS FALSE AND staff.is_active IS TRUE
+          AND staff.is_platform_owner IS TRUE
+    """),
+        dict(
+            tenant=scope.tenant,
+            creator=scope.creator,
+            staff=scope.assignee,
+            membership=scope.membership,
+        ),
+    )
+    if membership != scope.membership:
+        raise ValueError("Unverified customer membership or support authority")
+    staff = set(scope.actors) - {scope.creator}
+    verified = db.scalars(
+        text("""
+        SELECT id FROM public.users
+        WHERE id=ANY(CAST(:staff AS uuid[])) AND is_active IS TRUE AND is_platform_owner IS TRUE
+    """),
+        {"staff": list(staff)},
+    )
+    if set(verified) != staff:
+        raise ValueError("Unverified staff author")
+    return membership
+
+
 def validate(scope, batch):
     scope.validate()
     if (
@@ -79,7 +173,25 @@ def validate(scope, batch):
         or not all(isinstance(row, Message) for row in batch.messages)
     ):
         raise ValueError("Expected a complete v1 thread")
+    if isinstance(scope, AssignedScopeV2) != isinstance(batch, AssignedThreadV2):
+        raise ValueError("Wrong support authority version")
     ticket = batch.ticket
+    if isinstance(scope, AssignedScopeV2):
+        if (
+            ticket.created_by_user_id,
+            ticket.assigned_to_user_id,
+            batch.membership,
+        ) != (scope.creator, scope.assignee, scope.membership):
+            raise ValueError("Support roles changed")
+        staff_messages = dict(scope.staff_messages)
+        for row in batch.messages:
+            expected = (
+                (staff_messages[row.id], "platform")
+                if row.id in staff_messages
+                else (scope.creator, "customer")
+            )
+            if (row.author_user_id, row.author_role) != expected:
+                raise ValueError("Unexpected message author or role")
     if (ticket.tenant_id, ticket.id) != (scope.tenant, scope.ticket):
         raise ValueError("Unexpected ticket owner")
     if (
@@ -94,6 +206,10 @@ def validate(scope, batch):
     for row in batch.messages:
         if row.ticket_id != ticket.id or type(row.is_internal) is not bool:
             raise ValueError("Wrong message parent or visibility")
+        if row.is_internal and (
+            row.author_role != "platform" or row.author_user_id is None
+        ):
+            raise ValueError("Unverified internal note")
         actors.add(row.author_user_id)
     if actors - {None} != set(scope.actors):
         raise ValueError("Unexpected thread actors")
@@ -153,7 +269,12 @@ def snapshot(source, scope):
                 dict(ticket=scope.ticket),
             )
         )
-        batch = ThreadV1(Ticket(*ticket), messages)
+        if isinstance(scope, AssignedScopeV2):
+            batch = AssignedThreadV2(
+                Ticket(*ticket), messages, require_authority(db, scope)
+            )
+        else:
+            batch = ThreadV1(Ticket(*ticket), messages)
         validate(scope, batch)
         return batch
 

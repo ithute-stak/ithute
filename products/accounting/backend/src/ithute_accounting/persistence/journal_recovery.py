@@ -5,6 +5,8 @@ from hashlib import sha256
 import re
 from uuid import UUID
 
+from psycopg import sql
+
 from ..access.membership import Scope
 from ..companies.model import Company
 from .database import connect, revisions, verify
@@ -209,23 +211,65 @@ def classify_reader_gaps(maintenance_url, approved, grants):
     return dict(no_memberships=empty, inactive_only=len(gaps) - empty)
 
 
-def _require_scope(db, company=None, subject=None):
-    # A WHERE company_id filter in the digest query can hide permissive RLS.
-    # Exercise the actual reader without relying on such a filter.
-    if (
-        db.execute(
-            """
-        SELECT EXISTS(SELECT FROM accounting.companies WHERE company_id IS DISTINCT FROM %s)
-          OR EXISTS(SELECT FROM accounting.memberships WHERE company_id IS DISTINCT FROM %s
-                    OR subject IS DISTINCT FROM %s OR NOT active)
-          OR EXISTS(SELECT FROM accounting.journals WHERE company_id IS DISTINCT FROM %s)
-          OR EXISTS(SELECT FROM accounting.journal_lines WHERE company_id IS DISTINCT FROM %s)
-          AS escaped
-    """,
-            (company, company, subject, company, company),
-        ).fetchone()["escaped"]
-        is not False
-    ):
+# Fixed names only. Check the list against the shipped migrations in tests.
+# Membership rows and the more restrictive audit table are handled separately.
+_COMPANY_TABLES = (
+    "companies",
+    "accounts",
+    "fiscal_years",
+    "periods",
+    "posting_rules",
+    "journals",
+    "journal_lines",
+    "customers",
+    "sales",
+    "allocations",
+    "suppliers",
+    "purchases",
+    "ap_allocations",
+    "cashbooks",
+    "cash_commands",
+    "bank_statements",
+    "bank_rows",
+    "bank_matches",
+    "warehouses",
+    "locations",
+    "products",
+    "stock_moves",
+    "stock_layers",
+)
+
+# Query as the reader, returning only a boolean. A missing selector must hide
+# even malformed rows with a null company. Never trust filters on a report.
+_OUTSIDE = sql.SQL(" OR ").join(
+    sql.SQL(
+        "EXISTS(SELECT FROM accounting.{} WHERE %(company)s::uuid IS NULL "
+        "OR company_id IS DISTINCT FROM %(company)s)"
+    ).format(sql.Identifier(table))
+    for table in _COMPANY_TABLES
+)
+_CHECK_VISIBLE = sql.SQL("""
+    SELECT {} OR EXISTS(
+        SELECT FROM accounting.memberships
+        WHERE %(company)s::uuid IS NULL OR company_id IS DISTINCT FROM %(company)s
+           OR subject IS DISTINCT FROM %(subject)s::text OR active IS NOT TRUE
+           OR role IS DISTINCT FROM %(role)s::text
+    ) OR EXISTS(
+        SELECT FROM accounting.audit
+        WHERE %(company)s::uuid IS NULL OR company_id IS DISTINCT FROM %(company)s
+           OR NOT %(may_audit)s::boolean
+    ) AS escaped
+""").format(_OUTSIDE)
+
+
+def _require_scope(db, company=None, subject=None, role=None):
+    access = dict(
+        company=company,
+        subject=subject,
+        role=role,
+        may_audit=role in ("owner", "admin", "approver"),
+    )
+    if db.execute(_CHECK_VISIBLE, access).fetchone()["escaped"] is not False:
         raise PermissionError("Runtime reader exceeded approved scope")
 
 
@@ -260,7 +304,7 @@ def verify_runtime_portfolio(runtime_url, approved, grants):
             cid = scope.company.id
             if not authorize(db, scope):
                 raise PermissionError("Company unavailable")
-            _require_scope(db, cid, scope.subject)
+            _require_scope(db, cid, scope.subject, scope.grant.role)
             if _inventory(db, cid) != expected[cid].history:
                 raise ValueError("Runtime journal visibility differs")
     return dict(verified=len(covered), without_reader=len(expected) - len(covered))

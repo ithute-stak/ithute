@@ -74,6 +74,12 @@ The host support tables in `apps/backend/app/models/business.py` map to `Support
 
 Use `snapshot(source, scope)` and review `stage(connection, batch, scope)` in a target transaction. Compare status, priority, ticket number, assignment, timestamps, text and message counts privately. Require explicit operator authorisation before the apply option. Exact replay inserts nothing. A partial target, mismatched child, changed field or collision stops the import. The parent, children and one audit record share a savepoint. An injected child constraint failure left all three tables empty. Preserve the original source and target backup. This test does not cover real attachments, production data, changing source snapshots or staff identity mapping.
 
+### Assigned support threads with separate actor approval v2
+
+Run the same support-thread test. The original participant set alone could not distinguish the creator from the assigned staff member. For one customer and one or more staff use `AssignedScopeV2` with the original approved scope, exact creator, assignee, membership UUID and an immutable tuple of (message UUID, staff UUID) pairs. Include each staff reply exactly once and every internal note in that subset. The assignee and any additional author must each be active platform owners in the reviewed source. Each remaining message must belong to the creator. The snapshot checks each author's role and ID, the active customer membership in the same tenant and a separate active platform owner. It checks validated source keys and rejects filtered sources. Source evidence comes from the public tenants, users and tenant_memberships definitions in apps/backend/app/models/entities.py and the ticket relations in business.py. It does not read credentials or recreate grants.
+
+Keep the frozen source and independent approval together through staging and reconciliation. A v1 batch cannot satisfy a v2 approval. Both use the existing v1 destination layout and audit action. The receipt alone cannot establish membership or authority. After restore compare against the approved snapshot again. The fixture verifies insert, rollback and replay on the same logical thread without a second audit event. Both paths reject anonymous or non-platform internal notes. Never fall back to v1 when v2 review fails. A three-person fixture preserved a separate note author, rejected a concurrent grant and rolled back. Escalate missing authors, conflicting historical roles, inactive memberships and attachments for separate review. A current role cannot prove authority at the time of writing.
+
 ## Customer Operations pending applications v1
 
 Run `python -m scripts.independence.test_application_seed` with the same isolated PostgreSQL and package prerequisites as the profile rehearsal. The fixture uses the synthetic company and plan from scripts/regression/customer_operations.py. No real application, membership or credential is included.
@@ -218,7 +224,7 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 
 | Product | Outstanding source relationships |
 | --- | --- |
-| Customer Operations | Decided and ambiguous applications, terms history, verified staff identity links, attachments and changes after the snapshot |
+| Customer Operations | Decided and ambiguous applications, terms history, historical identity and role changes, attachments and changes after the snapshot |
 | Accounting | Companies, posting periods, accounts, journals and reconciled balances |
 | Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines, billed or partial usage, open periods and historical meter authority |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |

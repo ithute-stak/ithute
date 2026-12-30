@@ -295,6 +295,33 @@ except ValueError as exc:
 else:
     raise AssertionError("Unlisted active grant accepted")
 
+# Exercise the actual restricted login, including a same-company role violation.
+# These policies exist only on this script's synthetic restored database.
+from psycopg import sql
+for relation, predicate in (
+    ("accounts", sql.SQL("true")),
+    ("audit", sql.SQL("current_setting('accounting.subject', true) = {} AND company_id = {}").format(
+        sql.Literal(clerk.subject), sql.Literal(company.id))),
+):
+    table = sql.Identifier("accounting", relation)
+    with psycopg.connect(dbname="recovery_tmp") as admin:
+        assert admin.execute(sql.SQL("SELECT 1 FROM {} WHERE company_id=%s LIMIT 1").format(table),
+                             (company.id,)).fetchone()
+        admin.execute(sql.SQL("CREATE POLICY synthetic_visibility ON {} FOR SELECT TO books_api USING ({})")
+                      .format(table, predicate))
+    try:
+        try:
+            verify_runtime_portfolio(restored_api, portfolio, approved)
+        except PermissionError as exc:
+            assert str(exc) == "Runtime reader exceeded approved scope"
+        else:
+            raise AssertionError("Restored runtime visibility exceeded role on " + relation)
+    finally:
+        with psycopg.connect(dbname="recovery_tmp") as admin:
+            admin.execute(sql.SQL("DROP POLICY synthetic_visibility ON {}").format(table))
+assert verify_runtime_portfolio(restored_api, portfolio, approved) == coverage
+print("Unscoped account and same-company clerk audit exposure rejected")
+
 with psycopg.connect(dbname="recovery_tmp") as admin:
     changed = admin.execute("""
         UPDATE accounting.memberships SET active=false
@@ -314,7 +341,6 @@ updated = GrantReviewV1(active, remaining)
 assert verify_runtime_portfolio(restored_api, portfolio, updated) == coverage
 # The retired grant remains inactive. Exercise a separate, subject-specific
 # SELECT policy that exposes lines despite a denied membership join.
-from psycopg import sql
 with psycopg.connect(dbname="recovery_tmp") as admin:
     admin.execute(sql.SQL("""
         CREATE POLICY synthetic_former_reader ON accounting.journal_lines

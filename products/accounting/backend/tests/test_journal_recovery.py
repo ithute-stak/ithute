@@ -190,3 +190,36 @@ class JournalEvidenceTests(TestCase):
             auth.return_value = True
             with self.assertRaises(PermissionError):
                 recovery.verify_runtime_portfolio(None, (item,), grants)
+
+    def test_scope_probe_covers_every_company_table_in_the_migrations(self):
+        import re
+        from pathlib import Path
+
+        migrations = Path(recovery.__file__).parent / "migrations"
+        declared = {
+            name
+            for path in migrations.glob("*.sql")
+            for name in re.findall(
+                r"CREATE TABLE accounting\.([a-z_]+)", path.read_text(), re.I
+            )
+        }
+        self.assertEqual(len(declared), 25)
+        self.assertEqual(
+            set(recovery._COMPANY_TABLES) | {"memberships", "audit"}, declared
+        )
+
+    def test_scope_probe_requires_approved_audit_role_and_explicit_result(self):
+        from unittest.mock import Mock
+
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = {"escaped": False}
+        for role in ("owner", "admin", "approver", "viewer", "clerk", None):
+            recovery._require_scope(db, self.scope.company.id, self.scope.subject, role)
+            params = db.execute.call_args.args[1]
+            self.assertEqual(params["role"], role)
+            self.assertEqual(
+                params["may_audit"], role in ("owner", "admin", "approver")
+            )
+        db.execute.return_value.fetchone.return_value = {"escaped": None}
+        with self.assertRaises(PermissionError):
+            recovery._require_scope(db)
