@@ -114,6 +114,7 @@ def register(
         **common,
         message_json=renderer._message_json,
         peek_page=sync._peek_page,
+        batch_page_reads=True,
         live_inbox_page=sync.PageSync(sync._peek_page)._live_inbox_page,
         mailbox_totals=sync.mailbox_totals,
     )

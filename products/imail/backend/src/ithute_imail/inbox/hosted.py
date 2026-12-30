@@ -89,6 +89,7 @@ class HostedMailbox:
     live_inbox_page: Callable
     publish_mailbox_change: Callable
     mailbox_totals: Callable
+    batch_page_reads: bool = False
 
     def folders(self, address: str, password: str) -> list[dict]:
         client = self.imap(address, password)
@@ -272,13 +273,17 @@ class HostedMailbox:
             uids, batch, unseen = self.live_inbox_page(
                 client, uids, extra["counts"], offset, limit, continuous=continuous
             )
+            selected = uids[offset : offset + limit]
         else:
+            selected = uids[offset : offset + limit]
+            # Keep the host adapter's original single-message contract.
+            # Standalone pages use bounded literals with individual fallback.
             batch = (
-                self.peek_page(client, uids[offset : offset + limit])
-                if live and limit > 1 and offset < len(uids)
+                self.peek_page(client, selected)
+                if (live and limit > 1 and selected)
+                or (self.batch_page_reads and 1 < len(selected) <= 100)
                 else {}
             )
-        selected = uids[offset : offset + limit]
         rows = []
         skipped = 0
         retained = {}

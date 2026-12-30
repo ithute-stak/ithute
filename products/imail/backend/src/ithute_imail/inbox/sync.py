@@ -34,8 +34,7 @@ def mailbox_totals(client) -> list[dict]:
 
 
 def _peek_page(client, selected):
-    """Bound literals to 64 KiB per UID. Fall back for large or missing messages."""
-    import re
+    """Read up to 64 KiB per UID. Omit ambiguous or truncated results for fallback."""
 
     try:
         status, parts = client.uid(
@@ -44,16 +43,27 @@ def _peek_page(client, selected):
     except imaplib.IMAP4.error:
         return {}
     result = {}
+    seen = set()
     if status == "OK":
         for part in parts or []:
             if not isinstance(part, tuple) or len(part) != 2:
                 continue
             meta, raw = part
-            match = re.search(rb"\bUID (\d+)\b", meta)
-            if match and b"FLAGS (" in meta and len(raw) < 65536:
-                uid = match[1].decode()
-                if uid in selected:
-                    result[uid] = raw, meta
+            if not isinstance(meta, bytes):
+                continue
+            matches = re.findall(rb"\bUID (\d+)\b", meta)
+            if len(matches) != 1:
+                continue
+            uid = matches[0].decode("ascii")
+            if uid not in selected:
+                continue
+            if uid in seen:
+                # An ambiguous batch must use the original individual read.
+                result.pop(uid, None)
+                continue
+            seen.add(uid)
+            if b"FLAGS (" in meta and isinstance(raw, bytes) and len(raw) < 65536:
+                result[uid] = raw, meta
     return result
 
 

@@ -625,3 +625,16 @@ Above two seconds in forward, reverse and short order respectively were 0/1,400,
 | security | 1107.68 | 1163.64 | 437.27 | 440.69 | 437.36 | 446.90 | 0 |
 
 The local run recorded 0/1,400 requests above two seconds and a peak of 1546.94 ms. CI recorded 0/1,400 in the long run and 0/84 in the short run. CI maxima were 560.64 and 307.24 ms respectively. Keep the two earlier Hosting exceptions. These runs do not isolate the cause of prior delays or demonstrate full application capacity. Criterion 13 remains 5/10 for Hosting, Hardware, Domains and Mail Operations and 6/10 for the other ten products.
+
+## Standalone iMail inbox paging
+
+Run `python -m scripts.independence.measure_imail --pages` using the [isolated procedure](ISOLATED_OPERATIONS.md#standalone-imail-inbox-paging). These local TestClient samples use four accounts, simulated IMAP and temporary Redis. Each workload has 30 serial and 40 concurrent samples. Archive timings cover the first 50 rows, with one individual fallback. Latencies are milliseconds.
+
+| Workload | Serial median | Serial p95 | Serial max | Concurrent median | Concurrent p95 | Concurrent max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Archive page | 79.02 | 257.75 | 353.09 | 495.16 | 1016.18 | 1179.63 |
+| Attachment | 10.74 | 30.04 | 33.90 | 42.38 | 215.52 | 242.96 |
+| Message | 10.35 | 21.56 | 24.18 | 62.25 | 296.95 | 357.97 |
+| Signature | 4.11 | 10.61 | 10.62 | 29.53 | 61.94 | 64.94 |
+
+Each 257-message traversal used three page fetches and two individual fallbacks. A separate paired check of two archives used 514 FETCH commands on 6207099 and 10 with batching. Elapsed times overlapped (1.046 and 1.415 seconds before, 1.333 and 1.389 after). This demonstrates fewer requests in that fixture only. Keep criterion 13 at 6/10. Measure sustained use with concurrent writes, larger messages, server latency and memory pressure separately.

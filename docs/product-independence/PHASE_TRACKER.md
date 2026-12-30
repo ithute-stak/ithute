@@ -907,6 +907,13 @@ The disposable Accounting restore script exercises five temporary changes under 
 - The new local rehearsal verified rollback on audit failure, caller rollback, two concurrent writers with exactly one insertion, restoration, changed source rejection and replay without writes. It rejected conflicting events, filtered or altered tables, changed owners, changed terms and changed period boundaries. The source-only test still runs against its original synthetic profile. Both source snapshots remained unchanged during import.
 - Profile, pending application, rejection, approval and support thread tests passed locally. The local suite passed 378 with 71 Accounting and two iMail service tests skipped. The Starlette warning remains. Both security modes passed all 196 audience checks. The 224 scores remain unchanged pending independent review.
 
+## Standalone iMail inbox paging
+
+- [6207099](https://github.com/ithute-stak/ithute/commit/6207099458c3b4b98db36fdd7fb65b87ab6cf3d6) passed all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52847332622). The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52847332622/job/163596972907) verified read-only reconciliation of approved applications and preserved both events, terms and dates of an inactive trial through concurrent import, rollback and restore.
+- Standalone ordinary pages now fetch bounded groups of UIDs and retry missing, ambiguous or large results individually. The original host adapter keeps individual reads on ordinary pages.
+- The [archive drill](PERFORMANCE.md#standalone-imail-inbox-paging) checked 1,028 synthetic messages across four accounts, repeated UIDs, unread flags, offsets, attachment isolation, logout replay and provider failure. Two disposable Dovecot mailboxes require confirmation in backend-regression.
+- Local shared and product tests passed 380 of 454, with 71 Accounting and three iMail service skips. Both login modes passed all 196 audience checks each, including separate MFA coverage for 14 products. The Starlette TestClient warning remains. No score changes.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

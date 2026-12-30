@@ -185,6 +185,122 @@ class Standalone(unittest.TestCase):
                 client.cookies.set("__Host-imail", token)
                 self.assertEqual(client.get(API + "messages").status_code, 401)
 
+    @unittest.skipUnless(
+        os.getenv("IMAIL_TEST_REDIS_URL") and os.getenv("DOVECOT_IMAP_BIN"),
+        "requires disposable Redis and Dovecot",
+    )
+    def test_parallel_mailbox_pages_and_attachment_ownership(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import ExitStack
+        from email import policy
+        from email.message import EmailMessage
+        from secrets import token_urlsafe
+
+        with ExitStack() as stack:
+            homes = {}
+            secrets = {}
+            payloads = {}
+            page_fetches = {}
+            for lane in range(2):
+                address = f"page{lane}@example.com"
+                homes[address] = stack.enter_context(tempfile.TemporaryDirectory())
+                page_fetches[address] = []
+                secrets[address] = token_urlsafe(24)
+                payloads[address] = bytes([65 + lane]) * 65536
+                with maildir(homes[address]) as box:
+                    for index in range(1, 258):
+                        msg = EmailMessage(policy=policy.SMTP)
+                        msg["From"] = "sample@example.invalid"
+                        msg["To"] = address
+                        msg["Subject"] = f"Private {lane} item {index}"
+                        msg.set_content(f"Body for mailbox {lane}")
+                        if index == 220:
+                            msg.add_attachment(
+                                payloads[address],
+                                maintype="application",
+                                subtype="octet-stream",
+                                filename="sample.bin",
+                            )
+                        self.assertEqual(
+                            box.append("INBOX", None, None, msg.as_bytes())[0], "OK"
+                        )
+
+            def connect(address, password, *args):
+                if address not in secrets or password != secrets[address]:
+                    raise imaplib.IMAP4.error("Invalid test session")
+                box = maildir(homes[address])
+                original = box.uid
+
+                def record(command, *args):
+                    if command.lower() == "fetch":
+                        page_fetches[address].append(args[0])
+                    return original(command, *args)
+
+                box.uid = record
+                return box
+
+            app = build(self.cfg, connect=connect)
+            users = list(homes)
+            clients = [
+                stack.enter_context(TestClient(app, base_url="https://testserver"))
+                for _ in users
+            ]
+
+            def walk(lane):
+                address = users[lane]
+                c = clients[lane]
+                self.assertEqual(
+                    c.post(
+                        API + "session",
+                        json=dict(address=address, password=secrets[address]),
+                    ).status_code,
+                    200,
+                )
+                seen = []
+                for offset in (0, 100, 200, 300):
+                    result = c.get(
+                        API + "messages", params={"limit": 100, "offset": offset}
+                    )
+                    self.assertEqual(result.status_code, 200)
+                    self.assertIn("no-store", result.headers["cache-control"])
+                    page = result.json()
+                    self.assertEqual(page["address"], address)
+                    self.assertEqual((page["total"], page["skipped"]), (257, 0))
+                    for row in page["items"]:
+                        self.assertEqual(
+                            row["subject"], f"Private {lane} item {row['uid']}"
+                        )
+                        self.assertFalse(row["seen"])
+                        seen.append(int(row["uid"]))
+                self.assertEqual(seen, list(range(257, 0, -1)))
+                # Three complete pages of UIDs plus one full read for the
+                # message whose base64 attachment exceeds the partial limit.
+                calls = page_fetches[address]
+                self.assertEqual(
+                    [len(ids.split(",")) for ids in calls], [100, 1, 100, 57]
+                )
+                self.assertEqual(calls[1], "220")
+                resource = API + "messages/220/attachments/0"
+                self.assertEqual(
+                    c.get(
+                        resource, headers={"x-imail-account-id": "other"}
+                    ).status_code,
+                    403,
+                )
+                result = c.get(resource)
+                self.assertEqual(result.status_code, 200)
+                self.assertTrue(
+                    result.content == payloads[address], "Attachment ownership changed"
+                )
+                self.assertEqual(c.delete(API + "session").status_code, 204)
+                self.assertEqual(c.get(resource).status_code, 401)
+                with maildir(homes[address]) as box:
+                    self.assertEqual(box.select("INBOX", readonly=True)[0], "OK")
+                    self.assertEqual(box.uid("search", None, "SEEN"), ("OK", [b""]))
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                list(workers.map(walk, range(2)))
+
     @unittest.skipUnless(os.getenv("DOVECOT_IMAP_BIN"), "requires disposable Dovecot")
     def test_offline_maildir_recovery(self):
         from email import policy

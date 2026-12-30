@@ -88,7 +88,92 @@ def isolated_redis():
                         process.wait(timeout=5)
 
 
-def run():
+class ArchiveFixture:
+    """Identical UIDs in each account and in the existing INBOX fixture."""
+
+    size = 257
+
+    def __init__(self, lane):
+        self.calls = []
+        self.messages = {}
+        for uid in range(1, self.size + 1):
+            message = EmailMessage()
+            message["Subject"] = f"Archive {lane} item {uid}"
+            message["From"] = "archive@example.invalid"
+            message.set_content(f"Private item {lane}/{uid}")
+            if uid == 220:
+                message.add_attachment(
+                    bytes([lane]) * 65536,
+                    maintype="application",
+                    subtype="octet-stream",
+                    filename="fixture.bin",
+                )
+            self.messages[str(uid)] = message.as_bytes()
+
+    def fetch(self, command, ids, fields):
+        if command == "search":
+            return "OK", [" ".join(self.messages).encode()]
+        assert command == "fetch"
+        self.calls.append(ids)
+
+        def item(uid):
+            return f"{uid} (UID {uid} FLAGS ())".encode(), self.messages[uid]
+
+        if fields == "(BODY.PEEK[] FLAGS)":
+            return "OK", [item(ids)]
+        assert fields == "(UID FLAGS BODY.PEEK[]<0.65536>)"
+        # Reverse delivery, truncate the large fixture and omit one response.
+        batch = []
+        for uid in reversed(ids.split(",")):
+            if uid != "48":
+                meta, raw = item(uid)
+                batch.append((meta, raw[:65536]))
+        return "OK", batch
+
+
+def measure_pages(clients, addresses, archives):
+    def page(lane, offset=0, limit=50):
+        address = addresses[lane]
+        archive = archives[address]
+        archive.calls.clear()
+        start = perf_counter()
+        response = clients[lane].get(
+            "/api/v1/webmail/messages",
+            params={"folder": "Archive", "offset": offset, "limit": limit},
+        )
+        duration = elapsed(start)
+        assert (
+            response.status_code == 200
+            and "no-store" in response.headers["cache-control"]
+        )
+        result = response.json()
+        assert result["folder"] == "Archive" and result["address"] == address
+        assert result["skipped"] == 0 and result["total"] == archive.size
+        expected = list(range(archive.size, 0, -1))[offset : offset + limit]
+        assert [int(row["uid"]) for row in result["items"]] == expected
+        for row, uid in zip(result["items"], expected, strict=True):
+            assert row["subject"] == f"Archive {lane} item {uid}" and not row["seen"]
+        calls = [",".join(map(str, expected))] if expected else []
+        calls.extend(str(uid) for uid in expected if uid in (220, 48))
+        assert archive.calls == calls
+        return duration
+
+    for lane in range(len(clients)):
+        for offset in (0, 100, 200, 300):
+            page(lane, offset, 100)
+    serial, parallel = sample(page)
+    return dict(
+        product="imail",
+        resource="archive-page",
+        messages_per_mailbox=ArchiveFixture.size,
+        accounts=len(archives),
+        page_size=50,
+        serial=summarize(serial),
+        parallel=summarize(parallel),
+    )
+
+
+def run(*, pages=False):
     if not __debug__:
         raise RuntimeError("Assertions required")
     users = {f"sample{n}@example.com": secrets.token_urlsafe(24) for n in range(4)}
@@ -130,6 +215,8 @@ def run():
             )
             files[address, str(uid)] = document.as_bytes()
 
+    archives = {a: ArchiveFixture(i) for i, a in enumerate(addresses)} if pages else {}
+
     def simulate(address, password, *_):
         if users.get(address) != password:
             raise imaplib.IMAP4.error("Invalid synthetic credentials")
@@ -146,7 +233,17 @@ def run():
             return "OK", [(b"1 (UID 1 FLAGS ())", inbox[address])]
 
         client = MagicMock(spec=imaplib.IMAP4)
-        client.select.return_value = ("OK", [b"17"])
+
+        def select(folder, readonly=False):
+            if folder == "Archive":
+                assert pages and readonly
+                client.uid.side_effect = archives[address].fetch
+                return "OK", [str(ArchiveFixture.size).encode()]
+            assert folder == "INBOX"
+            client.uid.side_effect = fetch
+            return "OK", [b"17"]
+
+        client.select.side_effect = select
         client.uid.side_effect = fetch
         return client
 
@@ -277,7 +374,14 @@ def run():
             for _ in range(16):
                 download(lane)
         downloads, simultaneous = sample(download)
+        if pages:
+            page_result = measure_pages(clients, addresses, archives)
         offline.add(addresses[0])
+        if pages:
+            assert (
+                clients[0].get("/api/v1/webmail/messages?folder=Archive").status_code
+                == 503
+            )
         assert clients[0].get(path).status_code == 503
         download(1)
         unavailable = clients[0].get(reader)
@@ -304,6 +408,16 @@ def run():
             clients[0].get(path, headers={"cookie": "__Host-imail=" + old}).status_code
             == 401
         )
+        if pages:
+            assert (
+                clients[0]
+                .get(
+                    "/api/v1/webmail/messages?folder=Archive",
+                    headers={"cookie": "__Host-imail=" + old},
+                )
+                .status_code
+                == 401
+            )
         download(1)
         read(1)
         render(1)
@@ -314,6 +428,12 @@ def run():
         assert unavailable.status_code == 503 and labels[1] not in unavailable.text
         unavailable = clients[1].get(reader)
         assert unavailable.status_code == 503 and "Mailbox 1" not in unavailable.text
+        if pages:
+            assert (
+                clients[1].get("/api/v1/webmail/messages?folder=Archive").status_code
+                == 503
+            )
+            print(json.dumps(page_result))
         print(
             json.dumps(
                 dict(
@@ -349,4 +469,12 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--pages",
+        action="store_true",
+        help="Also read four 257-message synthetic archives",
+    )
+    run(pages=parser.parse_args().pages)
