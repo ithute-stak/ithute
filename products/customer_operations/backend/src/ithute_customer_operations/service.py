@@ -101,6 +101,77 @@ def application(scope):
     return row
 
 
+def reviewed_status(scope):
+    """Observe only the local application, recorded trial and original decisions."""
+    db, tenant, actor = scope
+    if not actor.is_platform_owner:
+        raise HTTPException(403, "Owner review required")
+    row = application(scope)
+    if row.applicant == actor.id:
+        raise HTTPException(403, "Independent reviewer required")
+    conflict = HTTPException(409, "Application history needs independent review")
+    trial = db.get(m.TrialRequest, tenant)
+    expected = {"customer.application.create": row.applicant}
+    if row.status == "pending":
+        if any(
+            v is not None for v in (row.reviewer, row.decided_at, row.reason, trial)
+        ):
+            raise conflict
+    elif row.status in ("approved", "rejected"):
+        if (
+            not row.reviewer
+            or row.reviewer == row.applicant
+            or row.decided_at is None
+            or row.decided_at < row.created_at
+        ):
+            raise conflict
+        if row.status == "approved":
+            if (
+                row.reason is not None
+                or not trial
+                or trial.plan_code != row.plan_code
+                or not 1 <= trial.period_days <= 2147483647
+            ):
+                raise conflict
+        elif trial or not row.reason or not 3 <= len(row.reason.strip()) <= 500:
+            raise conflict
+        expected["customer.application." + row.status] = row.reviewer
+    else:
+        raise conflict
+
+    # Inspect only this tenant. A missing, duplicate or unrelated event invalidates
+    # the comparison even if the decision and trial fields look consistent.
+    audit_log = m.AuditLog
+    events = db.scalars(
+        select(audit_log)
+        .where(
+            audit_log.tenant_id == tenant,
+            (audit_log.resource_type == "application")
+            | audit_log.action.startswith("customer.application."),
+        )
+        .limit(3)
+    )
+    for event in events:
+        if (
+            event.resource_type != "application"
+            or event.resource_id != str(tenant)
+            or event.actor_user_id != expected.pop(event.action, None)
+        ):
+            raise conflict
+    if expected:
+        raise conflict
+    return dict(
+        status=row.status,
+        tenant_id=tenant,
+        applicant=row.applicant,
+        company_name=row.company_name,
+        plan_code=row.plan_code,
+        created_at=row.created_at,
+        trial_days=trial.period_days if trial else None,
+        reviewed_by_me=row.reviewer == actor.id,
+    )
+
+
 def decide(service, scope, payload, *, expected=None):
     db, tenant, actor = scope
     row = application(scope)

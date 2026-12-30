@@ -171,6 +171,25 @@ def run():
         offline = False
         assert race(lambda i: client.post(review, json=decision)) == [200, 200]
         assert client.get(review).json()["status"] == "approved"
+        offline = True
+        for _ in range(2):
+            observed = client.get(review + "/status")
+            assert (
+                observed.status_code == 200
+                and "no-store" in observed.headers["cache-control"]
+            )
+            assert observed.json() == dict(decision, reviewed_by_me=True)
+        with sessions() as db:
+            notices = db.scalars(
+                select(Notification).where(
+                    Notification.tenant_id == other,
+                    Notification.title == "Application reviewed",
+                )
+            ).all()
+            assert len(notices) == 1
+        print(
+            "Customer decision status matched after a lost reply with plan offline and one notification"
+        )
 
     with sessions() as db:
         for org in (tenant, other):

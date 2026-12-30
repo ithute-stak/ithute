@@ -24,6 +24,7 @@ class CustomerCases(TestCase):
         self.tenant, self.other, self.staff, user = uuid4(), uuid4(), uuid4(), uuid4()
         with self.sessions.begin() as db:
             db.add_all(Account(tenant_id=t) for t in (self.tenant, self.other))
+        self.alternate = uuid4()
         self.plan = Plan(self.tenant, "business", True, False)
         self.ref = ProductReference(self.tenant, "imail", uuid4())
         self.available_staff = lambda t, u: t == self.tenant and u == self.staff
@@ -43,12 +44,15 @@ class CustomerCases(TestCase):
                 "self",
                 "billing",
                 "owner_only",
+                "alternate",
             }:
                 return None
             tenant = self.other if token == "other" else self.tenant
             actor = self.staff if token in {"owner", "other"} else user
             rights = {"customer.read"}
-            if token in ("owner", "other", "self"):
+            if token == "alternate":
+                actor = self.alternate
+            if token in ("owner", "other", "self", "alternate"):
                 rights.add("platform.owner")
             if token in ("self", "applicant"):
                 rights.add("customer.apply")
@@ -245,6 +249,91 @@ class CustomerCases(TestCase):
         self.assertEqual(
             self.c.get(self.root + "/status").json()["status"], "operational"
         )
+
+    def test_recorded_review_requires_both_grants_and_never_reissues_a_trial(self):
+        self.login("applicant")
+        self.assertEqual(self.c.post(self.app, json=self.data).status_code, 201)
+        path = self.app + "/review"
+        status = path + "/status"
+        for token in ("other", "member", "applicant", "self", "owner_only"):
+            self.login(token)
+            self.assertEqual(self.c.get(status).status_code, 403)
+        self.login("owner")
+        self.plan = Plan(self.tenant, "business", True, False, 21)
+        proposal = self.c.get(path).json()
+        from unittest.mock import Mock
+
+        for denied in ("customer.read", "platform.owner"):
+            self.c.app.state.access.licenses = Mock(
+                permits=Mock(side_effect=lambda tenant, key: key != denied)
+            )
+            self.assertEqual(self.c.get(status).status_code, 403)
+        self.c.app.state.access.licenses = None
+        pending = self.c.get(status).json()
+        self.assertEqual(pending, dict(proposal, trial_days=None, reviewed_by_me=False))
+        self.assertEqual(
+            self.c.post(path, json=dict(proposal, status="approved")).status_code, 200
+        )
+        self.plan = None
+        for _ in range(2):
+            response = self.c.get(status)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(
+                response.json(), dict(proposal, status="approved", reviewed_by_me=True)
+            )
+        self.login("alternate")
+        self.assertEqual(
+            self.c.get(status).json(),
+            dict(proposal, status="approved", reviewed_by_me=False),
+        )
+        with self.sessions.begin() as db:
+            self.assertEqual(len(db.scalars(select(AuditLog)).all()), 2)
+            trial = db.scalars(select(TrialRequest)).one()
+            self.assertEqual(trial.period_days, 21)
+            trial.plan_code = "other"
+        self.assertEqual(self.c.get(status).status_code, 409)
+        with self.sessions.begin() as db:
+            db.delete(db.scalars(select(TrialRequest)).one())
+        self.assertEqual(self.c.get(status).status_code, 409)
+
+    def test_review_status_refuses_ambiguous_audit_and_omits_rejection_details(self):
+        self.login("applicant")
+        self.c.post(self.app, json=self.data)
+        self.login("owner")
+        path = self.app + "/review"
+        status = path + "/status"
+        proposal = self.c.get(path).json()
+        decision = dict(
+            proposal, status="rejected", reason="Synthetic reason", trial_days=None
+        )
+        self.assertEqual(self.c.post(path, json=decision).status_code, 200)
+        self.assertEqual(
+            self.c.get(status).json(),
+            dict(proposal, status="rejected", trial_days=None, reviewed_by_me=True),
+        )
+        event = select(AuditLog).where(
+            AuditLog.action == "customer.application.rejected"
+        )
+        with self.sessions.begin() as db:
+            db.scalar(event).actor_user_id = self.alternate
+        self.assertEqual(self.c.get(status).status_code, 409)
+        with self.sessions.begin() as db:
+            db.scalar(event).actor_user_id = self.staff
+            db.add(
+                AuditLog(
+                    tenant_id=self.tenant,
+                    actor_user_id=self.staff,
+                    action="customer.application.rejected",
+                    resource_type="application",
+                    resource_id=str(self.tenant),
+                )
+            )
+        self.assertEqual(self.c.get(status).status_code, 409)
+        with self.sessions.begin() as db:
+            for row in db.scalars(event):
+                db.delete(row)
+        self.assertEqual(self.c.get(status).status_code, 409)
 
     def test_reviewed_terms_and_owner_match(self):
         self.login("applicant")

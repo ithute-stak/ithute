@@ -455,6 +455,16 @@ Run `python -m scripts.independence.test_maildir_group_seed` and the existing si
 
 On a frozen disposable restore run `products/accounting/backend/tests/postgres.sh` with its existing PostgreSQL and extension prerequisites. Compare the maintenance inventory and active grant set first. A successful membership lookup for one reader says nothing about the next reader. The restricted portfolio check reads the full approved journal history under every current grant and tests previously approved but now revoked subjects with all four relations expected to be empty. Keep the separate grant check and company exclusions. The result still counts distinct companies. Work scales with grants and journal lines, so measure again before setting recovery budgets. A discrepancy blocks reopening. Never create a grant to clear a missing-reader report.
 
+## Verify a Customer Operations decision after an interrupted reply
+
+Use **Check recorded decision** after an uncertain reply, conflicting review or plan outage. The panel compares the original tenant, applicant, company, submission time and plan with a fresh local read. The current account must be an independent reviewer with both `customer.read` and `platform.owner`, including their licence checks. The read never resubmits a decision or invokes the plan service.
+
+- A pending result can still change. Recheck or load the application before making a new decision. An approved result shows the recorded trial request duration. Verify actual subscription state separately.
+- A closed result identifies whether the reviewing account made the decision. No other reviewer's ID or rejection text is returned. The screen flags a different decision or duration and discards the in-memory comparison on a fresh application load.
+- A conflict requires independent review. Verify that the applicant, separate reviewer, trial record and matching local submission and decision events agree. Missing, duplicate or inconsistent events must prevent confirmation. Historical host events need separate mapping.
+
+Run `python -m unittest discover -s products/customer_operations/backend/tests` and `python -m scripts.independence.rehearse --native customer_operations` with synthetic fixtures. Verify a single trial request and notification in the reviewed race and compare the full snapshot before and after status reads for both restored tenants. In products/customer_operations/frontend run `flutter test test/app_test.dart` and repeat with `--platform chrome`. Review the result at 320 pixels wide and check announcements with assistive technology separately.
+
 ## Customer Operations ticket assignment
 
 Use a verified tenant session with both `platform.owner` and `customer.read`, plus both entitlements when licensing is enabled. The product's staff directory must positively confirm the actor for this tenant. The standalone screen offers **Take a support ticket** to owners. Enter a number such as `MD-20261230-A1B2C3D4`, choose **Check ticket**, verify the number and priority, then choose **Assign to me**. The action only claims an open, unassigned ticket. It does not replace another assignee, grant permissions, send a message or reveal note contents.

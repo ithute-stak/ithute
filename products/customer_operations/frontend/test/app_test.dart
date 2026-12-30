@@ -90,6 +90,7 @@ void main() {
       await press(tester, 'Approve');
       await press(tester, 'Confirm approval');
       expect(find.textContaining(hint), findsOneWidget);
+      expect(find.text('Check recorded decision'), findsOneWidget);
       expect(find.text('Confirm approval'), findsNothing);
     }
     expect(writes, 3);
@@ -107,5 +108,79 @@ void main() {
     await press(tester, 'Load application');
     expect(find.textContaining('Review unavailable'), findsOneWidget);
     expect(find.text('Approve'), findsNothing);
+  });
+
+  for (final outcome in ['mine', 'another', 'rejected', 'changed trial']) {
+    testWidgets('read the recorded decision after a lost reply, $outcome', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 560));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final reads = <List<String>>[];
+      var writes = 0;
+      await tester.pumpWidget(panel((path, query) async {
+        reads.add(path);
+        if (reads.length == 1) return row;
+        if (reads.length == 2) return {...row, 'trial_days': null, 'reviewed_by_me': false};
+        return {
+          ...row,
+          'status': outcome == 'rejected' ? 'rejected' : 'approved',
+          'trial_days': outcome == 'rejected' ? null : outcome == 'changed trial' ? 10 : 21,
+          'reviewed_by_me': outcome == 'mine',
+        };
+      }, (fields) async {
+        writes++;
+        throw StateError('lost response');
+      }));
+      await press(tester, 'Load application');
+      await press(tester, 'Approve');
+      await press(tester, 'Confirm approval');
+      expect(find.textContaining('Decision unconfirmed'), findsOneWidget);
+      await press(tester, 'Check recorded decision');
+      expect(find.textContaining('still pending'), findsOneWidget);
+      expect(find.text('Approve'), findsNothing);
+      await press(tester, 'Check recorded decision');
+      expect(find.textContaining(outcome == 'mine' ? 'Your account' : 'Another reviewer'), findsOneWidget);
+      if (outcome == 'rejected' || outcome == 'changed trial') {
+        expect(find.textContaining('differs from your selection'), findsOneWidget);
+      }
+      if (outcome == 'changed trial') expect(find.textContaining('10 days'), findsOneWidget);
+      expect(find.text('Check recorded decision'), findsNothing);
+      expect(reads.skip(1), everyElement(equals(['application', 'review', 'status'])));
+      expect(writes, 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('unverified history cannot confirm a rejection or repeat its reason', (tester) async {
+    var writes = 0;
+    var reads = 0;
+    final completed = {...row, 'status': 'rejected', 'trial_days': null, 'reviewed_by_me': true};
+    await tester.pumpWidget(panel((path, query) async {
+      reads++;
+      if (reads == 1) return row;
+      if (reads == 2) return {...completed, 'applicant': row['tenant_id']};
+      if (reads == 3) return {...completed, 'company_name': 'Other'};
+      if (reads == 4) return {...completed, 'trial_days': 14};
+      if (reads == 5) throw const ProductRejected(409);
+      throw const ProductRejected(403);
+    }, (fields) async {
+      writes++;
+      return {'status': 'rejected'};
+    }));
+    await press(tester, 'Load application');
+    await press(tester, 'Reject');
+    await tester.enterText(find.byType(TextField), 'Synthetic private reason');
+    await press(tester, 'Confirm rejection');
+    for (var i = 0; i < 3; i++) {
+      await press(tester, 'Check recorded decision');
+      expect(find.textContaining('Unable to verify'), findsOneWidget);
+      expect(find.textContaining('private reason'), findsNothing);
+    }
+    await press(tester, 'Check recorded decision');
+    expect(find.textContaining('independent review'), findsOneWidget);
+    await press(tester, 'Check recorded decision');
+    expect(find.textContaining('unavailable to this account'), findsOneWidget);
+    expect(find.text('Check recorded decision'), findsNothing);
+    expect(find.text('Confirm rejection'), findsNothing);
+    expect(writes, 1);
   });
 }

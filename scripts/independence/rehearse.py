@@ -216,6 +216,59 @@ def snapshot(engine):
     return contents
 
 
+def reviewed_customer_decisions(engine):
+    """Compare both synthetic approval routes with the plan provider unavailable."""
+    from time import time
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from ithute_customer_operations import create_app
+    from ithute_customer_operations.service import Customers
+    from ithute_customer_operations.storage import Application
+    from ithute_shared import ProductSession
+
+    with sessionmaker(engine)() as db:
+        rows = db.scalars(select(Application)).all()
+        assert len(rows) == 2 and {r.company_name for r in rows} == {"Synthetic", "Another"}
+        assert all(r.status == "approved" and r.plan_code == "test" for r in rows)
+
+    def unavailable(*args):
+        raise AssertionError("Decision reads must not contact a provider")
+
+    def reopen(restored):
+        before = snapshot(restored)
+        service = Customers(sessionmaker(restored), unavailable, unavailable, unavailable)
+        for row, other in zip(rows, reversed(rows), strict=True):
+            async def verify(token):
+                if token not in {"reviewer", "applicant"}:
+                    return None
+                subject = row.reviewer if token == "reviewer" else row.applicant
+                return ProductSession(
+                    "customer_operations", str(subject), str(row.tenant_id),
+                    frozenset({"customer.read", "platform.owner"}), int(time()) + 120,
+                )
+
+            path = f"/api/v1/customer_operations/tenants/{row.tenant_id}/application/review/status"
+            with TestClient(create_app(verify=verify, service=service)) as client:
+                client.headers["Authorization"] = "Bearer reviewer"
+                for _ in range(2):
+                    response = client.get(path)
+                    assert response.status_code == 200
+                    assert "no-store" in response.headers["cache-control"]
+                    assert response.json() == dict(
+                        tenant_id=str(row.tenant_id), applicant=str(row.applicant),
+                        plan_code=row.plan_code, company_name=row.company_name,
+                        created_at=row.created_at.isoformat().replace("+00:00", "Z"),
+                        status="approved", trial_days=14, reviewed_by_me=True,
+                    )
+                assert client.get(path.replace(str(row.tenant_id), str(other.tenant_id))).status_code == 403
+                client.headers["Authorization"] = "Bearer applicant"
+                assert client.get(path).status_code == 403
+        assert snapshot(restored) == before
+        print("Two restored Customer decisions matched without a provider, trial replay or notification")
+
+    return reopen
+
+
 def seed_delivery(engine):
     """Exercise five encrypted formats with simulated totals and no delivery relay."""
     from base64 import b64decode
@@ -1962,6 +2015,7 @@ def native(product, fresh, run):
         reopen_checks = {
             "billing": reviewed_trial,
             "business_documents": seed_delivery,
+            "customer_operations": reviewed_customer_decisions,
             "operations": reviewed_incident,
             "hardware": reviewed_retirement,
             "hosting": reviewed_hosting,

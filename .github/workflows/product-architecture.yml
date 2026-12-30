@@ -365,6 +365,12 @@ jobs:
           python -m scripts.independence.test_rejected_application_seed
           python -m scripts.independence.test_support_thread_seed
 
+      - name: Check document corrections and customer decisions after restore
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.rehearse --native business_documents customer_operations
+
       - name: Compare reviewed role definitions and restored decisions in all product stores
         timeout-minutes: 12
         run: |

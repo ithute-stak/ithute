@@ -13,7 +13,7 @@ from .storage import (
     ServiceIncidentImpact,
     ServiceIncidentStatus,
 )
-from .service import submit, application, decide, link, scoped_row, audit
+from .service import submit, application, decide, link, scoped_row, audit, reviewed_status
 from .profiles import ProfileUpdate
 from .desk import CustomerDesk, _profile_out
 
@@ -104,7 +104,7 @@ def install(app, access, service):
     tickets = root + "/tickets"
     desk = CustomerDesk(m)
 
-    def scoped(permission, write=False, *, require_read=False):
+    def scoped(permission, write=False, *, require_read=False, consistent=False):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
@@ -130,6 +130,9 @@ def install(app, access, service):
                 query = select(m.Account).where(m.Account.tenant_id == tenant)
                 if write:
                     query = query.with_for_update()
+                elif consistent:
+                    # Decision writers serialize on the same tenant account.
+                    query = query.with_for_update(read=True)
                 if not db.scalar(query):
                     raise HTTPException(403, "Customer account required")
                 yield db, tenant, actor
@@ -176,6 +179,10 @@ def install(app, access, service):
             created_at=row.created_at,
             trial_days=days,
         )
+
+    @app.get(root + "/application/review/status")
+    def review_status(scope=scoped("platform.owner", require_read=True, consistent=True)):
+        return reviewed_status(scope)
 
     @app.post(root + "/application/review")
     def reviewed(payload: ReviewedDecision, scope=owner):
