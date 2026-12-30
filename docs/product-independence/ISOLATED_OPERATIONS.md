@@ -367,3 +367,11 @@ The check compares metadata, recipient and content evidence, decoded attachments
 ## Inspect long standalone lists
 
 Use Previous records and Next records on an authenticated product overview. Each page contains at most 20 rows from the current validated response. Paging stays local and requires no new request. A service reporting more results than it returned still needs its product-specific continuation contract. A changed session, product configuration or tenant discards the old view. Test with `flutter test test/product_overview_test.dart` in shared/frontend including the 320-pixel keyboard and delayed-response cases.
+
+## Verify a hosted iMail archive in isolation
+
+Run the [Maildir rehearsal](PHASE_71_SEEDS.md#imail-hosted-maildir-v1), then the iMail backend tests. The synthetic two-folder case checks all four messages, both body alternatives, binary attachments, read flags, UID files and timestamps. A second case rechecks both mailbox projections even on replay. Use the existing network-disabled Dovecot job for the independent provider reopen. It checks the original path-only archive as well as a separate owner-bound trial against the same UID validity, UID, unseen count and raw content. Treat a skip as missing evidence.
+
+## Verify every approved Accounting journal reader
+
+On a frozen disposable restore run `products/accounting/backend/tests/postgres.sh` with its existing PostgreSQL and extension prerequisites. Compare the maintenance inventory and active grant set first. A successful membership lookup for one reader says nothing about the next reader. The restricted portfolio check reads the full approved journal history under every current grant and tests previously approved but now revoked subjects with all four relations expected to be empty. Keep the separate grant check and company exclusions. The result still counts distinct companies. Work scales with grants and journal lines, so measure again before setting recovery budgets. A discrepancy blocks reopening. Never create a grant to clear a missing-reader report.

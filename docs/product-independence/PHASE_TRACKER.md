@@ -447,6 +447,12 @@ The same stale preview reproduced in all three Customer Operations exercises and
 
 The iMail run initially failed during TestClient cleanup after a denied handshake. The denial tests now await ASGI completion and check for one close frame, the expected code, restored request context and no pending listener. The positive socket still uses TestClient and checks revocation. Twenty repetitions of both cases passed. The iMail rerun passed 108 with two Dovecot skips. Other backend suites passed 211 with 69 Accounting database skips. Both login modes passed 196 audience checks each, including MFA when enabled. All 27 local restore exercises, ten API scope exercises, three package and fourteen architecture tests passed. Starlette still warns about TestClient's HTTP dependency.
 
+## Phases 70 and 71 · Hosted mailbox recovery and Accounting readers
+
+The new hosted iMail rehearsal passed with two disposable ownership databases, a 128 KiB attachment, a late failure, concurrent insert and replay, and owner drift on both sides. Five additional local Maildir tests passed. The local iMail run passed 113 tests with two Dovecot skips. The shared mailbox projection also passed the hosted Office rehearsal. The Dovecot test now exercises both archive formats and requires exact-head CI verification.
+
+Two new journal regression cases reproduced missing reader coverage. All eight journal evidence tests passed after expanding restricted verification to every approved grant and separate revoked subjects. Accounting ran 106 tests locally with 69 database skips. Check the PostgreSQL job for the revoked-only policy fault and performance. All 13 non-Accounting native and 14 common recovery exercises passed locally. The target remains 152 per product.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

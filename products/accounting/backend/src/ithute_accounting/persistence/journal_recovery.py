@@ -230,7 +230,7 @@ def _require_scope(db, company=None, subject=None):
 
 
 def verify_runtime_portfolio(runtime_url, approved, grants):
-    """Check one approved reader per accessible company under runtime row security.
+    """Check every approved reader, plus revoked subjects, under runtime row security.
 
     Return the number of companies lacking a current grant separately. Never
     provision access to close a gap. Use verify_grants for the entire grant set.
@@ -238,22 +238,29 @@ def verify_runtime_portfolio(runtime_url, approved, grants):
     expected = _index(approved)
     if type(grants) is not GrantReviewV1:
         raise ValueError("Reviewed Accounting grants required")
-    _, current = grants.index()
-    readers = {}
-    for key in sorted(current):
-        scope = current[key]
+    captured, current = grants.index()
+    covered = set()
+    for scope in current.values():
         cid = scope.company.id
         if cid not in expected or scope.company != expected[cid].company:
             raise ValueError("Grant outside approved company portfolio")
-        readers.setdefault(cid, scope)
-    if not readers:
+        covered.add(cid)
+    if not covered:
         raise ValueError("No approved runtime reader")
     with connect(runtime_url, read_snapshot=True) as db:
         _require_scope(db)
-        for cid, scope in readers.items():
+        for key in sorted(captured.keys() - current.keys()):
+            # authorize sets both transaction-local selectors even on denial.
+            # A denied join can still leave rows visible via a separate policy.
+            if authorize(db, captured[key]):
+                raise PermissionError("Revoked Accounting reader retained access")
+            _require_scope(db)
+        for key in sorted(current):
+            scope = current[key]
+            cid = scope.company.id
             if not authorize(db, scope):
                 raise PermissionError("Company unavailable")
             _require_scope(db, cid, scope.subject)
             if _inventory(db, cid) != expected[cid].history:
                 raise ValueError("Runtime journal visibility differs")
-    return dict(verified=len(readers), without_reader=len(expected) - len(readers))
+    return dict(verified=len(covered), without_reader=len(expected) - len(covered))

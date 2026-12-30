@@ -312,6 +312,26 @@ assert counts == verify_journals(restored_api, scope, baseline)
 print("Restored Accounting journal evidence and revoked clerk checks passed")
 updated = GrantReviewV1(active, remaining)
 assert verify_runtime_portfolio(restored_api, portfolio, updated) == coverage
+# The retired grant remains inactive. Exercise a separate, subject-specific
+# SELECT policy that exposes lines despite a denied membership join.
+from psycopg import sql
+with psycopg.connect(dbname="recovery_tmp") as admin:
+    admin.execute(sql.SQL("""
+        CREATE POLICY synthetic_former_reader ON accounting.journal_lines
+        FOR SELECT TO books_api USING (current_setting('accounting.subject', true) = {})
+    """).format(sql.Literal(clerk.subject)))
+try:
+    try:
+        verify_runtime_portfolio(restored_api, portfolio, updated)
+    except PermissionError as exc:
+        assert str(exc) == "Runtime reader exceeded approved scope"
+    else:
+        raise AssertionError("Revoked reader still sees journal lines")
+finally:
+    with psycopg.connect(dbname="recovery_tmp") as admin:
+        admin.execute("DROP POLICY synthetic_former_reader ON accounting.journal_lines")
+assert verify_runtime_portfolio(restored_api, portfolio, updated) == coverage
+print("All Accounting readers reconciled and revoked-only row exposure rejected", len(active))
 assert verify_grant_inventory(restored_owner, updated) == {"active": len(remaining)}
 assert verify_grants(restored_api, updated) == {"active": len(remaining), "revoked": 1}
 print("Accounting inventory rejected an unlisted grant and reconciled revocation")

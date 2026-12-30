@@ -262,3 +262,43 @@ class Standalone(unittest.TestCase):
                 with (Path(target) / "Maildir" / relative).open("xb") as output:
                     output.write(MailboxArchive(key).open(relative.as_posix(), content))
             self.assertEqual(check(target), before)
+
+            # Rehearse the owner-bound copy independently of the legacy entry format.
+            from hashlib import sha256
+            from uuid import uuid4
+            from ithute_imail.standalone.maildir_recovery import (
+                FileV1,
+                MaildirV1,
+                OwnerV1,
+                rehearse,
+            )
+
+            owner = OwnerV1(uuid4(), uuid4(), uuid4(), uuid4())
+            files = tuple(
+                FileV1(
+                    name.as_posix(),
+                    (root / name).stat().st_size,
+                    (root / name).stat().st_mtime_ns,
+                    sha256((root / name).read_bytes()).digest(),
+                )
+                for name in archive
+            )
+            review = MaildirV1(owner, uuid4(), ("",), files)
+            codec = MailboxArchive(key)
+            encrypted = tuple(
+                (
+                    item.name,
+                    codec.seal(review.identity(item), (root / item.name).read_bytes()),
+                )
+                for item in files
+            )
+            with rehearse(review) as trial:
+                self.assertEqual(
+                    trial.stage(owner, codec, encrypted, apply=True)["inserted"],
+                    len(files),
+                )
+                self.assertEqual(
+                    trial.stage(owner, codec, encrypted, apply=True)["matched"],
+                    len(files),
+                )
+                self.assertEqual(check(trial.home), before)

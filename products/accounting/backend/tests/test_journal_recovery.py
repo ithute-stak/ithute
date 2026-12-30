@@ -132,3 +132,61 @@ class JournalEvidenceTests(TestCase):
                 with self.assertRaisesRegex(PermissionError, "exceeded"):
                     recovery.verify_runtime_portfolio(None, (item,), grants)
             measure.assert_not_called()
+
+    def test_second_reader_must_see_same_journals(self):
+        from ithute_accounting.persistence.recovery import GrantReviewV1
+
+        second = self.scope.model_copy(update={"subject": "viewer2"})
+        item = recovery.CompanyBooksV1(self.scope.company, self.approved)
+        grants = GrantReviewV1((), (self.scope, second))
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "authorize", return_value=True
+        ) as auth, patch.object(recovery, "_inventory") as measure:
+            db = connect.return_value.__enter__.return_value
+            db.execute.return_value.fetchone.return_value = {"escaped": False}
+            measure.side_effect = [
+                self.approved,
+                replace(self.approved, digest="b" * 64),
+            ]
+            with self.assertRaisesRegex(ValueError, "visibility"):
+                recovery.verify_runtime_portfolio(None, (item,), grants)
+            self.assertEqual(
+                [c.args[1] for c in auth.call_args_list], [self.scope, second]
+            )
+            measure.side_effect = [self.approved, self.approved]
+            self.assertEqual(
+                recovery.verify_runtime_portfolio(None, (item,), grants),
+                dict(verified=1, without_reader=0),
+            )
+
+    def test_revoked_reader_cannot_see_rows_even_when_authorization_fails(self):
+        from ithute_accounting.persistence.recovery import GrantReviewV1
+
+        former = self.scope.model_copy(update={"subject": "former"})
+        item = recovery.CompanyBooksV1(self.scope.company, self.approved)
+        grants = GrantReviewV1((former, self.scope), (self.scope,))
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "authorize", side_effect=lambda db, scope: scope == self.scope
+        ) as auth, patch.object(
+            recovery, "_inventory", return_value=self.approved
+        ) as measure:
+            db = connect.return_value.__enter__.return_value
+            db.execute.return_value.fetchone.side_effect = [
+                {"escaped": False},
+                {"escaped": True},
+            ]
+            with self.assertRaisesRegex(PermissionError, "exceeded"):
+                recovery.verify_runtime_portfolio(None, (item,), grants)
+            measure.assert_not_called()
+            self.assertEqual(auth.call_args.args[1], former)
+            db.execute.return_value.fetchone.side_effect = None
+            db.execute.return_value.fetchone.return_value = {"escaped": False}
+            self.assertEqual(
+                recovery.verify_runtime_portfolio(None, (item,), grants),
+                dict(verified=1, without_reader=0),
+            )
+            measure.assert_called_once_with(db, self.scope.company.id)
+            auth.side_effect = None
+            auth.return_value = True
+            with self.assertRaises(PermissionError):
+                recovery.verify_runtime_portfolio(None, (item,), grants)
