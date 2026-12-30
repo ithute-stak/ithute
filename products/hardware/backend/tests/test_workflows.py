@@ -107,6 +107,104 @@ class Workflows(unittest.TestCase):
         with self.sessions() as db:
             self.assertEqual(list(db.scalars(select(Audit.action))), ["register"])
 
+    def test_incident_review_permissions_and_stale_snapshot(self):
+        path = self.base.removesuffix("/equipment") + "/incident-review"
+
+        def review():
+            return self.client.get(path, params={"tag": "ABC"})
+
+        self.assertEqual(review().status_code, 409)
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        pending = review().json()
+        self.assertEqual(pending["severity"], "critical")
+        self.assertEqual(pending["revision"], 2)
+        self.assertNotIn("payload", pending)
+        for right in ("hardware.manage", "hardware.read", "platform.owner"):
+            self.rights.remove(right)
+            self.assertEqual(self.client.post(path, json=pending).status_code, 403)
+            if right != "hardware.manage":
+                self.assertEqual(review().status_code, 403)
+            self.rights.add(right)
+        self.assertEqual(
+            self.client.post(
+                path, json=pending | {"tenant_id": str(self.other)}
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                path.replace(str(self.tenant), str(self.other)), json=pending
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(path, json=pending | {"revision": True}).status_code, 422
+        )
+        for field, value in (
+            ("incident_id", str(uuid4())),
+            ("server_id", str(uuid4())),
+            ("equipment_id", str(uuid4())),
+            ("summary", "different"),
+            ("severity", "high"),
+            ("opened", pending["opened"] + 1),
+        ):
+            self.assertEqual(
+                self.client.post(path, json=pending | {field: value}).status_code, 409
+            )
+        # The visible deadline returns to its original value. A stale review still fails.
+        for deadline in (int(time()) + 300, None):
+            self.assertEqual(
+                self.client.put(
+                    self.item + "/maintenance", json={"until": deadline}
+                ).status_code,
+                200,
+            )
+        self.assertEqual(self.client.post(path, json=pending).status_code, 409)
+        fresh = review().json()
+        self.assertEqual(fresh["revision"], 4)
+        self.binding = replace(self.binding, name="Reassigned")
+        self.assertEqual(self.client.post(path, json=fresh).status_code, 409)
+        self.binding = replace(self.binding, name="test")
+        receipt = self.client.post(path, json=fresh)
+        self.assertEqual(receipt.status_code, 200)
+        with self.sessions() as db:
+            event = db.scalars(select(Audit).filter_by(action="acknowledge")).one()
+            self.assertEqual(str(event.reference), fresh["incident_id"])
+            self.assertEqual(event.actor, self.actor)
+            self.assertEqual(
+                receipt.json(), fresh | dict(acknowledged=True, audit_id=str(event.id))
+            )
+        self.assertEqual(review().status_code, 409)
+        self.assertEqual(self.client.post(path, json=fresh).status_code, 409)
+        (incident,) = self.client.get(self.item).json()["incidents"]
+        self.assertEqual(incident["acknowledged_by"], str(self.actor))
+        self.assertIsNone(incident["resolved"])
+
+    def test_incident_review_refuses_ambiguous_or_resolved_alerts(self):
+        from ithute_hardware.storage import Incident
+
+        path = self.base.removesuffix("/equipment") + "/incident-review"
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        payload = self.client.get(path, params={"tag": "ABC"}).json()
+        with self.sessions.begin() as db:
+            original = db.scalars(select(Incident)).one()
+            db.add(
+                Incident(
+                    equipment_id=original.equipment_id,
+                    opened=original.opened + 1,
+                    severity="high",
+                    summary="Conflicting",
+                    suppressed=False,
+                )
+            )
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+        with self.sessions.begin() as db:
+            for row in db.scalars(select(Incident)):
+                row.resolved = row.opened + 2
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(Audit).filter_by(action="acknowledge")))
+
     def test_lifecycle(self):
         self.assertEqual(
             self.client.post(self.base, json=self.registration).status_code, 409

@@ -157,6 +157,30 @@ def run():
         assert db.scalars(select(Equipment)).one().maintenance_until is None
         assert list(db.scalars(select(Audit.action))).count("maintenance") == 2
     print("Hardware maintenance start and clear races passed")
+    incident_path = url.removesuffix("/equipment") + "/incident-review"
+    source = Binding(tenant, server, "Synthetic")
+    with TestClient(app) as client:
+        client.headers.update(headers)
+        alert = client.get(incident_path, params={"tag": "TEST"}).json()
+        assert alert["revision"] == 4 and alert["severity"] == "critical"
+        source = TimeoutError("private directory")
+        unavailable = client.post(incident_path, json=alert)
+        assert (
+            unavailable.status_code == 503
+            and "private directory" not in unavailable.text
+        )
+    source = Binding(tenant, server, "Synthetic")
+    confirmed = race(incident_path, 200, json=alert)
+    with sessions() as db:
+        record = db.scalars(select(Audit).filter_by(action="acknowledge")).one()
+        incident = db.scalars(select(Incident)).one()
+        assert (
+            record.reference == incident.id
+            and record.actor == incident.acknowledged_by == actor
+        )
+        assert not incident.resolved
+        assert confirmed == alert | dict(acknowledged=True, audit_id=str(record.id))
+    print("Hardware incident directory outage and single acknowledgement race passed")
     review = url.removesuffix("/equipment") + "/retirement"
     source = Binding(tenant, server, "Synthetic")
     observation = replace(
@@ -172,7 +196,7 @@ def run():
         assert client.get(review + "?tag=TEST").status_code == 409
         assert client.post(collect).json()["health"]["status"] == "healthy"
         proposed = client.get(review + "?tag=TEST").json()
-        assert proposed["revision"] == 5
+        assert proposed["revision"] == 6
         source = TimeoutError("fixture directory")
         failure = client.post(review, json=proposed)
         assert failure.status_code == 503 and "fixture directory" not in failure.text

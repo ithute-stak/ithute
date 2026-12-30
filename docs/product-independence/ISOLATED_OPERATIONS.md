@@ -66,7 +66,7 @@ With PostgreSQL's btree_gist extension available, each backend's dependencies an
 | Customer Operations | 10 | 19 | Profile, pending application and review fixture |
 | Developer | 6 | 11 | Quota, independent review and revocation fixture |
 | Domains | 8 | 23 | Ownership, quota, competing draft TTL edits and package outage |
-| Hardware | 5 | 8 | Equipment, telemetry and maintenance fixture |
+| Hardware | 5 | 12 | Equipment, telemetry, maintenance, incident acknowledgement and retirement |
 | Hosting | 5 | 13 | Project, cancellation, quota release and competing database receipts |
 | Mail Operations | 9 | 14 | Mail routing, concurrent requests and independent review |
 | Operations | 6 | 15 | Incidents, thresholds and audit records |
@@ -286,6 +286,14 @@ Run `python -m unittest discover -s products/operations/backend/tests` and `pyth
 1. Confirm that the legacy concurrent acknowledgement remains idempotent. The second synthetic alert has a different incident ID. Two reviewed confirmations race for it. Expect one success, one conflict and one audit event for the authenticated actor.
 2. The restore compares all tables with the source. The active acknowledged alert stays in history. It is excluded from the open review list. A reader cannot acknowledge it. The old confirmation and wrong-tenant replay must fail without modifying the restored tables.
 3. Require a new authenticated review after an escalation. If a confirmation is interrupted, inspect history before retrying. No observation is sent to a server. Reconciliation of newer events outside the frozen snapshot remains a separate prerequisite.
+
+## Review an open Hardware incident
+
+Use a disposable Hardware service and synthetic directory. In the standalone Hardware view enter a tag in Open incident, review the server and incident identifiers, severity, opening time and any maintenance deadline. Cancel or Escape abandons the review. Acknowledgement records the actor and leaves the incident open. Review the inventory again after an uncertain response. Never automatically resubmit a write.
+
+The tenant-scoped `incident-review` endpoint requires an owner with read access. Confirmation also requires management access. Supply the exact preview including tenant, equipment, server, tag, name, audit revision, incident, severity, opening time, summary and maintenance deadline. New readings and even a window set then cleared invalidate the review. Existing direct acknowledgement remains available with its original contract.
+
+Run `python -m scripts.independence.rehearse --native hardware` with disposable PostgreSQL. A simulated directory outage must prevent confirmation. Four simultaneous confirmations must leave one acknowledgement audit linked to the original incident and three conflicts. Check actor and incident after restoring the retired equipment. Replaying the earlier review must not alter the restored database or contact a provider.
 
 ## Verify Hardware retirement after recovery
 

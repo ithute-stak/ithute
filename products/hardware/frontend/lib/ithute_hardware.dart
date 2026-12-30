@@ -1,6 +1,7 @@
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
+import 'src/incident.dart';
 import 'src/maintenance.dart';
 import 'src/retirement.dart';
 
@@ -15,6 +16,7 @@ class HardwareApp extends StatelessWidget {
       editor: ProductEditor('equipment', maintenancePanel,
         path: ['maintenance'], permission: 'hardware.manage'),
       additionalEditors: [
+        ProductEditor('incident-review', incidentPanel, permission: 'hardware.manage'),
         ProductEditor('retirement', retirementPanel, permission: 'hardware.manage'),
       ],
       overview: ProductOverview('Equipment', 'equipment', {

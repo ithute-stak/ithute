@@ -103,6 +103,15 @@ The v1 reader pins each ordinary PostgreSQL table inside the transaction. It req
 
 The disposable test removes the source primary key and substitutes a partial target index in separate negative cases. It also exercises a padded uppercase code, row filtering, an insert rule and a trigger. The target remains unchanged on rejection. These checks supplement the 52-field comparison. They do not certify a source or approve tenant relationships.
 
+## Billing closed manual subscription v1
+
+Run `python -m scripts.independence.test_canceled_subscription_seed` with the shared and Billing backends and local PostgreSQL tools. This optional operator step never runs at startup. It uses one synthetic subscription, the first reference plan from DEFAULT_PLANS and a synthetic suspended tenant. Source relationships follow the host billing model in apps/backend/app/models/billing.py. The fixture projects only the relevant dependency keys of usage, invoices and payment events.
+
+1. Use an independently trusted, frozen, non-production extract with complete dependency coverage. Keep all identities and approval material private. Supply a `ClosedV1` with the original subscription, tenant and plan UUIDs, exact tenant name, plan code, separately approved single-plan CatalogV1 digest, period start and end, creation, update and capture timestamps. Use aware times and private engines with parameters hidden. Never infer ownership from names.
+2. First rehearse the Billing directory and hidden plan steps. The original organisation must be approved and unrejected in the source and identical but inactive in the target. Both snapshots must match the 52-field plan approval. Only an ended, cancelled manual subscription with no pending or base plan, provider IDs, grace dates, arrears or scheduled cancellation qualifies. Tenant usage, invoice links, payments, unassigned payment events or unknown subscription foreign keys block the operation. No provider identifiers are returned.
+3. Use `scripts.independence.canceled_subscription_seed.stage(db, source, approved)` inside the caller's target transaction. Review source, matched and inserted counts. Only explicit `apply=True` can insert. Both paths take locks on the offline target until transaction end. Roll back previews promptly. Conflict or failed reconciliation aborts the savepoint. Roll back the outer transaction or discard the disposable database and restore its verified backup after commit.
+4. Verify the same IDs, all 17 fields, inactive organisation, denial of new resources and exact replay after restore. This narrow case does not establish source authority or history completeness. Do not use it for active subscriptions, commercial plan changes, billing operations or customer activation.
+
 ## Offline source checks for customer, order and project rehearsals
 
 Check the database catalog in the same read-only, repeatable-read transaction as the source rows. The three Customer Operations fixtures and the Domains and Hosting rehearsals use `source_contract.require_keys` after taking access-share locks on their declared tables. Each requires a valid immediate primary key on id and its declared unique indexes and ownership links. Inheritance, partitions, rewrite rules, row security, missing keys and ambiguous parent relationships require separate review. A catalog check cannot establish that an export includes all historical records.
@@ -175,13 +184,13 @@ Run `python -m scripts.independence.test_delivery_seed` with the shared and Busi
 
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing has a separate hidden legacy catalog rehearsal. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog and a closed manual subscription with no financial history. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
 | Customer Operations | Decided and ambiguous applications, terms history, verified staff identity links, attachments and changes after the snapshot |
 | Accounting | Companies, posting periods, accounts, journals and reconciled balances |
-| Billing | Current, customized and retired plan versions, subscriptions, invoice lines and usage history |
+| Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines and usage history |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |
 | iMail | Mailbox owners, messages, folders, attachment references and queue decisions |
 | Office | Independent authority for both hosted projections, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |

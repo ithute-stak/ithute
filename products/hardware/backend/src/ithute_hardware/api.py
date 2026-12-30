@@ -14,7 +14,7 @@ class Registration(BaseModel):
     tag: str = Field(pattern="^[a-zA-Z0-9._-]{1,80}$")
 
 
-class Retirement(BaseModel):
+class AssetReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tenant_id: UUID
     equipment_id: UUID
@@ -22,6 +22,18 @@ class Retirement(BaseModel):
     tag: str = Field(pattern="^[A-Z0-9._-]{1,80}$")
     name: str = Field(min_length=1, max_length=255)
     revision: int = Field(strict=True, ge=1)
+
+
+class Retirement(AssetReview):
+    pass
+
+
+class IncidentReview(AssetReview):
+    incident_id: UUID
+    severity: str = Field(pattern="^(high|critical)$")
+    opened: int = Field(strict=True, ge=1)
+    summary: str = Field(min_length=1)
+    maintenance_until: int | None = Field(strict=True)
 
 
 class Maintenance(BaseModel):
@@ -229,6 +241,80 @@ def install(app, access, service):
             server_id=payload.server_id,
             tag=payload.tag,
         )
+
+    incident_path = "/api/v1/hardware/tenants/{tenant_id}/incident-review"
+
+    def incident_candidate(scope, tag):
+        db, tenant, _ = scope
+        # Inspect the asset, alert and revision together. The account lock
+        # serializes confirmation with collection, maintenance and retirement.
+        revision = (
+            select(func.count(m.Audit.id))
+            .where(m.Audit.equipment_id == m.Equipment.id)
+            .correlate(m.Equipment)
+            .scalar_subquery()
+        )
+        rows = db.execute(
+            select(m.Equipment, m.Incident, revision)
+            .select_from(m.Equipment)
+            .outerjoin(
+                m.Incident,
+                (m.Incident.equipment_id == m.Equipment.id)
+                & m.Incident.resolved.is_(None),
+            )
+            .where(m.Equipment.tenant_id == tenant, m.Equipment.tag == tag)
+            .limit(2)
+        ).all()
+        if not rows:
+            raise HTTPException(404, "Unknown equipment")
+        row, alert, version = rows[0]
+        if (
+            len(rows) != 1
+            or row.retired
+            or not version
+            or alert is None
+            or alert.acknowledged_by is not None
+            or alert.severity not in ("critical", "high")
+            or not alert.summary.strip()
+            or alert.opened < 1
+        ):
+            raise HTTPException(409, "One open unacknowledged incident required")
+        if service.binding(tenant, row.server_id).name != row.name:
+            raise HTTPException(409, "Equipment directory changed")
+        return (
+            row,
+            alert,
+            IncidentReview(
+                tenant_id=tenant,
+                equipment_id=row.id,
+                tag=row.tag,
+                name=row.name,
+                server_id=row.server_id,
+                revision=version,
+                incident_id=alert.id,
+                opened=alert.opened,
+                summary=alert.summary,
+                severity=alert.severity,
+                maintenance_until=row.maintenance_until,
+            ),
+        )
+
+    @app.get(incident_path)
+    def preview_incident(tag: str = Query(pattern="^[A-Z0-9._-]{1,80}$"), scope=read):
+        return incident_candidate(scope, tag)[2]
+
+    @app.post(incident_path)
+    def confirm_incident(
+        payload: IncidentReview, scope=scoped("hardware.manage", require_read=True)
+    ):
+        if payload.tenant_id != scope[1]:
+            raise HTTPException(403, "Invalid tenant")
+        row, alert, current = incident_candidate(scope, payload.tag)
+        if current != payload:
+            raise HTTPException(409, "Equipment or incident changed")
+        alert.acknowledged_by = scope[2]
+        audit_id = save(scope, row, "acknowledge", alert.id)
+        return dict(**current.model_dump(), acknowledged=True, audit_id=audit_id)
 
     review_path = "/api/v1/hardware/tenants/{tenant_id}/retirement"
 

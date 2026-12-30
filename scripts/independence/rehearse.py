@@ -1417,11 +1417,14 @@ def reviewed_retirement(original):
     from ithute_shared import ProductSession
     from ithute_hardware import create_app
     from ithute_hardware.service import Hardware
-    from ithute_hardware.storage import Audit, Equipment
+    from ithute_hardware.storage import Audit, Equipment, Incident
 
     with sessionmaker(original)() as db:
         row = db.scalars(select(Equipment).filter_by(retired=True)).one()
         events = db.scalars(select(Audit).filter_by(equipment_id=row.id)).all()
+        ack, = [entry for entry in events if entry.action == "acknowledge"]
+        alert = db.get(Incident, ack.reference)
+        assert alert.equipment_id == row.id and alert.acknowledged_by == ack.actor
         event, = [entry for entry in events if entry.action == "retire"]
         assert event.reference == row.id
         tenant, actor = str(row.tenant_id), str(event.actor)
@@ -1454,10 +1457,19 @@ def reviewed_retirement(original):
             assert len(history["readings"]) == 2
             incident, = history["incidents"]
             assert incident["resolved"] is not None
+            assert incident["id"] == str(ack.reference) and incident["acknowledged_by"] == str(ack.actor)
+            incident_path = prefix + "/incident-review"
+            assert client.get(incident_path, params={"tag": reviewed["tag"]}).status_code == 409
             assert client.post(path, json=reviewed).status_code == 403
             client.headers["Authorization"] = "Bearer manager"
             assert client.get(path, params={"tag": reviewed["tag"]}).status_code == 409
             assert client.post(path, json=reviewed).status_code == 409
+            rejected = client.post(incident_path, json={
+                **reviewed, "incident_id": incident["id"], "severity": incident["severity"],
+                "opened": incident["opened"], "summary": incident["summary"],
+                "maintenance_until": None, "revision": len(events) - 3,
+            })
+            assert rejected.status_code == 409
             for operation in ("retire", "collect"):
                 assert client.post(item + "/" + operation).status_code == 409
             assert client.post(path.replace(tenant, str(uuid4())), json=reviewed).status_code == 403

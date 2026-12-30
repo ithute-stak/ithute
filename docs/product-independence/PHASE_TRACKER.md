@@ -400,6 +400,16 @@ Local follow-up passed nine explicit business import exercises, ten API scope ca
 
 Ran `python -m scripts.independence.measure_workflows` normally and with `--reverse` on separate disposable clusters. Each order measured 30 serial and 40 concurrent reads per product. Across both orders, per-workflow p95 ranged from 3.84 to 41.91 ms serial and 23.39 to 289.90 ms concurrent. The highest concurrent p95 occurred on the reverse Domains sample. Separately, `python -m scripts.independence.measure_imail` measured simulated message and signature reads and rejected revoked sessions and provider outages. These samples overlapped local regression work. They are not service targets or evidence of production capacity.
 
+## Phases 70 and 71 · Hardware incident review and closed Billing history
+
+At 92636b1 all 16 workflows and 20 architecture jobs passed. Backend regression passed 1,168 cases with three warnings. Flutter passed 18 native and 117 browser cases. The Accounting job ran 101 PostgreSQL cases and verified restored journal evidence and clerk revocation. Both local and federated sign-in modes passed 196 audience checks each, with 14 protected SSO MFA flows.
+
+The two new Hardware tests first failed on the missing review route. All ten backend tests then passed locally. The [incident exercise](ISOLATED_OPERATIONS.md#review-an-open-hardware-incident) verified one acknowledgement from four simultaneous attempts, directory failure, actor and audit identity and read-only replay after restoring five tables and twelve rows. The original acknowledgement API remains available. Check the new widget cases in CI, including cancellation, focus, missing receipt fields and repeated taps.
+
+The [closed subscription exercise](PHASE_71_SEEDS.md#billing-closed-manual-subscription-v1) initially found a schema mismatch. The importer now verifies PostgreSQL enum names, schemas and ordered labels separately for host and product. One synthetic record survived exact replay after restore with no entitlement. A forced reconciliation failure rolled back the insert. Other subscription states and financial history are excluded. All ten explicit business import exercises passed on disposable databases.
+
+Local regression passed 316 product and shared backend cases and skipped 69 Accounting database cases and two Dovecot cases requiring additional local dependencies. Recheck their dedicated jobs on the new SHA. TestClient and Redis deprecations remain. Both local login runs passed 196 pairs each, including 14 protected MFA flows. All 14 common and 13 native recovery fixtures passed, plus 10 API checks, queue reconciliation, three packaging unit tests and 14 architecture unit tests. No real telemetry, subscription changes or delivery.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
