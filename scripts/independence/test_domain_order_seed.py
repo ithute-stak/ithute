@@ -930,8 +930,282 @@ def roster_case(fresh, pg, source, approved):
         ) == {order.key: order.creator for order in approved.orders}
     target.dispose()
     restored.dispose()
+    cancellation_case(fresh,pg,source,approved,roster)
     print(
         "Reviewed directory and three closed orders passed changed owner, source drift, rollback and restored replay"
+    )
+
+
+def cancellation_case(fresh, pg, source, approved, roster):
+    import json
+    from datetime import timedelta
+    from sqlalchemy import select, text, func
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+    from fastapi import HTTPException
+    from ithute_domains.service import RegistrarReceipt, reconcile_order
+    from ithute_domains import storage as m
+    from ithute_shared.login import initialize, lifecycle, organisations
+    from ithute_shared.security import initialize as controls
+    from . import member_seed, organisation_seed
+    from .domain_order_seed import snapshot_history
+    from .domain_cancellation_seed import (
+        CanceledHistoryV3,
+        CancellationV3,
+        stage_cancellations,
+        _verify,
+    )
+    from .test_customer_profile_seed import reject
+
+    first, second, third = approved.orders
+    delta = timedelta(seconds=1)
+    roster = replace(roster, captured=roster.captured + 3 * delta)
+    attempts = tuple(
+        CancellationV3(o, uuid4(), uuid4(), o.created + delta, o.created + 2 * delta)
+        for o in (first, replace(second, domain=first.domain, status="canceled"), third)
+    )
+    history = CanceledHistoryV3(roster, attempts)
+    with source.begin() as db:
+        db.execute(
+            text(
+                """CREATE TABLE public.audit_logs(
+            id uuid PRIMARY KEY,tenant_id uuid,actor_user_id uuid,action text,
+            resource_type text,resource_id text,metadata_json text,created_at timestamptz)"""
+            )
+        )
+        for entry in attempts:
+            o = entry.order
+            db.execute(
+                text("""UPDATE public.domain_orders SET domain_name=:name,
+                status='canceled',response_json=:response WHERE id=:key"""),
+                dict(
+                    name=o.domain,
+                    key=o.key,
+                    response=json.dumps(
+                        {
+                            "message": "Canceled by customer",
+                            "canceled_at": entry.canceled.isoformat(),
+                        }
+                    ),
+                ),
+            )
+            db.execute(
+                text("""INSERT INTO public.audit_logs VALUES
+                (:a,:t,:u,'domain.order.create','domain_order',:k,:data,:created),
+                (:b,:t,:u,'domain.order.cancel','domain_order',:k,'{}',:cancel)"""),
+                dict(
+                    a=entry.creation_event,
+                    b=entry.cancel_event,
+                    k=str(o.key),
+                    t=o.tenant,
+                    u=o.creator,
+                    data=json.dumps(
+                        {"operation": "register", "domain": o.domain, "years": o.years},
+                        sort_keys=True,
+                    ),
+                    created=o.created,
+                    cancel=entry.cancel_transaction,
+                ),
+            )
+    # A v2 review must continue to reject repeated attempts and nonempty replies.
+    reject(lambda: snapshot_history(source, approved))
+    reject(
+        lambda: replace(approved, orders=tuple(e.order for e in attempts)).validate()
+    )
+    target = fresh("canceled_orders")
+    initialize(target, "domains")
+    organisations.initialize(target, "domains")
+    lifecycle.initialize(target, "domains")
+    controls(target, "domains")
+    m.initialize(target)
+
+    def apply(db, review=history):
+        return stage_cancellations(
+            db, source, review, apply=True, operator=roster.operator
+        )
+
+    def counts(db):
+        return tuple(
+            db.scalar(select(func.count()).select_from(model))
+            for model in (m.DomainOrder, m.Audit)
+        )
+
+    a, b, c = attempts
+    with target.begin() as db:
+        organisation_seed.stage(
+            db,
+            organisation_seed.snapshot(source, "domains", [first.tenant]),
+            apply=True,
+        )
+        db.execute(m.Account.__table__.insert().values(tenant_id=first.tenant))
+        reject(lambda: apply(db))
+        member_seed.stage(db, source, roster, apply=True, operator=roster.operator)
+        assert stage_cancellations(db, source, history) == dict(
+            source=3, matched=0, inserted=0
+        )
+        reject(
+            lambda: stage_cancellations(
+                db, source, history, apply=True, operator=first.creator
+            )
+        )
+        for invalid in (
+            (a, b),
+            (b, a, c),
+            (a, b, b),
+            (a, replace(b, cancel_event=a.creation_event), c),
+            (replace(a, canceled=b.order.created), b, c),
+            (replace(a, cancel_transaction=first.created), b, c),
+            (a, replace(b, canceled=roster.captured + delta), c),
+            (a, replace(b, order=replace(b.order, membership=first.membership)), c),
+            (a, b, replace(c, order=replace(c.order, status="failed"))),
+        ):
+            reject(lambda: apply(db, replace(history, attempts=invalid)))
+        assert counts(db) == (0, 0)
+    for sql in (
+        "UPDATE domain_orders SET status='pending' WHERE id=:key",
+        "UPDATE domain_orders SET provider_order_id='unresolved' WHERE id=:key",
+        "UPDATE domain_orders SET response_json='{}' WHERE id=:key",
+        "UPDATE audit_logs SET metadata_json='{}' WHERE id=:creation",
+        "UPDATE audit_logs SET actor_user_id=:other WHERE id=:cancel",
+        "UPDATE audit_logs SET tenant_id=:other WHERE id=:cancel",
+        "UPDATE audit_logs SET created_at=created_at+interval '1 second' WHERE id=:cancel",
+        "DELETE FROM audit_logs WHERE id=:creation",
+        """INSERT INTO audit_logs SELECT :other,:other,actor_user_id,action,
+           resource_type,upper(resource_id),metadata_json,created_at FROM audit_logs WHERE id=:cancel""",
+    ):
+        with source.begin() as db:
+            params = dict(
+                key=second.key,
+                other=first.creator,
+                cancel=b.cancel_event,
+                creation=b.creation_event,
+            )
+            assert db.execute(text(sql), params).rowcount == 1
+            reject(lambda: _verify(db, history))
+            db.rollback()
+    with source.begin() as db:
+        db.execute(
+            text("CREATE TABLE receipt_dependency (id uuid REFERENCES audit_logs(id))")
+        )
+        reject(lambda: _verify(db, history))
+        db.rollback()
+    with target.begin() as db:
+        db.execute(
+            m.Domain.__table__.insert().values(
+                tenant_id=first.tenant,
+                ascii_name=first.domain,
+                unicode_name=first.domain,
+                verification_token_hash="0" * 64,
+                verification_token_hint="fixture",
+                verification_record_name="_verify." + first.domain,
+                created_by_user_id=first.creator,
+            )
+        )
+        reject(lambda: apply(db))
+        assert counts(db) == (0, 0)
+        db.rollback()
+    with target.begin() as db:
+        db.execute(
+            text(
+                "ALTER TABLE domains.audit ADD CHECK (action <> 'seed.domain.cancel.v3')"
+            )
+        )
+        try:
+            apply(db)
+        except IntegrityError:
+            assert counts(db) == (0, 0)
+        else:
+            raise AssertionError("Partial receipt inventory accepted")
+        db.rollback()
+    with target.begin() as db:
+        assert apply(db)["inserted"] == 3
+        db.rollback()
+    start = Barrier(2)
+
+    def race(_):
+        with target.begin() as db:
+            start.wait(timeout=10)
+            return apply(db)["inserted"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(race, range(2))) == [0, 3]
+    pg("pg_dump", "-Fc", "-f", "canceled.dump", "canceled_orders")
+    restored = fresh("canceled_copy")
+    pg("pg_restore", "-1", "-e", "-d", "canceled_copy", "canceled.dump")
+    # The older attempt and the retry are both terminal. A delayed simulated
+    # receipt must never turn either into a fulfilled registration.
+    for entry in (a, b):
+        order = entry.order
+        receipt = RegistrarReceipt(
+            order.tenant,
+            order.key,
+            order.domain,
+            "register",
+            order.years,
+            "fixture",
+            "delayed",
+            "completed",
+        )
+        with Session(restored) as session:
+            try:
+                reconcile_order(
+                    session, order.tenant, SimpleNamespace(id=roster.operator), receipt
+                )
+            except HTTPException as exc:
+                assert exc.status_code == 409
+            else:
+                raise AssertionError("Canceled attempt accepted late fulfillment")
+    with restored.begin() as db:
+        assert apply(db) == dict(source=3, matched=3, inserted=0)
+        assert counts(db) == (3, 6)
+        assert set(db.scalars(select(m.Audit.id))) == {
+            k for e in attempts for k in (e.creation_event, e.cancel_event)
+        }
+        assert (
+            db.scalar(
+                select(m.DomainOrder.id).where(m.DomainOrder.response_json.is_not(None))
+            )
+            is None
+        )
+        assert set(
+            db.scalars(
+                select(m.DomainOrder.created_by_user_id).where(
+                    m.DomainOrder.domain_name == first.domain
+                )
+            )
+        ) == {first.creator, second.creator}
+        db.execute(
+            m.Audit.__table__.update()
+            .where(m.Audit.id == b.cancel_event)
+            .values(actor=first.creator)
+        )
+        reject(lambda: apply(db))
+        db.rollback()
+    with restored.begin() as db:
+        db.execute(m.Audit.__table__.delete().where(m.Audit.id == a.cancel_event))
+        reject(lambda: apply(db))
+        assert counts(db) == (3, 5)
+        db.rollback()
+    with restored.begin() as db:
+        db.execute(
+            m.DomainOrder.__table__.update()
+            .where(m.DomainOrder.id == a.order.key)
+            .values(tenant_id=uuid4())
+        )
+        reject(lambda: apply(db))
+        db.rollback()
+    with source.begin() as db:
+        db.execute(
+            text("UPDATE audit_logs SET actor_user_id=:actor WHERE id=:cancel"),
+            dict(actor=second.creator, cancel=c.cancel_event),
+        )
+    with restored.begin() as db:
+        reject(lambda: apply(db))
+        assert counts(db) == (3, 6)
+    target.dispose()
+    restored.dispose()
+    print(
+        "Domains v3 passed three cancellations, two attempts on one name, six receipts, late fulfillment denial, conflict, rollback, race and restored replay"
     )
 
 
