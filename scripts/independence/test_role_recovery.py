@@ -412,8 +412,32 @@ def exercise(product):
                     select(accounts.c.id).filter_by(tenant="a", subject="member")
                 )
                 assert not policy.role_permissions(db, account)
-            next_request = propose("operator")
+            endpoint = url + "/tenants/a/security/role-proposals"
+            view = client.post(
+                endpoint, json={"subject": "member"}, headers=maker
+            ).json()
+            assert view.pop("catalog") == {"operator": [product + ".inspect"]}
+            fields = dict(view, role="operator", permissions=[product + ".inspect"])
+            check_body = {"check_pending": fields}
+            assert (
+                client.post(endpoint, json=check_body, headers=maker).status_code == 409
+            )
+            receipt = client.post(endpoint, json=fields, headers=maker)
+            assert receipt.status_code == 200
+            next_request = receipt.json()["id"]
+            before = review(source, product)
+            for _ in range(2):
+                observed = client.post(endpoint, json=check_body, headers=maker)
+                assert observed.status_code == 200 and observed.json() == receipt.json()
+            assert (
+                client.post(endpoint, json=check_body, headers=reviewer).status_code
+                == 409
+            )
+            assert review(source, product) == before
             decide(next_request, True)
+            assert (
+                client.post(endpoint, json=check_body, headers=maker).status_code == 409
+            )
             assert login.resolve(current) is None
             assert login.resolve(other).permissions == {product + ".read"}
             assert login.resolve(
@@ -556,7 +580,7 @@ def exercise(product):
         for engine in (source, old, granted, new, evolved):
             engine.dispose()
     print(
-        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks, policy v2 and catalog drift, two policy periods and authority drift (v3)",
+        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks, policy v2 and catalog drift, two policy periods and authority drift (v3), pending receipt isolation",
         flush=True,
     )
 

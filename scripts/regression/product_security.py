@@ -21,8 +21,9 @@ from ithute_hardware import create_app
 from ithute_security import create_app as central
 from ithute_shared import ProductSession
 from ithute_shared.login import ProductLogin, initialize
-from ithute_shared.security import ProductSecurity, initialize as setup
-from ithute_shared.security.storage import events
+from ithute_shared.security import ProductSecurity, initialize as setup, record
+from ithute_shared.security.storage import events, requests
+from ithute_shared.licensing import ProductLicenses
 
 
 def run():
@@ -231,6 +232,100 @@ def run():
     print(
         "Scoped role preview, concurrent submission, rejection and stale replay passed"
     )
+    # This operator can submit but cannot read the review queue or audit.
+    operator = "proposer"
+    seeds[operator] = pyotp.random_base32()
+    login.provision("a", operator, operator, ["guard.request"], password=password)
+    unverified = headers(authorize(operator))
+    assert preview(auth=unverified).status_code == 403
+    policy.enroll("a", operator, operator)
+    moment = int(time())
+    with patch("ithute_shared.security.time", return_value=moment):
+        writer = headers(
+            authorize(operator, otp=pyotp.TOTP(seeds[operator]).at(moment))
+        )
+    assert client.get(queue, headers=writer).status_code == 403
+    assert client.get(path + "/audit", headers=writer).status_code == 403
+    details = preview(auth=writer).json()
+    rights = details.pop("catalog")["operator"]
+    chosen = dict(details, role="operator", permissions=rights)
+
+    def lookup(body=chosen, auth=writer, app_client=client):
+        return app_client.post(proposals, json={"check_pending": body}, headers=auth)
+
+    def counts():
+        with engine.connect() as db:
+            return tuple(
+                len(db.execute(select(table)).all()) for table in (requests, events)
+            )
+
+    baseline = counts()
+    assert lookup().status_code == 409
+    assert lookup({"subject": "member"}).status_code == 422
+    assert lookup(dict(chosen, history=True)).status_code == 422
+    assert (
+        client.post(
+            proposals, json=dict(chosen, check_pending=chosen), headers=writer
+        ).status_code
+        == 422
+    )
+    assert counts() == baseline
+    original_reply = client.post(proposals, json=chosen, headers=writer)
+    assert original_reply.status_code == 200
+    pending_receipt = original_reply.json()
+    after = counts()
+    assert after == (baseline[0] + 1, baseline[1] + 1)
+    assert lookup(auth=other).status_code == 403
+    assert lookup(auth=unverified).status_code == 401
+    for invalid in (
+        dict(tenant="b"),
+        dict(product="security"),
+        dict(history=chosen["history"] + 1),
+        dict(version=chosen["version"] + 1),
+        dict(permissions=[]),
+        dict(role=""),
+    ):
+        assert lookup({**chosen, **invalid}).status_code == 409
+    peer = lookup(dict(chosen, requester="maker"), maker)
+    assert peer.status_code == 409 and pending_receipt["id"] not in peer.text
+    original_rights = policy.roles["operator"]
+    policy.roles["operator"] = ["hardware.view"]
+    assert lookup().status_code == 409
+    policy.roles["operator"] = original_rights
+    with patch("ithute_shared.security.routes.time", return_value=int(time()) + 901):
+        assert lookup().status_code == 409
+    denied = create_app(verify=login)
+    ProductLicenses("hardware", {}, [], required={"guard.request": "requests"}).install(
+        denied
+    )
+    with TestClient(denied) as blocked:
+        assert lookup(app_client=blocked).status_code == 403
+
+    def verify_pending(_):
+        with TestClient(app) as c:
+            result = lookup(app_client=c)
+            assert (
+                result.status_code == 200
+                and "no-store" in result.headers["cache-control"]
+            )
+            assert result.json() == pending_receipt
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(verify_pending, range(8)))
+    assert counts() == after
+    route = queue + "/" + pending_receipt["id"] + "/decision"
+    assert client.post(route, json={"approve": True}, headers=writer).status_code == 403
+    assert (
+        client.post(route, json={"approve": False}, headers=checker).status_code == 200
+    )
+    assert lookup().status_code == 409
+    assert client.post(proposals, json=chosen, headers=writer).status_code == 409
+    assert counts() == (after[0], after[1] + 1)
+    assert client.post(base + "/auth/logout", headers=writer).status_code == 200
+    assert lookup().status_code == 401
+    print(
+        "Requester-only pending check passed concurrent reads, scope, expiry, revocation and no replay"
+    )
     for _ in range(5):
         assert (
             client.post(
@@ -301,6 +396,40 @@ def run():
         pass
     else:
         raise AssertionError("Unapproved tenant")
+    # A lost withdrawal reply can be verified without removing the grant. An
+    # ambiguous audit stream must never be treated as a receipt.
+    grant_id = request("operator").json()["id"]
+    assert (
+        client.post(
+            queue + "/" + grant_id + "/decision",
+            json={"approve": True},
+            headers=checker,
+        ).status_code
+        == 200
+    )
+    withdrawal = preview().json()
+    assert withdrawal.pop("catalog") == {"operator": ["hardware.collect"]}
+    assert withdrawal["current"] == "operator"
+    withdrawal.update(role="", permissions=[])
+    removal = client.post(proposals, json=withdrawal, headers=maker).json()
+    assert removal["status"] == "pending"
+    assert lookup(withdrawal, maker).json() == removal
+    assert (
+        client.get(path + "/roles", headers=maker).json()["assignments"][0]["role"]
+        == "operator"
+    )
+    with engine.begin() as db:
+        record(db, "a", "role.requested", "maker", "member", removal["id"])
+    assert lookup(withdrawal, maker).status_code == 409
+    assert request("").status_code == 201
+    # Even when the supplied history count is current, two live proposals conflict.
+    assert (
+        lookup(dict(withdrawal, history=withdrawal["history"] + 1), maker).status_code
+        == 409
+    )
+    print(
+        "Pending withdrawal left the grant intact and refused ambiguous audit and queue states"
+    )
     client.close()
     engine.dispose()
     print(

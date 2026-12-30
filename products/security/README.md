@@ -128,9 +128,13 @@ tenant the same target subject to expose any confusion between the two accounts.
 1. In the first tenant open **Request a role change**, enter the target subject
    and choose **Check assignment**. Confirm the displayed tenant, requester,
    current role and each proposed permission before **Submit for review**.
-   If the response is lost, have the independent reviewer check **Review role
-   requests** and the auditor check **Audit history** before any retry. A
-   requester alone cannot see the reviewer queue.
+   After a lost response, use **Check my pending request** in the same
+   signed-in session. This checks only your matching submission and never
+   submits another request. **Dismiss check** clears the local comparison
+   without cancelling anything. If the check is unavailable or cannot confirm
+   a match, have the independent reviewer check **Review role requests** and
+   the auditor check **Audit history** before any retry. A requester alone
+   cannot see the reviewer queue. See the [pending check procedure](../../docs/product-independence/ISOLATED_OPERATIONS.md#check-a-pending-role-proposal).
 2. For a withdrawal choose **Remove assigned role**. The reviewer checks the
    account, requester, expiry and permission list before **Approve** and
    **Confirm approval**. Verify a fresh session retains the direct grants and

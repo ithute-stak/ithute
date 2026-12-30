@@ -277,7 +277,15 @@ def install(app, access, login):
 
     @app.post(base + "/role-proposals")
     def proposal(payload: dict, ctx=Depends(scope)):
-        """Review the current assignment first. Only enqueue an exact confirmation."""
+        """Preview or submit. The check_pending envelope can only read an own match."""
+        checking = "check_pending" in payload
+        if checking:
+            if (
+                set(payload) != {"check_pending"}
+                or type(payload["check_pending"]) is not dict
+            ):
+                raise HTTPException(422, "Expected one pending request check")
+            payload = payload["check_pending"]
         target = payload.get("subject")
         if (
             not isinstance(target, str)
@@ -287,7 +295,7 @@ def install(app, access, login):
             or len(target) > 256
         ):
             raise HTTPException(422, "Expected a local subject")
-        preview = set(payload) == {"subject"}
+        preview = not checking and set(payload) == {"subject"}
         if not preview and (
             set(payload)
             != {
@@ -333,9 +341,17 @@ def install(app, access, login):
                 select(members).filter_by(account=people[target])
             ).first()
             history = select(r).filter_by(tenant=actor.tenant, target=target)
-            if db.execute(
-                history.where(r.c.status == "pending", r.c.expires > int(time()))
-            ).first():
+            if (
+                checking
+                and access.licenses is not None
+                and not access.licenses.permits(actor.tenant, "guard.request")
+            ):
+                raise HTTPException(403, "Feature unavailable")
+            now = int(time())
+            pending_rows = db.execute(
+                history.where(r.c.status == "pending", r.c.expires > now).limit(2)
+            ).all()
+            if not checking and pending_rows:
                 raise HTTPException(409, "Another request is pending")
             view = dict(
                 product=login.product,
@@ -350,6 +366,46 @@ def install(app, access, login):
                 return dict(view, catalog=policy.roles)
             role = payload["role"]
             rights = policy.roles.get(role) if role else []
+            if checking:
+                # Never return a queue or a decision. Require one additional record
+                # since preview and the same manager, assignment and current policy.
+                missing = HTTPException(
+                    409,
+                    "No matching pending proposal",
+                    headers={"Cache-Control": "private, no-store"},
+                )
+                if len(pending_rows) != 1:
+                    raise missing
+                row = pending_rows[0]
+                view["history"] -= 1
+                if (
+                    row.requester != actor.subject
+                    or row.version != view["version"]
+                    or role == view["current"]
+                    or role != row.role
+                    or rights is None
+                    or rights != row.permissions
+                    or payload != dict(view, role=role, permissions=rights)
+                ):
+                    raise missing
+                audit_rows = db.execute(
+                    select(events)
+                    .where(
+                        events.c.tenant == actor.tenant,
+                        events.c.reference == row.id,
+                        events.c.action.like("role.%"),
+                    )
+                    .limit(2)
+                ).all()
+                if (
+                    len(audit_rows) != 1
+                    or audit_rows[0].action != "role.requested"
+                    or audit_rows[0].actor != actor.subject
+                    or audit_rows[0].target != target
+                    or not audit_rows[0].at <= now < row.expires
+                ):
+                    raise missing
+                return dict(payload, id=row.id, status="pending")
             if (
                 rights is None
                 or role == view["current"]

@@ -15,6 +15,7 @@ class _ProposalPanel extends StatefulWidget {
 class _ProposalState extends State<_ProposalPanel> {
   final subject = TextEditingController();
   Map<String, dynamic>? preview;
+  Map<String, dynamic>? uncertain;
   Map<String, List<String>> roles = {};
   String? selected;
   String? message;
@@ -31,6 +32,7 @@ class _ProposalState extends State<_ProposalPanel> {
     subject.clear();
     editing = false;
     preview = null;
+    uncertain = null;
     roles = {};
     selected = null;
     message = status;
@@ -84,33 +86,69 @@ class _ProposalState extends State<_ProposalPanel> {
     }
   }
 
+  bool matches(Map<String, dynamic> result, Map<String, dynamic> fields) {
+    final permissions = List<String>.from(result['permissions'] as List);
+    final rights = fields['permissions'] as List<String>;
+    return result['status'] == 'pending' &&
+        RegExp(r'^[0-9a-f]{32}$').hasMatch(result['id'] as String) &&
+        fields.entries.every((entry) =>
+            entry.key == 'permissions' || result[entry.key] == entry.value) &&
+        permissions.length == rights.length &&
+        rights.asMap().entries.every((entry) => permissions[entry.key] == entry.value);
+  }
+
+  Future<void> checkPending() async {
+    final fields = uncertain;
+    if (busy || fields == null) return;
+    setState(() {
+      busy = true;
+      message = 'Checking your pending request…';
+    });
+    try {
+      // The envelope is disjoint from both a preview and an enqueue request.
+      final result = await widget.save({'check_pending': fields});
+      if (!mounted) return;
+      if (!matches(result, fields)) throw const FormatException();
+      clear('A matching request is pending independent review. Access has not changed.');
+    } catch (error) {
+      if (!mounted) return;
+      if (error is ProductRejected && error.status == 409) {
+        clear('No matching pending request confirmed. Ask the reviewer to check before retrying.');
+      } else if (error is ProductRejected && const {401, 403, 404, 422}.contains(error.status)) {
+        clear('Pending request check unavailable. Ask the reviewer to check before retrying.');
+      } else {
+        message = 'Unable to verify the pending request. Check again or ask the reviewer.';
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> submit() async {
     final view = preview;
     final role = selected;
     if (busy || view == null || role == null) return;
     final rights = roles[role]!;
-    final fields = {...view, 'role': role};
+    final fields = {...view, 'role': role, 'permissions': List<String>.of(rights)};
     setState(() {
       busy = true;
       message = null;
     });
     try {
-      final result = await widget.save({...fields, 'permissions': [...rights]});
+      final result = await widget.save(fields);
       if (!mounted) return;
-      final permissions = List<String>.from(result['permissions'] as List);
-      if (result['status'] != 'pending' ||
-          !RegExp(r'^[0-9a-f]{32}$').hasMatch(result['id'] as String) ||
-          !fields.entries.every((entry) => result[entry.key] == entry.value) ||
-          permissions.length != rights.length ||
-          !rights.asMap().entries.every((entry) => permissions[entry.key] == entry.value)) {
-        throw const FormatException();
-      }
+      if (!matches(result, fields)) throw const FormatException();
       clear('Pending independent review. Access has not changed.');
     } catch (error) {
       if (mounted) {
-        clear(error is ProductRejected && error.status == 409
-            ? 'The assignment or request changed. Review the account again.'
-            : 'Submission unconfirmed. Check pending requests before trying again.');
+        if (error is ProductRejected && error.status == 409) {
+          clear('The assignment or request changed. Review the account again.');
+        } else if (error is ProductRejected && const {401, 403, 404, 422}.contains(error.status)) {
+          clear('Submission unavailable. Check the account and permissions.');
+        } else {
+          clear('Submission unconfirmed. Check your pending request before trying again.');
+          uncertain = fields;
+        }
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -124,9 +162,15 @@ class _ProposalState extends State<_ProposalPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!editing)
+        if (uncertain != null) ...[
+          FilledButton(onPressed: busy ? null : checkPending,
+              child: const Text('Check my pending request')),
+          TextButton(onPressed: busy ? null : () => setState(() =>
+              clear('Only the check was dismissed. This does not cancel a request.')),
+              child: const Text('Dismiss check')),
+        ] else if (!editing)
           OutlinedButton(
-            onPressed: () => setState(() {
+            onPressed: busy ? null : () => setState(() {
               editing = true;
               message = null;
             }),
