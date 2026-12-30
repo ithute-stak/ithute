@@ -370,6 +370,10 @@ On the previous code a disposable Domains snapshot accepted a new inbound order 
 
 At af68bee GitHub verified 16 workflows and 20 architecture jobs including 15 Hardware, 14 Operations and 28 shared widget cases, 1,168 backend tests with three warnings, 18 native and 117 Chrome frontend cases, both 196-pair audience matrices and restricted Accounting restore. The local performance runs sampled 980 requests and 70 logins per order across 14 products. These are synthetic observations only.
 
+## Phase 70 · Mail Operations request evidence
+
+At b876d51 an extra request in the restored database with another snapshot but the same tenant, queue ID and time could reuse a legacy request event. In the disposable regression, reconciliation now requires a single request matching that event in each database and verifies the approved snapshot, requester and action. An ambiguous restored request and a separately mutated copy of the frozen source were rejected. A second tenant or another time did not interfere. Local Mail Operations unit tests and the offline decision rehearsal passed, including rollback, competing restorers and replay while the provider was unavailable. No delivery or deletion was attempted. Independent approval provenance, historic authority and actual transport outcomes remain unresolved.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

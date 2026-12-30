@@ -62,15 +62,17 @@ class DecisionV1:
 
 
 def _check(db, item):
-    review = db.execute(
-        select(QueueReview.actor, QueueReview.action, QueueReview.created_at).where(
+    # The original request event identifies a tenant, queue ID and instant,
+    # but no snapshot. Require a unique match in both directions.
+    reviews = db.execute(
+        select(QueueReview.snapshot_id, QueueReview.actor, QueueReview.action).where(
             QueueReview.tenant_id == item.tenant,
-            QueueReview.snapshot_id == item.snapshot,
             QueueReview.queue_id == item.queue_id,
-        )
-    ).one_or_none()
-    if review != (item.requester, item.action, item.requested_at):
-        raise ValueError("Request mismatch")
+            QueueReview.created_at == item.requested_at,
+        ).limit(2)
+    ).all()
+    if reviews != [(item.snapshot, item.requester, item.action)]:
+        raise ValueError("Missing or ambiguous request")
 
     # Legacy request audit keys omit the snapshot. Reject ambiguous evidence.
     requests = db.execute(

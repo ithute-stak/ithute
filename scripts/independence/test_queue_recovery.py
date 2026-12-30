@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import timedelta
 from threading import Barrier
 from time import time
 from uuid import uuid4
@@ -126,6 +127,43 @@ def run():
                 assert reconcile(newer, db, tenant, approved) == 2
                 assert reconcile(newer, db, tenant, approved) == 0
                 transaction.rollback()
+            assert snapshot(older) == before
+
+            # Legacy request events omit the snapshot. Never use one event
+            # for two requests at the same instant in either database.
+            def duplicate(db, **changes):
+                row = dict(
+                    tenant_id=tenant, snapshot_id=uuid4(), queue_id=first.queue_id,
+                    actor=first.requester, action=first.action, created_at=first.requested_at,
+                )
+                db.execute(QueueReview.__table__.insert().values({**row, **changes}))
+
+            with older.begin() as db:
+                duplicate(db)
+                reject(db, approved)
+                assert db.scalar(select(Audit.id).where(Audit.id == first.decision_audit)) is None
+                db.rollback()
+            with older.begin() as db:
+                duplicate(db, tenant_id=other)
+                duplicate(db, created_at=first.requested_at + timedelta(seconds=1))
+                assert reconcile(newer, db, tenant, approved) == 2
+                db.rollback()
+            # Use an extra disposable copy to keep the reviewed source frozen.
+            ambiguous = fresh("review_ambiguous")
+            try:
+                execute("pg_dump", "-Fc", "-f", "ambiguous.dump", "review_source")
+                execute("pg_restore", "-e", "-1", "-d", "review_ambiguous", "ambiguous.dump")
+                with ambiguous.begin() as db:
+                    duplicate(db)
+                with older.begin() as db:
+                    try:
+                        reconcile(ambiguous, db, tenant, approved)
+                    except ValueError:
+                        pass
+                    else:
+                        raise AssertionError("Ambiguous source request accepted")
+            finally:
+                ambiguous.dispose()
             assert snapshot(older) == before
 
             # Fail the second insert. Even a caller that catches the exception
