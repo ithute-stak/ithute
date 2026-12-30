@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 
@@ -11,6 +12,7 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from cryptography.fernet import Fernet
+    from fastapi import HTTPException
     from sqlalchemy import Column, MetaData, Table, UniqueConstraint, select, func, text
     from sqlalchemy.orm import Session
     from ithute_imail.persistence.models import Mailbox
@@ -31,6 +33,7 @@ def run():
         CreatorV2,
         SplitAuthorityV2,
         stage_authorized,
+        rotate_authorized,
     )
     from .mailbox_fixtures import AUTHORITY_SCHEMA
     from .rehearse import disposable
@@ -412,6 +415,211 @@ def run():
         with restored.begin() as db:
             assert strict(db, separate) == dict(source=2, matched=2, inserted=0)
         split.dispose()
+
+        # The hosted key-change path must check the same independent snapshots
+        # on first use and on replay, including after restoring the target.
+        rotated = fresh("hosted_rotated")
+        copy = fresh("hosted_rotated_copy")
+        table.create(rotated)
+        new = Fernet(Fernet.generate_key())
+
+        def rotate(
+            db, evidence=separate, cutoff=captured, destination=after, **options
+        ):
+            return rotate_authorized(
+                db,
+                source,
+                seal,
+                evidence,
+                before,
+                destination,
+                codec,
+                new,
+                authority=authority,
+                captured=cutoff,
+                **options,
+            )
+
+        def challenge_rotation(engine, replay=None):
+            existing = 2 if replay else 0
+            with patch(
+                "scripts.independence.office_rotation._read",
+                side_effect=AssertionError("Decoded before approval"),
+            ):
+                with engine.begin() as db:
+                    reject(lambda: rotate(db, records, replay=replay))
+                    reject(
+                        lambda: rotate(
+                            db, cutoff=captured - timedelta(hours=1), replay=replay
+                        )
+                    )
+                    reject(lambda: rotate(db, destination=before, replay=replay))
+                    if replay:
+                        reject(lambda: rotate(db, replay=replay.replacement))
+                        reject(
+                            lambda: rotate(
+                                db, replay=replay, cutoff=captured + timedelta(hours=1)
+                            )
+                        )
+                        reject(
+                            lambda: rotate(
+                                db, replay=replace(replay, original=replay.replacement)
+                            )
+                        )
+                    assert db.scalar(total) == existing
+                update = text("UPDATE tenant_memberships SET role=:role WHERE id=:key")
+                with authority.begin() as db:
+                    assert (
+                        db.execute(
+                            update, dict(role="tenant_admin", key=dns.membership)
+                        ).rowcount
+                        == 1
+                    )
+                with engine.begin() as db:
+                    reject(lambda: rotate(db, apply=True, replay=replay))
+                    if replay:
+                        # The new role is valid independently but was never part
+                        # of the retained key-change approval.
+                        changed = replace(
+                            proof, domain_admin=replace(dns, role="tenant_admin")
+                        )
+                        reject(
+                            lambda: rotate(
+                                db, (changed, records[1]), apply=True, replay=replay
+                            )
+                        )
+                    assert db.scalar(total) == existing
+                with authority.begin() as db:
+                    db.execute(update, dict(role="dns_admin", key=dns.membership))
+                update = mailboxes.update().where(mailboxes.c.id == first.mailbox)
+                for directory in (before, after):
+                    with directory.begin() as db:
+                        assert (
+                            db.execute(update.values(tenant_id=second.tenant)).rowcount
+                            == 1
+                        )
+                    with engine.begin() as db:
+                        reject(lambda: rotate(db, replay=replay))
+                        reject(lambda: rotate(db, apply=True, replay=replay))
+                        assert db.scalar(total) == existing
+                    with directory.begin() as db:
+                        db.execute(update.values(tenant_id=first.tenant))
+
+        challenge_rotation(rotated)
+        with rotated.begin() as db:
+            preview = rotate(db)
+            assert (
+                preview.source,
+                preview.matched,
+                preview.inserted,
+                preview.candidate,
+            ) == (2, 0, 0, None)
+            assert db.scalar(total) == 0
+            assert rotate(db, apply=True).inserted == 2
+            db.rollback()
+        with rotated.begin() as db:
+            assert db.scalar(total) == 0
+
+        def compete_rotation(_):
+            with rotated.begin() as db:
+                gate.wait(timeout=10)
+                try:
+                    return rotate(db, apply=True)
+                except ValueError as exc:
+                    assert "sealed existing copy" in str(exc)
+                    return None
+
+        with ThreadPoolExecutor(2) as workers:
+            (winner,) = [
+                r for r in workers.map(compete_rotation, range(2)) if r is not None
+            ]
+        assert (winner.source, winner.matched, winner.inserted) == (2, 0, 2)
+        retained = winner.candidate
+        assert retained.original == seal and retained.replacement != seal
+        assert retained.records == separate and retained.captured == captured
+        pg("pg_dump", "-Fc", "-f", "rotated.dump", "hosted_rotated")
+        pg("pg_restore", "-e", "-1", "-d", "hosted_rotated_copy", "rotated.dump")
+        assert verify_restore(rotated, copy, retained.replacement) == dict(
+            owners=2, documents=2, revisions=2
+        )
+        challenge_rotation(copy, retained)
+        for engine in (rotated, copy):
+            with engine.begin() as db:
+                replayed = rotate(db, apply=True, replay=retained)
+                assert (replayed.source, replayed.matched, replayed.inserted) == (
+                    2,
+                    2,
+                    0,
+                )
+                assert replayed.candidate == retained and db.scalar(total) == 2
+        reopened = VersionStore(
+            table,
+            lambda s: new.encrypt(s.encode()).decode(),
+            lambda s: new.decrypt(s.encode()).decode(),
+        )
+        with Session(copy) as db:
+            for index, item in enumerate(owners):
+                request = Revision(
+                    address=item.address,
+                    scope=item.scope(),
+                    document=document,
+                    kind="pptx",
+                    revision=1,
+                )
+                assert reopened.read(db, item.scope(), request)["pages"][0][
+                    "text"
+                ] == str(index)
+        # Simulate the first save after recovery and a lost reply. A replay of
+        # the older migration must never replace newer work.
+        edit = Snapshot(
+            address=first.address,
+            scope=first.scope(),
+            document=document,
+            kind="pptx",
+            previous=1,
+            title="Recovered",
+            pages=[dict(title="Page", text="Edited", cells={})],
+        )
+        with Session(copy) as db:
+            assert reopened.write(db, first.scope(), edit)["revision"] == 2
+        with Session(copy) as db:
+            assert reopened.write(db, first.scope(), edit)["revision"] == 2
+            for subject, change, status in (
+                (second, edit, 403),
+                (first, edit.model_copy(update={"title": "Stale"}), 409),
+            ):
+                try:
+                    reopened.write(db, subject.scope(), change)
+                except HTTPException as exc:
+                    assert exc.status_code == status
+                else:
+                    raise AssertionError("Unexpected write after restore")
+                db.rollback()
+        with copy.begin() as db:
+            reject(lambda: rotate(db, apply=True, replay=retained))
+            assert db.scalar(total) == 3
+        with Session(copy) as db:
+            for item, revision, content in (
+                (first, 1, "0"),
+                (first, 2, "Edited"),
+                (second, 1, "1"),
+            ):
+                request = Revision(
+                    address=item.address,
+                    scope=item.scope(),
+                    document=document,
+                    kind="pptx",
+                    revision=revision,
+                )
+                assert (
+                    reopened.read(db, item.scope(), request)["pages"][0]["text"]
+                    == content
+                )
+        rotated.dispose()
+        copy.dispose()
+        print(
+            "Hosted Office rotation passed two tenants, pre-decode authority checks, race, rollback, restore, exact replay and isolated edits"
+        )
         authority.dispose()
         for engine in (before, after):
             for drift, original in [

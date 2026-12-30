@@ -777,6 +777,14 @@ The [Hardware retirement status](ISOLATED_OPERATIONS.md#hardware-retirement-afte
 
 The [session exercise](PERFORMANCE.md#expired-session-backlog) now has an optional synthetic backlog. Six successful sign-ins in each of 14 product stores removed 768 expired entries per store while preserving unrelated session boundaries. No cleanup runs outside the disposable exercise.
 
+## Phase 71 hosted Office key changes and recovery
+
+The [hosted key change](PHASE_71_SEEDS.md#hosted-office-key-change-with-authority-review) now checks the same authority projection and mailbox lifetime as unchanged-key staging. Both directories must match before decryption. The replacement approval binds both encrypted histories to the original creator records and capture time. Preview writes nothing. Only an empty disposable target accepts new versions.
+
+Local `python -m scripts.independence.test_office_hosted_seed` passed a shared document ID in two tenants, split and single creator checks, owner and role drift, competing writers, rollback, restore and exact replay. A lost reply to the first post-restore edit yielded just one new revision. Cross-owner and stale writes failed. An old import could not overwrite the newer edit. The separate key-change test passed seven retained revisions in three formats. The native Office restore covered nine synthetic rows. The two-Maildir regression passed four messages and eight files.
+
+The existing persistence job now also runs the [14-product session backlog exercise](PERFORMANCE.md#independent-runner-comparison). Compare runner output with local results before evaluating performance. Independent authority, historical changes, key custody and assistive technology acceptance remain open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

@@ -267,6 +267,18 @@ Run `python -m scripts.independence.test_office_seed` with disposable PostgreSQL
 
 Keep external custody, delegated access, historic key versions and independent restore approval open. Never store keys, addresses, plaintext or a private manifest in the repository.
 
+### Hosted Office key change with authority review
+
+Run `python -m scripts.independence.test_office_hosted_seed` for the disposable two-tenant exercise. The two owners share a presentation ID but have different document contents. One approval uses a single tenant administrator. The other uses different DNS and mailbox administrators.
+
+1. Use five separately named disposable databases for the sealed versions, authority projection, source directory, destination directory and empty Office target. Use the unchanged owner scopes and the exact review cutoff. Keep all evidence and both ephemeral keys outside source control.
+2. Call `office_authority_seed.rotate_authorized(db, source, seal, records, before, after, old, new, authority=authority, captured=captured)` inside a caller-owned transaction. The default preview checks version chronology, creator roles, verified domains and active internal mailbox identities before decoding. It writes nothing. An ineligible relationship stops the entire rehearsal.
+3. Repeat with `apply=True` only on the empty test target. Compare the source and inserted counts. Roll back on any discrepancy. A competing writer without a separately retained approval must stop. The returned `HostedRotationV1` candidate binds both seals, the reviewed records and the cutoff. Keep the candidate private and review independently before trusting it.
+4. Restore the encrypted target into another disposable store. Check the replacement seal with `verify_restore` and repeat with `replay=retained`. Revalidate both directories and the authority projection. Require all revisions matched and no insertions. A bare replacement seal or changed review is insufficient.
+5. In the restored copy only, reopen both presentations. Save an edit and retry it after a simulated lost reply. Check that a stale write and a write using the other mailbox fail, and that replay of the old rotation refuses the now changed copy. Verify both original pages and the new revision. Never replay over newer operator work.
+
+This covers synthetic unchanged-scope snapshots. The approvals cannot establish historical delegation, independent key custody, capture provenance or continuity after capture. Keep those reviews open.
+
 ### Office history evidence for staging
 
 For strict staging, pass `SealedLibraryV1(library, digest)` in place of the heads-only approval. Obtain the digest at the trusted backup boundary using `history_digest(library, rows)`. Record it outside the extract, Git and routine logs. The original LibraryV1 interface remains available for compatibility. It cannot detect identical ciphertext substitutions in both stores.
@@ -437,7 +449,7 @@ The directory rehearsal applies to 14 products. Hosting covers a single suspende
 | Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines, billed or partial usage, multi-period subscription pairings, open periods and historical meter authority |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |
 | iMail | Independent mailbox and capture provenance, cross-tenant moves, shared mailboxes, non-hosted or changed owners, provider-specific folders and metadata, externally referenced attachments and queue decisions |
-| Office | Independent provenance, historical and delegated creator permissions, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
+| Office | Independent provenance, historical and delegated creator permissions, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, independent key custody and rotation approval, deleted or expired versions and access history |
 | Hosting | Placed, configured or linked projects, historical permissions, multiple creators, changing plans, independently verified quota approval, databases, sources and pending operations |
 | Domains | Role changes over time, repeat registrations, verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |

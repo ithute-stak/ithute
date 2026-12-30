@@ -540,3 +540,7 @@ All times below are milliseconds. The login columns give the maximum of six requ
 | mail_operations | 1185.54 | 0 | 605.71 | 0 | 184.39 | 190.68 |
 
 There were 0 of 84 requests over two seconds with a backlog and 0 of 84 in the default repeat. These were sequential runs on a shared development executor with synthetic fixtures. Contention, order and small sample sizes limit comparisons. Keep historical exceptions and require sustained representative load and independent measurement before raising any performance rating.
+
+### Independent runner comparison
+
+The product architecture workflow repeats `python -m scripts.independence.measure_tenant_sessions --backlog` in the existing PostgreSQL persistence job. The script creates its own loopback cluster. It prints a single aggregate row for each product. Check that all 14 products appear exactly once, with six timed sign-ins and 7,424 expired rows remaining per product. Inspect maximum latency and counts above two seconds separately for each product. The job must fail on an isolation, revocation or cleanup discrepancy. Latency remains a review signal. Six observations per product cannot establish production capacity or resolve historical contention on their own.

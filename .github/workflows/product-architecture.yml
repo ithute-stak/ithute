@@ -396,6 +396,12 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.test_session_cleanup
 
+      - name: Measure concurrent sign-in with an expired session backlog across all products
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.measure_tenant_sessions --backlog
+
   backend-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 25
