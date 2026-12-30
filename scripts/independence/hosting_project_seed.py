@@ -1,5 +1,6 @@
-"""Offline v1 staging of suspended, unplaced Hosting project metadata only."""
+"""Offline staging of suspended, unplaced Hosting project metadata only."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -17,6 +18,7 @@ from .source_contract import freeze_source, require_current_target, require_keys
 from .target_contract import require_history_store, require_owner_store
 
 ACTION = "seed.hosting.suspended.v1"
+INVENTORY_ACTION = "seed.hosting.suspended.v2"
 # Each of these host relations can still own state even after a node is detached.
 CHILDREN = (
     "hosting_resource_reservations",
@@ -98,7 +100,15 @@ def snapshot(source, approved):
     if type(approved) is not SuspendedProjectV1:
         raise ValueError("Reviewed project required")
     approved.validate()
+    with _frozen_projects(source) as db:
+        return _read_project(db, approved)
+
+
+@contextmanager
+def _frozen_projects(source, *, capacity=False):
     expected = {"hosting_projects", "tenants", "users", "tenant_memberships", *CHILDREN}
+    if capacity:
+        expected.update(("tenant_subscriptions", "billing_plans"))
     with source.connect() as db, db.begin():
         freeze_source(db)
         # Only repository-defined identifiers enter this statement. Lock the
@@ -136,43 +146,45 @@ def snapshot(source, approved):
             ("public", name, "project_id", 1, "id", True) for name in CHILDREN
         }:
             raise ValueError("Project dependency schema changed")
-        for name in CHILDREN:
-            # Relation names are module constants. Never read payloads or secrets.
-            if db.scalar(
-                text(
-                    f"SELECT EXISTS (SELECT 1 FROM public.{name} WHERE project_id=:key)"
-                ),
-                {"key": approved.key},
-            ):
-                raise ValueError("Project has dependent records")
-        rows = db.execute(
-            text("""
-            SELECT p.id, t.id, t.name, u.id, m.id, p.name, p.slug, p.runtime,
-                   p.container_port, p.storage_mb, p.memory_mb, p.cpu_millicores,
-                   p.pid_limit, p.rules_version, p.rules_accepted_at, p.created_at, p.updated_at
-            FROM public.hosting_projects p
-            JOIN public.tenants t ON t.id = p.tenant_id
-            JOIN public.users u ON u.id = p.created_by_user_id
-            JOIN public.tenant_memberships m ON m.tenant_id = t.id AND m.user_id = u.id
-            WHERE p.id = :key AND t.id = :tenant AND p.status = 'suspended'
-              AND p.node_id IS NULL AND p.domain_id IS NULL AND p.hostname IS NULL
-              AND p.source_repository IS NULL AND p.source_branch = 'main'
-              AND p.build_command IS NULL AND p.start_command IS NULL
-              AND p.image_ref IS NULL AND p.health_path = '/' AND p.failover_policy = 'manual'
-              AND p.rules_accepted_by_user_id = u.id
-              AND t.status::text = 'active' AND t.approved_at <= p.created_at
-              AND t.rejected_at IS NULL AND t.rejection_reason IS NULL
-              AND u.is_active AND m.status::text = 'active'
-              AND u.created_at <= p.created_at AND m.created_at <= p.created_at
-              AND NOT EXISTS (
-                  SELECT 1 FROM public.hosting_projects other
-                  WHERE other.tenant_id = p.tenant_id AND other.id <> p.id
-                    AND lower(btrim(other.slug, :padding)) = p.slug
-              )
-            LIMIT 2
-        """),
-            dict(key=approved.key, tenant=approved.tenant, padding=" \t\r\n\f\v"),
-        ).all()
+        yield db
+
+
+def _read_project(db, approved):
+    for name in CHILDREN:
+        # Relation names are module constants. Never read payloads or secrets.
+        if db.scalar(
+            text(f"SELECT EXISTS (SELECT 1 FROM public.{name} WHERE project_id=:key)"),
+            {"key": approved.key},
+        ):
+            raise ValueError("Project has dependent records")
+    rows = db.execute(
+        text("""
+        SELECT p.id, t.id, t.name, u.id, m.id, p.name, p.slug, p.runtime,
+               p.container_port, p.storage_mb, p.memory_mb, p.cpu_millicores,
+               p.pid_limit, p.rules_version, p.rules_accepted_at, p.created_at, p.updated_at
+        FROM public.hosting_projects p
+        JOIN public.tenants t ON t.id = p.tenant_id
+        JOIN public.users u ON u.id = p.created_by_user_id
+        JOIN public.tenant_memberships m ON m.tenant_id = t.id AND m.user_id = u.id
+        WHERE p.id = :key AND t.id = :tenant AND p.status = 'suspended'
+          AND p.node_id IS NULL AND p.domain_id IS NULL AND p.hostname IS NULL
+          AND p.source_repository IS NULL AND p.source_branch = 'main'
+          AND p.build_command IS NULL AND p.start_command IS NULL
+          AND p.image_ref IS NULL AND p.health_path = '/' AND p.failover_policy = 'manual'
+          AND p.rules_accepted_by_user_id = u.id
+          AND t.status::text = 'active' AND t.approved_at <= p.created_at
+          AND t.rejected_at IS NULL AND t.rejection_reason IS NULL
+          AND u.is_active AND m.status::text = 'active'
+          AND u.created_at <= p.created_at AND m.created_at <= p.created_at
+          AND NOT EXISTS (
+              SELECT 1 FROM public.hosting_projects other
+              WHERE other.tenant_id = p.tenant_id AND other.id <> p.id
+                AND lower(btrim(other.slug, :padding)) = p.slug
+          )
+        LIMIT 2
+    """),
+        dict(key=approved.key, tenant=approved.tenant, padding=" \t\r\n\f\v"),
+    ).all()
     if len(rows) != 1:
         raise ValueError("Missing, linked or ambiguous project")
     candidate = SuspendedProjectV1(*rows[0])
@@ -205,10 +217,24 @@ def stage(db, batch, approved, *, apply=False, operator=None):
     if batch != approved:
         raise ValueError("Project manifest mismatch")
 
+    require_owner_store(db, "hosting", m.Account.__table__, apply=apply)
+    with db.begin_nested():
+        require_history_store(
+            db,
+            m.HostingProject.__table__,
+            m.Audit.__table__,
+            m.HostingDatabase.__table__,
+            apply=apply,
+        )
+        return _stage_locked(db, batch, apply=apply, operator=operator)
+
+
+def _stage_locked(db, batch, *, apply, operator, capacity=None, reviewer=None):
+    """Both public callers pin the stores and hold an outer savepoint."""
+
     def rows(stmt):
         return db.execute(stmt.with_for_update() if apply else stmt).all()
 
-    require_owner_store(db, "hosting", m.Account.__table__, apply=apply)
     tenant = str(batch.tenant)
     if rows(
         select(organisations.c.name, organisations.c.active).where(
@@ -258,9 +284,11 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         created_at=batch.created,
         updated_at=batch.updated,
     )
-    details = json.dumps(
-        dict(membership=str(batch.membership), rules=batch.rules), sort_keys=True
-    )
+    action = ACTION if capacity is None else INVENTORY_ACTION
+    evidence = dict(membership=str(batch.membership), rules=batch.rules)
+    if capacity is not None:
+        evidence.update(capacity)
+    details = json.dumps(evidence, sort_keys=True)
 
     def matches():
         existing = rows(
@@ -289,7 +317,8 @@ def stage(db, batch, approved, *, apply=False, operator=None):
             or dict(existing[0]._mapping) != values
             or len(events) != 1
             or events[0].tenant_id != batch.tenant
-            or events[0].action != ACTION
+            or events[0].action != action
+            or (capacity is not None and events[0].actor != reviewer)
             or events[0].resource != "hosting_project"
             or events[0].actor == batch.creator
             or not events[0].actor.int
@@ -298,23 +327,19 @@ def stage(db, batch, approved, *, apply=False, operator=None):
             raise ValueError("Project or provenance conflict")
         return True
 
-    with db.begin_nested():
-        require_history_store(
-            db, projects, audit, m.HostingDatabase.__table__, apply=apply
-        )
-        existing = matches()
-        if apply and not existing:
-            db.execute(projects.insert().values(**values))
-            db.execute(
-                audit.insert().values(
-                    tenant_id=batch.tenant,
-                    actor=operator,
-                    action=ACTION,
-                    resource="hosting_project",
-                    resource_id=batch.key,
-                    details=details,
-                )
+    existing = matches()
+    if apply and not existing:
+        db.execute(projects.insert().values(**values))
+        db.execute(
+            audit.insert().values(
+                tenant_id=batch.tenant,
+                actor=operator,
+                action=action,
+                resource="hosting_project",
+                resource_id=batch.key,
+                details=details,
             )
-            if not matches():
-                raise ValueError("Project reconciliation failed")
+        )
+        if not matches():
+            raise ValueError("Project reconciliation failed")
     return dict(source=1, matched=int(existing), inserted=int(apply and not existing))

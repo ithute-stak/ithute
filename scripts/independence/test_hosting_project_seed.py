@@ -117,6 +117,348 @@ def check_quarantine(engine, tenant, key, actor):
     unused.assert_not_called()
 
 
+def check_capacity(fresh, pg, source, legacy, first, operator):
+    """Two individually valid projects consume one complete manual allowance."""
+    from datetime import timedelta
+    from sqlalchemy import MetaData, select, text, func
+    from sqlalchemy.exc import IntegrityError, OperationalError
+    from ithute_hosting import storage as m
+    from ithute_shared.login import initialize
+    from ithute_shared.login.organisations import initialize as registry, organisations
+    from ithute_shared.login.storage import accounts
+    from .hosting_capacity_seed import (
+        CapacityV2,
+        SuspendedInventoryV2,
+        snapshot_inventory,
+        stage_inventory,
+    )
+    from .hosting_project_seed import stage
+    from .rehearse import snapshot as contents
+    from .test_customer_profile_seed import check_visibility, reject
+
+    tenant, now = first.tenant, first.created
+    second = replace(first, key=uuid4(), name="app-2", slug="app-2", storage=512)
+    capacity = CapacityV2(
+        tenant,
+        uuid4(),
+        uuid4(),
+        "fixture",
+        2,
+        1536,
+        512,
+        500,
+        128,
+        now,
+        now + timedelta(days=30),
+        now,
+        now,
+        first.creator,
+        first.membership,
+        "tenant_admin",
+        now,
+    )
+    approved = SuspendedInventoryV2(capacity, (first, second), now, operator)
+    params = dict(
+        t=tenant,
+        s=capacity.subscription,
+        plan=capacity.plan,
+        created=now,
+        end=capacity.period_end,
+    )
+    with source.begin() as db:
+        db.execute(
+            text(
+                "ALTER TABLE public.tenant_memberships ADD COLUMN role text DEFAULT 'tenant_admin'"
+            )
+        )
+        db.execute(
+            text(
+                """CREATE TABLE public.billing_plans(
+            id uuid PRIMARY KEY, code text UNIQUE, included_hosted_projects integer,
+            hosting_storage_mb integer, hosting_memory_mb_per_project integer,
+            hosting_cpu_millicores_per_project integer, hosting_pids_per_project integer,
+            is_active boolean, allow_metered_overages boolean, created_at timestamptz, updated_at timestamptz)"""
+            )
+        )
+        db.execute(text("""CREATE TABLE public.tenant_subscriptions(
+            id uuid PRIMARY KEY, tenant_id uuid UNIQUE REFERENCES public.tenants,
+            plan_id uuid REFERENCES public.billing_plans, base_plan_id uuid, pending_plan_id uuid,
+            pending_plan_effective_at timestamptz, status text, provider text, provider_customer_id text,
+            provider_subscription_id text, cancel_at_period_end boolean, past_due_since timestamptz,
+            grace_ends_at timestamptz, current_period_start timestamptz, current_period_end timestamptz,
+            created_at timestamptz, updated_at timestamptz)"""))
+        db.execute(
+            text("""INSERT INTO public.billing_plans VALUES (
+            :plan,'fixture',2,1536,512,500,128,true,false,:created,:created)"""),
+            params,
+        )
+        db.execute(
+            text(
+                """INSERT INTO public.tenant_subscriptions (
+            id,tenant_id,plan_id,status,provider,cancel_at_period_end,
+            current_period_start,current_period_end,created_at,updated_at)
+            VALUES (:s,:t,:plan,'active','manual',false,:created,:end,:created,:created)"""
+            ),
+            params,
+        )
+        projects = m.HostingProject.__table__.to_metadata(MetaData(), schema="public")
+        clone = dict(
+            db.execute(select(projects).where(projects.c.id == first.key))
+            .mappings()
+            .one()
+        )
+        clone.update(
+            id=second.key, name=second.name, slug=second.slug, storage_mb=second.storage
+        )
+        db.execute(projects.insert(), clone)
+
+    batch = snapshot_inventory(source, approved)
+    assert batch == approved and "Synthetic" not in repr(batch)
+    for change in (
+        dict(project_count=1),
+        dict(storage_mb=1535),
+        dict(memory_mb=511),
+        dict(cpu_millicores=499),
+        dict(pids=127),
+        dict(storage_mb=True),
+        dict(role="auditor"),
+        dict(tenant=uuid4()),
+        dict(membership=uuid4()),
+        dict(joined=now + timedelta(seconds=1)),
+        dict(period_end=now),
+    ):
+        review = replace(approved, capacity=replace(capacity, **change))
+        # Test the capacity policy even if a changed extract would also fail.
+        reject(review.validate)
+        reject(lambda: snapshot_inventory(source, review))
+    for change in (
+        dict(plan=uuid4()),
+        dict(subscription=uuid4()),
+        dict(storage_mb=2048),
+    ):
+        review = replace(approved, capacity=replace(capacity, **change))
+        reject(lambda: snapshot_inventory(source, review))
+    for change in (
+        dict(projects=(first, replace(second, key=first.key))),
+        dict(projects=(first, replace(second, slug=first.slug))),
+        dict(projects=(first, replace(second, creator=uuid4()))),
+        dict(operator=first.creator),
+        dict(captured=capacity.period_end),
+    ):
+        reject(replace(approved, **change).validate)
+        reject(lambda: snapshot_inventory(source, replace(approved, **change)))
+    partial = replace(approved, projects=(first,))
+    partial.validate()
+    reject(lambda: snapshot_inventory(source, partial))
+
+    for table, change, reset in (
+        ("billing_plans", "is_active=false", "is_active=true"),
+        (
+            "billing_plans",
+            "allow_metered_overages=true",
+            "allow_metered_overages=false",
+        ),
+        ("billing_plans", "hosting_storage_mb=2048", "hosting_storage_mb=1536"),
+        ("tenant_memberships", "role='auditor'", "role='tenant_admin'"),
+        ("tenant_subscriptions", "pending_plan_id=plan_id", "pending_plan_id=NULL"),
+        (
+            "tenant_subscriptions",
+            "provider_subscription_id='synthetic'",
+            "provider_subscription_id=NULL",
+        ),
+        ("tenant_subscriptions", "status='past_due'", "status='active'"),
+        (
+            "tenant_subscriptions",
+            "cancel_at_period_end=true",
+            "cancel_at_period_end=false",
+        ),
+    ):
+        with source.begin() as db:
+            db.execute(text(f"UPDATE public.{table} SET {change}"))
+        reject(lambda: snapshot_inventory(source, approved))
+        with source.begin() as db:
+            db.execute(text(f"UPDATE public.{table} SET {reset}"))
+    with source.begin() as db:
+        db.execute(
+            text("INSERT INTO public.hosting_builds VALUES(:id,:key)"),
+            dict(id=uuid4(), key=second.key),
+        )
+    reject(lambda: snapshot_inventory(source, approved))
+    with source.begin() as db:
+        db.execute(
+            text("DELETE FROM public.hosting_builds WHERE project_id=:key"),
+            dict(key=second.key),
+        )
+    assert snapshot_inventory(source, approved) == batch
+
+    def preview(db):
+        return stage_inventory(db, batch, approved)
+
+    def apply(db):
+        return stage_inventory(db, batch, approved, apply=True, operator=operator)
+
+    def counts(db):
+        return tuple(
+            db.scalar(select(func.count()).select_from(table))
+            for table in (m.HostingProject, m.Audit)
+        )
+
+    with legacy.begin() as db:
+        reject(lambda: apply(db))
+    target, restored = fresh("capacity_target"), fresh("capacity_restored")
+    initialize(target, "hosting")
+    registry(target, "hosting")
+    m.initialize(target)
+    with target.begin() as db:
+        db.execute(
+            organisations.insert().values(
+                tenant=str(tenant), name=first.company, active=False
+            )
+        )
+        db.execute(m.Account.__table__.insert().values(tenant_id=tenant))
+        reject(lambda: apply(db))
+        db.execute(
+            accounts.insert().values(
+                id=str(uuid4()),
+                tenant=str(tenant),
+                subject=str(first.creator),
+                username="fixture",
+                active=False,
+                permissions=[],
+            )
+        )
+        reject(
+            lambda: stage_inventory(db, batch, approved, apply=True, operator=uuid4())
+        )
+        reject(lambda: stage_inventory(db, replace(batch, operator=uuid4()), approved))
+        reject(lambda: stage_inventory(db, first, approved))
+        assert preview(db) == dict(
+            source=2, matched=0, inserted=0, projected_storage_mb=1536
+        )
+        assert counts(db) == (0, 0)
+    check_visibility(
+        source, target, lambda e: snapshot_inventory(e, approved), preview, apply
+    )
+    with target.begin() as db:
+        db.execute(accounts.update().values(permissions=["hosting.manage"]))
+        reject(lambda: apply(db))
+        db.rollback()
+    with target.begin() as db:
+        db.execute(
+            m.Source.__table__.insert().values(
+                tenant_id=tenant, source_type="zip", size_bytes=1, status="ready"
+            )
+        )
+        reject(lambda: apply(db))
+        db.rollback()
+    with target.begin() as db:
+        assert apply(db)["inserted"] == 2
+        with target.begin() as competitor:
+            try:
+                competitor.execute(
+                    text(
+                        "LOCK TABLE hosting.hosting_sources IN ROW EXCLUSIVE MODE NOWAIT"
+                    )
+                )
+            except OperationalError as exc:
+                assert exc.orig.sqlstate == "55P03"
+                competitor.rollback()
+            else:
+                raise AssertionError("Concurrent source attachment was allowed")
+        db.rollback()
+    with target.begin() as db:
+        assert counts(db) == (0, 0)
+        db.execute(
+            text(
+                f"ALTER TABLE hosting.hosting_audit ADD CHECK (resource_id <> '{second.key}'::uuid)"
+            )
+        )
+        try:
+            apply(db)
+        except IntegrityError:
+            assert counts(db) == (0, 0)
+        else:
+            raise AssertionError("Expected failure on the second audit")
+        db.rollback()
+
+    barrier = Barrier(2)
+
+    def compete(_):
+        with target.begin() as db:
+            barrier.wait(timeout=15)
+            return apply(db)["inserted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(compete, range(2))) == [0, 2]
+    for table, condition in (
+        (m.HostingProject, m.HostingProject.id),
+        (m.Audit, m.Audit.resource_id),
+    ):
+        with target.begin() as db:
+            db.execute(table.__table__.delete().where(condition == second.key))
+            reject(lambda: apply(db))
+            db.rollback()
+    with target.begin() as db:
+        db.execute(
+            m.HostingProject.__table__.delete().where(m.HostingProject.id == second.key)
+        )
+        db.execute(m.Audit.__table__.delete().where(m.Audit.resource_id == second.key))
+        reject(lambda: apply(db))
+        assert counts(db) == (1, 1)
+        db.rollback()
+    for drift in (
+        dict(actor=uuid4()),
+        dict(details="{}"),
+        dict(action="seed.hosting.suspended.v1"),
+    ):
+        with target.begin() as db:
+            db.execute(
+                m.Audit.__table__.update()
+                .where(m.Audit.resource_id == second.key)
+                .values(**drift)
+            )
+            reject(lambda: preview(db))
+            reject(lambda: apply(db))
+            db.rollback()
+    with target.begin() as db:
+        reject(lambda: stage(db, first, first))
+        for revision in (
+            replace(batch, operator=uuid4()),
+            replace(batch, capacity=replace(capacity, storage_mb=2048)),
+        ):
+            reject(lambda: stage_inventory(db, revision, revision))
+    pg("pg_dump", "-Fc", "-f", "capacity.dump", "capacity_target")
+    pg(
+        "pg_restore",
+        "--single-transaction",
+        "--exit-on-error",
+        "-d",
+        "capacity_restored",
+        "capacity.dump",
+    )
+    assert contents(target) == contents(restored)
+    for engine in (target, restored):
+        with engine.begin() as db:
+            assert apply(db) == dict(
+                source=2, matched=2, inserted=0, projected_storage_mb=1536
+            )
+            assert counts(db) == (2, 2)
+            assert db.execute(
+                select(accounts.c.active, accounts.c.permissions)
+            ).one() == (False, [])
+            assert set(db.scalars(select(m.HostingProject.id))) == {
+                first.key,
+                second.key,
+            }
+    check_quarantine(restored, tenant, second.key, operator)
+    assert contents(target) == contents(restored)
+    target.dispose()
+    restored.dispose()
+    print(
+        "Hosting v2 passed complete plan, two suspended projects, ownership, race, rollback and restore"
+    )
+
+
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -565,6 +907,7 @@ def run():
         assert contents(target) == contents(restored)
         verify(restored)
         assert snapshot(source, approved) == batch
+        check_capacity(fresh, pg, source, target, approved, operator)
         for engine in (source, target, wrong, restored):
             engine.dispose()
     print(

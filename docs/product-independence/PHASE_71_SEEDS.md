@@ -186,13 +186,23 @@ Preview takes access share locks. Apply excludes competing writers on these tabl
 
 ## Hosting suspended project v1
 
-Run `python -m scripts.independence.test_hosting_project_seed` in a disposable Python environment with the shared and Hosting backends, psycopg and PostgreSQL tools. The fixture uses the standalone project columns, current hosting rules version and the static app defaults from scripts/regression/hosting.py. It models a suspended project after placement has been removed. This synthetic case establishes no real inventory count.
+Run `python -m scripts.independence.test_hosting_project_seed` in a disposable Python environment with the shared, Identity and Hosting backends, psycopg and PostgreSQL tools. The fixture uses the standalone project columns, current hosting rules version and the static app defaults from scripts/regression/hosting.py. It models a suspended project after placement has been removed. This synthetic case establishes no real inventory count.
 
 1. Independently verify the frozen host schema, original project UUID, tenant UUID and name, original creator and membership, terms acceptance, timestamps and approved resource limits. The creator must also be the recorded terms acceptor. Active membership alone cannot prove authority at the time. Keep the reviewed manifest outside the repository.
 2. Use `scripts.independence.hosting_project_seed.snapshot` on the trusted offline source. It checks public.hosting_projects against tenants, users and tenant_memberships in a read-only repeatable-read transaction. It rejects non-suspended projects, unexpected rules, attached nodes, domains, hostnames, repositories, custom branches, commands, images, non-default health paths and automatic failover. It checks the foreign key inventory against the host hosting, hosting_operations, hosting_builds, shared_hosting and hosting_webhooks models. A missing, extra or row-filtered dependency relation requires review.
 3. A reference from any reservation, environment variable, deployment, project operation, provisioning workflow, failover attempt, database, credential, source, build or source webhook excludes the project. Only existence is checked. No payload or credential is exported. Independently review relationships outside these declared foreign keys, including historical and external links.
 4. Use `stage(db, batch, approved)` for a dry run with an explicit transaction, a dedicated Hosting target, matching inactive organisation, Hosting account and inactive creator mapping without permissions. Application requires `apply=True` and a separate operator UUID. It locks the staging dependencies and inserts the original project plus one provenance event in a savepoint. The caller owns commit or rollback. Conflict or incomplete evidence requires investigation. Never allow writes to a live target.
 5. The rehearsal checks rollback after an audit error, concurrent replay, conflicting IDs and fields, inactive mappings, wrong product rejection and complete table comparison after a dump and restore. The project remains suspended. Its storage is still metered, so keep billing and provisioning offline and review quota effects separately. Rehearse rollback by discarding the isolated target or returning to its verified pre-import snapshot. Do not remove individual records from an existing installation.
+
+## Hosting suspended inventory v2
+
+Run `python -m scripts.independence.test_hosting_project_seed` with the Hosting, Identity and shared backends and the disposable PostgreSQL setup. This test also runs v1. The Identity package supplies the legacy permission policy locally. No running Identity, Billing or host service is required.
+
+1. Keep a separately reviewed `hosting_capacity_seed.SuspendedInventoryV2` outside source control. Include the complete tuple of v1 projects for one tenant and creator, a capture time, a separate operator UUID and a `CapacityV2` projection. Retain the subscription and plan IDs, plan code, period, update times, five resource limits, creator, membership, role and join time. Review the original inventory and the operator's authority independently.
+2. Call `snapshot_inventory(source, approved)` on a frozen synthetic copy. The snapshot joins public.tenant_subscriptions to public.billing_plans using the fields in apps/backend/app/models/billing.py. Require an active manual subscription, an active plan without metered overages, no pending or base plan, cancellation, overdue state or provider references. Check the original membership for hosting.manage and the same terms acceptor on every row. Creation must follow or coincide with membership, period start and both update times. All projects must have been updated by capture, strictly before the period ends.
+3. Reconcile the complete project count before eligibility filters. Reject duplicate IDs or slugs, any v1 dependency, excess aggregate storage or count, and excess per-project memory, CPU or process limits. The 1,024 MB and 512 MB fixtures fit the 1,536 MB allowance together. Either alone could fit the rejected 1,535 MB limit.
+4. In a separate read-committed target transaction preview `stage_inventory(db, batch, approved)`. Require the inactive v1 ownership mappings, no database or source records for this tenant, and either an empty project inventory or a complete exact replay. Check the source again before applying. For a disposable write supply `apply=True` and the approved `operator`. Expect one `seed.hosting.suspended.v2` audit per project with the capacity evidence. Reject changed roles, limits, actors, partial restores or v1 receipts. The group savepoint protects earlier inserts. The caller owns rollback and commit.
+5. Reconcile the original IDs, total storage, suspended state, inactive permissions and audit history after restore. Replay must insert zero rows. No subscription, entitlement, payment, node or provider request is created. The fixture cannot prove independent capture, past permission changes or current authority to place a project. Keep the target disconnected.
 
 ## Office retained versions v1
 
@@ -319,7 +329,7 @@ The same disposable test also covers two independently reviewed single-product c
 
 ## Repeatable offline evidence in the architecture job
 
-Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following seven checks after the independent adapters are installed.
+Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following eight checks after the independent adapters are installed.
 
 - `python -m scripts.independence.test_accounting_chart_seed`
 - `python -m scripts.independence.test_office_seed`
@@ -328,6 +338,7 @@ Run each module from the repository root with the product backends installed and
 - `python -m scripts.independence.test_queue_recovery`
 - `python -m scripts.independence.test_domain_order_seed`
 - `python -m scripts.independence.test_domain_review`
+- `python -m scripts.independence.test_hosting_project_seed`
 
 At 89a0dad the local repeats covered the unused chart projection, encrypted two-owner histories, split authority across two tenants, four multipart messages in two Maildirs, and offline queue decisions. The projection is separate from the restricted Accounting runtime restore in the standalone job. No rehearsal authorizes a real account, proves independent source provenance, sends mail or applies a production migration.
 
@@ -350,7 +361,7 @@ python -m scripts.independence.test_usage_history_seed
 
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or a complete eligible tenant inventory with one creator (v1) or multiple creators (v2). Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting covers a single suspended project and a complete suspended inventory for one creator and one unchanged manual plan. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or a complete eligible tenant inventory with one creator (v1) or multiple creators (v2). Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
@@ -360,7 +371,7 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |
 | iMail | Independent mailbox and capture provenance, cross-tenant moves, shared mailboxes, non-hosted or changed owners, provider-specific folders and metadata, externally referenced attachments and queue decisions |
 | Office | Independent provenance, historical and delegated creator permissions, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
-| Hosting | Placed, configured or linked projects, historical permissions, plan and quota approval, databases, sources and pending operations |
+| Hosting | Placed, configured or linked projects, historical permissions, multiple creators, changing plans, independently verified quota approval, databases, sources and pending operations |
 | Domains | Role changes over time, repeat registrations, verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
 | Hardware | Non-retired devices, independent site and retirement evidence, ordered telemetry and incident history. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |

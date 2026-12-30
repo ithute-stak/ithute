@@ -669,6 +669,12 @@ At [f7ac53c](https://github.com/ithute-stak/ithute/commit/f7ac53c9258dade0b5e5ee
 
 Local Hosting checks reproduced a database count and storage discrepancy during cancellation. The [single statement](PERFORMANCE.md#hosting-usage-during-reservation-cancellation) preserved a consistent view during the same race. The new disposable restore matched five tables and 16 rows. The unplaced project still counted toward storage and stayed suspended. Provider reconciliation, independent placement and historical ownership remain open. No points changed. Confirm the new Hosting regression on the next draft SHA.
 
+## Phase 71 Hosting inventory under a single approved plan
+
+At [724c62e](https://github.com/ithute-stak/ithute/commit/724c62eef3df436eea5178d115411306f7a4b1e3) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52761885216) passed. The [PostgreSQL job](https://github.com/ithute-stak/ithute/actions/runs/52761885216/job/163305523773) confirmed consistent Hosting usage across a concurrent cancellation and session cleanup with both security modes on all 14 products.
+
+The local [Hosting capacity rehearsal](PHASE_71_SEEDS.md#hosting-suspended-inventory-v2) staged two projects totalling 1,536 MB, rejected a 1,535 MB limit and rolled back both after a second audit failure. Competing imports inserted two rows in total. Restored replay inserted none. Independent historical authority and provider placement remain unverified. Hosting stays at 120/160. Confirm both Hosting rehearsals on the new SHA in the architecture persistence job.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
