@@ -390,6 +390,16 @@ The next [recovery checks](ISOLATED_OPERATIONS.md#review-restored-grants-journal
 
 Across local shared and product backends 314 tests passed on rerun. The 69 Accounting PostgreSQL tests need btree_gist and two iMail tests need Dovecot here. A WebSocket test raised CancelledError during cross-origin denial once, then passed the full iMail rerun and twelve isolated repetitions. Monitor for recurrence. TestClient and Redis deprecation warnings remain. Common restores passed for 14 products and native restores for 13, with iMail repeated after the schema change. Accounting uses its own PostgreSQL script. No live service, migration or restart.
 
+## Phase 71 · Hosted Office ownership rehearsal
+
+All 16 workflows and 20 architecture jobs passed at 7b13255. The Accounting job verified the unlisted grant, journal and revoked clerk cases after restore. The iMail job passed ten persistence and twenty identity cases. Both login modes checked 196 audience pairs and the protected run checked 14 SSO MFA flows. Backend regression passed 1,168 tests with three warnings. Flutter passed 18 native and 117 browser tests.
+
+The new [hosted Office exercise](PHASE_71_SEEDS.md#hosted-office-mailbox-evidence-v1) requires a sealed version history, separate owner approval and two exact frozen identity projections before decryption. Two concurrent writers produced a single two-row import. Both tenant-specific presentations reopened after restore. Seven relationship changes on each side, missing and additional rows, filtered data, extra fields and missing address uniqueness blocked replay. Source authority, changes after capture, external identities and key custody remain open.
+
+Local follow-up passed nine explicit business import exercises, ten API scope cases, queue reconciliation, 14 common restores and 13 native restores. The local shared and product backend run passed 314 and skipped 71 cases requiring btree_gist or Dovecot. The dedicated CI jobs ran the Accounting PostgreSQL suite and six standalone iMail cases with disposable Dovecot and Redis. The WebSocket error did not recur. Both local login modes repeated the 196 audience checks and the secured run passed 14 MFA flows. TestClient and Redis deprecation warnings remain.
+
+Ran `python -m scripts.independence.measure_workflows` normally and with `--reverse` on separate disposable clusters. Each order measured 30 serial and 40 concurrent reads per product. Across both orders, per-workflow p95 ranged from 3.84 to 41.91 ms serial and 23.39 to 289.90 ms concurrent. The highest concurrent p95 occurred on the reverse Domains sample. Separately, `python -m scripts.independence.measure_imail` measured simulated message and signature reads and rejected revoked sessions and provider outages. These samples overlapped local regression work. They are not service targets or evidence of production capacity.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

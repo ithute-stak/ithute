@@ -154,6 +154,15 @@ For strict staging, pass `SealedLibraryV1(library, digest)` in place of the head
 
 The versioned SHA-256 input begins with the ASCII line `ithute.office.history.v1` terminated by LF. Append one LF-terminated compact ASCII-escaped JSON array per retained revision in ascending C order of owner and document, then numeric revision. Fields are owner, document, revision, kind, creation time in UTC with six fractional digits and +00:00, encrypted title and encrypted payload. Exact retention, row order and aware timestamps are required. Staging verifies the entire stream before decryption or a target insert, then rereads the same snapshot. No decoder runs if the digest is wrong. Test the documented format using the fixed vector in test_recovery.py.
 
+### Hosted Office mailbox evidence v1
+
+Run `python -m scripts.independence.test_office_hosted_seed` with the local iMail and Office packages and the dependencies above. This optional offline check adds no runtime dependency. It does not import mailboxes or grant access.
+
+1. Require independent approval of the hosted mailbox UUID, tenant, domain, creator UUID and canonical lower-case ASCII address. Supply one private `HostedOwnerV1` per distinct owner. Use an independently retained `SealedLibraryV1` for the Office history. The operator must verify both sources of approval and their common capture boundary.
+2. Provide two separately named frozen identity projections for the approved source and destination mailboxes. Each database has only public.mailboxes in the public table list. Preserve the eight non-null iMail fields `id`, `tenant_id`, `domain_id`, `created_by_user_id`, `local_part`, `address`, `status` and `storage_type`. Preserve the id primary key and unique address and (domain_id, local_part) keys. Exclude all other fields, credentials and messages. Only active internal hosted identities with unchanged IDs qualify. Use private engines with SQL parameter logging disabled.
+3. In a caller-owned staging transaction use `scripts.independence.office_hosted_seed.stage_hosted(db, source, seal, approved, before, after, decrypt)`. Here source is the dedicated Office extract, approved is the immutable tuple of owners, and before and after are the mailbox projections. The scope must agree with the hosted mailbox UUID using iMail's existing derivation. Confirm both read-only inventories and all sealed history before decoding. Review preview counts, then supply `apply=True` explicitly. Use the same rollback and backup procedure as Office v1. Replay repeats all checks.
+4. The fixture tests the scope against the iMail repository, reuses one presentation ID across two tenants and reopens distinct content after restore. It checks rollback, concurrent import, replay, missing and extra rows, mismatched relationships, inactive or external mailboxes, row filtering, unexpected fields and missing uniqueness. This only compares supplied snapshots. It cannot establish their authority, detect later changes or support remapped scopes.
+
 ## Business Documents delivery notes v1
 
 Run `python -m scripts.independence.test_delivery_seed` with the shared and Business Documents packages, document engine, cryptography, httpx, psycopg and PostgreSQL tools. The fixture generates its own keys and data. No provider, startup hook, export utility or external database configuration is involved.
@@ -175,7 +184,7 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | Billing | Current, customized and retired plan versions, subscriptions, invoice lines and usage history |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |
 | iMail | Mailbox owners, messages, folders, attachment references and queue decisions |
-| Office | Independent mailbox and tenant proof, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
+| Office | Independent authority for both hosted projections, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
 | Hosting | Placed, configured or linked projects, historical permissions, plan and quota approval, databases, sources and pending operations |
 | Domains | Verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
