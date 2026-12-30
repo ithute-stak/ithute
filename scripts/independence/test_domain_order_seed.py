@@ -822,9 +822,112 @@ def multi_creator_case(fresh, pg, first, operator):
                 test.rollback()
             assert preview(db)["matched"] == 3
         engine.dispose()
+    roster_case(fresh, pg, source, approved)
     source.dispose()
     print(
         "Three closed registrations for two creators passed role, rollback, race and restore checks"
+    )
+
+
+def roster_case(fresh, pg, source, approved):
+    from sqlalchemy import select, text
+    from ithute_domains import storage as m
+    from ithute_shared.login import initialize, lifecycle, organisations
+    from ithute_shared.login.storage import accounts
+    from ithute_shared.security import initialize as controls
+    from . import member_seed, organisation_seed
+    from .domain_order_seed import stage_rostered_history
+    from .test_customer_profile_seed import reject
+
+    first = approved.orders[0]
+    tenant = first.tenant
+    roster = member_seed.RosterV1(
+        "domains",
+        tenant,
+        first.company,
+        approved.approved_at,
+        approved.captured,
+        approved.operator,
+        tuple(
+            member_seed.MemberV1(
+                c.membership, c.creator, c.role, c.user_created, c.joined
+            )
+            for c in sorted(approved.creators, key=lambda c: c.membership)
+        ),
+    )
+    with source.begin() as db:
+        db.execute(
+            text(
+                "ALTER TABLE public.users ADD COLUMN is_platform_owner boolean NOT NULL DEFAULT false"
+            )
+        )
+    target = fresh("rostered_domains")
+    initialize(target, "domains")
+    organisations.initialize(target, "domains")
+    lifecycle.initialize(target, "domains")
+    controls(target, "domains")
+    m.initialize(target)
+
+    def apply(db, review=roster):
+        return stage_rostered_history(
+            db, source, approved, review, apply=True, operator=approved.operator
+        )
+
+    with target.begin() as db:
+        organisation_seed.stage(
+            db, organisation_seed.snapshot(source, "domains", [tenant]), apply=True
+        )
+        db.execute(m.Account.__table__.insert().values(tenant_id=tenant))
+        reject(lambda: apply(db))
+        assert db.scalar(select(accounts.c.id)) is None
+        result = member_seed.stage(
+            db, source, roster, apply=True, operator=approved.operator
+        )
+        assert result["inserted"] == 2
+        reject(lambda: apply(db, replace(roster, operator=uuid4())))
+        assert stage_rostered_history(db, source, approved, roster)["inserted"] == 0
+
+    # A changed mapping can still have the same tenant, subject and empty grants.
+    # Require the original membership ID and receipt before accepting any order.
+    with target.begin() as db:
+        db.execute(
+            accounts.update()
+            .where(accounts.c.subject == str(first.creator))
+            .values(id=uuid4().hex)
+        )
+        reject(lambda: apply(db))
+        assert db.scalar(select(m.DomainOrder.id)) is None
+        db.rollback()
+    with source.begin() as db:
+        db.execute(
+            text("UPDATE public.users SET is_platform_owner=true WHERE id=:u"),
+            dict(u=first.creator),
+        )
+    with target.begin() as db:
+        reject(lambda: apply(db))
+        assert db.scalar(select(m.DomainOrder.id)) is None
+    with source.begin() as db:
+        db.execute(
+            text("UPDATE public.users SET is_platform_owner=false WHERE id=:u"),
+            dict(u=first.creator),
+        )
+    with target.begin() as db:
+        assert apply(db)["inserted"] == 3
+        db.rollback()
+    with target.begin() as db:
+        assert apply(db)["inserted"] == 3
+    pg("pg_dump", "-Fc", "-f", "rostered.dump", "rostered_domains")
+    restored = fresh("rostered_copy")
+    pg("pg_restore", "-e", "-1", "-d", "rostered_copy", "rostered.dump")
+    with restored.begin() as db:
+        assert apply(db) == dict(source=3, matched=3, inserted=0)
+        assert dict(
+            db.execute(select(m.DomainOrder.id, m.DomainOrder.created_by_user_id)).all()
+        ) == {order.key: order.creator for order in approved.orders}
+    target.dispose()
+    restored.dispose()
+    print(
+        "Reviewed directory and three closed orders passed changed owner, source drift, rollback and restored replay"
     )
 
 

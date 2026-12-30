@@ -377,6 +377,12 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.test_identity_recovery
 
+      - name: Rehearse reviewed inactive owner mappings for all products
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_member_seed
+
       - name: Check session expiry during tenant contention in isolated PostgreSQL
         timeout-minutes: 8
         run: |

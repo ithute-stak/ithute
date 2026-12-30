@@ -408,22 +408,26 @@ def snapshot_history(source, approved):
         raise ValueError("Expected a versioned registration history")
     approved.validate()
     with _frozen_orders(source) as db:
-        count = db.scalar(
-            text("SELECT count(*) FROM public.domain_orders WHERE tenant_id=:tenant"),
-            {"tenant": approved.orders[0].tenant},
-        )
-        if count != len(approved.orders):
-            raise ValueError("Unexpected source order inventory")
-        orders = tuple(_read_order(db, order) for order in approved.orders)
-        if type(approved) is RegistrationHistoryV1:
-            return RegistrationHistoryV1(orders)
-        creators = tuple(
-            _read_creator(db, orders[0].tenant, approved.approved_at, record)
-            for record in approved.creators
-        )
-        return RegistrationHistoryV2(
-            orders, creators, approved.approved_at, approved.captured, approved.operator
-        )
+        return _history(db, approved)
+
+
+def _history(db, approved):
+    count = db.scalar(
+        text("SELECT count(*) FROM public.domain_orders WHERE tenant_id=:tenant"),
+        {"tenant": approved.orders[0].tenant},
+    )
+    if count != len(approved.orders):
+        raise ValueError("Unexpected source order inventory")
+    orders = tuple(_read_order(db, order) for order in approved.orders)
+    if type(approved) is RegistrationHistoryV1:
+        return RegistrationHistoryV1(orders)
+    creators = tuple(
+        _read_creator(db, orders[0].tenant, approved.approved_at, record)
+        for record in approved.creators
+    )
+    return RegistrationHistoryV2(
+        orders, creators, approved.approved_at, approved.captured, approved.operator
+    )
 
 
 def stage_history(db, batch, approved, *, apply=False, operator=None):
@@ -478,3 +482,42 @@ def stage_history(db, batch, approved, *, apply=False, operator=None):
         ):
             raise ValueError("Unexpected destination order or audit inventory")
     return dict(source=size, matched=matched, inserted=inserted)
+
+
+def stage_rostered_history(db, source, approved, roster, *, apply=False, operator=None):
+    """Require the previously staged v1 directory and v2 orders on one frozen source."""
+    from . import member_seed
+
+    require_current_target(db)
+    if type(apply) is not bool or type(approved) is not RegistrationHistoryV2:
+        raise ValueError("Expected reviewed multi-creator history")
+    approved.validate()
+    member_seed._validate(roster)
+    first = approved.orders[0]
+    if (
+        roster.product != "domains"
+        or roster.tenant != first.tenant
+        or roster.name != first.company
+        or roster.approved != approved.approved_at
+        or roster.captured != approved.captured
+        or roster.operator != approved.operator
+        or (operator != approved.operator if apply else operator is not None)
+    ):
+        raise ValueError("Different roster and history scope")
+    by_id = {row.membership: row for row in roster.rows}
+    for creator in approved.creators:
+        if by_id.get(creator.membership) != member_seed.MemberV1(
+            creator.membership,
+            creator.creator,
+            creator.role,
+            creator.user_created,
+            creator.joined,
+        ):
+            raise ValueError("Creator outside reviewed roster")
+    with _frozen_orders(source) as frozen:
+        member_seed._verify_source(frozen, roster)
+        batch = _history(frozen, approved)
+    # Hold the login and audit locks through the order inserts. Missing
+    # placeholders always stop this path, including on explicit apply.
+    member_seed._target(db, roster, apply=apply, require_existing=True)
+    return stage_history(db, batch, approved, apply=apply, operator=operator)

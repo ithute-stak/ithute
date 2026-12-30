@@ -757,6 +757,12 @@ At [090bca2](https://github.com/ithute-stak/ithute/commit/090bca28ecb07990f6e5e8
 
 The failure occurred at 16:52:00 UTC, immediately after a code interval changed. A controlled reproduction with the real local verifier rejected the preceding second's code and accepted the new interval's code. The job did not record the code generation time, so timing remains a possible cause. The [isolated repeat](ISOLATED_OPERATIONS.md#factor-timing-in-disposable-sessions) passed draft, trial and incident recovery with MFA disabled and enabled. The change is confined to tests. Repeat the full workflow on the corrected head.
 
+## Phase 71 reviewed membership and closed registrations
+
+[1af6205](https://github.com/ithute-stak/ithute/commit/1af62058d6e0ba71088d0fb258f4b1eebca02250) passed 16 workflows and all [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52797247526), including the corrected [Billing MFA repeat](https://github.com/ithute-stak/ithute/actions/runs/52797247526/job/163426662506).
+
+The [inactive owner rehearsal](PHASE_71_SEEDS.md#inactive-member-mappings-v1) checked two synthetic members per product, preserved membership and user IDs, and denied password and simulated SSO access after restore. An initial test discovery failure was corrected by deferring fixture imports. The local Domains repeat staged two reviewed creators and three closed orders. A changed membership ID or a source platform grant stopped the exercise before any order was inserted. Rollback and restored replay passed. Check the new persistence step on the next head. Independent source provenance, SSO consent, authority history and activation remain open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
