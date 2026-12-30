@@ -352,6 +352,15 @@ jobs:
           python -m scripts.independence.test_canceled_subscription_seed
           python -m scripts.independence.test_usage_history_seed
 
+      - name: Rehearse offline customer profile, application decisions and support history
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_customer_profile_seed
+          python -m scripts.independence.test_application_seed
+          python -m scripts.independence.test_rejected_application_seed
+          python -m scripts.independence.test_support_thread_seed
+
       - name: Compare reviewed role definitions and restored decisions in all product stores
         timeout-minutes: 12
         run: |

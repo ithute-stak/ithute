@@ -91,7 +91,21 @@ The host records the application on public.tenants. See apps/backend/app/models/
 3. Only a separately authorised operator may request `apply=True` with an operator UUID. The operator owns commit or rollback. A savepoint pairs the pending application and one audit row. A replay accepts an exact match without a new event. A conflicting decision, plan, profile or applicant blocks the import. No plan is assigned and no notification is generated.
 4. Compare every mapped column, applicant visibility, trial and notification counts, audit actor, permissions and inactive state. Abort on drift. Restore the target into an isolated copy and repeat the checks. Keep the pre-import backup. Never delete existing rows to reverse a rehearsal.
 
-The synthetic run included a failed audit insert, full transaction rollback, overlapping imports, exact replay, owner and tenant denial, a different product database and a separate restore. Approved, rejected and ambiguous applications, terms history, incremental updates and staff identity links still require independent mappings.
+The synthetic run included a failed audit insert, full transaction rollback, overlapping imports, exact replay, owner and tenant denial, a different product database and a separate restore. Keep all decided applications outside the pending path. The separate rejected application rehearsal below covers a single decision.
+
+## Customer Operations rejected application v1
+
+Run `python -m scripts.independence.test_rejected_application_seed` with the same disposable setup as the pending application test. This is an explicit offline rehearsal. Never invoke the customer approval or rejection service to import history.
+
+The host rejection path clears the approval actor on the tenant. See [the original application flow](../../products/customer_operations/backend/src/ithute_customer_operations/applications.py) and [the owner-only route](../../apps/backend/app/api/v1/customer_applications.py). Reconstructing the reviewer requires the original rejection event and independent evidence of authority at the time. A current owner flag alone cannot establish that history.
+
+1. On an isolated, frozen copy, obtain private review of the application identity, membership and profile IDs, company and plan, creation time, creation and rejection event IDs, reviewer, event time, rejection time, exact reason and capture cutoff. Require proof of historical authority, terms, plan mapping and source completeness separately. Keep all private inputs out of the repository and logs.
+2. Rehearse the inactive organisation and profile first. Check its product account and profile import record. Use only previously mapped inactive applicant and reviewer placeholders without credentials, external links, direct permissions or sessions. Existing devices, factors, roles, role requests or an incomplete optional security schema need separate review. Do not grant access or create a membership to satisfy these checks.
+3. Construct `rejected_application_seed.RejectionV1` with the original request fields in `PendingV1`. Pass it to `stage(db, source, evidence)` on separate private PostgreSQL stores with parameter hiding. Keep the caller's target transaction at read committed. The source must have exactly one original administrator and a separate active platform owner outside the applicant organisation. Match exactly one creation and one rejection, including canonical reason metadata. Block subscriptions, approval history, multiple decisions, inconsistent timestamps or filtered tables.
+4. Expect three source records. Only in the disposable rehearsal, pass `apply=True` and an independent operator UUID. The savepoint covers one rejected application, both historical events with original IDs, actors and times, and one new import audit. Store the exact reason on the application. The local audit table has no metadata payload column. Retain the authoritative source separately. No trial, notification, plan assignment or login is created.
+5. Compare all mapped fields, audit IDs, event counts, owners and inactive permissions. Abort the outer transaction on drift. After a committed rehearsal, recover the prior backup into a separate disposable store if necessary. Restore the completed copy as well and check for three exact matches and zero new rows. Refuse any partial destination. Keep the pending path separate.
+
+Approved applications still need authoritative trial terms, plan ownership and subscription reconciliation. Repeated rejections and reviewers with changed relationships require additional evidence.
 
 ## Billing hidden legacy plan catalog v1
 
@@ -343,7 +357,7 @@ The same disposable test also covers two independently reviewed single-product c
 
 ## Repeatable offline evidence in the architecture job
 
-Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following ten checks after the independent adapters are installed.
+Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following fourteen checks after the independent adapters are installed.
 
 - `python -m scripts.independence.test_accounting_chart_seed`
 - `python -m scripts.independence.test_office_seed`
@@ -355,6 +369,10 @@ Run each module from the repository root with the product backends installed and
 - `python -m scripts.independence.test_hosting_project_seed`
 - `python -m scripts.independence.test_canceled_subscription_seed`
 - `python -m scripts.independence.test_usage_history_seed`
+- `python -m scripts.independence.test_customer_profile_seed`
+- `python -m scripts.independence.test_application_seed`
+- `python -m scripts.independence.test_rejected_application_seed`
+- `python -m scripts.independence.test_support_thread_seed`
 
 At 89a0dad the local repeats covered the unused chart projection, encrypted two-owner histories, split authority across two tenants, four multipart messages in two Maildirs, and offline queue decisions. The projection is separate from the restricted Accounting runtime restore in the standalone job. No rehearsal authorizes a real account, proves independent source provenance, sends mail or applies a production migration.
 
@@ -377,11 +395,11 @@ python -m scripts.independence.test_usage_history_seed
 
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Hosting covers a single suspended project and a complete suspended inventory for one creator and one unchanged manual plan. Billing covers a hidden legacy catalog, a closed manual subscription, separate unbilled period history and an explicitly paired subscription with one final unbilled reading. Domains rehearses a single closed manual registration or a complete eligible tenant inventory with one creator (v1) or multiple creators (v2). Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting covers a single suspended project and a complete suspended inventory for one creator and one unchanged manual plan. Billing covers a hidden legacy catalog, a closed manual subscription, separate unbilled period history and an explicitly paired subscription with one final unbilled reading. Domains rehearses a single closed manual registration or a complete eligible tenant inventory with one creator (v1) or multiple creators (v2). Profiles, pending applications, single reviewed rejections and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
-| Customer Operations | Decided and ambiguous applications, terms history, historical identity and role changes, attachments and changes after the snapshot |
+| Customer Operations | Approved applications, repeated or ambiguous decisions, terms history, historical identity and role changes, attachments and changes after the snapshot |
 | Accounting | Corporate ownership approval, already used charts, inactive or non-flat accounts, posting periods and policies, journal and source IDs, reversals and reconciled balances |
 | Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines, billed or partial usage, multi-period subscription pairings, open periods and historical meter authority |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |

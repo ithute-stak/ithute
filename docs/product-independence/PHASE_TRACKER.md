@@ -709,6 +709,12 @@ At [abbcb89](https://github.com/ithute-stak/ithute/commit/abbcb89493a036e2cc4b84
 
 The new [paired Billing rehearsal](PHASE_71_SEEDS.md#billing-closed-subscription-and-usage-v2) passed locally. Two concurrent imports wrote two rows in total. A failed second insert and failed reconciliation each rolled back both changes. Invoices belonging to other tenants but referencing either original ID blocked import. After restore, replay matched both rows, wrote neither and the cancelled subscription still denied access. Retain the scores pending independent review of the source pairing, full plan administration and meter authority. The persistence job now runs both isolated v1 checks and the paired v2 case. Verify these on the new head separately.
 
+## Phase 71 Customer Operations rejected applications
+
+At [15d3a00](https://github.com/ithute-stak/ithute/commit/15d3a006acddbabdc051b53d5d895371544ee7c3) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52776563511) passed. The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52776563511/job/163355554095) verified the separate Billing histories and the new paired final reading, including rollback, replay and restore. The local repeat covered customer profiles, pending applications, assigned support threads, asset records, delivery notes, disabled clients, Maildir history and private inboxes for all 14 products.
+
+The [rejected application rehearsal](PHASE_71_SEEDS.md#customer-operations-rejected-application-v1) preserved both source event IDs and the reviewer separately from the operator. Synthetic conflicts, a failed audit insert, two concurrent writers, a stale target and a separate restore passed locally. No trial, notification or access was created. This does not establish historical reviewer authority or cover approved applications. Verify the four Customer Operations modules in CI against the new SHA. Keep all existing scores.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
