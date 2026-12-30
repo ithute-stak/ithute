@@ -154,6 +154,16 @@ Run `python -m scripts.independence.test_domain_order_seed` from the repository 
 
 No claim, approval, membership, licence, registrar action or zone record is created. The recheck covers a single order and its provenance. It does not resolve changes after a snapshot, prove external ownership or authorise a migration.
 
+### Complete closed registration history v1
+
+Run `python -m scripts.independence.test_domain_order_seed` for the single order and grouped exercises. The group covers a dedicated tenant whose entire captured order history consists of closed manual registrations by one creator under one membership. Supply a separately reviewed `RegistrationHistoryV1` containing an ordered tuple of unique `ClosedOrderV1` records. Retain that manifest independently. No provider receives an order.
+
+1. Use `snapshot_history(source, approved)` on a frozen disposable copy. The full tenant order count and every approved ID must reconcile in the same read-only snapshot. Any extra, missing, open, externally referenced or unapproved row blocks capture. Each canonical domain may appear only once.
+2. Preview with `stage_history(db, batch, approved)` inside a caller-owned transaction. Use only an empty order history or an exact replay on an isolated destination. Every order requires the same original inactive owner mapping and its own seed audit. A different action on the same resource, a nil actor, split operator identities or a stray seed audit requires investigation. Preserve existing rows and stop on any discrepancy.
+3. In a separate rehearsal transaction pass `apply=True` and an independent `operator` UUID. The same offline locks and eligibility checks apply. A group savepoint protects the first insert if a later order or audit fails. Roll back the outer transaction on error. Reconcile all IDs, values and audit counts again after restore. The module never commits.
+
+The fixture covers one canceled and one failed registration. Partial target histories cannot be topped up with this operation. Membership chronology, operator provenance, completeness of the original extract and changes after capture still require independent review. Multiple creators, repeat registrations of one name, renewals, transfers, reseller and external histories remain outside this path.
+
 ## Order and project target checks
 
 Run `python -m scripts.independence.test_domain_order_seed` and `python -m scripts.independence.test_hosting_project_seed` separately. Use disposable PostgreSQL with the corresponding product and shared packages. Do not point these tests at a running installation.
@@ -266,7 +276,7 @@ Use `stage(db, source, approved)` to preview on an inactive organisation with a 
 
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or an entire eligible single-creator tenant history. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |

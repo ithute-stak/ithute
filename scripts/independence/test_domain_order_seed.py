@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from threading import Barrier
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def run():
@@ -296,6 +296,7 @@ def run():
             )
             reject(lambda: apply(db))
             db.rollback()
+        history_case(fresh, pg, approved, operator)
         ready = Barrier(2)
 
         def concurrent(_):
@@ -360,6 +361,209 @@ def run():
             engine.dispose()
     print(
         "Closed manual order v1 passed dependency, conflict, audit rollback, replay and restore"
+    )
+
+
+def history_case(fresh, pg, first, operator):
+    from sqlalchemy import select, text, func
+    from sqlalchemy.exc import IntegrityError
+    from ithute_domains import storage as m
+    from .domain_order_seed import (
+        ACTION,
+        RegistrationHistoryV1,
+        snapshot_history,
+        stage_history,
+        stage,
+    )
+    from .test_customer_profile_seed import check_visibility, reject
+
+    # Clone only this disposable fixture, before the original v1 replay race.
+    source, target, restored = [
+        fresh("history_" + key) for key in ("source", "target", "restored")
+    ]
+    for key in ("source", "target"):
+        pg("pg_dump", "-Fc", "-f", key + ".dump", "orders_" + key)
+        pg(
+            "pg_restore",
+            "--single-transaction",
+            "--exit-on-error",
+            "-d",
+            "history_" + key,
+            key + ".dump",
+        )
+    second = replace(
+        first, key=uuid4(), domain="second.invalid", years=2, status="failed"
+    )
+    approved = RegistrationHistoryV1((first, second))
+    reject(lambda: snapshot_history(source, approved))
+    with source.begin() as db:
+        db.execute(
+            text("""INSERT INTO public.domain_orders
+            SELECT :new, tenant_id, NULL, 'second.invalid', operation, 2, provider,
+                   NULL, 'failed', NULL, created_by_user_id, created_at
+            FROM public.domain_orders WHERE id=:original"""),
+            dict(new=second.key, original=first.key),
+        )
+    batch = snapshot_history(source, approved)
+    assert batch == approved and second.domain not in repr(batch)
+    for orders in (
+        (),
+        (first,),
+        (first, first),
+        (first, replace(second, domain=first.domain)),
+        (first, replace(second, tenant=uuid4())),
+        (first, replace(second, creator=uuid4())),
+        (first, replace(second, membership=uuid4())),
+        (first, replace(second, years=3)),
+    ):
+        reject(lambda: snapshot_history(source, RegistrationHistoryV1(orders)))
+    with source.begin() as db:
+        db.execute(
+            text("UPDATE public.domain_orders SET operation='renew' WHERE id=:key"),
+            dict(key=second.key),
+        )
+    reject(lambda: snapshot_history(source, approved))
+    with source.begin() as db:
+        db.execute(
+            text("UPDATE public.domain_orders SET operation='register' WHERE id=:key"),
+            dict(key=second.key),
+        )
+
+    def apply(db):
+        return stage_history(db, batch, approved, operator=operator, apply=True)
+
+    def preview(db):
+        return stage_history(db, batch, approved)
+
+    def counts(db):
+        return tuple(
+            db.scalar(select(func.count()).select_from(table))
+            for table in (m.DomainOrder, m.Audit)
+        )
+
+    check_visibility(
+        source,
+        target,
+        lambda engine: snapshot_history(engine, approved),
+        preview,
+        apply,
+    )
+    with target.begin() as db:
+        assert preview(db) == dict(source=2, matched=0, inserted=0)
+        reject(
+            lambda: stage_history(
+                db, batch, approved, operator=first.creator, apply=True
+            )
+        )
+        reject(
+            lambda: stage_history(
+                db,
+                RegistrationHistoryV1((first,)),
+                approved,
+                operator=operator,
+                apply=True,
+            )
+        )
+        assert counts(db) == (0, 0)
+        assert apply(db)["inserted"] == 2
+        assert counts(db) == (2, 2)
+        db.rollback()
+    with target.begin() as db:
+        assert counts(db) == (0, 0)
+        db.execute(
+            text("ALTER TABLE domains.audit ADD CHECK (details->>'status' <> 'failed')")
+        )
+        try:
+            apply(db)
+        except IntegrityError as error:
+            assert error.orig.sqlstate == "23514"
+            assert counts(db) == (0, 0)
+        else:
+            raise AssertionError("Second audit failure did not abort both orders")
+        db.rollback()
+    with target.begin() as db:
+        stage(db, first, first, operator=operator, apply=True)
+        reject(lambda: preview(db))
+        reject(lambda: apply(db))
+        assert counts(db) == (1, 1)
+        db.rollback()
+    with target.begin() as db:
+        db.execute(
+            m.Audit.__table__.insert().values(
+                tenant_id=first.tenant,
+                resource=uuid4(),
+                actor=operator,
+                action=ACTION,
+                details={},
+            )
+        )
+        reject(lambda: apply(db))
+        assert counts(db) == (0, 1)
+        db.rollback()
+
+    with target.begin() as db:
+        # A different audit action on the second order is history too.
+        db.execute(
+            m.Audit.__table__.insert().values(
+                tenant_id=first.tenant,
+                resource=second.key,
+                actor=operator,
+                action="receipt.reviewed",
+                details={},
+            )
+        )
+        reject(lambda: preview(db))
+        reject(lambda: apply(db))
+        assert counts(db) == (0, 1)
+        db.rollback()
+
+    barrier = Barrier(2)
+
+    def race(_):
+        with target.begin() as db:
+            barrier.wait(timeout=15)
+            return apply(db)["inserted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(race, range(2))) == [0, 2]
+    pg("pg_dump", "-Fc", "-f", "history.dump", "history_target")
+    pg(
+        "pg_restore",
+        "--single-transaction",
+        "--exit-on-error",
+        "-d",
+        "history_restored",
+        "history.dump",
+    )
+    for engine in (target, restored):
+        with engine.begin() as db:
+            assert preview(db) == apply(db) == dict(source=2, matched=2, inserted=0)
+            assert set(db.scalars(select(m.DomainOrder.id))) == {first.key, second.key}
+            assert counts(db) == (2, 2)
+            for actor in (UUID(int=0), uuid4(), first.creator):
+                with db.begin_nested() as changed:
+                    db.execute(
+                        m.Audit.__table__.update()
+                        .where(m.Audit.resource == second.key)
+                        .values(actor=actor)
+                    )
+                    reject(lambda: preview(db))
+                    reject(lambda: apply(db))
+                    changed.rollback()
+            with db.begin_nested() as changed:
+                db.execute(
+                    m.DomainOrder.__table__.update()
+                    .where(m.DomainOrder.id == second.key)
+                    .values(years=3)
+                )
+                reject(lambda: apply(db))
+                changed.rollback()
+            assert apply(db)["matched"] == 2
+    assert snapshot_history(source, approved) == batch
+    for engine in (source, target, restored):
+        engine.dispose()
+    print(
+        "Tenant history v1 passed complete inventory, partial replay, second audit rollback, race and restore"
     )
 
 
