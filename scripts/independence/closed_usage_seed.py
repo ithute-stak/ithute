@@ -1,10 +1,12 @@
-"""One explicitly paired final reading for an ended manual subscription.
+"""Explicitly reviewed readings for one ended manual subscription.
 
 The host usage table carries no subscription ID. Never infer the relationship
 from dates alone. The reviewer must supply both IDs as one private approval.
 """
 
 from dataclasses import dataclass
+from uuid import UUID
+
 from sqlalchemy import text
 
 from . import canceled_subscription_seed as subscriptions
@@ -36,6 +38,47 @@ class ClosedUsageV2:
             or batch.periods[0].end != sub.end
         ):
             raise ValueError("Expected the approved final subscription period")
+        return expected, rows
+
+
+@dataclass(frozen=True, repr=False)
+class ClosedUsageV3:
+    """Complete unbilled periods under one unchanged, independently reviewed plan."""
+
+    subscription: subscriptions.ClosedV1
+    history: usage.HistoryV1
+    # Each external association pins the subscription, reading and plan UUIDs.
+    links: tuple[tuple[UUID, UUID, UUID], ...]
+
+    def records(self):
+        sub, batch = self.subscription, self.history
+        if (
+            type(sub) is not subscriptions.ClosedV1
+            or type(batch) is not usage.HistoryV1
+        ):
+            raise ValueError("Expected reviewed history")
+        expected = sub.values()
+        rows = batch.rows()
+        if (
+            batch.tenant != sub.tenant
+            or batch.name != sub.organisation
+            or batch.cutoff != sub.captured
+            or sub.updated < sub.end
+            or len(batch.periods) < 2
+            or batch.periods[0].start != sub.created
+            or batch.periods[-1].start != sub.start
+            or batch.periods[-1].end != sub.end
+            or type(self.links) is not tuple
+            or len(self.links) != len(batch.periods)
+        ):
+            raise ValueError("Complete subscription history required")
+        for part, link in zip(batch.periods, self.links, strict=True):
+            if (
+                type(link) is not tuple
+                or not all(type(key) is UUID for key in link)
+                or link != (sub.subscription, part.id, sub.plan)
+            ):
+                raise ValueError("Unapproved subscription reading")
         return expected, rows
 
 
@@ -76,7 +119,7 @@ def _present(db, approval, expected, rows, *, source):
 def stage(db, source, approval, *, apply=False):
     """Check both histories under the same snapshot and insert neither or both."""
     if (
-        type(approval) is not ClosedUsageV2
+        type(approval) not in (ClosedUsageV2, ClosedUsageV3)
         or type(apply) is not bool
         or source.dialect.name != "postgresql"
         or not source.hide_parameters
@@ -95,7 +138,10 @@ def stage(db, source, approval, *, apply=False):
         db.execute(text("SET LOCAL lock_timeout='5s'"))
         for conn, origin in ((src, True), (db, False)):
             subscriptions._check_dependencies(
-                conn, approval.subscription, origin=origin
+                conn,
+                approval.subscription,
+                origin=origin,
+                unchanged_since_creation=type(approval) is ClosedUsageV3,
             )
             usage._check_dependencies(conn, approval.history, origin)
             if not origin:
@@ -109,8 +155,9 @@ def stage(db, source, approval, *, apply=False):
         db.execute(
             text("SELECT set_config('lock_timeout',:old,true)"), dict(old=timeout)
         )
+        count = 1 + len(rows)
         return dict(
-            source=2,
-            matched=2 if matched else 0,
-            inserted=2 if apply and not matched else 0,
+            source=count,
+            matched=count if matched else 0,
+            inserted=count if apply and not matched else 0,
         )

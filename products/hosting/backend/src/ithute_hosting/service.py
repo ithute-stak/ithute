@@ -2,13 +2,12 @@
 
 import json
 import re
-from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Callable
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .databases import Databases, _safe_git_source
 from .metering import database_decision, hosting_usage, plan_meter, project_usage, usage_snapshot
@@ -85,20 +84,20 @@ def project(db, tenant_id, project_id, *, lock=False):
 
 
 def audit(db, current, action, resource, resource_id, tenant_id, metadata):
-    db.add(
-        Audit(
-            tenant_id=tenant_id,
-            actor=current.id,
-            action=action,
-            resource=resource,
-            resource_id=UUID(str(resource_id)),
-            details=json.dumps(metadata, sort_keys=True),
-        )
+    event = Audit(
+        tenant_id=tenant_id,
+        actor=current.id,
+        action=action,
+        resource=resource,
+        resource_id=UUID(str(resource_id)),
+        details=json.dumps(metadata, sort_keys=True),
     )
+    db.add(event)
+    return event
 
 
 def database_audit(db, current, tenant_id, action, resource, key, metadata):
-    audit(db, current, action, resource, key, tenant_id, metadata)
+    return audit(db, current, action, resource, key, tenant_id, metadata)
 
 
 def check_source(repository, branch):
@@ -292,11 +291,14 @@ def cancel_reservation(db, tenant, actor, change):
             or row.failure_message is not None
             or any(getattr(row, key) != value for key, value in change.model_dump().items())):
         raise HTTPException(409, "Reservation no longer available")
-    _check_provision_history(db, row, outcome=None)
+    completed = _check_provision_history(db, row, outcome=None)
     row.status = "cancelled"
-    row.completed_at = datetime.now(timezone.utc)
-    database_audit(db, actor, tenant, "hosting.database.cancelled", "hosting_database",
-                   row.id, {"storage_mb": row.storage_mb, "engine": row.engine})
+    row.completed_at = completed
+    event = database_audit(
+        db, actor, tenant, "hosting.database.cancelled", "hosting_database",
+        row.id, {"storage_mb": row.storage_mb, "engine": row.engine},
+    )
+    event.recorded_at = completed
     db.flush()
     return {"id": row.id, "tenant_id": tenant, "status": row.status,
             "database_name": row.database_name, "storage_mb": row.storage_mb}
@@ -333,7 +335,17 @@ def _check_provision_history(db, row, outcome):
         .execution_options(populate_existing=True)
     ).all()
     created = [event for event in events if event.action == "hosting.database.create"]
-    if len(created) != 1 or created[0].actor != row.created_by_user_id:
+    # PostgreSQL transaction time can predate the row we waited to lock.
+    # Capture one instant under lock for validation, completion and its audit.
+    postgres = db.get_bind().dialect.name == "postgresql"
+    observed = db.scalar(select(func.clock_timestamp() if postgres else func.now()))
+    if (
+        len(created) != 1
+        or created[0].actor != row.created_by_user_id
+        or not row.created_at <= created[0].recorded_at <= observed
+        or (row.claimed_at is not None
+            and not created[0].recorded_at <= row.claimed_at <= observed)
+    ):
         raise conflict
 
     def unique_fields(pairs):
@@ -386,21 +398,25 @@ def _check_provision_history(db, row, outcome):
             for value in (row.completed_at, row.internal_host, row.failure_message)
         ):
             raise conflict
-        return
+        return observed
     if outcome is None:
         raise conflict
     results = [
         event for event in events if event.action == "hosting.database." + outcome
     ]
+    earliest = row.claimed_at or created[0].recorded_at
     failure = "Provisioning failed" if outcome == "failed" else None
     if (
         len(events) != 2
         or len(results) != 1
         or results[0].details != json.dumps({"node_id": str(row.node_id)})
         or row.completed_at is None
+        or not earliest <= row.completed_at <= observed
+        or not earliest <= results[0].recorded_at <= observed
         or row.failure_message != failure
     ):
         raise conflict
+    return observed
 
 
 def reconcile_provision(db, tenant, actor, receipt: ProvisionReceipt):
@@ -455,14 +471,14 @@ def reconcile_provision(db, tenant, actor, receipt: ProvisionReceipt):
     outcome = "ready" if receipt.ready else "failed"
     if row.status != "queued" and (row.status != outcome or row.internal_host != host):
         raise HTTPException(409, "Provision outcome already recorded")
-    _check_provision_history(db, row, outcome)
+    completed = _check_provision_history(db, row, outcome)
     if row.status == outcome:
         return outcome
     row.status = outcome
     row.internal_host = host
-    row.completed_at = datetime.now(timezone.utc)
+    row.completed_at = completed
     row.failure_message = None if receipt.ready else "Provisioning failed"
-    database_audit(
+    event = database_audit(
         db,
         actor,
         tenant,
@@ -471,5 +487,6 @@ def reconcile_provision(db, tenant, actor, receipt: ProvisionReceipt):
         row.id,
         {"node_id": str(receipt.node_id)},
     )
+    event.recorded_at = completed
     db.flush()
     return outcome

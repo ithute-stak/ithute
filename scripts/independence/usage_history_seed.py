@@ -9,7 +9,7 @@ from sqlalchemy import inspect, select, text
 from ithute_billing.models import UsageSnapshot
 from ithute_billing.usage import Usage
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import deployment
+from .target_contract import require_product_store
 from .source_contract import freeze_source, require_current_target, require_keys
 
 TABLE = UsageSnapshot.__table__
@@ -95,17 +95,17 @@ class HistoryV1:
 
 def _check_dependencies(db, batch, source):
     schema = "public" if source else "billing"
+    if not source:
+        # Take the directory locks first, in the same order as the paired
+        # subscription rehearsal. Both preview and apply already pin the target.
+        require_product_store(db, "billing", organisations, apply=True)
     tables = {
         "usage_snapshots",
         "billing_invoices",
         "billing_payment_events",
         "tenant_subscriptions",
     }
-    parents = (
-        ["public.tenants"]
-        if source
-        else ["product_login.deployment", "product_login.organisations"]
-    )
+    parents = ["public.tenants"] if source else []
     names = sorted([schema + "." + t for t in tables] + parents)
     mode = "ACCESS SHARE" if source else "SHARE ROW EXCLUSIVE"
     # All identifiers are constant. Never inspect financial or provider payloads.
@@ -199,7 +199,7 @@ def _check_dependencies(db, batch, source):
         if parent != [(batch.name,)]:
             raise ValueError("Unverified usage owner")
     else:
-        if list(db.scalars(select(deployment.c.product))) != ["billing"] or db.execute(
+        if db.execute(
             select(organisations.c.name, organisations.c.active).where(
                 organisations.c.tenant == str(batch.tenant)
             )

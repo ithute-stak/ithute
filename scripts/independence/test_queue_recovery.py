@@ -12,7 +12,7 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from fastapi.testclient import TestClient
-    from sqlalchemy import select, text
+    from sqlalchemy import func, select, text
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import sessionmaker
     from ithute_shared import ProductSession
@@ -70,7 +70,11 @@ def run():
                 db.execute(Account.__table__.insert(), [
                     {"tenant_id": tenant}, {"tenant_id": other},
                 ])
-            with client(newer) as http:
+            # Begin the reviewer transaction before a separate writer submits
+            # its request. READ COMMITTED can see that request after the lock
+            # wait, even though transaction_timestamp() still predates it.
+            with newer.connect() as waiting, client(newer) as http:
+                started = waiting.scalar(select(func.now()))
                 for code, action, _ in pairs:
                     r = http.post(
                         path + "/request", headers={"Authorization": "Bearer request"},
@@ -78,6 +82,18 @@ def run():
                     )
                     assert r.status_code == 200 and r.json()["status"] == "pending"
                 before = snapshot(newer)
+                with client(waiting) as delayed:
+                    assert post(delayed, *pairs[0]).status_code == 200
+                    created = waiting.scalar(
+                        select(QueueReview.created_at).filter_by(queue_id="AB123")
+                    )
+                    decided = waiting.scalar(
+                        select(Audit.created_at).filter_by(action="queue.approved")
+                    )
+                    assert started < created <= decided
+                    assert post(delayed, *pairs[0]).status_code == 200
+                waiting.rollback()
+                assert snapshot(newer) == before
                 execute("pg_dump", "-Fc", "-f", "review.dump", "review_source")
                 execute("pg_restore", "-e", "-1", "-d", "review_restore", "review.dump")
                 assert snapshot(older) == before
@@ -87,6 +103,43 @@ def run():
                         status=decision, dispatched=False,
                     )
             after = snapshot(newer)
+
+            # A consistent request/audit pair can still be too late to approve.
+            # Exercise a damaged restore without altering the baseline backup.
+            damaged = fresh("review_clock")
+            try:
+                execute("pg_restore", "-e", "-1", "-d", "review_clock", "review.dump")
+                with sessionmaker(damaged).begin() as db:
+                    request = db.get(QueueReview, (tenant, key, "AB123"))
+                    audit = db.scalars(select(Audit).filter_by(resource="AB123")).one()
+                    request.created_at += timedelta(days=1)
+                    audit.created_at = request.created_at
+                changed = snapshot(damaged)
+                with client(damaged) as http:
+                    headers = {"Authorization": "Bearer review"}
+                    assert post(http, *pairs[0]).status_code == 409
+                    assert http.get(path, headers=headers).status_code == 409
+                    url = f"{path}/{key}/AB123/retry"
+                    assert http.get(url + "/status", headers=headers).status_code == 409
+                    assert http.get(
+                        url + "/receipt", headers={"Authorization": "Bearer request"}
+                    ).status_code == 409
+                    valid = f"{path}/{key}/CD456/delete/status"
+                    assert http.get(valid, headers=headers).json()["status"] == "pending"
+                assert snapshot(damaged) == changed
+                with sessionmaker(damaged).begin() as db:
+                    request = db.get(QueueReview, (tenant, key, "AB123"))
+                    db.add(Audit(
+                        tenant_id=tenant, actor=reviewer, resource=f"{key}/CD456/delete",
+                        action="queue.rejected", created_at=request.created_at,
+                    ))
+                changed = snapshot(damaged)
+                with client(damaged, offline=True) as http:
+                    assert http.get(valid, headers=headers).status_code == 409
+                    assert post(http, *pairs[1]).status_code == 409
+                assert snapshot(damaged) == changed
+            finally:
+                damaged.dispose()
 
             # Pin synthetic event IDs and times to the expected actors and outcomes.
             items = []
@@ -268,7 +321,9 @@ def run():
             execute("pg_dump", "-Fc", "-f", "new.dump", "review_source")
             execute("pg_restore", "-e", "-1", "-d", "history_new", "new.dump")
             execute("pg_restore", "-e", "-1", "-d", "history_old", "review.dump")
-            at = max(item.decided_at for item in approved) + timedelta(minutes=1)
+            with history_source.connect() as db:
+                at = db.scalar(select(func.clock_timestamp()))
+            assert at > max(item.decided_at for item in approved)
             pending = PendingV2(
                 tenant, uuid4(), first.queue_id, "delete", requester, at, uuid4()
             )

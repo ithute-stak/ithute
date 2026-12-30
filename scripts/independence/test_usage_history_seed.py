@@ -8,6 +8,23 @@ from unittest.mock import patch
 from uuid import uuid4
 
 
+def check_inactive_lock(target):
+    """A second writer must not activate the tenant before the caller finishes."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+    from ithute_shared.login.organisations import organisations
+
+    with target.begin() as other:
+        other.execute(text("SET LOCAL lock_timeout = '150ms'"))
+        try:
+            other.execute(organisations.update().values(active=True))
+        except OperationalError as error:
+            assert error.orig.sqlstate == "55P03"
+            other.rollback()
+        else:
+            raise AssertionError("Billing tenant could be activated during staging")
+
+
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -130,6 +147,12 @@ def run():
             reject_both(db, replace(history, cutoff=start))
             reject_both(db, replace(history, tenant=other))
             assert seed.stage(db, source, history, apply=True)["inserted"] == 3
+            check_inactive_lock(target)
+            db.rollback()
+        with target.begin() as db:
+            db.execute(text("ALTER TABLE product_login.organisations DROP CONSTRAINT organisations_pkey"))
+            reject_both(db)
+            assert db.scalar(count) == 0
             db.rollback()
         with target.begin() as db:
             assert db.scalar(count) == 0
@@ -227,6 +250,7 @@ def run():
                 "UPDATE billing.usage_snapshots SET domains=domains+1",
                 "ALTER TABLE billing.billing_invoices ENABLE ROW LEVEL SECURITY",
                 "UPDATE product_login.organisations SET active=true",
+                "ALTER TABLE product_login.deployment DROP CONSTRAINT deployment_pkey",
                 "ALTER TABLE billing.usage_snapshots ADD COLUMN extra int",
                 "CREATE TABLE unreviewed(link uuid REFERENCES billing.usage_snapshots)",
             ):

@@ -1928,6 +1928,7 @@ def reviewed_hosting(original):
     """Replay synthetic placement evidence against a separate restored store."""
     from concurrent.futures import ThreadPoolExecutor
     from dataclasses import replace
+    from datetime import timedelta
     from threading import Barrier
     from fastapi import HTTPException
     from sqlalchemy.orm import sessionmaker
@@ -1995,6 +1996,19 @@ def reviewed_hosting(original):
             refuse(db, late, 409)
             refuse(db, replace(receipt, tenant_id=uuid4()), 404)
             refuse(db, replace(receipt, hostname="other.invalid"), 409)
+        for field in ("claimed_at", "completed_at", "recorded_at"):
+            with sessions() as db:
+                database = db.get(HostingDatabase, receipt.database_id)
+                result = db.scalars(
+                    select(Audit).filter_by(
+                        resource_id=receipt.database_id, action="hosting.database.ready"
+                    )
+                ).one()
+                event = result if field == "recorded_at" else database
+                setattr(event, field, database.created_at - timedelta(seconds=1))
+                db.flush()
+                refuse(db, receipt, 409)
+                db.rollback()
         with sessions() as db:
             # Prime the identity map before moving the synthetic project.
             stale = db.get(HostingProject, receipt.project_id)

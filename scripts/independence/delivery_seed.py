@@ -96,25 +96,41 @@ def _check_store(db, manifest, status, *, writing=False):
     """)).all()
     if set(actual) != {(name, True) for name in expected}:
         raise ValueError("Unexpected or filtered document store")
-    # The three staged tables must retain the restrictive issuer references.
+    # Also inspect dependencies of the empty related tables and incoming
+    # references from outside the archive. Never attach unrelated history.
     links = db.execute(
         text("""
-        SELECT child.relname, parent.oid='business_documents.mailboxes'::regclass,
-               fk.attname, pk.attname, f.convalidated, f.confdeltype
+        SELECT cn.nspname || '.' || child.relname, pn.nspname || '.' || parent.relname,
+               fk.attname, pk.attname, f.confdeltype,
+               f.convalidated AND NOT f.condeferrable AND f.confupdtype='a'
+                 AND f.confmatchtype='s' AND cardinality(f.conkey)=1
         FROM pg_catalog.pg_constraint f
         JOIN pg_catalog.pg_class child ON child.oid=f.conrelid
+        JOIN pg_catalog.pg_namespace cn ON cn.oid=child.relnamespace
         JOIN pg_catalog.pg_class parent ON parent.oid=f.confrelid
-        JOIN pg_catalog.pg_attribute fk ON fk.attrelid=child.oid AND fk.attnum=ANY(f.conkey)
+        JOIN pg_catalog.pg_namespace pn ON pn.oid=parent.relnamespace
+        JOIN pg_catalog.pg_attribute fk ON fk.attrelid=child.oid AND fk.attnum=f.conkey[1]
         JOIN pg_catalog.pg_attribute pk ON pk.attrelid=parent.oid AND pk.attnum=f.confkey[1]
-        WHERE f.contype='f' AND child.relnamespace='business_documents'::regnamespace
-          AND child.relname=ANY(CAST(:tables AS text[]))
-    """),
-        {"tables": [t.name for t in history]},
-    ).all()
-    if len(links) != len(history) or set(links) != {
-        (t.name, True, "mailbox_id", "id", True, "r") for t in history
-    }:
-        raise ValueError("Missing or ambiguous issuer constraints")
+        WHERE f.contype='f' AND (child.relnamespace='business_documents'::regnamespace
+                             OR parent.relnamespace='business_documents'::regnamespace)
+    """)
+    )
+    delete_modes = {None: "a", "RESTRICT": "r", "CASCADE": "c"}
+    declared = [
+        (
+            table.fullname,
+            fk.referred_table.fullname,
+            element.parent.name,
+            element.column.name,
+            delete_modes[fk.ondelete],
+            True,
+        )
+        for table in expected.values()
+        for fk in table.foreign_key_constraints
+        for element in fk.elements
+    ]
+    if sorted(tuple(link) for link in links) != sorted(declared):
+        raise ValueError("Missing or unexpected document dependency")
     catalog = inspect(db)
     unique = {
         tuple(c["column_names"])

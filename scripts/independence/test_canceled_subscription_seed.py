@@ -7,7 +7,7 @@ from threading import Barrier
 from uuid import uuid4
 
 
-def exercise(*, paired):
+def exercise(*, paired, multiple=False):
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import func, select, text
@@ -21,6 +21,7 @@ def exercise(*, paired):
     from .canceled_subscription_seed import ClosedV1, TARGET, stage
     from .rehearse import disposable
     from .test_customer_profile_seed import reject
+    from .test_usage_history_seed import check_inactive_lock
 
     with disposable() as (fresh, pg):
         source, target, restored = [
@@ -144,7 +145,10 @@ def exercise(*, paired):
             assert db.scalar(count) == 0
         if paired:
             try:
-                verify_pair(source, target, restored, approved, pg)
+                if multiple:
+                    verify_series(source, target, restored, approved, pg)
+                else:
+                    verify_pair(source, target, restored, approved, pg)
             finally:
                 for engine in (source, target, restored):
                     engine.dispose()
@@ -182,6 +186,7 @@ def exercise(*, paired):
             assert db.scalar(count) == 0
             assert db.scalar(text("SHOW lock_timeout")) == "2s"
             assert stage(db, source, approved, apply=True)["inserted"] == 1
+            check_inactive_lock(target)
             assert db.scalar(text("SHOW lock_timeout")) == "2s"
             db.rollback()
         with target.begin() as db:
@@ -294,6 +299,8 @@ def exercise(*, paired):
                 )
                 assert service.get_subscription(db, uuid4()) is None
             for statement in (
+                text("ALTER TABLE product_login.organisations DROP CONSTRAINT organisations_pkey"),
+                text("ALTER TABLE product_login.deployment DROP CONSTRAINT deployment_pkey"),
                 organisations.update().values(active=True),
                 TARGET.update().values(status="active"),
                 TARGET.update().values(tenant_id=uuid4()),
@@ -336,6 +343,7 @@ def verify_pair(source, target, restored, approved, pg):
     from . import closed_usage_seed as combined, canceled_subscription_seed as sub
     from . import usage_history_seed as usage
     from .test_customer_profile_seed import reject
+    from .test_usage_history_seed import check_inactive_lock
     from .rehearse import snapshot
 
     tenant = approved.tenant
@@ -410,10 +418,12 @@ def verify_pair(source, target, restored, approved, pg):
         reject(lambda: combined.stage(db, source, pair, apply=1))
         reject(lambda: combined.stage(db, target, pair, apply=True))
         assert combined.stage(db, source, pair, apply=True)["inserted"] == 2
+        check_inactive_lock(target)
         db.rollback()
     assert snapshot(target) == initial
 
     for partial in (
+        text("ALTER TABLE product_login.organisations DROP CONSTRAINT organisations_pkey"),
         sub.TARGET.insert().values(**approved.values()),
         usage.TABLE.insert().values(**history.rows()[final.id]),
         draft_history.insert().values(
@@ -539,9 +549,191 @@ def verify_pair(source, target, restored, approved, pg):
     )
 
 
+def verify_series(source, target, restored, original, pg):
+    from sqlalchemy import select, text
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+    from ithute_billing.service import Billing
+    from ithute_billing.usage import Usage
+    from ithute_shared.login.organisations import organisations
+    from . import billing_plan_seed as plans, canceled_subscription_seed as sub
+    from . import closed_usage_seed as combined, usage_history_seed as usage
+    from .rehearse import snapshot
+    from .test_customer_profile_seed import reject
+    from .test_usage_history_seed import check_inactive_lock
+
+    tenant = original.tenant
+    span = original.end - original.start
+    end = original.start + 3 * span
+    approved = replace(
+        original,
+        start=end - span,
+        end=end,
+        updated=end,
+        captured=end + timedelta(days=1),
+    )
+    periods = tuple(
+        usage.PeriodV1(
+            uuid4(),
+            Usage(tenant, i + 1, 2, 2**35 + i, 2, 3, 11, 4, 5, 9),
+            original.start + i * span,
+            original.start + (i + 1) * span,
+            original.start + (i + 1) * span + timedelta(minutes=5),
+        )
+        for i in range(3)
+    )
+    history = usage.HistoryV1(tenant, approved.organisation, approved.captured, periods)
+    links = tuple((approved.subscription, p.id, approved.plan) for p in periods)
+    series = combined.ClosedUsageV3(approved, history, links)
+    assert approved.organisation not in repr(series)
+    rows = history.rows()
+    with source.begin() as db:
+        db.execute(
+            text("""UPDATE public.tenant_subscriptions SET current_period_start=:start,
+                current_period_end=:end, updated_at=:end WHERE id=:id"""),
+            dict(start=approved.start, end=end, id=approved.subscription),
+        )
+        db.execute(
+            text(
+                """INSERT INTO public.usage_snapshots VALUES
+                (:id,:tenant_id,:mailboxes,:domains,:storage_bytes,:api_keys,:hosted_projects,
+                 :hosting_storage_bytes,:hosting_database_count,:hosting_database_storage_bytes,
+                 :hosting_source_storage_bytes,:period_start,:period_end,:captured_at)"""
+            ),
+            list(reversed(rows.values())),
+        )
+
+    def challenge(db, evidence=series):
+        for apply in (False, True):
+            reject(lambda: combined.stage(db, source, evidence, apply=apply))
+
+    initial = snapshot(target)
+    frozen = snapshot(source)
+    first, middle, last = periods
+    with target.begin() as db:
+        assert combined.stage(db, source, series) == dict(
+            source=4, matched=0, inserted=0
+        )
+        challenge(db, combined.ClosedUsageV2(approved, history))
+        challenge(
+            db, combined.ClosedUsageV2(approved, replace(history, periods=(last,)))
+        )
+        for changed in (
+            links[:-1],
+            links[::-1],
+            (links[0], links[0], links[2]),
+            ((uuid4(), first.id, approved.plan), *links[1:]),
+            ((approved.subscription, first.id, uuid4()), *links[1:]),
+        ):
+            challenge(db, replace(series, links=changed))
+        for changed in (
+            replace(history, periods=(first, last)),
+            replace(history, periods=(first, replace(middle, id=first.id), last)),
+            replace(history, periods=(first, replace(middle, end=end), last)),
+            replace(
+                history,
+                periods=(
+                    first,
+                    replace(middle, usage=replace(middle.usage, domains=8)),
+                    last,
+                ),
+            ),
+            replace(history, tenant=uuid4()),
+        ):
+            challenge(db, replace(series, history=changed))
+        assert combined.stage(db, source, series, apply=True)["inserted"] == 4
+        check_inactive_lock(target)
+        db.rollback()
+    assert snapshot(target) == initial
+
+    # A re-approved digest cannot turn a later plan edit into historical terms.
+    with source.begin() as db:
+        db.execute(plans.SOURCE.update().values(updated_at=original.end))
+    catalog = plans.snapshot(source, [(approved.plan, approved.code)])
+    with target.begin() as db:
+        db.execute(plans.TARGET.update().values(updated_at=original.end))
+        changed = replace(approved, plan_digest=catalog.approval())
+        challenge(db, replace(series, subscription=changed))
+        db.rollback()
+    with source.begin() as db:
+        db.execute(plans.SOURCE.update().values(updated_at=original.start))
+        db.execute(
+            text(
+                "INSERT INTO billing_invoices(id,tenant_id,usage_snapshot_id) VALUES(:id,:t,:u)"
+            ),
+            dict(id=uuid4(), t=tenant, u=middle.id),
+        )
+    with target.begin() as db:
+        challenge(db)
+    with source.begin() as db:
+        db.execute(
+            text("DELETE FROM billing_invoices WHERE usage_snapshot_id=:id"),
+            dict(id=middle.id),
+        )
+    assert snapshot(source) == frozen
+    with target.begin() as db:
+        db.execute(sub.TARGET.insert().values(**approved.values()))
+        db.execute(usage.TABLE.insert(), [rows[first.id], rows[last.id]])
+        challenge(db)
+        db.rollback()
+    with target.begin() as db:
+        db.execute(
+            text("ALTER TABLE billing.usage_snapshots ADD CHECK (mailboxes < 3)")
+        )
+        try:
+            combined.stage(db, source, series, apply=True)
+        except IntegrityError:
+            pass
+        else:
+            raise AssertionError("Failed final period was ignored")
+        assert db.execute(select(sub.TARGET)).first() is None
+        assert db.execute(select(usage.TABLE)).first() is None
+        db.rollback()
+    assert snapshot(target) == initial
+    gate = Barrier(2)
+
+    def stage(_):
+        with target.begin() as db:
+            gate.wait(timeout=15)
+            return combined.stage(db, source, series, apply=True)["inserted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(stage, range(2))) == [0, 4]
+    pg("pg_dump", "-Fc", "-f", "series.dump", "closed_target")
+    pg("pg_restore", "-1", "-e", "-d", "closed_restore", "series.dump")
+    baseline = snapshot(target)
+    for engine in (target, restored):
+        with engine.begin() as db:
+            assert combined.stage(db, source, series, apply=True) == dict(
+                source=4, matched=4, inserted=0
+            )
+            assert (
+                dict(db.execute(select(sub.TARGET)).mappings().one())
+                == approved.values()
+            )
+            assert {
+                r.id: dict(r) for r in db.execute(select(usage.TABLE)).mappings()
+            } == rows
+            assert db.scalar(select(organisations.c.active)) is False
+        with Session(engine) as db:
+            decision = Billing(lambda *_: {}).entitlement_decision(
+                db, tenant, "mailbox"
+            )
+            assert (
+                not decision["allowed"]
+                and decision["reason"] == "Subscription is canceled"
+            )
+        assert snapshot(engine) == baseline
+    assert snapshot(source) == frozen
+    print(
+        "Closed usage v3 passed three periods, explicit links, rollback, race, restore and denial"
+    )
+
+
 def run():
     exercise(paired=False)
     exercise(paired=True)
+    exercise(paired=True, multiple=True)
 
 
 if __name__ == "__main__":

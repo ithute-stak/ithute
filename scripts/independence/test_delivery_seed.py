@@ -18,7 +18,7 @@ def run():
     from ithute_shared import ProductSession
     from ithute_business_documents import create_app
     from sqlalchemy import select, text
-    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.exc import IntegrityError, OperationalError
     from sqlalchemy.orm import sessionmaker
     from ithute_business_documents import storage
     from ithute_business_documents.service import BusinessDocuments
@@ -174,10 +174,44 @@ def run():
             db.execute(text("SET LOCAL lock_timeout = '2s'"))
             assert apply(db)["inserted"] == 2
             check_product_pin(target)
+            # Hold the staged transaction open. Another connection must not
+            # be able to activate any of the three ownership records.
+            for activation in (
+                organisations.update().values(active=True),
+                accounts.update().values(active=True),
+                storage.Owner.__table__.update().values(status="active"),
+            ):
+                with target.begin() as other:
+                    other.execute(text("SET LOCAL lock_timeout = '150ms'"))
+                    try:
+                        other.execute(activation)
+                    except OperationalError as error:
+                        assert error.orig.sqlstate == "55P03"
+                        other.rollback()
+                    else:
+                        raise AssertionError("Concurrent activation was possible")
             assert db.scalar(text("SHOW lock_timeout")) == "2s"
             assert _read(db, 2) == rows
             db.rollback()
         for mutation in (
+            text(
+                "CREATE TABLE public.unreviewed (note uuid REFERENCES "
+                "business_documents.imail_archive(id))"
+            ),
+            text(
+                "ALTER TABLE business_documents.imail_archive ALTER CONSTRAINT "
+                "imail_archive_mailbox_id_fkey DEFERRABLE INITIALLY DEFERRED"
+            ),
+            text(
+                "ALTER TABLE business_documents.imail_series "
+                "DROP CONSTRAINT imail_series_mailbox_id_fkey, "
+                "ADD FOREIGN KEY (mailbox_id) REFERENCES business_documents.mailboxes(id) "
+                "ON DELETE RESTRICT ON UPDATE CASCADE"
+            ),
+            text(
+                "ALTER TABLE business_documents.imail_reviews "
+                "DROP CONSTRAINT imail_reviews_document_fkey"
+            ),
             text(
                 "ALTER TABLE business_documents.imail_activity DROP CONSTRAINT imail_activity_mailbox_id_fkey"
             ),
@@ -200,6 +234,7 @@ def run():
         ):
             with target.begin() as db:
                 db.execute(mutation)
+                reject(lambda: stage(db, source, approval, decrypt))
                 reject(lambda: apply(db))
                 db.rollback()
         with target.begin() as db:
@@ -337,6 +372,22 @@ def run():
                 db.rollback()
             with engine.begin() as db:
                 assert _read(db, 2) == rows
+        with source.begin() as db:
+            db.execute(text(
+                "ALTER TABLE business_documents.imail_activity ALTER CONSTRAINT "
+                "imail_activity_mailbox_id_fkey DEFERRABLE"
+            ))
+        with target.begin() as db:
+            reject(lambda: stage(db, source, approval, decrypt))
+            reject(lambda: apply(db))
+            assert _read(db, 2) == rows
+        with source.begin() as db:
+            db.execute(text(
+                "ALTER TABLE business_documents.imail_activity ALTER CONSTRAINT "
+                "imail_activity_mailbox_id_fkey NOT DEFERRABLE"
+            ))
+        with target.begin() as db:
+            assert apply(db)["matched"] == 2
         with source.begin() as db:
             db.execute(text("CREATE TABLE public.unrelated (id uuid PRIMARY KEY)"))
         with target.begin() as db:

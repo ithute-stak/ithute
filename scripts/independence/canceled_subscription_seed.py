@@ -8,7 +8,7 @@ from sqlalchemy import inspect, select, text
 
 from ithute_billing.models import TenantSubscription, SubscriptionStatus
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import deployment
+from .target_contract import require_product_store
 from . import billing_plan_seed as plans
 from .source_contract import freeze_source, require_current_target, require_keys
 
@@ -94,10 +94,10 @@ def require_subscription_shape(db, *, origin):
             )
         )
     else:
+        require_product_store(db, "billing", organisations, apply=True)
         db.execute(
             text(
-                """LOCK TABLE ONLY product_login.deployment, ONLY product_login.organisations,
-                    ONLY billing.billing_plans, ONLY billing.tenant_subscriptions,
+                """LOCK TABLE ONLY billing.billing_plans, ONLY billing.tenant_subscriptions,
                     ONLY billing.billing_invoices, ONLY billing.billing_payment_events,
                     ONLY billing.usage_snapshots IN SHARE ROW EXCLUSIVE MODE"""
             )
@@ -114,11 +114,8 @@ def require_subscription_shape(db, *, origin):
             "billing_plans",
         )
     ]
-    tables += (
-        ["public.tenants"]
-        if origin
-        else ["product_login.deployment", "product_login.organisations"]
-    )
+    if origin:
+        tables.append("public.tenants")
     visible = db.scalar(
         text("""
         SELECT count(*) FROM pg_catalog.pg_class c
@@ -241,7 +238,7 @@ def require_subscription_shape(db, *, origin):
             raise ValueError("Missing subscription identity")
 
 
-def _check_dependencies(db, approved, *, origin):
+def _check_dependencies(db, approved, *, origin, unchanged_since_creation=False):
     require_subscription_shape(db, origin=origin)
     schema = "public" if origin else "billing"
     ids = dict(tenant=approved.tenant, sub=approved.subscription)
@@ -256,8 +253,6 @@ def _check_dependencies(db, approved, *, origin):
         if parents != [(approved.organisation,)]:
             raise ValueError("Unmatched source tenant")
     else:
-        if list(db.scalars(select(deployment.c.product))) != ["billing"]:
-            raise ValueError("Wrong product")
         if db.execute(
             select(organisations.c.name, organisations.c.active).where(
                 organisations.c.tenant == str(approved.tenant)
@@ -282,6 +277,14 @@ def _check_dependencies(db, approved, *, origin):
         or batch.rows[0][:2] != (approved.plan, approved.code)
         or batch.rows[0][plans.FIELDS.index("created_at")] > approved.start
         or batch.rows[0][plans.FIELDS.index("updated_at")] > approved.captured
+        or (
+            unchanged_since_creation
+            and not (
+                batch.rows[0][plans.FIELDS.index("created_at")]
+                <= batch.rows[0][plans.FIELDS.index("updated_at")]
+                <= approved.created
+            )
+        )
         or batch.approval() != approved.plan_digest
     ):
         raise ValueError("Plan differs from approval")

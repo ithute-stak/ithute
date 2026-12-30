@@ -4,12 +4,12 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Response
 from ithute_shared import ProductSession
 from pydantic import BaseModel, Field, SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import select
 from . import storage as m
-from .service import QueueSnapshot, audit, serialize, mailbox
+from .service import QueueSnapshot, serialize, mailbox
 from .authentication import recommended_records, normalize_selector
 from .queue import _queue_id
-from .review_history import checked_states
+from .review_history import checked_states, review_clock
 
 
 class Create(BaseModel):
@@ -191,7 +191,7 @@ def install(app, access, service):
                 queue_id=key,
                 action=payload.action,
                 actor=actor.id,
-                created_at=db.scalar(select(func.now())),
+                created_at=db.scalar(select(review_clock(db))),
             )
             db.add(request)
             # Bind both rows to one database instant, even across a clock tick.
@@ -324,7 +324,13 @@ def install(app, access, service):
             }:
                 raise HTTPException(409, "Queue snapshot changed")
             state = payload.decision
-            audit(*scope, "queue." + state, "queue", resource)
+            decided_at = db.scalar(select(review_clock(db)))
+            if decided_at < request.created_at:
+                raise HTTPException(409, "Queue review history requires reconciliation")
+            db.add(m.Audit(
+                tenant_id=tenant, actor=actor.id, resource=resource,
+                action="queue." + state, created_at=decided_at,
+            ))
             db.commit()
         elif state != payload.decision:
             raise HTTPException(409, "Decision already recorded")

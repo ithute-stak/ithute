@@ -1,6 +1,7 @@
 """Recover queued Hosting reservations without contacting a provisioning agent."""
 
 from dataclasses import replace
+from datetime import timedelta
 from secrets import token_urlsafe
 from time import time
 from uuid import UUID, uuid4
@@ -132,6 +133,27 @@ def run():
                 pg("pg_restore", "-e", "-1", "-d", "cancel_" + name, "queued.dump")
                 assert snapshot(engine) == before
 
+            for offset in (-1, 1):
+                with sessionmaker(damaged).begin() as db:
+                    creation = db.scalars(select(Audit)).one()
+                    reservation = db.scalars(select(HostingDatabase)).one()
+                    original = creation.recorded_at
+                    updated = reservation.updated_at
+                    assert original == reservation.created_at
+                    creation.recorded_at += timedelta(days=offset)
+                    if offset > 0:
+                        reservation.created_at = creation.recorded_at
+                shifted = snapshot(damaged)
+                with connect(damaged) as client:
+                    assert client.post(cancel, headers=headers, json=review).status_code == 409
+                    assert client.get(prefix + "/usage", headers=headers).json() == usage
+                assert snapshot(damaged) == shifted
+                with sessionmaker(damaged).begin() as db:
+                    db.scalars(select(Audit)).one().recorded_at = original
+                    reservation = db.scalars(select(HostingDatabase)).one()
+                    reservation.created_at = original
+                    reservation.updated_at = updated
+                assert snapshot(damaged) == before
             with sessionmaker(damaged).begin() as db:
                 creation = db.scalars(select(Audit)).one()
                 assert (
@@ -182,7 +204,10 @@ def run():
             with sessionmaker(clean)() as db:
                 final = db.scalars(select(HostingDatabase)).one()
                 assert final.id == UUID(review["id"]) and final.completed_at is not None
+                assert final.created_at <= final.completed_at
                 entries = db.scalars(select(Audit)).all()
+                cancelled = next(e for e in entries if e.action == "hosting.database.cancelled")
+                assert cancelled.recorded_at == final.completed_at
                 assert sorted(e.action for e in entries) == [
                     "hosting.database.cancelled",
                     "hosting.database.create",

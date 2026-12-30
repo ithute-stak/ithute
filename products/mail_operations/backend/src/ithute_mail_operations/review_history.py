@@ -7,6 +7,14 @@ from sqlalchemy.orm import aliased
 from .storage import Audit, QueueReview
 
 
+def review_clock(db):
+    # PostgreSQL now() predates any wait for the tenant lock. Use a fresh
+    # database instant after that wait, including for restored history checks.
+    if db.get_bind().dialect.name == "postgresql":
+        return func.clock_timestamp()
+    return func.now()
+
+
 def checked_states(db, tenant, snapshot_id, requests):
     """Batch-check the exact same historical identities required by offline recovery."""
     if not requests:
@@ -29,7 +37,7 @@ def checked_states(db, tenant, snapshot_id, requests):
         .scalar_subquery()
     )
     evidence = (
-        select(review.queue_id, Audit.actor, Audit.action, matches)
+        select(review.queue_id, Audit.actor, Audit.action, matches, review_clock(db))
         .select_from(review)
         .join(
             Audit,
@@ -48,13 +56,14 @@ def checked_states(db, tenant, snapshot_id, requests):
         evidence = evidence.where(review.queue_id == key)
         prefix += key + "/"
     states = {}
-    for key, actor, action, count in db.execute(evidence):
+    for key, actor, action, count, observed in db.execute(evidence):
         if key not in by_key:
             continue
         row = by_key[key]
         if (
             count != 1
             or key in states
+            or row.created_at > observed
             or row.actor != actor
             or row.action not in ("retry", "delete")
             or action != "queue.review." + row.action
@@ -64,10 +73,10 @@ def checked_states(db, tenant, snapshot_id, requests):
     if states.keys() != by_key.keys():
         raise conflict
 
-    events = select(Audit).where(
+    events = select(Audit, review_clock(db)).where(
         Audit.tenant_id == tenant, Audit.resource.startswith(prefix)
     )
-    for event in db.scalars(events):
+    for event, observed in db.execute(events):
         key = event.resource.split("/", 2)[1]
         if key not in by_key:
             continue
@@ -77,7 +86,7 @@ def checked_states(db, tenant, snapshot_id, requests):
             or event.action not in ("queue.approved", "queue.rejected")
             or event.resource != f"{snapshot_id}/{key}/{request.action}"
             or event.actor == request.actor
-            or event.created_at < request.created_at
+            or not request.created_at <= event.created_at <= observed
         ):
             raise conflict
         states[key] = event.action.split(".")[1]
