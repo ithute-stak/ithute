@@ -17,6 +17,7 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
   bool busy = false;
   String? message;
   Map<String, String>? review;
+  final selected = <String>{};
 
   String describe(Map<String, dynamic> row) {
     final device = const {
@@ -33,7 +34,7 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
       throw const FormatException();
     }
     final when = DateTime.fromMillisecondsSinceEpoch(issued * 1000, isUtc: true);
-    final time = when.toIso8601String().substring(0, 16).replaceFirst('T', ' ');
+    final time = when.toIso8601String().substring(0, 19).replaceFirst('T', ' ');
     return '$device · $method · $time UTC';
   }
 
@@ -42,6 +43,7 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
     setState(() {
       busy = true;
       review = null;
+      selected.clear();
       message = null;
     });
     try {
@@ -66,6 +68,7 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
         message = 'Only this Identity session is active.';
       } else {
         review = others;
+        if (others.length == 1) selected.add(others.keys.single);
       }
     } on ProductRejected catch (e) {
       message = e.status == 404 ? 'Session management is unavailable here.'
@@ -79,27 +82,61 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
 
   Future<void> confirm() async {
     final pending = review;
-    if (busy || pending == null) return;
-    final ids = pending.keys.toList()..sort();
+    if (busy || pending == null || selected.isEmpty) return;
+    final reviewed = pending.keys.toList()..sort();
+    final ids = selected.toList()..sort();
     setState(() {
       busy = true;
       review = null;
     });
     const uncertain = 'Sign-out unconfirmed. Review active sessions again.';
     try {
-      final receipt = await widget.save({'sessions': ids});
+      final receipt = await widget.save({
+        'sessions': reviewed,
+        if (ids.length != reviewed.length) 'selected': ids,
+      });
       final revoked = (receipt['revoked'] as List).cast<String>();
       if (receipt['product'] != 'identity' || revoked.length != ids.length ||
           !ids.asMap().entries.every((entry) => revoked[entry.key] == entry.value)) {
         throw const FormatException();
       }
-      message = 'Other reviewed sessions signed out. This session stays active.';
+      message = ids.length == reviewed.length
+          ? 'Other reviewed sessions signed out. This session stays active.'
+          : 'Signed out ${ids.length} of ${reviewed.length} other sessions. '
+              'This session stays active.';
     } on ProductRejected catch (e) {
       message = e.status == 409 ? 'Sessions changed. Review the new list.' : uncertain;
     } catch (_) {
       message = uncertain;
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Iterable<Widget> choices(Map<String, String> pending) sync* {
+    // Never ask the operator to guess which identical label belongs to a device.
+    final groups = <String, List<String>>{};
+    for (final entry in pending.entries) {
+      groups.putIfAbsent(entry.value, () => <String>[]).add(entry.key);
+    }
+    for (final group in groups.entries) {
+      final ids = group.value;
+      yield CheckboxListTile(
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: Text(group.key),
+        subtitle: ids.length == 1
+            ? null
+            : Text('Select all ${ids.length} sessions with these same details.'),
+        value: selected.containsAll(ids),
+        onChanged: (value) => setState(() {
+          if (value == true) {
+            selected.addAll(ids);
+          } else {
+            selected.removeAll(ids);
+          }
+        }),
+      );
     }
   }
 
@@ -114,9 +151,30 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
         if (busy)
           const LinearProgressIndicator(semanticsLabel: 'Checking Identity sessions')
         else if (review case final pending?) ...[
-          for (final detail in pending.values) Text(detail),
-          Text('Sign out these other sessions (${pending.length})?'),
-          FilledButton(onPressed: confirm, child: const Text('Confirm sign-out')),
+          if (pending.length == 1)
+            Text(pending.values.single)
+          else ...[
+            const Text('Choose which sessions to sign out. Unchecked sessions stay active.'),
+            TextButton(
+              onPressed: () => setState(() {
+                if (selected.length == pending.length) {
+                  selected.clear();
+                } else {
+                  selected.addAll(pending.keys);
+                }
+              }),
+              child: Text(selected.length == pending.length ? 'Clear selection' : 'Select all'),
+            ),
+            ...choices(pending),
+          ],
+          Semantics(
+            liveRegion: true,
+            child: Text('${selected.length} of ${pending.length} other sessions selected'),
+          ),
+          FilledButton(
+            onPressed: selected.isEmpty ? null : confirm,
+            child: const Text('Confirm sign-out'),
+          ),
           TextButton(onPressed: () => setState(() => review = null), child: const Text('Cancel')),
         ] else
           OutlinedButton(onPressed: inspect, child: const Text('Review other sessions')),

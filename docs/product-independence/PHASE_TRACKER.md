@@ -681,6 +681,14 @@ At [6f7c189](https://github.com/ithute-stak/ithute/commit/6f7c18995b52d8ce2321a5
 
 The local [iMail recipient rehearsal](ISOLATED_OPERATIONS.md#per-recipient-imail-acceptance-v2) checked two primary recipients, one copy and one blind copy for hosted and relay mail. Each route rejected 13 inconsistent or incomplete signed decisions before reconciliation and again on replay. Expiry rolled back the change. Two simultaneous approvals produced one reconciliation and one match. These synthetic results leave provider acceptance, mailbox provenance and delivery unverified. iMail stays at 131/160. Confirm the signed iMail v1 and v2 rehearsals in the persistence job and verify all 16 workflows and 20 architecture jobs on the new SHA.
 
+## Phase 70 Selective Identity session sign-out
+
+At [fd5c8cd](https://github.com/ithute-stak/ithute/commit/fd5c8cd807106a624ea8fa28cf37fcccaa05a1f8) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52766144804) passed. The [iMail persistence job](https://github.com/ithute-stak/ithute/actions/runs/52766144804/job/163320034512) ran both signed approval versions for hosted and relay messages, including incomplete recipient evidence, rollback and replay.
+
+The local [Identity session review](ISOLATED_OPERATIONS.md#verify-the-identity-session-review) preserved the current and unchecked sessions. A concurrent decision based on an outdated list failed after restore. A forced second audit failure in the API test rolled back both selections. The two disposable restores covered nine tables each with 117 Identity and 129 Security rows. Identity remains at 121/160. This expands a local review but adds no external issuer, consent or historical ownership evidence. Verify Identity widget and Chrome coverage, the shared API suite and the restored selection race on the next SHA.
+
+In the local regression, 358 of 431 tests passed. The 73 skips were 71 Accounting PostgreSQL tests needing btree_gist and two iMail tests needing Dovecot. The isolated suite also passed 196 audience checks, session and API scope checks, 14 architecture tests and eight independence tests. The first staged shared run lacked the errors contract. Restoring the draft fixture and repeating all 66 shared tests resolved that setup error. Check the Accounting PostgreSQL and Dovecot jobs separately on the new SHA. Local Dart syntax checks do not cover widget behaviour.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

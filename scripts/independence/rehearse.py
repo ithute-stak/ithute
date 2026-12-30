@@ -1417,18 +1417,57 @@ def seed_other(product, engine):
                     assert all(recovered.resolve(value) is None for value in others)
                     assert recovered.resolve(ordinary).tenant == "synthetic"
                     assert recovered.resolve(second).tenant == "second"
-                    recovered.logout(second)
                     from ithute_shared.security.storage import events
 
-                    with restored.connect() as db:
-                        refs = db.scalars(
-                            select(events.c.reference).where(
-                                events.c.tenant == "synthetic",
-                                events.c.actor == "subject",
-                                events.c.action == "session.revoked",
+                    def revoked_ids():
+                        with restored.connect() as db:
+                            refs = db.scalars(
+                                select(events.c.reference).where(
+                                    events.c.tenant == "synthetic",
+                                    events.c.actor == "subject",
+                                    events.c.action == "session.revoked",
+                                )
                             )
+                            return sorted(refs)
+
+                    assert revoked_ids() == reviewed
+
+                    # Two different device choices from the same snapshot must
+                    # never combine into an unreviewed sign-out of both devices.
+                    targets = {}
+                    for _ in range(2):
+                        chosen_token = recovered.local("synthetic", "fixture@example.org", secret)["token"]
+                        own = client.get(endpoint + "sessions", headers=headers(chosen_token)).json()
+                        (device_id,) = (row["id"] for row in own if row["current"])
+                        targets[device_id] = chosen_token
+                    rows = client.get(endpoint + "sessions", headers=active).json()
+                    inventory = sorted(row["id"] for row in rows if not row["current"])
+                    assert len(inventory) == 2 and inventory == sorted(targets)
+                    barrier = Barrier(2)
+
+                    def select_one(device):
+                        barrier.wait(timeout=15)
+                        return client.post(
+                            endpoint + "sign-out-others",
+                            headers=active,
+                            json={"sessions": inventory, "selected": [device]},
                         )
-                        assert sorted(refs) == reviewed
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        replies = list(pool.map(select_one, inventory))
+                    assert sorted(x.status_code for x in replies) == [200, 409]
+                    index = next(i for i, x in enumerate(replies) if x.status_code == 200)
+                    revoked, kept = inventory[index], inventory[1 - index]
+                    assert replies[index].json() == {
+                        "product": product, "tenant": "synthetic", "revoked": [revoked],
+                    }
+                    assert recovered.resolve(targets[revoked]) is None
+                    assert recovered.resolve(targets[kept]).tenant == "synthetic"
+                    assert recovered.resolve(ordinary).tenant == "synthetic"
+                    assert recovered.resolve(second).tenant == "second"
+                    recovered.logout(second)
+                    assert revoked_ids() == sorted([*reviewed, revoked])
+                    recovered.logout(targets[kept])
                 recovered.logout(ordinary)
 
         return reopen

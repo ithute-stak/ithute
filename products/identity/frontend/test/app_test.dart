@@ -58,6 +58,71 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  const second = <String, dynamic>{
+    'id': '00000000000000000000000000000003', 'current': false,
+    'method': 'password', 'issued': 1700000020, 'expires': 1700000620,
+    'device': 'android',
+  };
+
+  testWidgets('choose one session from a complete review on a narrow screen', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final calls = <Map<String, dynamic>>[];
+    await review(tester, [current, second, other], (payload) async {
+      calls.add(payload);
+      return {'product': 'identity', 'revoked': [second['id']]};
+    });
+    expect(find.byType(CheckboxListTile), findsNWidgets(2));
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    await press(tester, 'Select all');
+    expect(find.text('2 of 2 other sessions selected'), findsOneWidget);
+    await press(tester, 'Clear selection');
+    expect(find.text('0 of 2 other sessions selected'), findsOneWidget);
+    final choice = find.textContaining('Android · Password');
+    await tester.ensureVisible(choice);
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 2 other sessions selected'), findsOneWidget);
+    expect(calls, isEmpty);
+    await press(tester, 'Confirm sign-out');
+    expect(calls.single, {
+      'sessions': [other['id'], second['id']],
+      'selected': [second['id']],
+    });
+    expect(find.textContaining('Signed out 1 of 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await press(tester, 'Review other sessions');
+    expect(find.text('0 of 2 other sessions selected'), findsOneWidget);
+  });
+
+  testWidgets('identical device details are reviewed as a group', (tester) async {
+    final calls = <Map<String, dynamic>>[];
+    final same = <String, dynamic>{...other, 'id': second['id']};
+    await review(tester, [current, other, same], (payload) async {
+      calls.add(payload);
+      return {'product': 'identity', 'revoked': [other['id'], second['id']]};
+    });
+    expect(find.byType(CheckboxListTile), findsOneWidget);
+    expect(find.textContaining('Select all 2 sessions'), findsOneWidget);
+    await tester.tap(find.textContaining('Linux · Single sign-on'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 of 2 other sessions selected'), findsOneWidget);
+    await press(tester, 'Confirm sign-out');
+    expect(calls.single, {'sessions': [other['id'], second['id']]});
+    expect(find.textContaining('This session stays active'), findsOneWidget);
+  });
+
+  testWidgets('a receipt that includes an unselected session is uncertain', (tester) async {
+    await review(tester, [current, other, second], (payload) async {
+      return {'product': 'identity', 'revoked': [other['id'], second['id']]};
+    });
+    await tester.tap(find.textContaining('Linux · Single sign-on'));
+    await tester.pumpAndSettle();
+    await press(tester, 'Confirm sign-out');
+    expect(find.textContaining('unconfirmed'), findsOneWidget);
+    expect(find.text('Confirm sign-out'), findsNothing);
+  });
+
   testWidgets('a missing current session or duplicate session blocks review', (tester) async {
     for (final items in [[other], [current, other, other], [current, current]]) {
       await review(tester, items, (_) async => throw StateError('unexpected sign-out'));

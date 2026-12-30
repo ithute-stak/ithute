@@ -97,3 +97,97 @@ class OtherSessionsTests(TestCase):
                 )
             )
             self.assertEqual(sorted(audit), reviewed)
+
+    def test_selection_requires_a_fresh_complete_review_and_preserves_the_rest(self):
+        self.login()
+        foreign = self.issue("blue")
+        path = self.path + "sign-out-others"
+
+        def listed():
+            rows = self.client.get(self.path + "sessions").json()
+            return {row["id"] for row in rows if not row["current"]}
+
+        def submit(reviewed, selection):
+            return self.client.post(
+                path, json={"sessions": sorted(reviewed), "selected": selection}
+            )
+
+        first = self.issue("red")
+        (key,) = listed()
+        retained = self.issue("red")
+        reviewed = listed()
+        (other,) = reviewed - {key}
+        current = next(
+            x["id"]
+            for x in self.client.get(self.path + "sessions").json()
+            if x["current"]
+        )
+        blue = self.client.get(
+            self.path.replace("red/", "blue/") + "sessions",
+            headers={"authorization": "Bearer " + foreign},
+        ).json()[0]["id"]
+        for bad in (None, [], key, [key, key], [current], [blue], [None], [[key]]):
+            self.assertEqual(submit(reviewed, bad).status_code, 422)
+        self.assertEqual(submit({key}, [key]).status_code, 409)
+        self.assertEqual(submit({key, blue}, [blue]).status_code, 409)
+        self.assertEqual(submit({key, current}, [current]).status_code, 409)
+        self.assertEqual(listed(), reviewed)
+        self.assertIsNotNone(self.store.resolve(first))
+
+        result = submit(reviewed, [key])
+        self.assertEqual(
+            result.json(), {"product": "identity", "tenant": "red", "revoked": [key]}
+        )
+        self.assertEqual(submit(reviewed, [other]).status_code, 409)
+        self.assertEqual(listed(), {other})
+        self.assertIsNone(self.store.resolve(first))
+        self.assertIsNotNone(self.store.resolve(retained))
+        self.assertIsNotNone(self.store.resolve(foreign))
+        with self.store.engine.connect() as db:
+            self.assertEqual(
+                list(
+                    db.scalars(
+                        select(events.c.reference).where(
+                            events.c.action == "session.revoked"
+                        )
+                    )
+                ),
+                [key],
+            )
+
+    def test_audit_failure_rolls_back_both_selected_revocations(self):
+        from unittest.mock import patch
+        from ithute_shared.security import routes
+
+        self.login()
+        tokens = [self.issue("red") for _ in range(3)]
+        rows = self.client.get(self.path + "sessions").json()
+        ids = sorted(x["id"] for x in rows if not x["current"])
+        self.assertEqual(len(ids), 3)
+        record = routes.record
+        calls = []
+
+        def fail_second(*args, **kwargs):
+            calls.append(kwargs["reference"])
+            if len(calls) == 2:
+                raise RuntimeError("synthetic audit outage")
+            return record(*args, **kwargs)
+
+        with patch.object(routes, "record", side_effect=fail_second):
+            with self.assertRaisesRegex(RuntimeError, "synthetic audit outage"):
+                self.client.post(
+                    self.path + "sign-out-others",
+                    json={"sessions": ids, "selected": ids[:2]},
+                )
+        self.assertEqual(calls, ids[:2])
+        self.assertTrue(all(self.store.resolve(token) for token in tokens))
+        after = self.client.get(self.path + "sessions").json()
+        self.assertEqual(sorted(x["id"] for x in after if not x["current"]), ids)
+        with self.store.engine.connect() as db:
+            self.assertIsNone(
+                db.scalar(
+                    select(events.c.reference).where(
+                        events.c.action == "session.revoked"
+                    )
+                )
+            )

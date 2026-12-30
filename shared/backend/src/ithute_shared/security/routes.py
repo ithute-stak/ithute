@@ -78,13 +78,24 @@ def install(app, access, login):
         @app.post(base + "/sign-out-others")
         def end_others(payload: dict, ctx=Depends(scope)):
             # Only opaque device IDs from the self-service listing are accepted.
-            ids = payload.get("sessions")
+            # Even a selective request must include the complete reviewed set.
+            # Legacy clients send just sessions and sign out all other devices.
+            reviewed = payload.get("sessions")
+            ids = payload.get("selected", reviewed)
+
+            def valid(keys):
+                return (
+                    isinstance(keys, list)
+                    and 1 <= len(keys) <= 256
+                    and all(isinstance(key, str) and len(key) == 32 for key in keys)
+                    and len(set(keys)) == len(keys)
+                )
+
             if (
-                set(payload) != {"sessions"}
-                or not isinstance(ids, list)
-                or not 1 <= len(ids) <= 256
-                or any(not isinstance(key, str) or len(key) != 32 for key in ids)
-                or len(set(ids)) != len(ids)
+                set(payload) not in ({"sessions"}, {"sessions", "selected"})
+                or not valid(reviewed)
+                or not valid(ids)
+                or not set(ids).issubset(reviewed)
             ):
                 raise HTTPException(422, "Select distinct active sessions")
             with policy.engine.begin() as db:
@@ -109,14 +120,16 @@ def install(app, access, login):
                 if (
                     len(current) != 1
                     or not current[0].id
-                    or {row.id for row in others} != set(ids)
+                    or {row.id for row in others} != set(reviewed)
                 ):
                     raise HTTPException(409, "Reload active sessions")
+                chosen = set(ids)
+                targets = [row.fingerprint for row in others if row.id in chosen]
                 removed = db.execute(
                     s.delete().where(
                         s.c.account == actor.id,
                         s.c.fingerprint != ctx[1],
-                        s.c.fingerprint.in_([row.fingerprint for row in others]),
+                        s.c.fingerprint.in_(targets),
                     )
                 )
                 cleared = db.execute(
