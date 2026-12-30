@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../api/directory.dart';
 import 'company.dart';
@@ -12,6 +13,12 @@ class CompanySelector extends StatefulWidget {
 
 class _SelectorState extends State<CompanySelector> {
   final input = TextEditingController();
+  final tenant = TextEditingController();
+  final username = TextEditingController();
+  final password = TextEditingController();
+  final code = TextEditingController();
+  bool local = false;
+  Timer? expiry;
   List<Company>? companies;
   Company? current;
   List<ChartAccount>? chart;
@@ -21,18 +28,91 @@ class _SelectorState extends State<CompanySelector> {
 
   @override
   void dispose() {
+    expiry?.cancel();
+    if (local && token != null) unawaited(widget.directory.revoke(token!));
+    tenant.dispose();
+    username.dispose();
+    password.dispose();
+    code.dispose();
     input.dispose();
     super.dispose();
   }
 
   void reset() {
+    expiry?.cancel();
+    if (local && token != null) unawaited(widget.directory.revoke(token!));
     input.clear();
+    tenant.clear();
+    username.clear();
+    password.clear();
+    code.clear();
     token = null;
     companies = null;
     current = null;
     chart = null;
     unavailable = false;
     error = null;
+  }
+
+  Future<void> signOut() async {
+    final issued = token;
+    final directory = widget.directory;
+    setState(() {
+      token = null;
+      reset();
+      busy = local && issued != null;
+    });
+    if (local && issued != null) {
+      final confirmed = await directory.revoke(issued);
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        if (!confirmed) {
+          error = 'Signed out here. Server revocation could not be confirmed.';
+        }
+      });
+    }
+  }
+
+  Future<void> signIn() async {
+    if (busy) return;
+    final directory = widget.directory;
+    final company = tenant.text.trim().toLowerCase();
+    final user = username.text.trim();
+    final secret = password.text;
+    final factor = code.text.trim();
+    setState(() {
+      reset();
+      busy = true;
+    });
+    String? pending;
+    try {
+      final session = await directory.signIn(company, user, secret, factor, () => mounted);
+      pending = session.token;
+      if (!mounted) return;
+      final choices = await directory.list(session.token);
+      if (!mounted) return;
+      final remaining = session.expiry.difference(DateTime.now());
+      if (choices.length != 1 || choices.single.id != company || remaining <= Duration.zero) {
+        throw StateError('Company access unavailable');
+      }
+      expiry = Timer(remaining, () {
+        if (!mounted || token != session.token) return;
+        setState(() {
+          reset();
+          error = 'Session expired. Sign in again.';
+        });
+      });
+      token = session.token;
+      companies = choices;
+      pending = null;
+    } catch (_) {
+      if (!mounted) return;
+      error = 'Unable to sign in. Check your company, credentials and access.';
+    } finally {
+      if (pending != null) unawaited(directory.revoke(pending));
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> showChart(Company company) async {
@@ -44,7 +124,7 @@ class _SelectorState extends State<CompanySelector> {
     });
     try {
       final accounts = await widget.directory.accounts(token!, company);
-      if (!mounted) return;
+      if (!mounted || company != current || token == null) return;
       chart = accounts;
       unavailable = accounts == null;
     } catch (_) {
@@ -69,13 +149,14 @@ class _SelectorState extends State<CompanySelector> {
     });
     try {
       if (requested == null) {
+        if (local) return;
         final choices = await widget.directory.list(credential);
         if (!mounted) return;
         companies = choices;
         token = credential;
       } else {
         final selected = await widget.directory.select(credential, requested);
-        if (!mounted) return;
+        if (!mounted || credential != token) return;
         current = selected;
       }
     } catch (_) {
@@ -131,17 +212,65 @@ class _SelectorState extends State<CompanySelector> {
                         if (busy)
                           const LinearProgressIndicator(semanticsLabel: 'Loading companies')
                         else if (companies == null) ...[
-                          TextField(
-                            controller: input,
-                            obscureText: true,
-                            enableSuggestions: false,
-                            autocorrect: false,
-                            decoration: const InputDecoration(
-                              labelText: 'Directory access token',
-                              border: OutlineInputBorder(),
+                          if (local) ...[
+                            TextField(
+                              controller: tenant,
+                              decoration: const InputDecoration(
+                                labelText: 'Company ID', border: OutlineInputBorder(),
+                              ),
+                              textInputAction: TextInputAction.next,
+                              autocorrect: false,
+                              enableSuggestions: false,
                             ),
-                            onSubmitted: (_) => load(),
-                          ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: username,
+                              decoration: const InputDecoration(
+                                labelText: 'Username', border: OutlineInputBorder(),
+                              ),
+                              textInputAction: TextInputAction.next,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: password,
+                              decoration: const InputDecoration(
+                                labelText: 'Password', border: OutlineInputBorder(),
+                              ),
+                              textInputAction: TextInputAction.next,
+                              obscureText: true,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: code,
+                              decoration: const InputDecoration(
+                                labelText: 'Authenticator code',
+                                helperText: 'Only if MFA is enabled',
+                                helperMaxLines: 2,
+                                border: OutlineInputBorder(),
+                              ),
+                              keyboardType: TextInputType.number,
+                              obscureText: true,
+                              enableSuggestions: false,
+                              autocorrect: false,
+                              onSubmitted: (_) => signIn(),
+                            ),
+                          ] else ...[
+                            TextField(
+                              controller: input,
+                              obscureText: true,
+                              enableSuggestions: false,
+                              autocorrect: false,
+                              decoration: const InputDecoration(
+                                labelText: 'Directory access token',
+                                border: OutlineInputBorder(),
+                              ),
+                              onSubmitted: (_) => load(),
+                            ),
+                          ],
                           if (error != null)
                             Semantics(
                               liveRegion: true,
@@ -154,8 +283,15 @@ class _SelectorState extends State<CompanySelector> {
                             ),
                           const SizedBox(height: 16),
                           FilledButton(
-                            onPressed: () => load(),
-                            child: const Text('View companies'),
+                            onPressed: local ? signIn : () => load(),
+                            child: Text(local ? 'Sign in' : 'View companies'),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() {
+                              reset();
+                              local = !local;
+                            }),
+                            child: Text(local ? 'Use directory token' : 'Sign in with password'),
                           ),
                         ] else ...[
                           if (company == null) ...[
@@ -201,7 +337,7 @@ class _SelectorState extends State<CompanySelector> {
                               ),
                           ],
                           TextButton(
-                            onPressed: () => setState(reset),
+                            onPressed: signOut,
                             child: const Text('Sign out'),
                           ),
                         ],

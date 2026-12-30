@@ -40,6 +40,160 @@ Future<void> open(WidgetTester tester, dynamic Function(String) reply) async {
 }
 
 void main() {
+  int expirySeconds() => DateTime.now().millisecondsSinceEpoch ~/ 1000 + 900;
+  final issued = 'local.accounting.${List.filled(43, 'a').join()}';
+
+  Future<void> enterPassword(WidgetTester tester, {bool mfa = true}) async {
+    await tester.tap(find.text('Sign in with password'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(4));
+    final values = [first['id']!, 'reviewer', ' synthetic ', if (mfa) '012345'];
+    for (var i = 0; i < values.length; i++) {
+      await tester.ensureVisible(fields.at(i));
+      await tester.enterText(fields.at(i), values[i]);
+    }
+    expect(tester.widget<TextField>(fields.at(2)).obscureText, isTrue);
+    expect(tester.widget<TextField>(fields.at(3)).obscureText, isTrue);
+    if (mfa) {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+    } else {
+      await tester.ensureVisible(find.text('Sign in'));
+      await tester.tap(find.text('Sign in'));
+    }
+    await tester.pumpAndSettle();
+  }
+
+  for (final mfa in [false, true]) {
+    testWidgets('company password login and revocation with MFA=$mfa', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final calls = <String>[];
+      final client = MockClient((req) async {
+        final action = req.url.pathSegments.last;
+        calls.add(action);
+        expect(req.url.origin, 'https://example.test');
+        expect(req.url.query, isEmpty);
+        expect(req.url.path, startsWith('/api/v1/accounting/'));
+        if (action == 'methods') return http.Response('{"local":true}', 200);
+        if (action == 'login') {
+          expect(req.method, 'POST');
+          expect(jsonDecode(req.body), {
+            'username': 'reviewer', 'password': ' synthetic ',
+            'tenant': first['id'], if (mfa) 'code': '012345',
+          });
+          return http.Response(jsonEncode({'token': issued, 'expires_at': expirySeconds()}), 200);
+        }
+        expect(req.headers['Authorization'], 'Bearer $issued');
+        if (action == 'logout') {
+          expect(req.method, 'POST');
+          return http.Response('{"revoked":true}', 200);
+        }
+        return http.Response(jsonEncode([first]), 200);
+      });
+      await tester.pumpWidget(AccountingApp(
+        directory: CompanyDirectory(client, Uri.https('example.test')),
+      ));
+      await enterPassword(tester, mfa: mfa);
+      expect(find.text('Example One'), findsOneWidget);
+      await tester.ensureVisible(find.text('Sign out'));
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(calls, ['methods', 'login', 'companies', 'logout']);
+      expect(find.text('Example One'), findsNothing);
+      for (final field in tester.widgetList<TextField>(find.byType(TextField))) {
+        expect(field.controller!.text, isEmpty);
+      }
+      await tester.ensureVisible(find.text('Use directory token'));
+      await tester.tap(find.text('Use directory token'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final failure in ['foreign', 'wrong product', 'expired', 'disabled', 'denied']) {
+    testWidgets('password sign-in rejects $failure', (tester) async {
+      final calls = <String>[];
+      final client = MockClient((req) async {
+        final action = req.url.pathSegments.last;
+        calls.add(action);
+        if (action == 'methods') {
+          return http.Response(jsonEncode({'local': failure != 'disabled'}), 200);
+        }
+        if (action == 'login') {
+          if (failure == 'denied') return http.Response('Private response', 401);
+          return http.Response(jsonEncode({
+            'token': failure == 'wrong product' ? issued.replaceFirst('accounting', 'office') : issued,
+            'expires_at': failure == 'expired' ? 1 : expirySeconds(),
+          }), 200);
+        }
+        if (action == 'logout') return http.Response('{"revoked":true}', 200);
+        return http.Response(jsonEncode([second]), 200);
+      });
+      await tester.pumpWidget(AccountingApp(
+        directory: CompanyDirectory(client, Uri.https('example.test')),
+      ));
+      await enterPassword(tester);
+      expect(find.textContaining('Unable to sign in'), findsOneWidget);
+      expect(find.textContaining('Private response'), findsNothing);
+      expect(find.text('Example Two'), findsNothing);
+      expect(calls, ['methods', if (failure != 'disabled') 'login',
+        if (failure == 'foreign') ...['companies', 'logout']]);
+    });
+  }
+
+  for (final expire in [false, true]) {
+    testWidgets('clear company even if logout fails or session expires ($expire)', (tester) async {
+      var logouts = 0;
+      final client = MockClient((req) async {
+        switch (req.url.pathSegments.last) {
+          case 'methods':
+            return http.Response('{"local":true}', 200);
+          case 'login':
+            return http.Response(jsonEncode({
+              'token': issued, 'expires_at': expirySeconds(),
+            }), 200);
+          case 'logout':
+            logouts++;
+            return http.Response('Unavailable', 503);
+          default:
+            return http.Response(jsonEncode([first]), 200);
+        }
+      });
+      await tester.pumpWidget(AccountingApp(
+        directory: CompanyDirectory(client, Uri.https('example.test')),
+      ));
+      await enterPassword(tester);
+      expect(find.text('Example One'), findsOneWidget);
+      if (expire) {
+        await tester.pump(const Duration(minutes: 16));
+      } else {
+        await tester.tap(find.text('Sign out'));
+      }
+      await tester.pumpAndSettle();
+      expect(logouts, 1);
+      expect(find.text('Example One'), findsNothing);
+      expect(find.textContaining(expire ? 'Session expired' : 'could not be confirmed'), findsOneWidget);
+    });
+  }
+
+  test('password requests refuse insecure origins and a retired directory', () async {
+    final calls = <String>[];
+    final client = MockClient((req) async {
+      calls.add(req.url.pathSegments.last);
+      return http.Response('{"local":true}', 200);
+    });
+    for (final scheme in ['http', 'https']) {
+      final directory = CompanyDirectory(client, Uri.parse('$scheme://example.test'));
+      await expectLater(directory.signIn(first['id']!, 'user', 'sample', '', () => false),
+          throwsStateError);
+    }
+    expect(calls, ['methods']);
+  });
+
   testWidgets('Selection, switch and sign out clear previous scope', (
     tester,
   ) async {

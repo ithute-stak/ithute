@@ -23,12 +23,76 @@ class CompanyDirectory {
 
   static const _unavailable = Object();
 
-  Future<dynamic> _get(String token, String suffix, {bool allowUnavailable = false}) async {
+  void _secureOrigin() {
+    if (origin.host.isEmpty || origin.userInfo.isNotEmpty) {
+      throw StateError('Invalid accounting origin');
+    }
     if (origin.scheme != 'https' &&
         !(origin.scheme == 'http' &&
             const {'localhost', '127.0.0.1', '::1'}.contains(origin.host))) {
       throw StateError('Secure connection required');
     }
+  }
+
+  Future<Map<String, dynamic>> _auth(
+    String action, {Map<String, String>? fields, String? token}
+  ) async {
+    _secureOrigin();
+    final request = http.Request(
+      action == 'methods' ? 'GET' : 'POST',
+      origin.resolve('/api/v1/accounting/auth/$action'),
+    )..followRedirects = false;
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    if (fields != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.bodyBytes = utf8.encode(jsonEncode(fields));
+    }
+    final response = await client.send(request).then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode != 200) throw StateError('Accounting access unavailable');
+    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  Future<({String token, DateTime expiry})> signIn(
+    String company, String username, String password, String code,
+    bool Function() active,
+  ) async {
+    if (!RegExp(r'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$').hasMatch(company) ||
+        username.isEmpty || password.isEmpty ||
+        (code.isNotEmpty && !RegExp(r'^[0-9]{6}$').hasMatch(code))) {
+      throw const FormatException('Check sign-in fields');
+    }
+    final methods = await _auth('methods');
+    if (!active() || methods['local'] != true) throw StateError('Local sign-in unavailable');
+    final data = await _auth('login', fields: {
+      'tenant': company,
+      'username': username,
+      'password': password,
+      if (code.isNotEmpty) 'code': code,
+    });
+    final issued = data['token'];
+    final expires = data['expires_at'];
+    if (issued is! String ||
+        !RegExp(r'^local\.accounting\.[a-zA-Z0-9_-]{43}$').hasMatch(issued) ||
+        expires is! int || expires <= 0 || expires > 253402300799) {
+      throw const FormatException('Invalid Accounting session');
+    }
+    final expiry = DateTime.fromMillisecondsSinceEpoch(expires * 1000, isUtc: true);
+    if (!expiry.isAfter(DateTime.now())) throw StateError('Session expired');
+    return (token: issued, expiry: expiry);
+  }
+
+  Future<bool> revoke(String token) async {
+    try {
+      final reply = await _auth('logout', token: token);
+      return reply['revoked'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<dynamic> _get(String token, String suffix, {bool allowUnavailable = false}) async {
+    _secureOrigin();
     final request =
         http.Request(
             'GET',

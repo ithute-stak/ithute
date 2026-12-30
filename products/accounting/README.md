@@ -19,6 +19,14 @@ period, tax policy, journal, opening balance or external connection is created.
   subscriptions and settlement. Mailbox Accounting remains private to iMail.
   Neither a mailbox nor an existing platform owner grants Accounting access.
 
+## Company password access
+
+Choose **Sign in with password** on the standalone company selector. Enter the company UUID, local username and password. Enter a fresh six-digit authenticator code for an enrolled account. Press Done in the code field or choose **Sign in**. Check the company name and currency before opening its accounts. Sign out before switching to a different company. Use **Use directory token** for an existing directory credential.
+
+The backend must have its own Accounting login installed, the `accounting.read` permission and a corresponding active membership. A local session is accepted only for the requested company and the Accounting product. The UI clears fields on submission and drops local state on expiry. Signing out of a password session requests server revocation. If the screen cannot confirm revocation, use the independent session controls to verify or revoke the session. Existing directory tokens remain externally managed. The password form does not perform enrolment, password reset or an Identity redirect.
+
+For synthetic verification run `python -m scripts.independence.test_accounting_access` from the repository root in the isolated test environment. From `products/accounting/frontend`, run `flutter test test/app_test.dart` and `flutter test --platform chrome test/app_test.dart`. The Flutter tests simulate the HTTP transport. The backend drill uses the actual product login with disposable PostgreSQL and a synthetic company directory. No ledger mutation, provider request, persistent browser credential or production connection is required.
+
 ## Local directory configuration
 
 From backend, install with Python 3.12 and an IANA timezone database available.
