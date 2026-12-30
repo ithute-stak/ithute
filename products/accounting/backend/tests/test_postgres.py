@@ -105,6 +105,25 @@ class PostgresCase(unittest.TestCase):
 
 
 class DatabaseTests(PostgresCase):
+    def test_close_after_failed_commit(self):
+        with self.assertRaises(ForeignKeyViolation), connect(
+            self.owner, maintenance=True
+        ) as db:
+            db.execute("CREATE TEMP TABLE parent(id integer PRIMARY KEY)")
+            db.execute(
+                "CREATE TEMP TABLE child(id integer REFERENCES pg_temp.parent "
+                "DEFERRABLE INITIALLY DEFERRED)"
+            )
+            db.execute("INSERT INTO pg_temp.child VALUES (1)")
+            # The write succeeds. The deferred check must fail on context exit.
+            self.assertEqual(
+                db.execute("SELECT count(*) AS n FROM pg_temp.child").fetchone()["n"], 1
+            )
+        self.assertTrue(db.closed)
+        with connect(self.api, read_snapshot=True) as fresh:
+            self.assertEqual(fresh.execute("SELECT * FROM accounting.companies").fetchall(), [])
+        self.assertTrue(fresh.closed)
+
     def test_offline_chart_only_before_grants_and_postings(self):
         from ithute_accounting.persistence.chart_seed import ChartSeedV1, stage
         from ithute_accounting.persistence.models import ChartEntry
@@ -1486,6 +1505,7 @@ class PurchasesTests(PostgresCase):
                 "SELECT accounting.submit(%s,%s::jsonb)",
                 (self.a.company.id, json.dumps(fake)),
             )
+        self.assertTrue(db.closed)
         with self.assertRaises(RuntimeError), self.books() as b:
             b.purchases.record(self.bill)
             raise RuntimeError("Abort")

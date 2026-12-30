@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -31,11 +31,14 @@ def verify(conn):
 def connect(url, *, maintenance=False, read_snapshot=False):
     raw = url.get_secret_value()
     database({"ACCOUNTING_DATABASE_URL": raw})
-    with psycopg.connect(
+    conn = psycopg.connect(
         raw.replace("postgresql+psycopg://", "postgresql://", 1),
         connect_timeout=5,
         row_factory=dict_row,
-    ) as conn:
+    )
+    # A deferred constraint can raise during psycopg's commit, before it closes
+    # the connection. Keep transaction handling inside an unconditional close.
+    with closing(conn), conn:
         if read_snapshot:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         conn.execute("SET LOCAL search_path = pg_catalog")
