@@ -7,15 +7,18 @@ import 'package:ithute_domains/src/address.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 const query = {'domain': 'example.invalid', 'name': 'www.example.invalid'};
-const empty = <String, dynamic>{
+const identityFields = <String, dynamic>{
   ...query,
   'tenant_id': 'a003ac9a-304d-4622-9b1d-22eb7bf48b23',
   'domain_id': '38272e2b-0944-468f-bde4-7e8153e05f84',
-  'revision': 7, 'ttl': null, 'addresses': <String>[], 'published': false,
+  'published': false,
+};
+const empty = <String, dynamic>{
+  ...identityFields, 'revision': 7, 'ttl': null, 'addresses': <String>[],
 };
 const values = ['192.0.2.10', '192.0.2.11'];
 const saved = <String, dynamic>{
-  ...empty, 'revision': 8, 'ttl': 300, 'addresses': values,
+  ...identityFields, 'revision': 8, 'ttl': 300, 'addresses': values,
 };
 
 Future<void> showPanel(WidgetTester tester, ProductRead read, ProductSave save) async {
