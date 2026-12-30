@@ -286,6 +286,28 @@ def run():
             return client.post(url + "/cancel", json=change).status_code
 
         change = queue("cancelme")
+        # The restored row can still name the right operator when its audit
+        # belongs to someone else. Neither caller may free that slot.
+        reservation_id = UUID(change["id"])
+        creation = select(Audit).where(
+            Audit.resource_id == reservation_id,
+            Audit.action == "hosting.database.create",
+        )
+        with sessions.begin() as db:
+            entry = db.scalars(creation).one()
+            assert entry.actor == user
+            entry.actor = uuid4()
+            prior_usage = usage(db, tenant)
+        assert race(lambda _: cancel(change)) == [409, 409]
+        with sessions.begin() as db:
+            row = db.get(HostingDatabase, reservation_id)
+            assert row.status == "queued" and row.completed_at is None
+            assert usage(db, tenant) == prior_usage
+            assert db.scalars(select(Audit.action).where(
+                Audit.resource_id == reservation_id
+            )).all() == ["hosting.database.create"]
+            db.scalars(creation).one().actor = user
+        print("Hosting conflicting creator blocked both cancellations and preserved quota")
         assert sorted(race(lambda _: cancel(change))) == [200, 409]
         late = replace(receipt, database_id=UUID(change["id"]), name="cancelme")
         try:

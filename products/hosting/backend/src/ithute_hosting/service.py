@@ -292,8 +292,7 @@ def cancel_reservation(db, tenant, actor, change):
             or row.failure_message is not None
             or any(getattr(row, key) != value for key, value in change.model_dump().items())):
         raise HTTPException(409, "Reservation no longer available")
-    if row.project_id and project(db, tenant, row.project_id).node_id != row.node_id:
-        raise HTTPException(409, "Project placement changed")
+    _check_provision_history(db, row, outcome=None)
     row.status = "cancelled"
     row.completed_at = datetime.now(timezone.utc)
     database_audit(db, actor, tenant, "hosting.database.cancelled", "hosting_database",
@@ -316,7 +315,11 @@ class ProvisionReceipt:
 
 
 def _check_provision_history(db, row, outcome):
-    """Bind an initial result to its original reservation and current placement."""
+    """Verify the creation audit and placement before releasing or consuming quota.
+
+    Cancellation has no provision outcome. It requires an unclaimed queued
+    reservation and exact current placement, including on older projects.
+    """
     conflict = HTTPException(409, "Reservation history requires reconciliation")
     events = db.scalars(
         select(Audit)
@@ -332,12 +335,21 @@ def _check_provision_history(db, row, outcome):
     created = [event for event in events if event.action == "hosting.database.create"]
     if len(created) != 1 or created[0].actor != row.created_by_user_id:
         raise conflict
+
+    def unique_fields(pairs):
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError("Duplicate audit field")
+        return values
+
     try:
-        details = json.loads(created[0].details)
-    except (ValueError, TypeError):
+        details = json.loads(created[0].details, object_pairs_hook=unique_fields)
+    except (ValueError, TypeError, RecursionError):
         raise conflict from None
     if not isinstance(details, dict) or any(
-        field not in details or details[field] != value
+        field not in details
+        or type(details[field]) is not type(value)
+        or details[field] != value
         for field, value in {
             "node_id": str(row.node_id),
             "project_id": str(row.project_id) if row.project_id else None,
@@ -360,7 +372,8 @@ def _check_provision_history(db, row, outcome):
         if placement is None or (
             placement.node_id != row.node_id
             and (
-                placement.node_id is not None
+                outcome is None
+                or placement.node_id is not None
                 or details.get("placement_mode") != "automatic"
             )
         ):
@@ -374,6 +387,8 @@ def _check_provision_history(db, row, outcome):
         ):
             raise conflict
         return
+    if outcome is None:
+        raise conflict
     results = [
         event for event in events if event.action == "hosting.database." + outcome
     ]

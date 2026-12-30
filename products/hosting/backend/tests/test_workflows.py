@@ -260,6 +260,100 @@ class HostingCases(TestCase):
                 source_storage_bytes=93,
             ))
 
+    def test_cancellation_requires_intact_creation_evidence(self):
+        import json
+        from unittest.mock import patch
+
+        request = dict(engine="postgresql", project_id=self.create(), name="history")
+        self.assertEqual(self.call("databases", request).status_code, 201)
+        row = self.call("databases").json()["items"][0]
+        change = {
+            key: row[key]
+            for key in (
+                "id",
+                "node_id",
+                "project_id",
+                "engine",
+                "database_name",
+                "storage_mb",
+            )
+        }
+        usage = self.call("usage").json()
+        query = select(Audit).where(Audit.action == "hosting.database.create")
+        with self.sessions() as db:
+            creation = db.scalars(query).one()
+            details = json.loads(creation.details)
+            original = {
+                key: getattr(creation, key)
+                for key in ("actor", "tenant_id", "resource", "resource_id", "details")
+            }
+
+        def unchanged():
+            self.assertEqual(self.call("usage").json(), usage)
+            with self.sessions() as db:
+                pending = db.scalars(select(HostingDatabase)).one()
+                self.assertEqual(pending.status, "queued")
+                self.assertIsNone(pending.completed_at)
+                self.assertNotIn(
+                    "hosting.database.cancelled", db.scalars(select(Audit.action))
+                )
+
+        def refused():
+            response = self.call("databases/cancel", change)
+            self.assertEqual(response.status_code, 409)
+            self.assertNotIn("private-value", response.text)
+            unchanged()
+
+        for key, wrong in [
+            ("actor", uuid4()),
+            ("tenant_id", self.other),
+            ("resource", "other"),
+            ("resource_id", uuid4()),
+            ("details", "private-value"),
+            ("details", "[]"),
+            ("details", '{"node_id":"elsewhere",' + original["details"][1:]),
+            (
+                "details",
+                json.dumps({**details, "storage_mb": float(row["storage_mb"])}),
+            ),
+            ("details", json.dumps({**details, "database_name": "elsewhere"})),
+            ("details", json.dumps({**details, "project_id": None})),
+            ("details", json.dumps({**details, "node_id": str(uuid4())})),
+        ]:
+            with self.subTest(field=key):
+                with self.sessions.begin() as db:
+                    setattr(db.scalars(query).one(), key, wrong)
+                refused()
+                with self.sessions.begin() as db:
+                    setattr(db.scalars(query).one(), key, original[key])
+
+        with self.sessions.begin() as db:
+            db.scalars(select(HostingProject)).one().node_id = uuid4()
+        refused()
+        with self.sessions.begin() as db:
+            db.scalars(select(HostingProject)).one().node_id = self.node
+
+        for action in ("hosting.database.create", "hosting.database.ready"):
+            with self.sessions.begin() as db:
+                duplicate = Audit(**original, action=action)
+                db.add(duplicate)
+                db.flush()
+                duplicate_id = duplicate.id
+            refused()
+            with self.sessions.begin() as db:
+                db.delete(db.get(Audit, duplicate_id))
+
+        def fail(db, *_):
+            db.flush()
+            raise RuntimeError("audit unavailable")
+
+        with patch("ithute_hosting.service.database_audit", side_effect=fail):
+            with self.assertRaisesRegex(RuntimeError, "audit unavailable"):
+                self.call("databases/cancel", change)
+        unchanged()
+        self.assertEqual(self.call("databases/cancel", change).status_code, 200)
+        self.assertEqual(self.call("usage").json()["hosting_database_count"], 0)
+
     def test_cancel_unclaimed_request_only(self):
         request = dict(engine="postgresql", project_id=self.create(), name="pending")
         result = self.call("databases", request)

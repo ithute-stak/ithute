@@ -62,7 +62,23 @@ require current tenant package limits and any associated verified domain.
 The project already counts towards usage. Resumption does not reserve its
 storage twice. A manager can still suspend a placed project if billing is down.
 New project-linked database requests require a configured, placed project.
-Existing reservation reconciliation and cancellation use their original rules.
+For either a receipt or a cancellation, compare the reservation with its
+creation audit and the current project placement. Cancellation also requires
+the original requester, an active package and a queued, unclaimed request.
+
+## Review a cancellation after restore
+
+Use only an isolated synthetic copy. Compare the tenant, creator, project,
+node, database name, engine and integer storage amount with the original
+creation event. Stop if an event is missing or duplicated, an audit value is
+ambiguous or the project has moved. A conflict must keep the request queued
+and its quota in use. Preserve the conflicting records for reconciliation.
+
+If a cancellation response is lost, read the reservation and usage again.
+A confirmed cancellation leaves the name reserved and releases its quota
+once. Check the actor and both events before attributing the change.
+See the [restore drill](../../docs/product-independence/ISOLATED_OPERATIONS.md#hosting-cancellation-after-restore)
+for the clean and conflicting cases.
 
 Run `python -m scripts.independence.test_hosting_project_seed` from the repository
 root with local PostgreSQL tools to verify the suspended case after restore.
