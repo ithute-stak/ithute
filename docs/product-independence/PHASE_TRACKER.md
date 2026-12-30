@@ -727,6 +727,12 @@ At [12991f8](https://github.com/ithute-stak/ithute/commit/12991f8798e832150a4f56
 
 The new [Identity history comparison](ISOLATED_OPERATIONS.md#identity-links-after-restore) passed locally across all 14 product login stores. One tenant withdrew a link while another retained the same issuer subject. An old snapshot and two identically incorrect copies failed review. A separate restored copy refused the withdrawn binding and still accepted the other tenant's simulated issuer. No password was copied. The original fixture retained its local sign-in. Historical consent and external issuer authority remain unverified. Verify the Identity recovery step on the new head. Preserve the original rollout restrictions and scores.
 
+## Phase 70 Domains address drafts
+
+At [b786def](https://github.com/ithute-stak/ithute/commit/b786defda50dd2644c3f313775659dfcef082f5c) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52783994309) passed. The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52783994309/job/163380767787) verified Identity withdrawal, stale restores and the unaffected tenant across all 14 login stores. The [two-tenant repeat](PERFORMANCE.md#two-tenant-repeat-at-b786def) completed 84 sign-ins in isolation. Keep the earlier contention flags.
+
+The [standalone Domains editor](../../products/domains/README.md#add-a-draft-ipv4-address-set) can review and insert a new IPv4 set for a verified managed claim, then check the stored values after an uncertain reply. The local run passed 17 backend tests, the PostgreSQL regression, the closed order rehearsal, 40 concurrent lookups across 1,024 orders and the [draft race and restore](ISOLATED_OPERATIONS.md#domains-address-drafts). Verify native and Chrome behavior and the new persistence step on this revision. Keep claim provenance, renewal and registrar evidence open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

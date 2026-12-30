@@ -11,6 +11,7 @@ from .service import audit, capacity, domain, event, snapshot, zone
 from .ownership import check_ownership, confirm
 from .claims import create_claim
 from .records import validate_record
+from .addresses import install_addresses
 from .defaults import desired_package_records, merge_defaults
 from .registrar import ALLOWED_OPERATIONS, OWNER_STATUSES, request_order, DomainOrderCreate, _out
 from .ownership import normalize_domain
@@ -69,6 +70,7 @@ def install(app, access, service):
 
     read = scoped("dns.read")
     manage = scoped("dns.manage")
+    install_addresses(app, prefix, access, service, read, manage)
 
     @app.post(prefix + "/claims", status_code=201)
     def claim(payload: Claim, scope=manage):

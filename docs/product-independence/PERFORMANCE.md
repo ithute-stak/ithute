@@ -492,3 +492,24 @@ Each product completed 30 serial and 400 concurrent observations per order with 
 | imail | repository.scheduled | 15.74 | 6.67 | 59.36 | 36.85 | 236.87 |
 
 Operations had the highest concurrent p95 in the forward run and Hardware in reverse. Billing had the longest single concurrent observation. This workspace also ran independent regressions during sampling. Different contention, small synthetic histories and in-process requests limit comparisons with earlier measurements. Keep the reviewed scores unchanged. Repeat on dedicated hardware with larger synthetic histories and sustained concurrent writes before drawing capacity conclusions.
+
+## Two-tenant repeat at b786def
+
+After the other local regressions finished, `python -m scripts.independence.measure_tenant_sessions` ran on [b786def](https://github.com/ithute-stak/ithute/commit/b786defda50dd2644c3f313775659dfcef082f5c). For each product three pairs signed in concurrently with the same synthetic username in separate tenants. Each session had to read its own account, reject the other tenant and respect scoped deactivation or logout. None of the 84 sign-ins exceeded two seconds. These six samples per product cannot close the earlier contention findings. They exclude provider traffic and network delay.
+
+| Product | Median ms | Maximum ms |
+| --- | ---: | ---: |
+| hosting | 597.84 | 793.05 |
+| hardware | 650.23 | 940.51 |
+| domains | 971.96 | 1653.76 |
+| office | 781.37 | 1094.47 |
+| security | 792.08 | 1029.69 |
+| operations | 1189.74 | 1240.22 |
+| billing | 734.44 | 865.03 |
+| identity | 727.96 | 1254.01 |
+| customer_operations | 816.73 | 1093.79 |
+| business_documents | 1197.74 | 1363.7 |
+| accounting | 1101.58 | 1396.1 |
+| developer | 1239.38 | 1293.86 |
+| imail | 708.9 | 824.99 |
+| mail_operations | 1340.12 | 1508.3 |

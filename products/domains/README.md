@@ -4,7 +4,7 @@ The Ithute host retains its public routes, database, entitlements, permissions, 
 
 ## Standalone API
 
-Install shared/backend and products/domains/backend. Construct ithute_domains.service.Domains with a SQLAlchemy session factory, trusted tenant package lookup, TXT resolver and mail hostname. Optionally supply autodiscovery and scoped certificate observations. Pass it to ithute_domains.create_app(verify=..., service=...). Without this configuration the app offers only a session endpoint. The independent Flutter package remains a session view.
+Install shared/backend and products/domains/backend. Construct ithute_domains.service.Domains with a SQLAlchemy session factory, trusted tenant package lookup, TXT resolver and mail hostname. Optionally supply autodiscovery and scoped certificate observations. Pass it to ithute_domains.create_app(verify=..., service=...). Without this configuration the app offers only a session endpoint. The independent Flutter package includes claim and order review, draft IPv4 creation and cache lifetime editing.
 
 For an empty dedicated PostgreSQL database call storage.initialize(engine) explicitly, then provision an Account for each allowed tenant. Initialization refuses an existing domains schema. Startup never initializes, imports or synchronizes customer data.
 
@@ -19,3 +19,11 @@ Run python -m unittest discover -s products/domains/backend/tests and use script
 Sign in with `dns.read`, enter one bare domain in **Domain name**, then press Enter or choose **Check domain order**. The standalone screen requests `GET /api/v1/domains/tenants/{tenant_id}/order-review?name=example.invalid` with a canonical ASCII name. It shows the latest eight matching orders with the total, creation dates in UTC and terms. A completed registration does not verify ownership. Only a verified platform claim can show an unpublished draft count and revision. The review sends no provider requests. A conflict requires checking claim evidence and the complete local order history.
 
 The existing orders, claims and zone APIs remain available. Use a matching backend for the new lookup. When the lookup is unavailable, the screen clears its result and does not fall back to downloading all tenant records.
+
+## Add a draft IPv4 address set
+
+Use a synthetic tenant with both `dns.read` and `dns.manage`, a verified platform claim and an active Domains package. In **Add an IPv4 draft**, enter the managed zone and the complete host name. Enter the zone itself to address its root. Supply one to eight distinct IPv4 addresses separated by commas and a lifetime of 60 to 86400 seconds.
+
+Choose **Review address draft** to check the host at `GET /api/v1/domains/tenants/{tenant_id}/draft-address` with `domain` and `name`. Review the exact name, zone revision, addresses and lifetime. **Edit address details** returns without writing. **Create unpublished draft** posts the domain ID, domain, name, revision, addresses and lifetime to the same resource. It cannot overwrite an address set, replace an alias or publish DNS. The original zone API is unchanged.
+
+A conflict requires another review. If the connection drops after submission, the editor checks the exact host once. A matching draft proves the current values. Check the recorded actor before attributing the change. If the result is uncertain, inspect the zone and audit history before another attempt. See the [isolated exercise](../../docs/product-independence/ISOLATED_OPERATIONS.md#domains-address-drafts).

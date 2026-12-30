@@ -73,6 +73,160 @@ class Workflow(TestCase):
         self.create(mode)
         self.assertTrue(self.client.post(self.url + "/verify").json()["verified"])
 
+    def test_address_insert_requires_evidence_read_manage_and_active_plan(self):
+        self.create()
+        path = self.prefix + "/draft-address"
+        query = dict(domain="example.invalid", name="www.example.invalid")
+        change = dict(
+            **query,
+            domain_id=self.data["id"],
+            revision=0,
+            addresses=["192.0.2.10", "192.0.2.11"],
+            ttl=300,
+        )
+        self.assertEqual(self.client.get(path, params=query).status_code, 409)
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
+        self.assertTrue(self.client.post(self.url + "/verify").json()["verified"])
+        for token in ("reader", "manage-only", "other"):
+            headers = {"Authorization": "Bearer " + token}
+            self.assertEqual(
+                self.client.post(path, json=change, headers=headers).status_code, 403
+            )
+        foreign = path.replace(str(self.first), str(self.second))
+        for reply in (
+            self.client.get(
+                foreign, params=query, headers={"Authorization": "Bearer other"}
+            ),
+            self.client.post(
+                foreign, json=change, headers={"Authorization": "Bearer other"}
+            ),
+        ):
+            self.assertEqual(reply.status_code, 404)
+        for bad in (
+            dict(name="elsewhere.invalid"),
+            dict(name="www.notexample.invalid"),
+            dict(name="www"),
+            dict(name="WWW.example.invalid"),
+            dict(addresses=[]),
+            dict(addresses=["192.0.2.1"] * 2),
+            dict(addresses=["::1"]),
+            dict(addresses=["192.00.2.1"]),
+            dict(addresses=["192.0.2.1/24"]),
+            dict(addresses=[f"192.0.2.{i}" for i in range(9)]),
+            dict(ttl=59),
+            dict(ttl=True),
+            dict(revision=0.0),
+            dict(published=True),
+        ):
+            self.assertEqual(
+                self.client.post(path, json={**change, **bad}).status_code, 422, bad
+            )
+        for bad in (dict(revision=1), dict(domain_id=str(uuid4()))):
+            self.assertEqual(
+                self.client.post(path, json={**change, **bad}).status_code, 409
+            )
+        self.plan = Package(self.second, True, 1, 2)
+        self.assertEqual(self.client.post(path, json=change).status_code, 402)
+        self.assertEqual(self.client.get(self.url + "/zone").json()["revision"], 0)
+        self.plan = Package(self.first, True, 1, 2)
+        before = self.client.get(path, params=query)
+        self.assertIn("no-store", before.headers["cache-control"])
+        self.assertEqual(
+            before.json(),
+            {
+                **change,
+                "tenant_id": str(self.first),
+                "addresses": [],
+                "ttl": None,
+                "published": False,
+            },
+        )
+        saved = self.client.post(path, json=change)
+        self.assertEqual(
+            saved.json(),
+            {**change, "tenant_id": str(self.first), "revision": 1, "published": False},
+        )
+        for revision in (0, 1):
+            replacement = {**change, "revision": revision, "addresses": ["192.0.2.13"]}
+            self.assertEqual(self.client.post(path, json=replacement).status_code, 409)
+        self.assertEqual(self.client.get(path, params=query).json(), saved.json())
+
+    def test_draft_address_never_returns_other_records_or_edits_aliases(self):
+        self.verified()
+        path = self.prefix + "/draft-address"
+        query = dict(domain="example.invalid", name="mail.example.invalid")
+        for revision, (kind, value) in enumerate(
+            (("CNAME", "alias"), ("TXT", "private-value"))
+        ):
+            payload = dict(
+                name="mail" if kind == "CNAME" else "@",
+                type=kind,
+                contents=[value],
+                ttl=600,
+                expected_revision=revision,
+            )
+            self.assertEqual(
+                self.client.put(self.url + "/zone", json=payload).status_code, 200
+            )
+        self.assertEqual(self.client.get(path, params=query).status_code, 409)
+        change = dict(
+            **query,
+            domain_id=self.data["id"],
+            revision=2,
+            addresses=["192.0.2.10"],
+            ttl=300,
+        )
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
+        change["name"] = query["name"] = query["domain"]
+        self.assertNotIn("private-value", self.client.get(path, params=query).text)
+        reply = self.client.post(path, json=change)
+        self.assertEqual(reply.status_code, 200)
+        self.assertNotIn("private-value", reply.text)
+        self.assertIn("private-value", self.client.get(self.url + "/zone").text)
+        with self.sessions.begin() as db:
+            db.get(Domain, UUID(self.data["id"])).ownership_verified_at = None
+        self.assertEqual(self.client.get(path, params=query).status_code, 409)
+        change.update(name="new.example.invalid", revision=3)
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
+
+    def test_address_failure_rolls_back_and_damaged_sets_require_reconciliation(self):
+        from unittest.mock import patch
+        from ithute_domains.storage import Record
+
+        self.verified()
+        path = self.prefix + "/draft-address"
+        query = dict(domain="example.invalid", name="www.example.invalid")
+        change = dict(
+            **query,
+            domain_id=self.data["id"],
+            revision=0,
+            addresses=["192.0.2.10"],
+            ttl=300,
+        )
+
+        def fail(db, *_):
+            db.flush()
+            raise RuntimeError("simulated audit failure")
+
+        with patch("ithute_domains.addresses.audit", side_effect=fail):
+            with self.assertRaisesRegex(RuntimeError, "simulated audit failure"):
+                self.client.post(path, json=change)
+        self.assertEqual(
+            self.client.get(self.url + "/zone").json(),
+            dict(revision=0, published=False, rrsets=[]),
+        )
+        self.assertEqual(self.client.post(path, json=change).status_code, 200)
+        for invalid in (["private-value"], ["192.0.2.1"] * 2, [True], []):
+            with self.sessions.begin() as db:
+                db.get(Record, (UUID(self.data["id"]), query["name"], "A")).contents = (
+                    invalid
+                )
+            reply = self.client.get(path, params=query)
+            self.assertEqual(reply.status_code, 409)
+            self.assertNotIn("private-value", reply.text)
+            change["revision"] = 1
+            self.assertEqual(self.client.post(path, json=change).status_code, 409)
+
     def test_ttl_editor_keeps_record_values_private_and_requires_current_revision(self):
         self.verified()
         path = self.prefix + "/draft-ttl"
