@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import select, text
 
 from ..persistence import models as m
+from .content import require_content
 
 
 @dataclass(frozen=True, repr=False)
@@ -161,7 +162,10 @@ def _jobs(db, tenant, scope):
         .execution_options(yield_per=1)
     )
     with db.execute(statement) as result:
-        yield from result.mappings()
+        for record in result.mappings():
+            if scope is not None:
+                require_content(record)
+            yield record
 
 
 def _state(row):

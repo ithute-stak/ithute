@@ -13,6 +13,8 @@ from ithute_hosting.projects import HostingProjectCreate
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
+from .source_contract import require_keys
+
 ACTION = "seed.hosting.suspended.v1"
 # Each of these host relations can still own state even after a node is detached.
 CHILDREN = (
@@ -98,23 +100,40 @@ def snapshot(source, approved):
     expected = {"hosting_projects", "tenants", "users", "tenant_memberships", *CHILDREN}
     with source.connect() as db, db.begin():
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        visible = set(db.scalars(text("""
-            SELECT c.relname FROM pg_catalog.pg_class c
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity
-        """)))
-        if not expected <= visible:
-            raise ValueError("Missing or filtered hosting relations")
+        # Only repository-defined identifiers enter this statement. Lock the
+        # complete read set before inspecting the catalog or selecting any rows.
+        relations = ", ".join("ONLY public." + name for name in sorted(expected))
+        db.execute(text("LOCK TABLE " + relations + " IN ACCESS SHARE MODE"))
+        require_keys(
+            db,
+            expected,
+            {
+                ("hosting_projects", ("tenant_id", "slug")),
+                ("tenant_memberships", ("tenant_id", "user_id")),
+            },
+            {
+                ("hosting_projects", "tenant_id", "tenants"),
+                ("hosting_projects", "created_by_user_id", "users"),
+                ("hosting_projects", "rules_accepted_by_user_id", "users"),
+                ("tenant_memberships", "tenant_id", "tenants"),
+                ("tenant_memberships", "user_id", "users"),
+            },
+        )
         refs = db.execute(text("""
-            SELECT n.nspname, c.relname, a.attname, cardinality(f.conkey)
+            SELECT n.nspname, c.relname, a.attname, cardinality(f.conkey),
+                   parent.attname, f.convalidated
               FROM pg_catalog.pg_constraint f
               JOIN pg_catalog.pg_class c ON f.conrelid = c.oid
               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
               JOIN pg_catalog.pg_attribute a
                 ON a.attrelid = c.oid AND a.attnum = f.conkey[1]
+              JOIN pg_catalog.pg_attribute parent
+                ON parent.attrelid = f.confrelid AND parent.attnum = f.confkey[1]
              WHERE f.contype = 'f' AND f.confrelid = 'public.hosting_projects'::regclass
         """)).all()
-        if set(refs) != {("public", name, "project_id", 1) for name in CHILDREN}:
+        if len(refs) != len(CHILDREN) or set(refs) != {
+            ("public", name, "project_id", 1, "id", True) for name in CHILDREN
+        }:
             raise ValueError("Project dependency schema changed")
         for name in CHILDREN:
             # Relation names are module constants. Never read payloads or secrets.
@@ -201,11 +220,11 @@ def stage(db, batch, approved, *, apply=False, operator=None):
     ]:
         raise ValueError("Missing Hosting account")
     if rows(
-        select(accounts.c.active).where(
+        select(accounts.c.active, accounts.c.permissions).where(
             accounts.c.tenant == tenant, accounts.c.subject == str(batch.creator)
         )
-    ) != [(False,)]:
-        raise ValueError("Inactive creator mapping required")
+    ) != [(False, [])]:
+        raise ValueError("Inactive creator mapping without permissions required")
 
     projects = m.HostingProject.__table__
     audit = m.Audit.__table__

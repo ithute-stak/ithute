@@ -11,6 +11,8 @@ from ithute_domains.registrar import DOMAIN_RE
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
+from .source_contract import require_keys
+
 ACTION = "seed.domain.closed.v1"
 
 
@@ -54,14 +56,21 @@ def snapshot(source, approved):
     approved.validate()
     with source.connect() as db, db.begin():
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        # Only complete offline fixtures are supported. Never change access policy.
-        if db.scalar(text("""
-            SELECT count(*) FROM pg_catalog.pg_class c
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity
-              AND c.relname IN ('domain_orders', 'tenants', 'users', 'tenant_memberships')
-        """)) != 4:
-            raise ValueError("Source relations require independent review")
+        db.execute(text("""
+            LOCK TABLE ONLY public.domain_orders, ONLY public.tenant_memberships,
+                ONLY public.tenants, ONLY public.users IN ACCESS SHARE MODE
+        """))
+        require_keys(
+            db,
+            ("domain_orders", "tenant_memberships", "tenants", "users"),
+            {("tenant_memberships", ("tenant_id", "user_id"))},
+            {
+                ("domain_orders", "tenant_id", "tenants"),
+                ("domain_orders", "created_by_user_id", "users"),
+                ("tenant_memberships", "tenant_id", "tenants"),
+                ("tenant_memberships", "user_id", "users"),
+            },
+        )
         rows = db.execute(
             text("""
             SELECT o.id, t.id, t.name, u.id, m.id, o.domain_name, o.years,
@@ -136,11 +145,11 @@ def stage(db, batch, approved, *, apply=False, operator=None):
     ]:
         raise ValueError("Missing Domains account")
     if rows(
-        select(accounts.c.active).where(
+        select(accounts.c.active, accounts.c.permissions).where(
             accounts.c.tenant == tenant, accounts.c.subject == str(batch.creator)
         )
-    ) != [(False,)]:
-        raise ValueError("Inactive creator mapping required")
+    ) != [(False, [])]:
+        raise ValueError("Inactive creator mapping without permissions required")
 
     orders = m.DomainOrder.__table__
     audit = m.Audit.__table__

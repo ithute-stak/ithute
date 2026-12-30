@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..persistence import models as m
+from .content import require_content
 
 
 @dataclass(frozen=True, repr=False)
@@ -84,6 +85,7 @@ def _message(db, receipt, *, lock):
     if result is None:
         raise ValueError("Missing or mismatched message owner")
     fields = dict(result)
+    require_content(fields)
     status, sent, error, secret = (
         fields.pop(key) for key in ("status", "sent_at", "error", "has_secret")
     )
@@ -91,10 +93,6 @@ def _message(db, receipt, *, lock):
         fields["source_key"] != (str(receipt.account) if receipt.account else "hosted")
         or receipt.sent_at < max(fields["created_at"], fields["scheduled_at"])
         or error is not None
-        or any(
-            not isinstance(item, dict) or any(k.startswith("invoice_") for k in item)
-            for item in fields["attachments_json"]
-        )
     ):
         raise ValueError("Message requires independent review")
     # JSON preserves the distinction between e.g. false and 0. Never log the result.

@@ -268,3 +268,9 @@ Run `python -m unittest discover -s products/operations/backend/tests` and `pyth
 ## Verify Hardware retirement after recovery
 
 Run `python -I scripts/independence/rehearse.py --native hardware` with the installed shared package and local PostgreSQL tools. The synthetic regression resolves a critical incident, refuses a directory outage, then races four copies of the same review. Require one receipt matching the recorded actor and asset, three conflicts and identical table contents after restore. Confirm a reader can still see both readings and the resolved incident. A reader cannot retire equipment. A manager cannot replay retirement, collect another reading or cross tenants. The restored adapters raise if contacted. Do not use a live server directory.
+
+## Check scheduled message content before reconciling a receipt
+
+Run the iMail persistence tests with two fresh local PostgreSQL databases, plus `python -m unittest discover -s products/imail/backend/tests -p test_recovery_content.py`. The same incomplete attachment in two copies used to satisfy equality. The scoped inventory and receipt reconciliation now check recipient lists, message lengths, the plain scheduled attachment fields, aggregate encoded size and canonical Base64. Invalid content in either copy stops review without clearing local authority or recording acceptance. A valid Base64 string can still encode incomplete or incorrect bytes. Compare with a separately trusted source and authenticate the receipt independently.
+
+Use the scoped inventory for this check. The legacy unscoped count comparison remains diagnostic. Keep invoice and draft-linked jobs on hold for independent review. No SMTP call, dispatch, automatic retry or worker restart belongs to this drill.

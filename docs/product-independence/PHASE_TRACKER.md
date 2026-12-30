@@ -301,6 +301,19 @@ On 71ec4ba the same autosave test failed in both browser jobs. Fourteen of 16 wo
 
 At da467ad all 16 workflows and 20 architecture jobs passed. Operations ran 13 backend and 12 Flutter cases. The new Hardware workflow requires current directory ownership, verified read and management grants, a matching asset revision and no active maintenance or open incident. The legacy route remains available. Eight Hardware tests and ten product API scope checks passed locally. Four competing confirmations produced one retirement and three conflicts. An unavailable directory returned 503 without retiring the asset. An isolated dump and restore matched 11 rows in five tables, retained two readings and a resolved incident and rejected further changes without provider calls. Operations and Business Documents also passed restore checks with 20 and 30 rows. Starlette still warns about TestClient. Nine new Flutter tests require CI execution. No live hardware or directory used.
 
+### Phase 71 source constraints and iMail recovery validation
+
+Reproduced two source mistakes with disposable PostgreSQL. A second project dependency was hidden by set comparison and a missing order creator constraint was accepted. Check all declared key relationships, the actual referenced column, validation state and constraint counts. Reject extra grants on inactive creator mappings. The six explicit business seed modules in [Phase 71](PHASE_71_SEEDS.md) passed after these changes. The organisation rehearsal remains separate. No additional source categories have been approved.
+
+Reproduced receipt acceptance for matching copies of an incomplete attachment. The scoped inventory and reconciliation now check plain scheduled message content independently in each copy. Ten persistence tests passed locally including missing, malformed, truncated and noncanonical attachment data in matching snapshots. The restored queued message retained its local authority and had no sent timestamp after each rejection. This cannot establish original content completeness or actual provider acceptance.
+
+Local regression evidence for the combined changes:
+
+- Shared and product backend discovery passed 294 tests. Local skips were 68 Accounting database cases without btree_gist and two iMail tests without Dovecot. The Hardware parent commit ran the 92-case Accounting database suite and both Dovecot checks in CI. Starlette TestClient still emits a deprecation warning.
+- Both 196-pair login matrices passed, including local and simulated federated sign-in. Fourteen MFA flows, security races, provider failures, ten product API scope checks and Mail Operations restored decision replay passed. All 14 common recovery runs and 13 native comparisons passed. Native comparisons covered 95 tables and 416 rows. No local native Accounting restore.
+- Fourteen architecture and three packaging tests passed. Run `python -m scripts.independence.measure_workflows` in normal and reverse order. Both samples completed 980 reads. The highest parallel p95 was 388.20 ms for Billing forward and 255.34 ms for Business Documents in reverse. These small synthetic runs overlapped login tests. A separate simulated inbox read had 276.71 ms parallel p95. They are not service targets.
+- The score validator checked 224 entries. The target check returned 1 with all 14 products below 152. Check the exact new SHA before assigning any further evidence. No score changes or production actions.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

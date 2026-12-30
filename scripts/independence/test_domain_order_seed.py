@@ -48,13 +48,10 @@ def run():
                 rejected_at timestamptz, rejection_reason text)"""))
             db.execute(text("""CREATE TABLE public.users(
                 id uuid primary key, is_active boolean, created_at timestamptz)"""))
-            db.execute(
-                text(
-                    """CREATE TABLE public.tenant_memberships(
+            db.execute(text("""CREATE TABLE public.tenant_memberships(
                 id uuid primary key, user_id uuid references public.users,
-                tenant_id uuid references public.tenants, status text, created_at timestamptz)"""
-                )
-            )
+                tenant_id uuid references public.tenants, status text, created_at timestamptz,
+                CONSTRAINT membership_pair UNIQUE (tenant_id, user_id))"""))
             db.execute(text("""CREATE TABLE public.domain_orders(
                 id uuid primary key, tenant_id uuid references public.tenants,
                 reseller_id uuid, domain_name varchar(253), operation varchar(32),
@@ -94,6 +91,45 @@ def run():
             dict(years=2),
         ):
             reject(lambda: snapshot(source, replace(approved, **change)))
+        for change, restore in (
+            (
+                "ALTER TABLE public.domain_orders ADD CONSTRAINT composite_creator "
+                "FOREIGN KEY (reseller_id, created_by_user_id) "
+                "REFERENCES public.tenant_memberships(tenant_id, user_id)",
+                "ALTER TABLE public.domain_orders DROP CONSTRAINT composite_creator",
+            ),
+            (
+                "ALTER TABLE public.domain_orders ADD CONSTRAINT duplicate_creator FOREIGN KEY (created_by_user_id) REFERENCES public.users(id)",
+                "ALTER TABLE public.domain_orders DROP CONSTRAINT duplicate_creator",
+            ),
+            (
+                "ALTER TABLE public.domain_orders DROP CONSTRAINT domain_orders_created_by_user_id_fkey",
+                "ALTER TABLE public.domain_orders ADD FOREIGN KEY (created_by_user_id) REFERENCES public.users(id)",
+            ),
+            (
+                "ALTER TABLE public.tenant_memberships DROP CONSTRAINT membership_pair",
+                "ALTER TABLE public.tenant_memberships ADD CONSTRAINT membership_pair UNIQUE (tenant_id, user_id)",
+            ),
+            (
+                "CREATE TABLE public.inherited_orders () INHERITS (public.domain_orders)",
+                "DROP TABLE public.inherited_orders",
+            ),
+            (
+                "ALTER TABLE public.users ENABLE ROW LEVEL SECURITY",
+                "ALTER TABLE public.users DISABLE ROW LEVEL SECURITY",
+            ),
+            (
+                "ALTER TABLE public.domain_orders DROP CONSTRAINT domain_orders_pkey",
+                "ALTER TABLE public.domain_orders ADD PRIMARY KEY (id)",
+            ),
+        ):
+            with source.begin() as db:
+                db.execute(text(change))
+            reject(lambda: snapshot(source, approved))
+            with source.begin() as db:
+                db.execute(text(restore))
+            assert snapshot(source, approved) == batch
+
         for mutation in (
             "UPDATE public.users SET is_active=false",
             "UPDATE public.tenants SET status='suspended'",
@@ -178,6 +214,11 @@ def run():
                 db.execute(table.update().values(active=True))
                 reject(lambda: apply(db))
                 db.rollback()
+        with target.begin() as db:
+            db.execute(accounts.update().values(permissions=["domains.manage"]))
+            reject(lambda: apply(db))
+            assert not db.execute(select(m.DomainOrder.id)).all()
+            db.rollback()
         with target.begin() as db:
             assert apply(db)["inserted"] == 1
             db.rollback()

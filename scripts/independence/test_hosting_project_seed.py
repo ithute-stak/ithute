@@ -68,13 +68,10 @@ def run():
                 rejected_at timestamptz, rejection_reason text)"""))
             db.execute(text("""CREATE TABLE public.users(
                 id uuid primary key, is_active boolean, created_at timestamptz)"""))
-            db.execute(
-                text(
-                    """CREATE TABLE public.tenant_memberships(
+            db.execute(text("""CREATE TABLE public.tenant_memberships(
                 id uuid primary key, user_id uuid references public.users,
-                tenant_id uuid references public.tenants, status text, created_at timestamptz)"""
-                )
-            )
+                tenant_id uuid references public.tenants, status text, created_at timestamptz,
+                CONSTRAINT membership_pair UNIQUE (tenant_id, user_id))"""))
             db.execute(
                 text(
                     "INSERT INTO public.tenants VALUES (:t,'Synthetic','active',:created,NULL,NULL)"
@@ -93,9 +90,23 @@ def run():
             # Mirror the host project column contract with no service dependencies.
             table = m.HostingProject.__table__.to_metadata(MetaData(), schema="public")
             table.create(db)
+            db.execute(text("""
+                ALTER TABLE public.hosting_projects
+                  ADD CONSTRAINT project_tenant FOREIGN KEY (tenant_id) REFERENCES public.tenants(id),
+                  ADD CONSTRAINT project_creator FOREIGN KEY (created_by_user_id) REFERENCES public.users(id),
+                  ADD CONSTRAINT project_terms FOREIGN KEY (rules_accepted_by_user_id) REFERENCES public.users(id)
+            """))
+            # Another valid user cannot stand in for the approved terms acceptor.
+            db.execute(
+                text("INSERT INTO public.users VALUES (:other,true,:created)"), params
+            )
             for suffix in children:
-                db.execute(text(f"""CREATE TABLE public.hosting_{suffix}(
-                    project_id uuid REFERENCES public.hosting_projects(id))"""))
+                db.execute(
+                    text(
+                        f"""CREATE TABLE public.hosting_{suffix}(
+                    id uuid PRIMARY KEY, project_id uuid REFERENCES public.hosting_projects(id))"""
+                    )
+                )
             original = dict(
                 id=project,
                 tenant_id=tenant,
@@ -138,9 +149,74 @@ def run():
             with source.begin() as db:
                 db.execute(reset, params)
 
+        # The same relation and column names can mask a different dependency.
+        child = "ALTER TABLE public.hosting_sources "
+        link = "FOREIGN KEY (project_id) REFERENCES public.hosting_projects(id)"
+        restore = (
+            "DROP CONSTRAINT hosting_sources_project_id_fkey, ADD CONSTRAINT hosting_sources_project_id_fkey "
+            + link
+        )
+        refuse(
+            text(child + "ADD CONSTRAINT second_project_link " + link),
+            text(child + "DROP CONSTRAINT second_project_link"),
+        )
+        refuse(
+            text(child + restore + " NOT VALID"),
+            text(child + "VALIDATE CONSTRAINT hosting_sources_project_id_fkey"),
+        )
+        with source.begin() as db:
+            db.execute(
+                text(
+                    "ALTER TABLE public.hosting_projects ADD COLUMN legacy_id uuid UNIQUE"
+                )
+            )
+        refuse(
+            text(child + restore.replace("projects(id)", "projects(legacy_id)")),
+            text(child + restore),
+        )
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.hosting_projects DROP COLUMN legacy_id")
+            )
+        refuse(
+            text(
+                "CREATE TABLE public.derived_source () INHERITS (public.hosting_sources)"
+            ),
+            text("DROP TABLE public.derived_source"),
+        )
+        refuse(
+            text(child + "DROP CONSTRAINT hosting_sources_pkey"),
+            text(child + "ADD PRIMARY KEY (id)"),
+        )
+        refuse(
+            text("ALTER TABLE public.hosting_projects DROP CONSTRAINT project_creator"),
+            text(
+                "ALTER TABLE public.hosting_projects ADD CONSTRAINT project_creator "
+                "FOREIGN KEY (created_by_user_id) REFERENCES public.users(id)"
+            ),
+        )
+        refuse(
+            text(
+                "ALTER TABLE public.tenant_memberships DROP CONSTRAINT membership_pair"
+            ),
+            text(
+                "ALTER TABLE public.tenant_memberships ADD CONSTRAINT membership_pair "
+                "UNIQUE (tenant_id, user_id)"
+            ),
+        )
+        refuse(
+            text(
+                "ALTER TABLE public.hosting_projects DROP CONSTRAINT uq_hosting_project_tenant_slug"
+            ),
+            text(
+                "ALTER TABLE public.hosting_projects ADD CONSTRAINT uq_hosting_project_tenant_slug "
+                "UNIQUE (tenant_id, slug)"
+            ),
+        )
+        assert snapshot(source, approved) == batch
         for suffix in children:
             refuse(
-                text(f"INSERT INTO public.hosting_{suffix} VALUES (:k)"),
+                text(f"INSERT INTO public.hosting_{suffix} VALUES (:other,:k)"),
                 text(f"DELETE FROM public.hosting_{suffix} WHERE project_id=:k"),
             )
         refuse(
@@ -238,6 +314,11 @@ def run():
                 db.execute(table.update().values(active=True))
                 reject(lambda: apply(db))
                 db.rollback()
+        with target.begin() as db:
+            db.execute(accounts.update().values(permissions=["hosting.manage"]))
+            reject(lambda: apply(db))
+            assert not db.execute(select(m.HostingProject.id)).all()
+            db.rollback()
         with target.begin() as db:
             assert apply(db)["inserted"] == 1
             db.rollback()

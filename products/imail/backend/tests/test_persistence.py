@@ -162,7 +162,13 @@ class Persistence(unittest.TestCase):
             created_at=now,
             source_key=str(self.account),
             to_json=["example@example.invalid"],
-            attachments_json=[{"filename": "fixture"}],
+            attachments_json=[
+                {
+                    "filename": "fixture",
+                    "content_type": "application/octet-stream",
+                    "content_b64": "AAEC",
+                }
+            ],
             body_text="Synthetic message",
         )
         with self.origin.begin() as connection:
@@ -217,6 +223,94 @@ class Persistence(unittest.TestCase):
             db.rollback()
         with self.db.sessions() as db:
             self.assertIsNone(db.get(m.ScheduledMail, receipt.job))
+
+    def test_identical_damage_does_not_confirm_a_delivery(self):
+        from sqlalchemy.orm import Session
+        from ithute_imail.workers.delivery import Authority
+        from ithute_imail.workers.inventory import MailScopeV1, checked_queue_inventory
+        from ithute_imail.workers.recovery import AcceptanceV1, reconcile_acceptance
+
+        stamp = datetime.now(UTC)
+        tenant, owner, domain, creator, job = (uuid4() for _ in range(5))
+        scope = MailScopeV1(
+            tenant, ((owner, domain, creator),), (), ((job, owner, None),)
+        )
+        receipt = AcceptanceV1(tenant, owner, None, job, stamp)
+        policy = Authority(identity, identity)
+        boxes, jobs = m.Mailbox.__table__, m.ScheduledMail.__table__
+
+        def cleanup(engine):
+            with engine.begin() as db:
+                db.execute(jobs.delete().where(jobs.c.id == job))
+                db.execute(boxes.delete().where(boxes.c.id == owner))
+
+        def compare():
+            return checked_queue_inventory(
+                self.db.engine, self.origin, tenant, before=scope, after=scope
+            )
+
+        valid = dict(
+            filename="file.bin",
+            content_type="application/octet-stream",
+            content_b64="AAE=",
+        )
+        for engine in (self.db.engine, self.origin):
+            self.addCleanup(cleanup, engine)
+            with engine.begin() as db:
+                db.execute(
+                    boxes.insert().values(
+                        id=owner,
+                        tenant_id=tenant,
+                        domain_id=domain,
+                        address=f"{owner}@example.test",
+                        local_part=str(owner),
+                        created_by_user_id=creator,
+                        password_hash="disabled",
+                        created_at=stamp,
+                        password_changed_at=stamp,
+                    )
+                )
+                row = m.ScheduledMail(
+                    id=job,
+                    mailbox_id=owner,
+                    created_at=stamp,
+                    scheduled_at=stamp,
+                    source_key="hosted",
+                    to_json=["recipient@example.invalid"],
+                    attachments_json=[valid],
+                    status="queued",
+                )
+                with Session(bind=db) as session:
+                    if engine is self.origin:
+                        row.status, row.sent_at = "sent", stamp
+                    else:
+                        policy.seal(row, session.get(m.Mailbox, owner), "synthetic")
+                    session.add(row)
+                    session.commit()
+
+        self.assertEqual(compare(), {"needs_receipt": 1})
+        for attachment in [
+            {"filename": "fixture"},
+            valid | {"content_b64": "bad!"},
+            valid | {"content_b64": "AAE"},
+            valid | {"content_b64": "AAF="},
+        ]:
+            for engine in (self.db.engine, self.origin):
+                with engine.begin() as db:
+                    db.execute(
+                        jobs.update()
+                        .where(jobs.c.id == job)
+                        .values(attachments_json=[attachment])
+                    )
+            with self.db.sessions() as db, db.begin():
+                with self.assertRaises(ValueError):
+                    reconcile_acceptance(db, self.origin, receipt, policy, apply=True)
+                current = db.get(m.ScheduledMail, job)
+                self.assertEqual(current.status, "queued")
+                self.assertIsNone(current.sent_at)
+                self.assertIsNotNone(current.auth_secret_encrypted)
+            with self.assertRaises(ValueError):
+                compare()
 
     def test_queue_inventory_counts_each_uuid_once_without_disclosing_messages(self):
         from ithute_imail.workers.inventory import queue_inventory
