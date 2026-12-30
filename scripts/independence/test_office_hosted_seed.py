@@ -32,6 +32,7 @@ def run():
         SplitAuthorityV2,
         stage_authorized,
     )
+    from .mailbox_fixtures import AUTHORITY_SCHEMA
     from .rehearse import disposable
     from .test_customer_profile_seed import reject
 
@@ -139,23 +140,7 @@ def run():
             for item in owners
         )
         with authority.begin() as db:
-            db.execute(text("""
-                CREATE TABLE tenants(id uuid PRIMARY KEY, status text NOT NULL,
-                    approved_at timestamptz, rejected_at timestamptz);
-                CREATE TABLE users(id uuid PRIMARY KEY, is_active boolean NOT NULL,
-                    created_at timestamptz NOT NULL);
-                CREATE TABLE tenant_memberships(id uuid PRIMARY KEY,
-                    tenant_id uuid NOT NULL REFERENCES tenants(id), user_id uuid NOT NULL REFERENCES users(id),
-                    role text NOT NULL, status text NOT NULL, created_at timestamptz NOT NULL,
-                    UNIQUE (tenant_id,user_id));
-                CREATE TABLE domains(id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
-                    created_by_user_id uuid NOT NULL REFERENCES users(id), ascii_name text NOT NULL UNIQUE,
-                    status text NOT NULL, mail_enabled boolean NOT NULL, created_at timestamptz NOT NULL,
-                    ownership_verified_at timestamptz);
-                CREATE TABLE mailboxes(id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
-                    domain_id uuid NOT NULL REFERENCES domains(id), created_by_user_id uuid NOT NULL REFERENCES users(id),
-                    address text NOT NULL UNIQUE, created_at timestamptz NOT NULL);
-            """))
+            db.execute(text(AUTHORITY_SCHEMA))
             for record in records:
                 item = record.owner
                 params = dict(

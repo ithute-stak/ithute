@@ -1,4 +1,4 @@
-"""Run explicitly with disposable PostgreSQL, local security and the Hardware API."""
+"""Run explicitly with disposable PostgreSQL, local security and product APIs."""
 
 from dataclasses import replace
 from time import time
@@ -6,13 +6,13 @@ from unittest.mock import patch
 import secrets
 
 
-def run():
+def exercise(product):
     if not __debug__:
         raise RuntimeError("Assertions required")
     import pyotp
     from fastapi.testclient import TestClient
     from sqlalchemy import select, text
-    from ithute_hardware import create_app
+    from importlib import import_module
     from ithute_shared.login import ProductLogin, initialize
     from ithute_shared.login.storage import accounts
     from ithute_shared.security import ProductSecurity, initialize as setup, record
@@ -21,24 +21,25 @@ def run():
     from .role_recovery import review, reconcile
     from .test_customer_profile_seed import reject
 
+    foreign = "security" if product != "security" else "hardware"
     with disposable() as (fresh, pg):
         source, old, granted, new = [
             fresh("roles_" + suffix) for suffix in ("source", "old", "granted", "new")
         ]
-        initialize(source, "hardware")
-        setup(source, "hardware")
+        initialize(source, product)
+        setup(source, product)
         factors = {n: pyotp.random_base32() for n in ("maker", "reviewer")}
         policy = ProductSecurity(
-            "hardware",
+            product,
             source,
-            roles={"operator": ["hardware.collect"]},
+            roles={"operator": [product + ".collect"]},
             secret=lambda tenant, user, ref: factors[user],
         )
-        login = ProductLogin("hardware", source, security=policy)
+        login = ProductLogin(product, source, security=policy)
         password = secrets.token_urlsafe(32)
         for tenant in ("a", "b"):
             login.provision(
-                tenant, "member", "member", ["hardware.read"], password=password
+                tenant, "member", "member", [product + ".read"], password=password
             )
         for user in factors:
             login.provision(
@@ -49,9 +50,17 @@ def run():
                 password=password,
             )
             policy.enroll("a", user, user)
-        url = "/api/v1/hardware"
+        url = "/api/v1/" + product
         queue = url + "/tenants/a/security/requests"
-        with TestClient(create_app(verify=login)) as client:
+        if product in {"accounting", "office", "imail"}:
+            # Use the existing isolated native adapters, including simulated
+            # mailbox and document providers. No external provider is contacted.
+            from scripts.regression.product_login import native
+
+            app = native(product, login)
+        else:
+            app = import_module("ithute_" + product).create_app(verify=login)
+        with TestClient(app) as client:
             now = int(time())
 
             def headers(user):
@@ -138,36 +147,49 @@ def run():
 
             key = propose("operator")
             obsolete = propose("operator")
-            first = review(source, "hardware")
+            first = review(source, product)
             copy("old")
             assert reconcile(source, old, first) == dict(
                 accounts=4, requests=2, decisions=0
             )
+            baseline = login.local("a", "member", password)["token"]
+            other = login.local("b", "member", password)["token"]
             decide(key, True)
+            assert login.resolve(baseline) is None
+            elevated = login.local("a", "member", password)["token"]
+            assert login.resolve(elevated).permissions == {
+                product + ".read",
+                product + ".collect",
+            }
             with source.connect() as db:
                 assert (
                     db.scalar(select(requests.c.status).filter_by(id=obsolete))
                     == "cancelled"
                 )
             decide(propose(""), False)
-            before_withdrawal = review(source, "hardware")
+            before_withdrawal = review(source, product)
             copy("granted")
             assert reconcile(source, granted, before_withdrawal)["decisions"] == 2
+            assert login.resolve(elevated) is not None
             decide(propose(""), True)
-            latest = review(source, "hardware")
+            assert login.resolve(elevated) is None
+            assert login.resolve(other).permissions == {product + ".read"}
+            current = login.local("a", "member", password)["token"]
+            assert login.resolve(current).permissions == {product + ".read"}
+            latest = review(source, product)
             assert latest.requests == 4 and latest.decisions == 3
             reject(lambda: reconcile(source, old, latest))
             reject(lambda: reconcile(source, old, first))
             reject(lambda: reconcile(source, granted, latest))
             reject(lambda: reconcile(source, granted, before_withdrawal))
-            assert review(granted, "hardware") == before_withdrawal
-            assert review(old, "hardware") == first
+            assert review(granted, product) == before_withdrawal
+            assert review(old, product) == first
             copy("new")
         assert reconcile(source, new, latest) == dict(
             accounts=4, requests=4, decisions=3
         )
-        for engine, expected in ((granted, {"hardware.collect"}), (new, set())):
-            restored = ProductSecurity("hardware", engine, roles=policy.roles)
+        for engine, expected in ((granted, {product + ".collect"}), (new, set())):
+            restored = ProductSecurity(product, engine, roles=policy.roles)
             with engine.connect() as db:
                 for tenant in ("a", "b"):
                     member = db.execute(
@@ -185,7 +207,7 @@ def run():
                     "ALTER TABLE product_login.security_events DISABLE TRIGGER protect_events"
                 )
             )
-        reject(lambda: review(new, "hardware"))
+        reject(lambda: review(new, product))
         with new.begin() as db:
             db.execute(
                 text(
@@ -193,11 +215,9 @@ def run():
                 )
             )
         reject(lambda: reconcile(source, source.execution_options(), latest))
-        reject(lambda: review(new, "security"))
+        reject(lambda: review(new, foreign))
         reject(
-            lambda: review(
-                new.execution_options(isolation_level="AUTOCOMMIT"), "hardware"
-            )
+            lambda: review(new.execution_options(isolation_level="AUTOCOMMIT"), product)
         )
         reject(lambda: reconcile(source, new, replace(latest, digest="0" * 64)))
 
@@ -208,65 +228,87 @@ def run():
         modify(
             text("ALTER TABLE product_login.security_events ENABLE ROW LEVEL SECURITY")
         )
-        reject(lambda: review(new, "hardware"))
+        reject(lambda: review(new, product))
         modify(
             text("ALTER TABLE product_login.security_events DISABLE ROW LEVEL SECURITY")
         )
         modify(
             accounts.update()
             .where(accounts.c.tenant == "b")
-            .values(permissions=["hardware.collect"])
+            .values(permissions=[product + ".collect"])
         )
         reject(lambda: reconcile(source, new, latest))
         modify(
             accounts.update()
             .where(accounts.c.tenant == "b")
-            .values(permissions=["hardware.read"])
+            .values(permissions=[product + ".read"])
         )
-        assert review(new, "hardware") == latest
+        assert review(new, product) == latest
         modify(
             accounts.update()
             .where(accounts.c.tenant == "b")
-            .values(permissions=["hardware.read", "hardware.read"])
+            .values(permissions=[product + ".read", product + ".read"])
         )
-        reject(lambda: review(new, "hardware"))
+        reject(lambda: review(new, product))
         modify(
             accounts.update()
             .where(accounts.c.tenant == "b")
-            .values(permissions=["hardware.read"])
+            .values(permissions=[product + ".read"])
         )
         modify(members.update().values(version=1))
-        reject(lambda: review(new, "hardware"))
+        reject(lambda: review(new, product))
         modify(members.update().values(version=2))
         modify(
             requests.update()
             .where(requests.c.id == key)
-            .values(permissions=["security.read"])
+            .values(permissions=[foreign + ".read"])
         )
-        reject(lambda: review(new, "hardware"))
+        reject(lambda: review(new, product))
         modify(
             requests.update()
             .where(requests.c.id == key)
-            .values(permissions=["hardware.collect"])
+            .values(permissions=[product + ".collect"])
         )
-        assert review(new, "hardware") == latest
+        assert review(new, product) == latest
         with new.begin() as db:
             record(db, "b", "role.approved", "reviewer", "member", key)
-        reject(lambda: review(new, "hardware"))
-        assert review(source, "hardware") == latest
+        reject(lambda: review(new, product))
+        assert review(source, product) == latest
         with old.begin() as db:
             db.execute(
                 text(
                     "ALTER TABLE product_login.security_requests DROP CONSTRAINT security_requests_pkey, ADD PRIMARY KEY (tenant, id)"
                 )
             )
-        reject(lambda: review(old, "hardware"))
+        reject(lambda: review(old, product))
         for engine in (source, old, granted, new):
             engine.dispose()
     print(
-        "Role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks"
+        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks",
+        flush=True,
     )
 
 
+def run(*, catalog=False):
+    if not catalog:
+        exercise("hardware")
+        return
+    import tomllib
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "products/catalog.toml"
+    names = tomllib.loads(path.read_text())["products"]
+    if len(names) != 14:
+        raise ValueError("Check the complete product catalog")
+    for product in names:
+        exercise(product)
+
+
 if __name__ == "__main__":
-    run()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--catalog", action="store_true", help="Exercise all product adapters"
+    )
+    run(catalog=parser.parse_args().catalog)

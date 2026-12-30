@@ -19,6 +19,7 @@ def run():
     from ithute_imail.standalone.maildir_recovery import OwnerV1, FileV1, MaildirV1
     from ithute_imail.standalone.runtime import MailboxArchive
     from .maildir_seed import rehearsal, ApprovalV1
+    from .mailbox_fixtures import DIRECTORY_SCHEMA
     from .rehearse import disposable
     from .test_customer_profile_seed import reject
 
@@ -54,13 +55,7 @@ def run():
         source, target = fresh("maildir_origin"), fresh("maildir_destination")
         for engine in (source, target):
             with engine.begin() as db:
-                db.execute(text("""
-                    CREATE TABLE mailboxes(
-                        id uuid PRIMARY KEY, tenant_id uuid NOT NULL, domain_id uuid NOT NULL,
-                        created_by_user_id uuid NOT NULL, local_part varchar(64) NOT NULL,
-                        address varchar(320) NOT NULL UNIQUE, status text NOT NULL,
-                        storage_type text NOT NULL, UNIQUE(domain_id,local_part))
-                """))
+                db.execute(text(DIRECTORY_SCHEMA))
                 db.execute(
                     text("""
                     INSERT INTO mailboxes VALUES

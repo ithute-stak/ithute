@@ -1,49 +1,12 @@
 """Offline v1 hosted-mailbox evidence for sealed, unchanged-scope Office imports."""
 
-from dataclasses import dataclass
-from hashlib import sha256
-from uuid import UUID
-
 from sqlalchemy import text
 
 from ithute_office.cloud.recovery import SealedLibraryV1
 from .office_seed import stage
 from .source_contract import require_current_target
+from .mailbox_authority import HostedOwnerV1 as HostedOwnerV1
 from .mailbox_projection import checked_directory as _checked_directory
-
-
-@dataclass(frozen=True, repr=False)
-class HostedOwnerV1:
-    """Reviewed separately from the version history and both mailbox extracts."""
-
-    mailbox: UUID
-    tenant: UUID
-    domain: UUID
-    creator: UUID
-    address: str
-
-    def scope(self):
-        if any(
-            type(key) is not UUID or not key.int
-            for key in (self.mailbox, self.tenant, self.domain, self.creator)
-        ):
-            raise ValueError("Missing Office mailbox identity")
-        value = self.address
-        if (
-            type(value) is not str
-            or not value.isascii()
-            or not value.isprintable()
-            or value != value.lower()
-            or " " in value
-            or len(value) > 320
-            or value.count("@") != 1
-        ):
-            raise ValueError("Expected a canonical hosted address")
-        local, domain = value.split("@")
-        if not 1 <= len(local) <= 64 or not domain:
-            raise ValueError("Invalid hosted address")
-        # Matches MailboxRepository.office_owner with standalone.runtime.digest.
-        return sha256(("office:hosted:" + str(self.mailbox)).encode()).hexdigest()
 
 
 def _review(seal, approved):

@@ -252,3 +252,11 @@ Run `python -m scripts.independence.measure_workflows` and repeat with `--revers
 | imail | repository.scheduled | 5.22 | 7.11 | 57.45 | 27.07 |
 
 The largest observed serial p95 was Operations at 56.13 ms. The largest concurrent p95 was Hosting at 283.59 ms. Hosting varied substantially by order. Repeat on an isolated runner before attributing that difference to a handler. These samples shared a development environment with other checks. iMail reads a repository directly and Accounting lists companies. Neither sample measures end-to-end delivery or journal posting. The customer measurement covers application review only. No live service, browser rendering, acceptance threshold or score change is implied.
+
+## Draft measurements following e71ac91
+
+The two runs of `python -m scripts.independence.measure_tenant_sessions` each exercised 84 overlapping login requests on separate loopback PostgreSQL databases. Both included the later tenant denial and revocation checks. Two of the first six Customer Operations logins exceeded 2,000 ms. They peaked at 2,089.51 ms and the median was 832.95 ms. A later repeat peaked at 571.18 ms for Customer Operations and 913.51 ms overall. Retain the two slow requests. These concurrent measurements do not replace the single-login baseline or establish a cause.
+
+Across 14 products, `measure_workflows` and its `--reverse` run exercised 420 serial and 560 concurrent reads each. The highest serial p95 was 95.80 ms for Domains in the first order and 174.14 ms for Customer Operations in reverse. Concurrent p95 peaked at 245.66 ms for Mail Operations and 286.55 ms for Operations respectively. The slowest read was 358.21 ms. This is a local fixture measurement.
+
+One separate `measure_imail` run had concurrent p95 values of 129.60 ms for attachments, 80.53 ms for a simulated IMAP message and 32.45 ms for the signature. Each case used 30 serial and 40 concurrent requests. The attachment fixture used 64 files of 65,536 bytes each. Keep production sizing and device performance open.

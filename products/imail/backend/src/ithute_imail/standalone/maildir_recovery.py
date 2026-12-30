@@ -172,6 +172,14 @@ class _Trial:
     def home(self):
         return str(self._root)
 
+    def verify(self):
+        """Recheck the complete private copy before handing it to a batch reviewer."""
+        with self._lock:
+            if self._closed or not self._published:
+                raise ValueError("No staged Maildir to verify")
+            directories, files, _ = self._review.inventory()
+            _verify(self._root / "Maildir", directories, files)
+
     def stage(self, owner, archive, entries, *, apply=False):
         """Check the complete encrypted input even on replay. Never patch an existing tree."""
         if (
