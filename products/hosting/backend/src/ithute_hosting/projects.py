@@ -136,6 +136,7 @@ class Projects:
     place: Callable
     allocate: Callable
     audit: Callable
+    validate_update: Callable | None = None
 
     def listing(self, db, tenant_id):
         rows = db.scalars(
@@ -315,14 +316,17 @@ class Projects:
         return _project_out(project)
 
     def update(self, db, tenant_id, project_id, payload, current):
-        project = db.scalar(
-            select(self.model).where(
-                self.model.id == project_id, self.model.tenant_id == tenant_id
-            )
+        query = select(self.model).where(
+            self.model.id == project_id, self.model.tenant_id == tenant_id
         )
+        if self.validate_update is not None:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        project = db.scalar(query)
         if project is None:
             raise HTTPException(status_code=404, detail="Hosted project not found")
         changes = payload.model_dump(exclude_unset=True)
+        if self.validate_update is not None:
+            self.validate_update(db, tenant_id, project, changes)
         if "health_path" in changes and (
             not changes["health_path"].startswith("/")
             or "\r" in changes["health_path"]

@@ -7,6 +7,116 @@ from threading import Barrier
 from uuid import uuid4
 
 
+def check_quarantine(engine, tenant, key, actor):
+    """Even a simulated manager cannot attach resources to an offline import."""
+    from time import time
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm.attributes import set_committed_value
+    from sqlalchemy.orm import sessionmaker
+    from ithute_hosting import create_app
+    from ithute_hosting.service import Actor, Hosting, Package
+    from ithute_hosting.projects import HostingProjectUpdate
+    from ithute_hosting.storage import HostingProject
+    from ithute_shared import ProductSession
+
+    async def verify(token):
+        if token == "simulated":
+            return ProductSession(
+                "hosting",
+                str(actor),
+                str(tenant),
+                frozenset({"hosting.manage"}),
+                int(time()) + 120,
+            )
+
+    plan = Package(
+        tenant,
+        uuid4(),
+        "fixture",
+        "Offline",
+        True,
+        1024,
+        1000,
+        512,
+        2,
+        2048,
+        1,
+        1024,
+        2048,
+    )
+    unused = Mock(side_effect=AssertionError("Unexpected integration"))
+    service = Hosting(sessionmaker(engine), lambda _: plan, unused, unused, unused)
+    base = f"/api/v1/hosting/tenants/{tenant}"
+    path = base + f"/projects/{key}"
+    headers = {"Authorization": "Bearer simulated"}
+    with TestClient(create_app(verify=verify, service=service)) as client:
+        assert (
+            client.patch(
+                path, json={"status": "configured"}, headers=headers
+            ).status_code
+            == 409
+        )
+        assert (
+            client.patch(
+                path, json={"health_path": "/other"}, headers=headers
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                base + "/databases",
+                json={
+                    "project_id": str(key),
+                    "engine": "postgresql",
+                    "name": "fixture",
+                },
+                headers=headers,
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                path + "/deployment-preview",
+                json={
+                    "image_ref": "ghcr.io/ithute-stak/hosted-test@sha256:" + "a" * 64
+                },
+                headers=headers,
+            ).status_code
+            == 409
+        )
+    # Simulate a cached pre-restore instance. The direct service must lock and
+    # refresh the actual row, even when the cache claims placement exists.
+    with service.sessions() as db:
+        cached = db.get(HostingProject, key)
+        set_committed_value(cached, "node_id", uuid4())
+        try:
+            service.projects().update(
+                db, tenant, key, HostingProjectUpdate(status="configured"), Actor(actor)
+            )
+        except HTTPException as error:
+            assert error.status_code == 409 and cached.node_id is None
+        else:
+            raise AssertionError("Stale placement accepted")
+        with engine.begin() as competing:
+            try:
+                competing.execute(
+                    text(
+                        "SELECT id FROM hosting.hosting_projects WHERE id=:id FOR UPDATE NOWAIT"
+                    ),
+                    {"id": key},
+                )
+            except OperationalError as error:
+                assert error.orig.sqlstate == "55P03"
+                competing.rollback()
+            else:
+                raise AssertionError("Concurrent project write was possible")
+    unused.assert_not_called()
+
+
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -450,6 +560,8 @@ def run():
             "projects_restored",
             "fixture.dump",
         )
+        assert contents(target) == contents(restored)
+        check_quarantine(restored, tenant, project, operator)
         assert contents(target) == contents(restored)
         verify(restored)
         assert snapshot(source, approved) == batch

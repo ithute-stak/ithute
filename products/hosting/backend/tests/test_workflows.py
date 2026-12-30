@@ -14,7 +14,7 @@ from ithute_hosting import create_app
 from ithute_hosting.projects import HostingProjectCreate
 from ithute_hosting.service import Actor
 from ithute_hosting.service import Hosting, Package, Placement, VerifiedDomain
-from ithute_hosting.storage import Account, Audit, Base, HostingDatabase, Source
+from ithute_hosting.storage import Account, Audit, Base, HostingDatabase, HostingProject, Source
 
 
 class HostingCases(TestCase):
@@ -268,6 +268,92 @@ class HostingCases(TestCase):
             self.assertEqual(actions.count("hosting.database.cancelled"), 1)
         self.assertEqual(self.call("databases", request).status_code, 409)
         self.assertEqual(self.call("databases", dict(request, name="replacement")).status_code, 201)
+
+    def test_unplaced_restore_stays_isolated(self):
+        key = self.create()
+        path = "projects/" + key
+        with self.sessions.begin() as db:
+            row = db.scalar(select(HostingProject))
+            row.node_id = None
+            row.status = "suspended"
+        self.place.reset_mock()
+        for change in ({"status": "configured"}, {"health_path": "/changed"}):
+            self.assertEqual(self.call(path, change, method="PATCH").status_code, 409)
+        request = dict(engine="postgresql", project_id=key, name="blocked")
+        self.assertEqual(self.call("databases", request).status_code, 409)
+        self.assertEqual(self.call("databases").json()["items"], [])
+        self.place.assert_not_called()
+        with self.sessions.begin() as db:
+            project = db.scalar(select(HostingProject))
+            self.assertEqual((project.status, project.health_path), ("suspended", "/"))
+            self.assertEqual(
+                list(db.scalars(select(Audit.action))), ["hosting.project.create"]
+            )
+
+    def test_resume_and_preview_require_current_approval(self):
+        key = self.create()
+        path = "projects/" + key
+        preview = path + "/deployment-preview"
+        image = {"image_ref": "ghcr.io/ithute-stak/hosted-test@sha256:" + "a" * 64}
+        plan = self.plan
+        self.plan = replace(plan, hosting_enabled=False)
+        self.assertEqual(self.call(preview, image).status_code, 402)
+        # Suspending a project remains possible without an enabled package.
+        self.assertEqual(
+            self.call(path, {"status": "suspended"}, method="PATCH").status_code, 200
+        )
+        self.place.reset_mock()
+        request = dict(engine="postgresql", project_id=key, name="blocked")
+
+        def resume(token="owner"):
+            return self.call(
+                path, {"status": "configured"}, token, method="PATCH"
+            ).status_code
+
+        self.assertEqual(resume("reader"), 403)
+        self.assertEqual(resume(), 402)
+        self.plan = replace(plan, tenant_id=self.other)
+        self.assertEqual(resume(), 503)
+        self.plan = replace(plan, hosting_memory_mb_per_project=128)
+        self.assertEqual(resume(), 402)
+        self.plan = replace(plan, hosting_storage_mb=512)
+        self.assertEqual(resume(), 402)
+        self.plan = replace(plan, included_hosted_projects=1, hosting_storage_mb=1024)
+        self.assertEqual(self.call("databases", request).status_code, 409)
+        original = self.zone
+        self.zone = replace(original, verified=False)
+        self.assertEqual(resume(), 409)
+        self.zone = replace(original, ascii_name="changed.invalid")
+        self.assertEqual(resume(), 409)
+        self.zone = replace(original, tenant_id=self.other)
+        self.assertEqual(resume(), 404)
+        with self.sessions.begin() as db:
+            self.assertEqual(db.scalar(select(HostingProject.status)), "suspended")
+            self.assertEqual(len(list(db.scalars(select(Audit)))), 2)
+        self.zone = original
+        self.assertEqual(resume(), 200)
+        self.assertTrue(self.call(preview, image).json()["preview_only"])
+        self.place.assert_not_called()
+
+    def test_resume_provider_outages_keep_project_suspended(self):
+        path = "projects/" + self.create()
+        response = self.call(path, {"status": "suspended"}, method="PATCH")
+        self.assertEqual(response.status_code, 200)
+        for provider in ("billing", "resolve_domain"):
+            fail = Mock(side_effect=TimeoutError("sensitive outage"))
+            offline = replace(self.service, **{provider: fail})
+            with TestClient(create_app(verify=self.verify, service=offline)) as client:
+                result = client.patch(
+                    f"/api/v1/hosting/tenants/{self.first}/" + path,
+                    headers={"Authorization": "Bearer owner"},
+                    json={"status": "configured"},
+                )
+                self.assertEqual(result.status_code, 503)
+                self.assertNotIn("sensitive outage", result.text)
+                fail.assert_called_once()
+        with self.sessions.begin() as db:
+            self.assertEqual(db.scalar(select(HostingProject.status)), "suspended")
+            self.assertEqual(len(list(db.scalars(select(Audit)))), 2)
 
     def test_preview_only(self):
         key = self.create()

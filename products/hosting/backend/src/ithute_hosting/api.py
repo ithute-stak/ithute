@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from .databases import HostingDatabaseCreate, _db_out
 from .deployments import _validate_image_ref, _validate_source_commit
-from .projects import HostingProjectCreate, HostingProjectUpdate, _normalize_hostname
+from .projects import HostingProjectCreate, HostingProjectUpdate
 from .service import Actor, cancel_reservation, check_source, project, usage
 from .storage import Account, HostingDatabase
 
@@ -70,7 +70,7 @@ def install(app, access, service):
     @app.patch(prefix + "/projects/{key}")
     def update(key: UUID, payload: HostingProjectUpdate, scope=manage):
         db, tenant, actor = scope
-        row = project(db, tenant, key)
+        row = project(db, tenant, key, lock=True)
         values = payload.model_dump(exclude_unset=True)
         if any(
             value is None and k != "source_repository" for k, value in values.items()
@@ -110,18 +110,10 @@ def install(app, access, service):
     @app.post(prefix + "/projects/{key}/deployment-preview")
     def preview(key: UUID, payload: DeploymentPreview, scope=manage):
         db, tenant, _ = scope
-        row = project(db, tenant, key)
-        if row.status == "suspended" or not row.node_id:
+        row = project(db, tenant, key, lock=True)
+        if row.status != "configured":
             raise HTTPException(409, "Project unavailable")
-        if row.domain_id:
-            domain = service._domain(db, tenant, row.domain_id)
-            zone = _normalize_hostname(domain.ascii_name)
-            if not row.hostname or (
-                row.hostname != zone and not row.hostname.endswith("." + zone)
-            ):
-                raise HTTPException(
-                    409, "Project hostname no longer matches its domain"
-                )
+        service.check_configuration(db, tenant, row)
         image, digest = _validate_image_ref(payload.image_ref)
         return dict(
             project_id=key,

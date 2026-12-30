@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from .databases import Databases, _safe_git_source
 from .metering import database_decision, hosting_usage, plan_meter, project_usage
-from .projects import Projects
+from .projects import Projects, _normalize_hostname
 from .storage import (
     HOSTING_RULES_VERSION,
     Account,
@@ -80,12 +80,13 @@ def usage(db, tenant_id):
     )
 
 
-def project(db, tenant_id, project_id):
-    row = db.scalar(
-        select(HostingProject).where(
-            HostingProject.id == project_id, HostingProject.tenant_id == tenant_id
-        )
+def project(db, tenant_id, project_id, *, lock=False):
+    query = select(HostingProject).where(
+        HostingProject.id == project_id, HostingProject.tenant_id == tenant_id
     )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = db.scalar(query)
     if row is None:
         raise HTTPException(404, "Hosted project not found")
     return row
@@ -125,7 +126,10 @@ class Hosting:
     encrypt: Callable[[str], str]
 
     def _domain(self, db, tenant, key):
-        row = self.resolve_domain(tenant, key)
+        try:
+            row = self.resolve_domain(tenant, key)
+        except OSError:
+            raise HTTPException(503, "Hosting domain unavailable") from None
         if (
             not isinstance(row, VerifiedDomain)
             or row.tenant_id != tenant
@@ -173,25 +177,68 @@ class Hosting:
     def _local_only(*args, **kwargs):
         raise RuntimeError("External infrastructure allocation is disabled")
 
+    @staticmethod
+    def _within_plan(db, tenant, plan, *, additional_projects, requested_storage_bytes):
+        count, mb = project_usage(db, tenant, HostingProject)
+        count_ok = count + additional_projects <= plan.included_hosted_projects
+        storage_ok = (
+            mb * 1024 * 1024 + requested_storage_bytes
+            <= plan.hosting_storage_mb * 1024 * 1024
+        )
+        within = plan.included_hosted_projects > 0 and count_ok and storage_ok
+        priced = (
+            plan.allow_metered_overages
+            and (count_ok or plan.overage_hosted_project_minor > 0)
+            and (storage_ok or plan.overage_hosting_storage_gb_minor > 0)
+        )
+        return within or priced
+
+    def check_configuration(self, db, tenant, row):
+        """Recheck existing placement and current rights without allocating anything."""
+        if row.tenant_id != tenant or not row.node_id:
+            raise HTTPException(409, "Project unavailable")
+        plan = self._package(tenant)
+        # Metering already includes the suspended project and its storage.
+        if (
+            row.memory_mb > plan.hosting_memory_mb_per_project
+            or row.cpu_millicores > plan.hosting_cpu_millicores_per_project
+            or row.pid_limit > plan.hosting_pids_per_project
+            or not self._within_plan(
+                db, tenant, plan, additional_projects=0, requested_storage_bytes=0
+            )
+        ):
+            raise HTTPException(402, "Project exceeds current hosting package")
+        if row.domain_id:
+            domain = self._domain(db, tenant, row.domain_id)
+            zone = _normalize_hostname(domain.ascii_name)
+            if row.hostname and (
+                row.hostname == zone or row.hostname.endswith("." + zone)
+            ):
+                return
+        elif not row.hostname:
+            return
+        raise HTTPException(409, "Project hostname no longer matches its domain")
+
+    def _check_update(self, db, tenant, row, changes):
+        # Suspended imports stay frozen until placement is independently established.
+        if row.status == "suspended" and not row.node_id:
+            raise HTTPException(409, "Unassigned suspended project")
+        if changes.get("status") == "configured":
+            self.check_configuration(db, tenant, row)
+
     def projects(self):
         def subscription(db, tenant):
             return None, self._package(tenant)
 
         def entitlement(db, tenant, plan, *, requested_storage_bytes):
-            count, mb = project_usage(db, tenant, HostingProject)
-            count_ok = count < plan.included_hosted_projects
-            storage_ok = (
-                mb * 1024 * 1024 + requested_storage_bytes
-                <= plan.hosting_storage_mb * 1024 * 1024
-            )
-            within = plan.included_hosted_projects > 0 and count_ok and storage_ok
-            priced = (
-                plan.allow_metered_overages
-                and (count_ok or plan.overage_hosted_project_minor > 0)
-                and (storage_ok or plan.overage_hosting_storage_gb_minor > 0)
-            )
             return {
-                "allowed": within or priced,
+                "allowed": self._within_plan(
+                    db,
+                    tenant,
+                    plan,
+                    additional_projects=1,
+                    requested_storage_bytes=requested_storage_bytes,
+                ),
                 "reason": "project count or storage exceeds plan",
             }
 
@@ -204,6 +251,7 @@ class Hosting:
             self._place,
             self._local_only,
             audit,
+            validate_update=self._check_update,
         )
 
     def databases(self):
@@ -211,6 +259,12 @@ class Hosting:
             plan = self._package(tenant)
             reading = hosting_usage(db, tenant, HostingDatabase, Source, exclude_cancelled=True)
             return database_decision(plan_meter(reading, plan, "active"), mb)
+
+        def assigned_project(db, tenant, key):
+            row = project(db, tenant, key, lock=True)
+            if row.status != "configured" or not row.node_id:
+                raise HTTPException(409, "Project unavailable")
+            return row
 
         def protected(password):
             result = self.encrypt(password)
@@ -221,7 +275,7 @@ class Hosting:
         return Databases(
             HostingDatabase,
             allowed,
-            project,
+            assigned_project,
             self._place,
             protected,
             self._local_only,

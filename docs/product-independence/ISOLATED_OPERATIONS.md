@@ -258,7 +258,7 @@ python -m scripts.independence.test_hosting_project_seed
 
 The Developer drill checks a simulated policy outage and concurrent registration after an independent review. Expect one client, one registration audit, no webhook and no additional key. The unrelated synthetic key used earlier in the regression must remain revoked. Run Flutter tests in products/developer/frontend to check the 320px approval and registration flow, cancellation, stale data and uncertain receipts. A missing or inconsistent approval must never yield a new record.
 
-The Hosting rehearsal separately verifies an unplaced suspended project and its metered usage after restore. Read PHASE_71_SEEDS.md before interpreting its narrow coverage. Neither exercise contacts a provider.
+The Hosting rehearsal separately verifies an unplaced suspended project and its metered usage after restore. A synthetic manager attempts to change its health path, resume it, request a database and preview a fixture image. Each operation must return 409 without changing any restored table. The service must refresh a stale cached assignment and hold the project lock against another writer. For placed projects repeat the disabled plan, package downgrade, unavailable domain and exact quota tests in the Hosting backend. Keep the import offline pending independent ownership and placement review. Read PHASE_71_SEEDS.md before interpreting its narrow coverage. Neither exercise contacts a provider.
 
 ## Compare scheduled mail before applying any receipt
 

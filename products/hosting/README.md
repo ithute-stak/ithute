@@ -32,14 +32,15 @@ python -I -m unittest discover -s products/hosting/backend/tests
    `ithute_hosting.create_app(service=service, verify=verify)`. The verifier
    must check membership and revocation and issue UUID subjects and tenants.
    The default app exposes only the session endpoint. The standalone Flutter
-   entry point remains a session view. Existing dashboards remain in the host.
+   client can inspect reservations and review eligible cancellations in a
+   verified session. Existing dashboards remain in the host.
 
 Routes use the prefix `/api/v1/hosting/tenants/{tenant_id}`.
 
 | Permission | Endpoints |
 | --- | --- |
 | hosting.read | GET projects, databases and usage |
-| hosting.manage | POST projects and databases, PATCH projects/{key}, POST projects/{key}/deployment-preview |
+| hosting.manage | POST projects, databases and databases/cancel, PATCH projects/{key}, POST projects/{key}/deployment-preview |
 
 Standalone writes lock the account before checking quotas. Source usage counts
 active ZIP reservations from the product's local source records. An authorised
@@ -47,6 +48,24 @@ caller receives the generated database credential once. Only encrypted values
 are persisted. A queued database request does not create a running database.
 The preview validates the image, commit and domain without dispatching work.
 There is no standalone infrastructure agent, DNS writer or payment client.
+
+## Suspended records
+
+The standalone service locks the project before considering a change. A suspended
+project without an assigned node remains frozen. A manager cannot edit or resume
+it, attach a new database or preview an image. Do not assign a node to bypass
+this check. Keep the reviewed import offline until placement has independent
+approval. The product does not perform that approval or allocate infrastructure.
+
+For a placed project, returning to configured status and obtaining a preview
+require current tenant package limits and any associated verified domain.
+The project already counts towards usage. Resumption does not reserve its
+storage twice. A manager can still suspend a placed project if billing is down.
+New project-linked database requests require a configured, placed project.
+Existing reservation reconciliation and cancellation use their original rules.
+
+Run `python -m scripts.independence.test_hosting_project_seed` from the repository
+root with local PostgreSQL tools to verify the suspended case after restore.
 
 ## Regression checks
 

@@ -12,11 +12,11 @@ class Readiness(unittest.TestCase):
             tomllib.loads((ROOT / "products/catalog.toml").read_text())["products"]
         )
 
-    def review(self, first=159):
+    def review(self, points=159, *, position=0):
         # Every other product has full marks to expose any averaging.
         rows = ["| Product | Points | Readiness | Gap | Evidence |"]
         for index, name in enumerate(self.products):
-            total = 160 if index else first
+            total = points if index == position else 160
             percent = {152: "95.0", 158: "98.8", 159: "99.4", 160: "100.0"}[total]
             rows.append(
                 f"| [{name}](../../products/{name}/README.md) | {total} | "
@@ -27,8 +27,8 @@ class Readiness(unittest.TestCase):
             rows.append(f"| Product | {columns} |")
             for index, name in enumerate(self.products):
                 scores = [10] * 8
-                if not index and start == 9:
-                    scores[-1] = first - 150
+                if index == position and start == 9:
+                    scores[-1] = points - 150
                 rows.append(f"| {name} | " + " | ".join(map(str, scores)) + " |")
         return "\n".join(rows)
 
@@ -38,10 +38,12 @@ class Readiness(unittest.TestCase):
         check(review.read_text(), self.products)
 
     def test_whole_point_threshold_for_each_product(self):
-        for first in (152, 158, 159, 160):
-            with self.subTest(first=first):
-                expected = self.products[:1] if first in (152, 158) else []
-                self.assertEqual(check(self.review(first), self.products), expected)
+        for position, product in enumerate(self.products):
+            for points in (152, 158, 159, 160):
+                with self.subTest(product=product, points=points):
+                    expected = [product] if points in (152, 158) else []
+                    review = self.review(points, position=position)
+                    self.assertEqual(check(review, self.products), expected)
 
     def test_inconsistent_evidence_fails(self):
         review = self.review(158)
