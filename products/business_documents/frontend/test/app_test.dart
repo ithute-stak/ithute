@@ -9,6 +9,8 @@ void main() {
     await tester.pumpWidget(const BusinessDocumentsApp());
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Business Documents'), findsOneWidget);
+    expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).integerResponses,
+        contains('delivery-notes'));
   });
 
   for (final conflict in [false, true]) {

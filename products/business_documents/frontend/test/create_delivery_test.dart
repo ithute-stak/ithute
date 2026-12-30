@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,10 +104,12 @@ void main() {
     final calls = <Map<String, dynamic>>[];
     await open(tester, (request) async {
       calls.add(request);
-      return {...receipt, 'revision': 1.0};
+      // Preserve 1.0 on the wire even when Chrome would encode it as 1.
+      return decodeIntegerObject(jsonEncode(receipt).replaceFirst('"revision":1', '"revision":1.0'));
     });
     await press(tester, 'Review delivery note');
     await press(tester, 'Save delivery note');
+    expect(calls, hasLength(1));
     final warning = find.textContaining('unconfirmed');
     expect(warning, findsOneWidget);
     expect(Focus.of(tester.element(warning)).hasPrimaryFocus, isTrue);

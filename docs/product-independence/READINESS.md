@@ -99,6 +99,12 @@ The following tasks address identified gaps. Passing one task does not establish
 - **Mail Operations** — Request and separately confirm a queue decision after a lost reply. Further evidence must cover trusted capture, unknown transport outcomes and historical routing authority.
 - **Identity** — Review sessions and revoke only the other sessions. Further evidence must cover link consent, revocation history and independently validated issuer events.
 
+## Cross-browser corrections under review
+
+At [b78cc48](https://github.com/ithute-stak/ithute/commit/b78cc4838652e8566506847e076cc7212d00ba68), [18 of 20 architecture jobs passed](https://github.com/ithute-stak/ithute/actions/runs/52750373325). The new browser checks caught two false confirmations despite green native tests. [Business Documents](https://github.com/ithute-stak/ithute/actions/runs/52750373325/job/163266572776) passed 19 native cases and 18 of 19 Chrome cases. [Domains](https://github.com/ithute-stak/ithute/actions/runs/52750373325/job/163266572840) passed 12 native cases and 11 of 12 Chrome cases. Chrome represents the JSON numbers `1.0` and `1` identically once decoded. Both contracts now check the source tokens and the test fixtures retain literal `1.0` on the wire. Fractional fields on unrelated routes stay supported. Wait for an exact-revision rerun before reassessing UI points.
+
+Both shared keyboard paths passed on Chrome. The additional failed-login cases exercise a product change during a pending request and an explicit retry after a 401, 429 or 503. Verify that no secret, error payload or previous product state is redisplayed.
+
 ## Verification record
 
 - At `b6f3915` all 16 workflows and 20 architecture jobs passed. Only iMail, Office and Accounting had dedicated standalone Chrome test steps. The shared keyboard change and the other eleven products require new browser results before any score adjustment.

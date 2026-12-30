@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:ithute_domains/src/draft.dart';
@@ -10,6 +12,8 @@ void main() {
     await tester.pumpWidget(const DomainsApp());
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Domains'), findsOneWidget);
+    expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).integerResponses,
+        contains('order-review'));
   });
 
   const order = {
@@ -68,7 +72,8 @@ void main() {
       {...summary, 'total': 2, 'items': [order, order]},
       {...summary, 'items': [{...order, 'response': 'hidden-detail'}]},
       {...summary, 'items': [{...order, 'created': '2026-02-31'}]},
-      {...summary, 'items': [{...order, 'years': 1.0}]},
+      jsonEncode(summary).replaceFirst('"years":1', '"years":1.0'),
+      {...summary, 'items': [{...order, 'years': 1.5}]},
       {...summary, 'draft': {'rrsets': ['hidden-record']}},
       {...summary, 'claim': {'status': 'verified', 'dns_mode': 'platform', 'revision': 1}},
     ];
@@ -76,7 +81,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(
       body: SingleChildScrollView(child: orderPanel((path, query) async {
         expect(path, ['order-review']);
-        return reads++ == 0 ? summary : invalid[reads - 2];
+        if (reads++ == 0) return summary;
+        final row = invalid[reads - 2];
+        return row is String ? decodeIntegerObject(row) : row as Map<String, dynamic>;
       })),
     )));
     await tester.enterText(find.byType(TextField), 'example.invalid');

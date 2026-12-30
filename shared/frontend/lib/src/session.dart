@@ -10,6 +10,25 @@ import 'session_devices.dart';
 import 'role_review.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 
+/// For contracts where every number is an integer, validate the original
+/// JSON tokens. On the web 1, 1.0 and 1e0 are identical after decoding.
+Map<String, dynamic> decodeIntegerObject(String source) {
+  final value = jsonDecode(source);
+  if (value is! Map<String, dynamic>) throw const FormatException();
+  // The JSON grammar was checked above. Skip quoted keys and values, including
+  // escaped quotes, and reject numbers outside the exact portable range.
+  final tokens = RegExp(r'"(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*');
+  for (final token in tokens.allMatches(source)) {
+    final raw = token[0]!;
+    if (raw.startsWith('"')) continue;
+    final number = int.tryParse(raw, radix: 10);
+    if (number == null || number < -9007199254740991 || number > 9007199254740991) {
+      throw const FormatException();
+    }
+  }
+  return value;
+}
+
 /// Reads one JSON object from the verified tenant. The caller never receives a token.
 typedef ProductRead = Future<Map<String, dynamic>> Function(
   List<String> resource, Map<String, String> query,
@@ -42,6 +61,8 @@ class ProductSessionView extends StatefulWidget {
   final Widget Function(ProductRead read)? workspace;
   final ProductEditor? editor;
   final List<ProductEditor> additionalEditors;
+  /// Exact tenant-relative routes whose response objects only use integer numbers.
+  final Set<String> integerResponses;
   final http.Client? client;
   final Uri? origin;
   const ProductSessionView({
@@ -52,6 +73,7 @@ class ProductSessionView extends StatefulWidget {
     this.workspace,
     this.editor,
     this.additionalEditors = const [],
+    this.integerResponses = const {},
     this.client,
     this.origin,
   });
@@ -174,7 +196,10 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (!mounted || generation != scope) throw const FormatException();
       if (response.statusCode == 401) setState(clear);
       if (response.statusCode != 200) throw ProductRejected(response.statusCode);
-      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      final source = utf8.decode(response.bodyBytes);
+      final body = widget.integerResponses.contains(resource.join('/'))
+          ? decodeIntegerObject(source)
+          : jsonDecode(source);
       void validate(Map<String, dynamic> item) {
         if ((item.containsKey('tenant') && item['tenant'] != tenantId) ||
             (item.containsKey('tenant_id') && item['tenant_id'] != tenantId) ||
@@ -236,6 +261,7 @@ class _ProductSessionState extends State<ProductSessionView> {
 
   Future<void> inspect({String? action}) async {
     final showSessions = security || challenge;
+    final previousMethods = (local: local, security: security, sso: sso, lifecycle: lifecycle);
     var token = issued ?? input.text;
     final data = {'tenant': tenant.text.trim(), 'username': username.text.trim(), 'password': password.text};
     final code = otp.text.trim();
@@ -290,6 +316,26 @@ class _ProductSessionState extends State<ProductSessionView> {
             busy = false;
             challenge = true;
             error = code.isEmpty ? null : 'Code unavailable or invalid. Try a new code.';
+          });
+          return;
+        }
+        if (action == 'login' && previousMethods.local &&
+            const {401, 429, 503}.contains(response.statusCode)) {
+          // The request still belongs to the same generation. Keep only the
+          // entered identifiers and method choices. Never replay a password.
+          setState(() {
+            busy = false;
+            local = true;
+            security = previousMethods.security;
+            sso = previousMethods.sso;
+            lifecycle = previousMethods.lifecycle;
+            this.tenant.text = data['tenant']!;
+            username.text = data['username']!;
+            notice = switch (response.statusCode) {
+              401 => 'Sign-in failed. Check your details and try again.',
+              429 => 'Sign-in is busy. Wait before trying again.',
+              _ => 'Sign-in is unavailable. Try again later.',
+            };
           });
           return;
         }
@@ -445,6 +491,7 @@ class _ProductSessionState extends State<ProductSessionView> {
                           password.clear();
                           otp.clear();
                           username.clear();
+                          notice = null;
                           purpose = mode;
                         }), child: Text(mode == 'register' ? 'Use invitation' : 'Use recovery code')),
                     if (sso) Builder(builder: (context) => TextButton(onPressed: () {
