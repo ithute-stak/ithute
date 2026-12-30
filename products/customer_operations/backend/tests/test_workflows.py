@@ -26,11 +26,12 @@ class CustomerCases(TestCase):
             db.add_all(Account(tenant_id=t) for t in (self.tenant, self.other))
         self.plan = Plan(self.tenant, "business", True, False)
         self.ref = ProductReference(self.tenant, "imail", uuid4())
+        self.available_staff = lambda t, u: t == self.tenant and u == self.staff
         service = Customers(
             self.sessions,
             lambda *_: self.plan,
             lambda *_: self.ref,
-            lambda t, u: t == self.tenant and u == self.staff,
+            lambda t, u: self.available_staff(t, u),
         )
 
         async def verify(token):
@@ -41,6 +42,7 @@ class CustomerCases(TestCase):
                 "applicant",
                 "self",
                 "billing",
+                "owner_only",
             }:
                 return None
             tenant = self.other if token == "other" else self.tenant
@@ -50,6 +52,8 @@ class CustomerCases(TestCase):
                 rights.add("platform.owner")
             if token in ("self", "applicant"):
                 rights.add("customer.apply")
+            if token == "owner_only":
+                rights = {"platform.owner"}
             if token == "billing":
                 rights.add("billing.manage")
             return ProductSession(
@@ -297,3 +301,112 @@ class CustomerCases(TestCase):
         self.assertEqual(self.c.post(path, json=review).status_code, 200)
         with self.sessions() as db:
             self.assertIsNone(db.scalar(select(TrialRequest)))
+
+    def test_claim_is_scoped_and_requires_current_approval(self):
+        from unittest.mock import Mock
+
+        path = self.ticket()
+        number = self.c.get(path).json()["ticket_number"]
+        claim = self.root + "/ticket-assignment"
+        lookup = claim + "?number=" + number
+        for token in ("member", "other", "owner_only", "billing"):
+            self.login(token)
+            self.assertEqual(self.c.get(lookup).status_code, 403)
+        self.login("other")
+        self.assertEqual(
+            self.c.get(lookup.replace(str(self.tenant), str(self.other))).status_code,
+            404,
+        )
+        self.login("owner")
+        review = self.c.get(lookup)
+        self.assertEqual(review.status_code, 200)
+        self.assertIn("no-store", review.headers["cache-control"])
+        data = review.json()
+        self.assertEqual(
+            set(data),
+            {
+                "ticket_id",
+                "tenant_id",
+                "ticket_number",
+                "staff_id",
+                "revision",
+                "messages",
+                "priority",
+            },
+        )
+        self.assertEqual(data["staff_id"], str(self.staff))
+        for field, code in (("staff_id", 403), ("tenant_id", 403), ("ticket_id", 409)):
+            self.assertEqual(
+                self.c.post(claim, json=data | {field: str(uuid4())}).status_code, code
+            )
+        self.assertEqual(
+            self.c.post(claim, json=data | {"revision": True}).status_code, 422
+        )
+        self.assertEqual(
+            self.c.post(
+                claim, json=data | {"assigned_to_user_id": str(self.staff)}
+            ).status_code,
+            422,
+        )
+        for denied in ("platform.owner", "customer.read"):
+            self.c.app.state.access.licenses = Mock(
+                permits=Mock(side_effect=lambda tenant, key: key != denied)
+            )
+            self.assertEqual(self.c.post(claim, json=data).status_code, 403)
+        self.c.app.state.access.licenses = None
+        for result in (False, 1, None):
+            self.available_staff = Mock(return_value=result)
+            self.assertEqual(self.c.post(claim, json=data).status_code, 409)
+        self.available_staff = Mock(side_effect=OSError("private"))
+        failure = self.c.post(claim, json=data)
+        self.assertEqual(failure.status_code, 503)
+        self.assertNotIn("private", failure.text)
+        self.assertEqual(
+            self.c.patch(
+                path, json={"assigned_to_user_id": str(self.staff)}
+            ).status_code,
+            503,
+        )
+        self.assertIsNone(self.c.get(path).json()["assigned_to_user_id"])
+
+    def test_claim_rejects_stale_reviews_and_duplicate_receipts(self):
+        path = self.ticket()
+        number = self.c.get(path).json()["ticket_number"]
+        self.login("owner")
+        claim = self.root + "/ticket-assignment"
+        lookup = claim + "?number=" + number
+        data = self.c.get(lookup).json()
+        self.assertEqual(
+            self.c.post(path + "/messages", json={"body": "New reply"}).status_code, 201
+        )
+        self.assertEqual(self.c.post(claim, json=data).status_code, 409)
+        data = self.c.get(lookup).json()
+        self.assertEqual(
+            self.c.post(path + "/notes", json={"body": "Internal"}).status_code, 201
+        )
+        self.assertEqual(self.c.post(claim, json=data).status_code, 409)
+        data = self.c.get(lookup).json()
+        self.assertEqual(data["messages"], 2)
+        for staff in (str(self.staff), None):
+            self.assertEqual(
+                self.c.patch(path, json={"assigned_to_user_id": staff}).status_code, 200
+            )
+        self.assertEqual(self.c.post(claim, json=data).status_code, 409)
+        fresh = self.c.get(lookup).json()
+        self.assertNotIn("Internal", str(fresh))
+        receipt = self.c.post(claim, json=fresh)
+        self.assertEqual(receipt.status_code, 200)
+        self.assertTrue(receipt.json()["assigned"])
+        self.assertEqual(self.c.post(claim, json=fresh).status_code, 409)
+        self.assertEqual(self.c.get(lookup).status_code, 409)
+        self.assertEqual(
+            self.c.get(path).json()["assigned_to_user_id"], str(self.staff)
+        )
+        with self.sessions() as db:
+            event = db.scalars(
+                select(AuditLog).filter_by(action="support.ticket.claim")
+            ).one()
+            self.assertEqual(str(event.id), receipt.json()["audit_id"])
+            self.assertEqual(event.actor_user_id, self.staff)
+            self.assertEqual(event.tenant_id, self.tenant)
+            self.assertEqual(event.resource_id, fresh["ticket_id"])

@@ -2,10 +2,10 @@ from datetime import datetime
 from types import SimpleNamespace
 from uuid import UUID
 from typing import Literal
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator, ConfigDict
 from ithute_shared import ProductSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from . import storage as m
 from .storage import (
     SupportTicketPriority,
@@ -76,6 +76,16 @@ class TicketUpdate(Input):
     assigned_to_user_id: UUID | None = None
 
 
+class Assignment(Input):
+    tenant_id: UUID
+    ticket_id: UUID
+    ticket_number: str = Field(pattern=r"^MD-[0-9]{8}-[0-9A-F]{8}$")
+    staff_id: UUID
+    priority: SupportTicketPriority
+    revision: int = Field(strict=True, gt=0)
+    messages: int = Field(strict=True, ge=0)
+
+
 class IncidentCreate(Input):
     title: str = Field(min_length=4, max_length=180)
     summary: str = Field(min_length=10, max_length=20_000)
@@ -94,12 +104,20 @@ def install(app, access, service):
     tickets = root + "/tickets"
     desk = CustomerDesk(m)
 
-    def scoped(permission, write=False):
+    def scoped(permission, write=False, *, require_read=False):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
         ):
             response.headers["Cache-Control"] = "private, no-store"
+            if require_read and (
+                "customer.read" not in grant.permissions
+                or (
+                    access.licenses is not None
+                    and not access.licenses.permits(grant.tenant, "customer.read")
+                )
+            ):
+                raise HTTPException(403, "Customer read access required")
             try:
                 tenant = UUID(grant.tenant)
                 actor = SimpleNamespace(
@@ -225,6 +243,92 @@ def install(app, access, service):
         db.commit()
         return {"created": True}
 
+    def require_staff(tenant, subject):
+        try:
+            valid = service.staff(tenant, subject)
+        except OSError:
+            raise HTTPException(503, "Staff directory unavailable") from None
+        if valid is not True:
+            raise HTTPException(409, "Invalid support assignment")
+
+    claim = root + "/ticket-assignment"
+    staff_scope = scoped("platform.owner", True, require_read=True)
+
+    def candidate(scope, number):
+        db, tenant, actor = scope
+        # All ticket writers serialize on the tenant account. Review changes
+        # include notes, new replies and an assignment followed by removal.
+        ticket = db.scalar(
+            select(m.SupportTicket)
+            .where(
+                m.SupportTicket.tenant_id == tenant,
+                m.SupportTicket.ticket_number == number,
+            )
+            .with_for_update()
+        )
+        if ticket is None:
+            raise HTTPException(404, "Support ticket not found")
+        if (
+            ticket.status != SupportTicketStatus.open
+            or ticket.assigned_to_user_id is not None
+            or ticket.closed_at is not None
+        ):
+            raise HTTPException(409, "Ticket unavailable for assignment")
+        require_staff(tenant, actor.id)
+        revision = db.scalar(
+            select(func.count())
+            .select_from(m.AuditLog)
+            .where(
+                m.AuditLog.tenant_id == tenant,
+                m.AuditLog.resource_type == "support_ticket",
+                m.AuditLog.resource_id == str(ticket.id),
+            )
+        )
+        if not revision:
+            raise HTTPException(409, "Ticket history unavailable")
+        messages = db.scalar(
+            select(func.count())
+            .select_from(m.SupportTicketMessage)
+            .where(m.SupportTicketMessage.ticket_id == ticket.id)
+        )
+        return ticket, Assignment(
+            tenant_id=tenant,
+            ticket_id=ticket.id,
+            ticket_number=ticket.ticket_number,
+            staff_id=actor.id,
+            priority=ticket.priority,
+            revision=revision,
+            messages=messages,
+        )
+
+    @app.get(claim)
+    def review_assignment(
+        number: str = Query(pattern=r"^MD-[0-9]{8}-[0-9A-F]{8}$"), scope=staff_scope
+    ):
+        return candidate(scope, number)[1]
+
+    @app.post(claim)
+    def assign(payload: Assignment, scope=staff_scope):
+        db, tenant, actor = scope
+        if payload.tenant_id != tenant or payload.staff_id != actor.id:
+            raise HTTPException(403, "Assignment scope changed")
+        ticket, reviewed = candidate(scope, payload.ticket_number)
+        if reviewed != payload:
+            raise HTTPException(409, "Ticket changed")
+        ticket.assigned_to_user_id = actor.id
+        event = m.AuditLog(
+            tenant_id=tenant,
+            actor_user_id=actor.id,
+            action="support.ticket.claim",
+            resource_type="support_ticket",
+            resource_id=str(ticket.id),
+        )
+        db.add(event)
+        db.flush()
+        receipt = dict(**reviewed.model_dump(), audit_id=event.id, assigned=True)
+        db.commit()
+        return receipt
+
     @app.patch(tickets + "/{ticket_id}")
     def manage(ticket_id: UUID, payload: TicketUpdate, scope=owner):
         db, tenant, actor = scope
@@ -234,11 +338,8 @@ def install(app, access, service):
             for k, value in payload.model_dump(exclude_unset=True).items()
         ):
             raise HTTPException(422, "Invalid ticket update")
-        if (
-            payload.assigned_to_user_id
-            and service.staff(tenant, payload.assigned_to_user_id) is not True
-        ):
-            raise HTTPException(409, "Invalid support assignment")
+        if payload.assigned_to_user_id:
+            require_staff(tenant, payload.assigned_to_user_id)
         return desk.update_support_ticket(ticket_id, payload, db, actor)
 
     @app.put(tickets + "/{ticket_id}/context")

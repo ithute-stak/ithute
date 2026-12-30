@@ -229,3 +229,26 @@ The fixture shuffles catalog order reproducibly with seed 609 and uses random cr
 | mail_operations | 680.85 | 1014.14 | 0 |
 
 All 84 login attempts passed. The sample is too small to resolve prior contention flags or estimate production tail latency. Keep the earlier slower observations and password protection controls unchanged.
+
+## Paired workflow read samples at c32fe1c
+
+Run `python -m scripts.independence.measure_workflows` and repeat with `--reverse`. Both orders completed on disposable fixtures. Each product and order used four warm-ups followed by 30 serial reads and 40 reads across four clients. The table shows p95 milliseconds. The two orders are separate observations.
+
+| Product | Read | Serial forward | Serial reverse | Concurrent forward | Concurrent reverse |
+| --- | --- | ---: | ---: | ---: | ---: |
+| customer_operations | application/review | 15.03 | 46.24 | 244.29 | 198.87 |
+| developer | reviews/pending | 46.14 | 28.19 | 116.78 | 82.96 |
+| hardware | equipment | 45.15 | 22.54 | 108.72 | 217.94 |
+| identity | security/sessions | 36.55 | 39.39 | 112.62 | 131.46 |
+| security | summary | 12.10 | 13.46 | 39.01 | 57.24 |
+| billing | summary | 18.91 | 21.70 | 105.67 | 119.41 |
+| operations | thresholds?hostname=test-0.example.invalid | 37.20 | 56.13 | 119.42 | 108.83 |
+| hosting | usage | 36.86 | 30.09 | 283.59 | 111.57 |
+| domains | draft-ttl | 31.10 | 30.81 | 95.40 | 62.57 |
+| business_documents | documents | 22.34 | 16.88 | 144.38 | 162.86 |
+| mail_operations | queue | 25.52 | 11.15 | 139.37 | 38.37 |
+| office | documents/open | 31.53 | 22.17 | 79.24 | 64.99 |
+| accounting | companies | 12.67 | 15.17 | 64.04 | 58.58 |
+| imail | repository.scheduled | 5.22 | 7.11 | 57.45 | 27.07 |
+
+The largest observed serial p95 was Operations at 56.13 ms. The largest concurrent p95 was Hosting at 283.59 ms. Hosting varied substantially by order. Repeat on an isolated runner before attributing that difference to a handler. These samples shared a development environment with other checks. iMail reads a repository directly and Accounting lists companies. Neither sample measures end-to-end delivery or journal posting. The customer measurement covers application review only. No live service, browser rendering, acceptance threshold or score change is implied.
