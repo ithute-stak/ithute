@@ -362,3 +362,38 @@ The disposable `python -m scripts.independence.measure_tenant_sessions` run used
 | mail_operations | 646.64 | 684.64 | 0 |
 
 Earlier slower samples still count. This two-client exercise did not measure sustained demand, MFA or browser latency. Repeat on a dedicated runner with larger datasets before changing criterion 13.
+
+## Extended product reads and Accounting directory review
+
+From the repository root, run both orders against their own disposable PostgreSQL clusters. Each client issues one request at a time. The four clients overlap. The standard commands without --sustained retain their 30 serial and 40 parallel observations per product.
+
+```sh
+python -m scripts.independence.measure_workflows --sustained
+python -m scripts.independence.measure_workflows --sustained --reverse
+python -m scripts.independence.measure_directory
+```
+
+Both extended runs passed locally. Each performed 30 serial reads and 400 reads across four clients per product, for a combined 840 serial and 11,200 concurrent observations. Warmups and denial checks were excluded. The table shows concurrent p95 by order and maximum observed concurrent latency in milliseconds. Product tokens were checked against another tenant and after sign-out. The iMail case checks a cancelled job and attachment through the scoped repository and rejects the other mailbox. It does not measure delivery. Other regression tests were active during these samples.
+
+| Product | Resource | Forward p95 | Reverse p95 | Maximum |
+| --- | --- | ---: | ---: | ---: |
+| customer_operations | application/review | 208.12 | 208.24 | 461.36 |
+| developer | reviews/pending | 209.21 | 328.71 | 715.07 |
+| hardware | equipment | 177.43 | 236.04 | 531.2 |
+| identity | security/sessions | 260.29 | 281.15 | 856.5 |
+| security | summary | 135.33 | 154.31 | 367.31 |
+| billing | summary | 146.16 | 224.03 | 379.34 |
+| operations | thresholds?hostname=test-0.example.invalid | 204.79 | 231.33 | 416.86 |
+| hosting | usage | 233.7 | 337.27 | 601.87 |
+| domains | draft-ttl | 211.26 | 237.45 | 702.59 |
+| business_documents | documents | 144.5 | 234.86 | 482.23 |
+| mail_operations | queue | 124.65 | 158.34 | 475.77 |
+| office | documents/open | 163.33 | 108.35 | 600.74 |
+| accounting | companies | 101.97 | 100.07 | 352.19 |
+| imail | repository.scheduled | 43.98 | 34.33 | 221.91 |
+
+### Accounting scope cost
+
+Use the same measure_directory module with the Accounting package at [7ffe272](https://github.com/ithute-stak/ithute/commit/7ffe272142e361efc50b413b1946bf4dc9acb790) and with the updated package. The module creates two synthetic grants per member, checks both roles and a foreign company, then reports the median of six batch times divided by 300 checks. Each configuration performs 1,800 checks. The previous implementation took 3.07, 17.05 and 632.85 microseconds per lookup for 1, 128 and 2,048 members respectively. The configuration index took 0.75, 0.82 and 1.47 microseconds in the same order. The two runs shared the runner with other tests. Results include scope assertions and exclude constructing the index. Index storage grows with configured grants. No database decision, membership status or session is cached. DatabaseDirectory still checks current grants on every call.
+
+This component cost does not explain the full variation in HTTP times. The two-company workflow uses a single configured member. No external load test or service objective has been established. Keep the historical performance scores pending independent measurements.

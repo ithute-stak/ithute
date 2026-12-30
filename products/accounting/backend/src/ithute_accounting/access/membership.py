@@ -32,14 +32,13 @@ class Directory:
     def __init__(self, companies: tuple[Company, ...], members: tuple[Member, ...]):
         self._members = {}
         by_id = {company.id: company for company in companies}
-        subjects = set()
+        self._by_subject = {}
         for member in members:
             key = member.token_sha256.get_secret_value()
             if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
                 raise ValueError("Invalid credential fingerprint")
-            if key in self._members or member.subject in subjects:
+            if key in self._members or member.subject in self._by_subject:
                 raise ValueError("Duplicate credential or subject")
-            subjects.add(member.subject)
             scopes = {}
             for grant in member.grants:
                 cid = grant.company_id
@@ -49,14 +48,18 @@ class Directory:
                     subject=member.subject, company=by_id[cid], grant=grant
                 )
             self._members[key] = tuple(scopes.values())
+            # Only the static configuration is indexed. Database grants continue
+            # to be resolved by DatabaseDirectory at request time.
+            self._by_subject[member.subject] = {
+                str(cid): scope for cid, scope in scopes.items()
+            }
 
     def for_subject(self, subject, tenant):
-        return tuple(
-            scope
-            for scopes in self._members.values()
-            for scope in scopes
-            if scope.subject == subject and str(scope.company.id) == tenant
-        )
+        if not isinstance(subject, str) or not isinstance(tenant, str):
+            return ()
+        grants = self._by_subject.get(subject)
+        scope = grants.get(tenant) if grants else None
+        return (scope,) if scope is not None else ()
 
     def resolve(self, token: str) -> tuple[Scope, ...] | None:
         if (

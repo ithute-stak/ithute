@@ -645,6 +645,12 @@ At [89a0dad](https://github.com/ithute-stak/ithute/commit/89a0dadb1acff2c1ad8b17
 
 Changing the Accounting directory now discards the existing company selector and pending results. Duplicate company IDs, changed selection metadata and duplicate account codes fail closed. A scoped operator can search by code, name or type and page through 20 accounts at a time. The new narrow test checks a 21-account chart and access withdrawal. The job summary now computes both gaps from the reviewed matrix. The persistence job adds five [offline rehearsals](PHASE_71_SEEDS.md#repeatable-offline-evidence-in-the-architecture-job). These changes need their own exact-revision checks.
 
+## Phase 70 Repeated product loads and scoped Accounting access
+
+At [7ffe272](https://github.com/ithute-stak/ithute/commit/7ffe272142e361efc50b413b1946bf4dc9acb790) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52753553003) passed. The Accounting suite passed 19 native and 19 Chrome checks, including directory replacement during a pending response, lost access during refresh and a 21-account filter. All 114 PostgreSQL tests passed. The new offline checks passed chart mapping, two-owner Office recovery, separate domain and mailbox approvals, two Maildirs and disconnected queue recovery. The draft summary reports the two point gaps from the current matrix.
+
+The static Accounting directory now indexes exact subject and canonical tenant ID instead of scanning every configured grant. Existing credential checks and database verification remain in place. See the [performance record](PERFORMANCE.md#extended-product-reads-and-accounting-directory-review) for both extended runs, 12,040 timed reads and the separate 2,048-member sample. Test the new head against PostgreSQL and the full regression suite before relying on these changes.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

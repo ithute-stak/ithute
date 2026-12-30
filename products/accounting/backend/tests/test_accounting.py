@@ -146,6 +146,30 @@ class AccountingTests(unittest.TestCase):
         )
         self.assertNotIn("private", repr(settings) + settings.model_dump_json())
 
+    def test_static_scope_requires_exact_subject_and_tenant_on_every_lookup(self):
+        other = {
+            "subject": "Test",
+            "token_sha256": secrets.token_hex(32),
+            "grants": [{"company_id": self.second.id, "role": "viewer"}],
+        }
+        self.member["grants"].append({"company_id": self.second.id, "role": "clerk"})
+        members = Access(members=[self.member, other]).members
+        directory = Directory(self.catalog.companies, members)
+        first, second = directory.resolve(self.token)
+        one, two = str(self.first.id), str(self.second.id)
+        self.assertEqual(directory.for_subject("test", one), (first,))
+        self.assertEqual(directory.for_subject("test", two), (second,))
+        self.assertEqual(directory.for_subject("Test", two)[0].grant.role, "viewer")
+        for subject, tenant in (
+            ("Test", one), ("missing", two), ("test", self.second.id.hex),
+            ("test", two + " "), ("test", None), (None, one),
+        ):
+            self.assertEqual(directory.for_subject(subject, tenant), ())
+        replacement = Directory(self.catalog.companies, (members[1],))
+        self.assertEqual(replacement.for_subject("test", one), ())
+        self.assertEqual(replacement.for_subject("test", two), ())
+        self.assertIsNone(replacement.resolve(self.token))
+
     def test_source_identity(self):
         self.member["grants"].append({"company_id": self.second.id, "role": "viewer"})
         scopes = Directory(

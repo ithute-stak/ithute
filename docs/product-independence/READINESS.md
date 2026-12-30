@@ -115,7 +115,7 @@ At [89a0dad](https://github.com/ithute-stak/ithute/commit/89a0dadb1acff2c1ad8b17
 - [operations](https://github.com/ithute-stak/ithute/actions/runs/52751705949/job/163271423716) — Threshold edits and recovery after a lost incident response. 16 native and 16 Chrome tests passed. Criterion 14 moved from 7 to 8.
 - [security](https://github.com/ithute-stak/ithute/actions/runs/52751705949/job/163271423724) — Audit pagination and scoped role proposals at 320 pixels. 9 native and 9 Chrome tests passed. Criterion 14 moved from 7 to 8.
 
-The [tenant repeat](PERFORMANCE.md#tenant-isolation-repeat-at-89a0dad) covered 84 logins. Earlier timing flags remain. The new Accounting directory replacement, conflict and chart search cases require a separate review on their own SHA.
+The [tenant repeat](PERFORMANCE.md#tenant-isolation-repeat-at-89a0dad) covered 84 logins. Earlier timing flags remain. The Accounting directory replacement, conflict and search cases passed at 7ffe272.
 
 ## Cross-browser corrections under review
 
@@ -124,6 +124,8 @@ At [b78cc48](https://github.com/ithute-stak/ithute/commit/b78cc4838652e856650684
 Both shared keyboard paths passed on Chrome. The additional failed-login cases exercise a product change during a pending request and an explicit retry after a 401, 429 or 503. The retry tests confirmed that credentials, provider errors and previous product state stay cleared.
 
 ## Verification record
+
+- At [7ffe272](https://github.com/ithute-stak/ithute/commit/7ffe272142e361efc50b413b1946bf4dc9acb790) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52753553003) passed. The Accounting suite passed 19 native and 19 Chrome checks, including directory replacement during a pending response, lost access during refresh and a 21-account filter. All 114 PostgreSQL tests passed. The new offline checks passed chart mapping, two-owner Office recovery, separate domain and mailbox approvals, two Maildirs and disconnected queue recovery. The draft summary reports the two point gaps from the current matrix. See the [larger fixture results](PERFORMANCE.md#extended-product-reads-and-accounting-directory-review). They are local samples with four active readers. Earlier performance flags remain and no extra points have been awarded.
 
 - At `b6f3915` all 16 workflows and 20 architecture jobs passed. Only iMail, Office and Accounting had dedicated standalone Chrome test steps. The shared keyboard change and the other eleven products require new browser results before any score adjustment.
 

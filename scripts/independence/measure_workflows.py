@@ -320,23 +320,24 @@ def office_fixture(login, engine, tenant, other, subject):
     return app, bodies
 
 
-def sample(read):
+def sample(read, *, sustained=False):
+    per_client = 100 if sustained else 10
     for lane in range(4):
         read(lane)
     serial = [read(0) for _ in range(30)]
 
     def group(lane):
-        return [read(lane) for _ in range(10)]
+        return [read(lane) for _ in range(per_client)]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         parallel = [
             duration for batch in pool.map(group, range(4)) for duration in batch
         ]
-    assert len(parallel) == 40
+    assert len(parallel) == 4 * per_client
     return serial, parallel
 
 
-def mail_repository(engine):
+def mail_repository(engine, *, sustained=False):
     """Time a mailbox-scoped persistence read separately from HTTP workflows."""
     from ithute_imail.persistence import models as m
     from ithute_imail.persistence.repositories import MailboxRepository
@@ -383,7 +384,7 @@ def mail_repository(engine):
             assert row.status == "cancelled"
             return duration
 
-    serial, parallel = sample(read)
+    serial, parallel = sample(read, sustained=sustained)
     with sessions() as db:
         assert MailboxRepository(db, tenant, owner).scheduled(foreign) is None
         try:
@@ -433,9 +434,9 @@ def accounting_fixture(login, tenant, other, subject):
     return create_app(settings=settings, login=login)
 
 
-def measure(product, engine):
+def measure(product, engine, *, sustained=False):
     if product == "imail":
-        return mail_repository(engine)
+        return mail_repository(engine, sustained=sustained)
     tenant, other = uuid4(), uuid4()
     initialize(engine, product)
     security = None
@@ -558,7 +559,7 @@ def measure(product, engine):
                 assert data["status"] == "pending" and data["trial_days"] == 21
             return duration
 
-        serial, parallel = sample(read)
+        serial, parallel = sample(read, sustained=sustained)
         expected_denial = 404 if product == "accounting" else 403
         assert fetch(0, foreign=True).status_code == expected_denial
         login.logout(token)
@@ -577,6 +578,11 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--reverse", action="store_true", help="Read the same fixtures in reverse order"
+    )
+    parser.add_argument(
+        "--sustained",
+        action="store_true",
+        help="Run 100 reads on each of four clients per product instead of 10",
     )
     options = parser.parse_args()
     products = (
@@ -603,7 +609,8 @@ def run():
         for product in reversed(products) if options.reverse else products:
             engine = fresh("workflow_" + product)
             try:
-                print(json.dumps(measure(product, engine)), flush=True)
+                result = measure(product, engine, sustained=options.sustained)
+                print(json.dumps(result), flush=True)
             finally:
                 engine.dispose()
 
