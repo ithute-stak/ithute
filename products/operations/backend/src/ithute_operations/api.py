@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, Response, Query
 from ithute_shared import ProductSession
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from . import storage as m
 from .servers import (
     InfrastructureServerCreate,
@@ -16,6 +16,53 @@ from .servers import (
     _validated_agent_command,
 )
 from .service import include_incidents, server, summary, latest, report, refresh, audit
+
+
+class IncidentReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    server_id: UUID
+    incident_id: UUID
+    hostname: str = Field(min_length=3, max_length=253)
+    code: str
+    severity: str
+    message: str
+    revision: int = Field(strict=True, ge=1)
+
+
+def open_reviews(scope, hostname, incident_id=None):
+    db, tenant, _ = scope
+    # Read each displayed alert and its transition count together. An
+    # escalation can reopen the same incident after a previous acknowledgement.
+    revision = (
+        select(func.count(m.Audit.id))
+        .where(
+            m.Audit.server_id == m.Incident.server_id,
+            m.Audit.reference == m.Incident.id,
+            m.Audit.action.in_(("incident.open", "incident.acknowledge", "incident.escalate")),
+        )
+        .correlate(m.Incident)
+        .scalar_subquery()
+    )
+    query = (
+        select(m.Server, m.Incident, revision)
+        .join(m.Incident, m.Incident.server_id == m.Server.id)
+        .where(
+            m.Server.tenant_id == tenant, m.Server.hostname == hostname,
+            m.Incident.status == "open", m.Incident.resolved_at.is_(None),
+        )
+        .order_by(m.Incident.opened_at.desc(), m.Incident.id)
+    )
+    if incident_id is not None:
+        query = query.where(m.Incident.id == incident_id)
+    for row, alert, version in db.execute(query):
+        if version < 1:
+            raise HTTPException(409, "Incident history requires review")
+        yield row, alert, IncidentReview(
+            tenant_id=tenant, server_id=row.id, incident_id=alert.id,
+            hostname=row.hostname, code=alert.code, severity=alert.severity,
+            message=alert.message, revision=version,
+        )
 
 
 class Limits(BaseModel):
@@ -86,6 +133,43 @@ def install(app, access, service):
 
     read = scoped("operations.read")
     manage = scoped("operations.manage")
+
+    @app.get(prefix + "/incident-review")
+    def review_incidents(hostname: str = Query(min_length=3, max_length=253), scope=read):
+        name = _hostname(hostname)
+        db, tenant, _ = scope
+        known = db.scalar(select(m.Server.id).where(
+            m.Server.hostname == name, m.Server.tenant_id == tenant
+        ))
+        if known is None:
+            raise HTTPException(404, "Unknown server")
+        return [entry for _, _, entry in open_reviews(scope, name)]
+
+    @app.post(prefix + "/incident-review")
+    def confirm_incident(payload: IncidentReview, scope=manage):
+        # The same account lock serializes refresh, legacy acknowledgements
+        # and reviewed writes. A replay must reload instead of adding an audit.
+        db, tenant, actor = scope
+        if payload.tenant_id != tenant:
+            raise HTTPException(403, "Wrong tenant")
+        match = next(open_reviews(scope, payload.hostname, payload.incident_id), None)
+        if not match or match[2] != payload:
+            raise HTTPException(409, "Reload the incident before acknowledging")
+        row, alert, reviewed = match
+        alert.status = "acknowledged"
+        event = m.Audit(
+            server_id=row.id, action="incident.acknowledge",
+            actor=actor.id, reference=alert.id,
+        )
+        try:
+            db.add(event)
+            db.flush()
+            receipt = dict(**reviewed.model_dump(), status=alert.status, audit_id=event.id)
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(503, "Acknowledgement unconfirmed. Reload incidents") from None
+        return receipt
 
     @app.get(prefix + "/thresholds")
     def thresholds(hostname: str = Query(min_length=3, max_length=253), scope=read):

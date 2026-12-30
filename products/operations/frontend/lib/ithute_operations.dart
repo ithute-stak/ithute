@@ -2,6 +2,7 @@ import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
 import 'src/thresholds.dart';
+import 'src/incidents.dart';
 
 class OperationsApp extends StatelessWidget {
   const OperationsApp({super.key});
@@ -13,6 +14,10 @@ class OperationsApp extends StatelessWidget {
       title: 'Operations',
       editor: ProductEditor('thresholds', thresholdPanel,
         permission: 'operations.manage'),
+      additionalEditors: [
+        ProductEditor('incident-review', incidentPanel,
+          permission: 'operations.manage'),
+      ],
       overview: ProductOverview('Servers', 'servers', {
         'name': 'Name',
         'status': 'Status',

@@ -1,0 +1,148 @@
+import 'package:flutter/material.dart';
+import 'package:ithute_shared/ithute_shared.dart';
+
+Widget incidentPanel(ProductRead read, ProductSave save) =>
+    IncidentPanel(read: read, save: save);
+
+class IncidentPanel extends StatefulWidget {
+  const IncidentPanel({super.key, required this.read, required this.save});
+  final ProductRead read;
+  final ProductSave save;
+
+  @override
+  State<IncidentPanel> createState() => _IncidentPanelState();
+}
+
+final _uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
+const _keys = {
+  'tenant_id', 'server_id', 'incident_id', 'hostname',
+  'code', 'message', 'severity', 'revision',
+};
+
+class _IncidentPanelState extends State<IncidentPanel> {
+  final host = TextEditingController();
+  bool busy = false;
+  String? notice;
+  List<Map<String, dynamic>> items = [];
+  Map<String, dynamic>? selection;
+
+  @override
+  void dispose() {
+    host.dispose();
+    super.dispose();
+  }
+
+  void clear() {
+    items = [];
+    selection = null;
+    notice = null;
+  }
+
+  Future<void> load() async {
+    if (busy) return;
+    final name = host.text.trim().toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+    setState(() {
+      clear();
+      busy = true;
+    });
+    try {
+      if (name.isEmpty) throw const FormatException();
+      final result = await widget.read(['incident-review'], {'hostname': name});
+      if (!mounted) return;
+      final seen = <String>{};
+      final alerts = <Map<String, dynamic>>[];
+      for (final value in result['items'] as List) {
+        final row = Map<String, dynamic>.unmodifiable(value as Map<String, dynamic>);
+        if (row.length != _keys.length || !_keys.every(row.containsKey) ||
+            row['hostname'] != name ||
+            !['tenant_id', 'server_id', 'incident_id'].every(
+              (key) => _uuid.hasMatch(row[key] as String)) ||
+            !seen.add(row['incident_id'] as String) ||
+            !['code', 'message', 'severity'].every(
+              (key) => (row[key] as String).trim().isNotEmpty) ||
+            row['revision'] is! int || (row['revision'] as int) < 1 ||
+            (alerts.isNotEmpty && (alerts.first['server_id'] != row['server_id'] ||
+                alerts.first['tenant_id'] != row['tenant_id']))) {
+          throw const FormatException();
+        }
+        alerts.add(row);
+      }
+      items = alerts;
+      if (items.isEmpty) notice = 'No open incidents found for this hostname.';
+    } catch (_) {
+      notice = 'Unable to verify incidents. Check the hostname and your access.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> confirm() async {
+    final reviewed = selection;
+    if (busy || reviewed == null) return;
+    setState(() {
+      busy = true;
+      clear();
+    });
+    try {
+      final receipt = await widget.save(reviewed);
+      if (!mounted) return;
+      if (receipt['status'] != 'acknowledged' ||
+          !_uuid.hasMatch(receipt['audit_id'] as String) ||
+          !_keys.every((key) => receipt[key] == reviewed[key])) {
+        throw const FormatException();
+      }
+      notice = 'Acknowledged ${reviewed['code']} on ${reviewed['hostname']}. '
+          'Audit reference ${receipt['audit_id']}. The incident remains unresolved.';
+    } catch (error) {
+      notice = error is ProductRejected && error.status == 409
+          ? 'Incident changed. Reload before reviewing again.'
+          : 'Acknowledgement unconfirmed. Reload to check the current status.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget details(Map<String, dynamic> row) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Divider(),
+      Text('${row['severity']} · ${row['code']}',
+        style: Theme.of(context).textTheme.titleMedium),
+      Text(row['message'] as String),
+      Text('Incident ${row['incident_id']}'),
+      if (selection == null)
+        OutlinedButton(
+          onPressed: () => setState(() => selection = row),
+          child: Text('Review ${row['code']}'),
+        ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Open incidents', style: Theme.of(context).textTheme.titleLarge),
+        TextField(
+          controller: host, enabled: !busy, onChanged: (_) => setState(clear),
+          decoration: const InputDecoration(labelText: 'Incident server hostname'),
+        ),
+        if (busy)
+          const LinearProgressIndicator(semanticsLabel: 'Checking incident status')
+        else if (selection == null) ...[
+          OutlinedButton(onPressed: load, child: const Text('Load incidents')),
+          for (final item in items) details(item),
+        ] else ...[
+          details(selection!),
+          Text('Acknowledge this incident on ${selection!['hostname']}? '
+              'The action is recorded and the alert remains unresolved.'),
+          FilledButton(onPressed: confirm, child: const Text('Confirm acknowledgement')),
+          TextButton(onPressed: () => setState(() => selection = null),
+            child: const Text('Cancel')),
+        ],
+        if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+      ]),
+    ),
+  );
+}

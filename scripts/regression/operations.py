@@ -183,6 +183,28 @@ def run():
                 "review.request",
             ]
         )
+    with TestClient(create_app(service=service, verify=verify)) as client:
+        client.headers["Authorization"] = "Bearer " + str(tenant)
+        review_path = root + str(tenant) + "/incident-review"
+        sample = sample.model_copy(update={"observed_at": now(), "disks": [99]})
+        assert client.post(url + "/refresh").status_code == 200
+        alert, = client.get(review_path, params=query).json()
+        assert alert["incident_id"] != problems[0]["id"]
+        attempts = race(lambda: client.post(review_path, json=alert))
+        assert sorted(r.status_code for r in attempts) == [200, 409]
+        receipt = next(r.json() for r in attempts if r.status_code == 200)
+        assert receipt == {**alert, "status": "acknowledged", "audit_id": receipt["audit_id"]}
+        assert client.post(review_path, json=alert).status_code == 409
+        assert client.post(ack, headers={"Authorization": "Bearer " + str(other)}).status_code == 403
+        assert "disk_pressure" in client.get(url).json()["unresolved"]
+        with sessions() as db:
+            event = db.scalars(select(Audit).where(
+                Audit.reference == UUID(alert["incident_id"]),
+                Audit.action == "incident.acknowledge",
+            )).one()
+            assert event.id == UUID(receipt["audit_id"])
+            assert event.actor == user and event.server_id == key
+        print("Concurrent incident acknowledgement preserved one audited receipt")
     print(
         "Operations tenant isolation, concurrent refresh, incident recovery and schema retention passed"
     )

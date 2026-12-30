@@ -20,3 +20,11 @@ Use /api/v1/operations/tenants/{tenant_id} with matching product grants.
 Reads recompute time-sensitive alerts. Incident transitions happen on refresh. No scheduler starts automatically. Configure a collection interval and history retention before any future operational cutover.
 
 Run python -m unittest discover -s products/operations/backend/tests. The regression script scripts/regression/operations.py requires a disposable loopback operations_tmp database and PGPORT. It uses synthetic records only.
+
+## Acknowledging an open incident
+
+In the standalone Operations client, verify a tenant session with operations.read and operations.manage. In Open incidents enter the registered hostname. Load incidents, review the code, severity, message and incident ID, then confirm the selected alert. Cancel or edit the hostname to discard a review. Save the returned audit reference. Reload the server's incident history if the confirmation is lost or the server reports a conflict.
+
+GET incident-review under the tenant prefix accepts a hostname and returns open alerts. POST incident-review accepts exactly one returned object, including the tenant, server, incident, canonical hostname and transition count. The existing account lock serializes management and collection. The server compares current evidence, saves the actor from the session and commits the transition with the audit event. An outdated or repeated acknowledgement returns 409. Missing management permission returns 403. The original per-incident endpoint retains its existing replay behavior.
+
+Acknowledgement records that someone has reviewed the alert. Only a subsequent trusted observation can resolve it. A new escalation may require another review. No agent command or notification is sent. A receipt identifies a local audit entry and cannot prove that the underlying fault was repaired.

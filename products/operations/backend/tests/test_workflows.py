@@ -26,6 +26,7 @@ class Cases(TestCase):
         Base.metadata.create_all(engine)
         self.sessions = sessionmaker(engine)
         self.tenant, self.other, user = uuid4(), uuid4(), uuid4()
+        self.user = user
         with self.sessions.begin() as db:
             db.add_all(Account(tenant_id=t) for t in [self.tenant, self.other])
         policy = Policy(
@@ -88,6 +89,90 @@ class Cases(TestCase):
 
     def incidents(self):
         return self.client.get(self.url + "/incidents").json()
+
+    def test_reviewed_incident_is_bound_to_displayed_state_and_actor(self):
+        path = self.prefix.removesuffix("/servers") + "/incident-review"
+        params = {"hostname": self.payload["hostname"]}
+        self.assertEqual(self.client.get(path, params=params).json(), [])
+        self.assertEqual(self.collect(disks=[99]).status_code, 200)
+        response = self.client.get(path, params=params)
+        self.assertIn("no-store", response.headers["cache-control"])
+        review, = response.json()
+        self.assertEqual(review["code"], "disk_pressure")
+        self.assertEqual(review["revision"], 1)
+        for field, value, status in (
+            ("tenant_id", str(self.other), 403),
+            ("server_id", str(uuid4()), 409),
+            ("incident_id", str(uuid4()), 409),
+            ("hostname", "unknown.invalid", 409),
+            ("code", "other", 409),
+            ("message", "different", 409),
+            ("severity", "different", 409),
+            ("revision", 2, 409),
+            ("revision", True, 422),
+            ("actor", str(uuid4()), 422),
+        ):
+            result = self.client.post(path, json={**review, field: value})
+            self.assertEqual(result.status_code, status)
+        for token in ("reader", "other"):
+            headers = {"Authorization": "Bearer " + token}
+            self.assertEqual(self.client.post(path, json=review, headers=headers).status_code, 403)
+        self.assertEqual(self.client.get(path.replace(str(self.tenant), str(self.other)),
+            params=params, headers={"Authorization":"Bearer other"}).status_code, 404)
+        saved = self.client.post(path, json=review)
+        self.assertEqual(saved.status_code, 200)
+        receipt = saved.json()
+        self.assertEqual(receipt, {**review, "status":"acknowledged", "audit_id":receipt["audit_id"]})
+        self.assertEqual(self.client.post(path, json=review).status_code, 409)
+        self.assertEqual(self.client.get(path, params=params).json(), [])
+        self.assertEqual(self.incidents()[0]["status"], "acknowledged")
+        self.assertIn("disk_pressure", self.client.get(self.url).json()["unresolved"])
+        with self.sessions() as db:
+            event = db.scalars(select(Audit).where(Audit.action=="incident.acknowledge")).one()
+            self.assertEqual(str(event.id), receipt["audit_id"])
+            self.assertEqual(str(event.reference), review["incident_id"])
+            self.assertEqual(str(event.server_id), review["server_id"])
+            self.assertEqual(event.actor, self.user)
+
+    def test_review_expires_after_legacy_acknowledgement_or_resolution(self):
+        path = self.prefix.removesuffix("/servers") + "/incident-review"
+        params = {"hostname": self.payload["hostname"]}
+        self.collect(disks=[99])
+        review, = self.client.get(path, params=params).json()
+        legacy = self.url + "/incidents/" + review["incident_id"] + "/acknowledge"
+        self.assertEqual(self.client.post(legacy).status_code, 200)
+        self.assertEqual(self.client.post(path, json=review).status_code, 409)
+        self.assertEqual(self.collect(disks=[10], observed_at=now()).status_code, 200)
+        self.assertEqual(self.incidents()[0]["status"], "resolved")
+        self.assertEqual(self.client.post(path, json=review).status_code, 409)
+
+    def test_failed_audit_and_escalation_require_fresh_review(self):
+        from sqlalchemy import event
+        from sqlalchemy.exc import SQLAlchemyError
+
+        def unavailable(*args):
+            raise SQLAlchemyError("synthetic audit failure")
+
+        path = self.prefix.removesuffix("/servers") + "/incident-review"
+        params = {"hostname": self.payload["hostname"]}
+        self.collect(applications={"imail": "degraded"})
+        first, = self.client.get(path, params=params).json()
+        event.listen(Audit, "before_insert", unavailable)
+        try:
+            response = self.client.post(path, json=first)
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("synthetic audit failure", response.text)
+        finally:
+            event.remove(Audit, "before_insert", unavailable)
+        self.assertEqual(self.client.get(path, params=params).json(), [first])
+        self.assertEqual(self.client.post(path, json=first).status_code, 200)
+        self.collect(observed_at=now(), applications={"imail": "down"})
+        current, = self.client.get(path, params=params).json()
+        self.assertEqual(current["incident_id"], first["incident_id"])
+        self.assertEqual(current["severity"], "critical")
+        self.assertEqual(current["revision"], first["revision"] + 2)
+        self.assertEqual(self.client.post(path, json=first).status_code, 409)
+        self.assertEqual(self.client.post(path, json=current).status_code, 200)
 
     def test_thresholds(self):
         path = self.prefix.removesuffix("/servers") + "/thresholds"

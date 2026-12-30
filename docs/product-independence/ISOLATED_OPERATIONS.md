@@ -256,3 +256,11 @@ Use the same disposable setup as above. Run `python -m scripts.independence.rehe
 - Include the tenant UUID, a tuple of (mailbox, domain, creator) UUID triples even for idle mailboxes, (connected account, mailbox) pairs and (scheduled job, mailbox, optional connected account) triples. Only hosted jobs use None. Keep identifiers outside the repository and logs.
 - The comparison verifies each list in the same read-only transaction as its payload stream. Duplicate IDs, missing records, extra records, conflicting tenant or mailbox links and changed ownership against the supplied scope abort the comparison. An empty queue is valid only with verified mailbox coverage. The original queue_inventory remains available for exploratory counts without this completeness check.
 - This rehearsal uses one synthetic manifest twice because the restore must preserve every ID. Two receipts reconcile, three jobs are queued and one is in flight. Keep all four on hold. Independent manifest provenance, content completeness, verified authority and delivery decisions remain external prerequisites. Never use a matching count to start workers.
+
+## Verify an Operations acknowledgement after restore
+
+Run `python -m unittest discover -s products/operations/backend/tests` and `python -m scripts.independence.rehearse --native operations` from the repository root with the installed shared package and local PostgreSQL tools. Use only the included synthetic observer and an empty disposable cluster. Run `flutter test` from products/operations/frontend for the narrow-screen checks.
+
+1. Confirm that the legacy concurrent acknowledgement remains idempotent. The second synthetic alert has a different incident ID. Two reviewed confirmations race for it. Expect one success, one conflict and one audit event for the authenticated actor.
+2. The restore compares all tables with the source. The active acknowledged alert stays in history. It is excluded from the open review list. A reader cannot acknowledge it. The old confirmation and wrong-tenant replay must fail without modifying the restored tables.
+3. Require a new authenticated review after an escalation. If a confirmation is interrupted, inspect history before retrying. No observation is sent to a server. Reconciliation of newer events outside the frozen snapshot remains a separate prerequisite.

@@ -1254,6 +1254,72 @@ def seed_other(product, engine):
         raise ValueError("Unknown product fixture")
 
 
+def reviewed_incident(original):
+    """Retain only synthetic review keys and verify replay after restore."""
+    from time import time
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from ithute_shared import ProductSession
+    from ithute_operations import create_app
+    from ithute_operations.service import Operations, Policy
+    from ithute_operations.storage import Audit, Incident, Server
+
+    with sessionmaker(original)() as db:
+        row, incident, event = db.execute(
+            select(Server, Incident, Audit)
+            .join_from(Server, Incident, Server.id == Incident.server_id)
+            .join_from(Incident, Audit, Audit.reference == Incident.id)
+            .where(
+                Incident.status == "acknowledged",
+                Audit.action == "incident.acknowledge",
+                Audit.server_id == Server.id,
+            )
+        ).one()
+        actor = str(event.actor)
+        tenant = str(row.tenant_id)
+        reviewed = dict(
+            tenant_id=tenant, server_id=str(row.id), hostname=row.hostname,
+            incident_id=str(incident.id), severity=incident.severity, code=incident.code,
+            message=incident.message, revision=1,
+        )
+
+    def reopen(restored):
+        def unavailable(*_):
+            raise AssertionError("Review must not contact a server")
+
+        async def verify(token):
+            rights = {"operations.read"}
+            if token == "manager":
+                rights.add("operations.manage")
+            return ProductSession(
+                "operations", actor, tenant, frozenset(rights), int(time()) + 120
+            )
+
+        policy = Policy(
+            backup_max_age_seconds=3600, backup_offsite_max_age_seconds=3600,
+            backup_require_offsite=False, operations_slo_target=0.99,
+        )
+        service = Operations(sessionmaker(restored), unavailable, policy)
+        prefix = "/api/v1/operations/tenants/" + tenant
+        path = prefix + "/incident-review"
+        before = snapshot(restored)
+        with TestClient(create_app(verify=verify, service=service)) as client:
+            client.headers["Authorization"] = "Bearer reader"
+            response = client.get(path, params={"hostname": reviewed["hostname"]})
+            assert response.status_code == 200 and response.json() == []
+            assert client.post(path, json=reviewed).status_code == 403
+            client.headers["Authorization"] = "Bearer manager"
+            assert client.post(path, json=reviewed).status_code == 409
+            assert client.post(path.replace(tenant, str(uuid4())), json=reviewed).status_code == 403
+            history = client.get(prefix + "/servers/" + reviewed["server_id"] + "/incidents")
+            assert history.status_code == 200
+            assert [item["status"] for item in history.json()
+                    if item["id"] == reviewed["incident_id"]] == ["acknowledged"]
+        assert before == snapshot(restored)
+
+    return reopen
+
+
 def native(product, fresh, run):
     """Run the existing synthetic regression in a separate product process."""
     root = Path(__file__).resolve().parents[2]
@@ -1286,11 +1352,12 @@ def native(product, fresh, run):
                 str(script),
                 *paths,
             )
-        if product == "business_documents":
+        if product in ("business_documents", "operations"):
             previous = sys.path[:]
             try:
                 sys.path[:0] = paths
-                reopen = seed_delivery(original)
+                reopen = (seed_delivery(original) if product == "business_documents"
+                          else reviewed_incident(original))
             finally:
                 sys.path[:] = previous
         before = snapshot(original)
