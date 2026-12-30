@@ -293,6 +293,10 @@ Run `python -m unittest discover -s products/operations/backend/tests` and `pyth
 
 ## Review an open Hardware incident
 
+Run `python -m scripts.independence.test_hardware_session` with the shared and Hardware backends installed and disposable PostgreSQL tools on PATH. The test signs in two synthetic local users and switches between two licence snapshots. A manager without licensed read access must be denied both reviewed writes. A reader must see the stored incident but cannot acknowledge it. Check that the manager's sign-out leaves the reader's session intact and that only one simulated reading and one acknowledgement exist.
+
+Use **Check incident status** with Enter after losing a reply. Confirm the equipment, tenant, server, tag, incident ID and original opening time remain fixed. Expect a different severity to require a fresh review and an older revision to be rejected. A resolved timestamp must be later than opening. Confirm that a failed read leaves the original receipt visible, with no new write. Inspect audit history separately if the state is ambiguous. A stored status is not evidence of live directory ownership.
+
 Use a disposable Hardware service and synthetic directory. In the standalone Hardware view enter a tag in Open incident, review the server and incident identifiers, severity, opening time and any maintenance deadline. Cancel or Escape abandons the review. Acknowledgement records the actor and leaves the incident open. Review the inventory again after an uncertain response. Never automatically resubmit a write.
 
 The tenant-scoped `incident-review` endpoint requires an owner with read access. Confirmation also requires management access. Supply the exact preview including tenant, equipment, server, tag, name, audit revision, incident, severity, opening time, summary and maintenance deadline. New readings and even a window set then cleared invalidate the review. Existing direct acknowledgement remains available with its original contract.
@@ -310,6 +314,8 @@ Run the iMail persistence tests with two fresh local PostgreSQL databases, plus 
 Use the scoped inventory for this check. The legacy unscoped count comparison remains diagnostic. Keep invoice and draft-linked jobs on hold for independent review. No SMTP call, dispatch, automatic retry or worker restart belongs to this drill.
 
 ## Verify first delivery saves across a restore
+
+In the standalone Business Documents app use a synthetic delivery note at 320 pixels wide. Review and press Escape to return to the form with all quantities intact. Press Enter on Review, then Tab from Edit details to Save. After an uncertain response, focus must remain on the warning. Enter and Escape there must neither replay nor discard the note. Retry only with the same request. Run `flutter test --no-pub test/create_delivery_test.dart` in the product frontend and `python -m scripts.independence.test_delivery_seed` from the repository root with the shared backend and document engine installed.
 
 Use `python -I scripts/independence/rehearse.py --native business_documents` with local PostgreSQL tools and the installed shared backend. Run the product backend tests separately. The concurrency fixture starts four writers with one owner and request ID. Verify one annual series increment, one activity and identical receipts. The isolated recovery fixture reuses the request after restoring an encrypted note. Require the original receipt, no changes on replay and rejection of a changed address, read-only session or wrong tenant. Archive and audit errors must leave no note or series increment. After a lost response outside the current form, inspect the list before starting a new note. The test uses no real transport.
 

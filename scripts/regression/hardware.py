@@ -180,6 +180,14 @@ def run():
         )
         assert not incident.resolved
         assert confirmed == alert | dict(acknowledged=True, audit_id=str(record.id))
+    source = TimeoutError("unavailable during status check")
+    with TestClient(app, headers=headers) as client:
+        status = url + "/" + row["id"] + "/incidents/" + alert["incident_id"] + "/status"
+        expected = {k: alert[k] for k in ("tenant_id", "server_id", "equipment_id",
+                                          "incident_id", "opened", "severity", "tag")}
+        result = client.get(status)
+        assert result.status_code == 200 and "no-store" in result.headers["cache-control"]
+        assert result.json() == dict(expected, status="acknowledged", revision=5, resolved=None)
     print("Hardware incident directory outage and single acknowledgement race passed")
     review = url.removesuffix("/equipment") + "/retirement"
     source = Binding(tenant, server, "Synthetic")

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 Widget createDeliveryPanel(ProductRead read, ProductSave save) =>
@@ -27,6 +28,38 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
   static final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
   static const identifiers = ['tenant_id', 'owner_id', 'request_id'];
   final form = GlobalKey<FormState>();
+  final start = FocusNode();
+  final issuer = FocusNode();
+  final reviewButton = FocusNode();
+  final editButton = FocusNode();
+  final warning = FocusNode();
+
+  void focusAfterLayout(FocusNode node) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || node.context?.mounted != true) return;
+      final current = FocusManager.instance.primaryFocus;
+      if (current != null && current is! FocusScopeNode &&
+          current.context?.mounted == true &&
+          current.context?.findAncestorStateOfType<_CreateDeliveryState>() != this) {
+        return;
+      }
+      node.requestFocus();
+      Scrollable.ensureVisible(node.context!, alignment: 0.5);
+    });
+  }
+
+  void correct() {
+    if (busy || attempted || pending == null) return;
+    setState(() => pending = null);
+    focusAfterLayout(reviewButton);
+  }
+
+  void close() {
+    if (busy) return;
+    setState(clear);
+    focusAfterLayout(start);
+  }
+
   final company = TextEditingController();
   final party = TextEditingController();
   final address = TextEditingController();
@@ -52,6 +85,9 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
 
   @override
   void dispose() {
+    for (final node in [start, issuer, reviewButton, editButton, warning]) {
+      node.dispose();
+    }
     for (final parcel in parcels) {
       parcel.dispose();
     }
@@ -90,7 +126,10 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
     } catch (_) {
       notice = 'Unable to verify the document owner. Review again.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(pending == null ? reviewButton : editButton);
+      }
     }
   }
 
@@ -110,7 +149,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
       final reference = result['reference'] as String;
       if (!identifiers.every((key) => request[key] == result[key]) ||
           !uuid.hasMatch(result['id'] as String) ||
-          result['revision'] != 1 ||
+          result['revision'] is! int || result['revision'] != 1 ||
           !RegExp('^DLV-$year-[0-9]{6,}' + r'$').hasMatch(reference)) {
         throw const FormatException();
       }
@@ -125,7 +164,10 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
     } catch (_) {
       notice = unknown;
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(pending == null ? start : warning);
+      }
     }
   }
 
@@ -133,6 +175,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
       {bool day = false, bool count = false}) {
     return TextFormField(
       controller: controller,
+      focusNode: identical(controller, company) ? issuer : null,
       keyboardType: count ? TextInputType.number : TextInputType.text,
       decoration: InputDecoration(labelText: label, hintText: day ? 'YYYY-MM-DD' : null,
           errorMaxLines: 3),
@@ -168,8 +211,8 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
         ]),
       if (parcels.length < 50)
         TextButton(onPressed: () => setState(() => parcels.add(_Parcel())), child: const Text('Add item')),
-      FilledButton(onPressed: review, child: const Text('Review delivery note')),
-      TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
+      FilledButton(focusNode: reviewButton, onPressed: review, child: const Text('Review delivery note')),
+      TextButton(onPressed: close, child: const Text('Cancel')),
     ]),
   );
 
@@ -179,29 +222,44 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
     return Card(child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+        if (notice != null)
+          Focus(
+            focusNode: warning,
+            canRequestFocus: attempted,
+            child: Semantics(liveRegion: true, child: Text(notice!)),
+          ),
         if (busy)
           const LinearProgressIndicator(semanticsLabel: 'Checking delivery note')
         else if (parcels.isEmpty)
-          OutlinedButton(onPressed: () => setState(() {
-            notice = null;
-            parcels.add(_Parcel());
-          }), child: const Text('New delivery note'))
+          OutlinedButton(focusNode: start, onPressed: () {
+            setState(() {
+              notice = null;
+              parcels.add(_Parcel());
+            });
+            focusAfterLayout(issuer);
+          }, child: const Text('New delivery note'))
         else if (note == null)
           edit()
         else ...[
-          Semantics(header: true, child: const Text('Check delivery details')),
+          Semantics(header: true, liveRegion: true, child: const Text('Check delivery details')),
           Text('From ${note['company']} · ${note['issued']}'),
           Text('Deliver to ${note['party']}'),
           Text(note['detail'] as String),
           for (final item in note['items'] as List)
             Text("${item['quantity']} × ${item['description']}"),
           const Text('Saving assigns a reference. No email or payment will be sent.'),
-          FilledButton(onPressed: confirm, child: Text(attempted ? 'Retry same request' : 'Save delivery note')),
-          if (!attempted)
-            TextButton(onPressed: () => setState(() => pending = null), child: const Text('Edit details'))
-          else
-            TextButton(onPressed: () => setState(clear), child: const Text('Close and check saved notes')),
+          CallbackShortcuts(
+            bindings: {
+              if (!attempted) const SingleActivator(LogicalKeyboardKey.escape): correct,
+            },
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (!attempted)
+                TextButton(focusNode: editButton, onPressed: correct, child: const Text('Edit details')),
+              FilledButton(onPressed: confirm, child: Text(attempted ? 'Retry same request' : 'Save delivery note')),
+              if (attempted)
+                TextButton(onPressed: close, child: const Text('Close and check saved notes')),
+            ]),
+          ),
         ],
       ]),
     ));

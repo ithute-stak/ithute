@@ -1548,6 +1548,16 @@ def reviewed_retirement(original):
             incident, = history["incidents"]
             assert incident["resolved"] is not None
             assert incident["id"] == str(ack.reference) and incident["acknowledged_by"] == str(ack.actor)
+            status_path = item + "/incidents/" + incident["id"] + "/status"
+            state = client.get(status_path)
+            assert state.status_code == 200 and "no-store" in state.headers["cache-control"]
+            assert state.json() == dict(
+                tenant_id=tenant, equipment_id=reviewed["equipment_id"], tag=reviewed["tag"],
+                server_id=reviewed["server_id"], revision=len(events),
+                incident_id=incident["id"], opened=incident["opened"], status="resolved",
+                resolved=incident["resolved"], severity=incident["severity"],
+            )
+            assert client.get(status_path.replace(tenant, str(uuid4()))).status_code == 403
             incident_path = prefix + "/incident-review"
             assert client.get(incident_path, params={"tag": reviewed["tag"]}).status_code == 409
             assert client.post(path, json=reviewed).status_code == 403

@@ -24,6 +24,13 @@ class _IncidentPanelState extends State<_IncidentPanel> {
   final tag = TextEditingController();
   final lookup = FocusNode();
   final cancel = FocusNode();
+  final check = FocusNode();
+  Map<String, dynamic>? tracked;
+  String? observation;
+  int revision = 0;
+  String lastState = 'open';
+  String? severity;
+  int? resolved;
   Map<String, dynamic>? pending;
   String? notice;
   bool busy = false;
@@ -33,6 +40,7 @@ class _IncidentPanelState extends State<_IncidentPanel> {
     tag.dispose();
     lookup.dispose();
     cancel.dispose();
+    check.dispose();
     super.dispose();
   }
 
@@ -48,6 +56,20 @@ class _IncidentPanelState extends State<_IncidentPanel> {
     lookup.requestFocus();
   }
 
+  void focusAfterLayout(FocusNode node) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || node.context?.mounted != true) return;
+      final focused = FocusManager.instance.primaryFocus;
+      if (focused != null && focused is! FocusScopeNode &&
+          focused.context?.mounted == true &&
+          focused.context?.findAncestorStateOfType<_IncidentPanelState>() != this) {
+        return;
+      }
+      node.requestFocus();
+      Scrollable.ensureVisible(node.context!, alignment: 0.5);
+    });
+  }
+
   Future<void> review() async {
     if (busy || pending != null) return;
     final requested = tag.text.trim().toUpperCase();
@@ -58,6 +80,8 @@ class _IncidentPanelState extends State<_IncidentPanel> {
     setState(() {
       busy = true;
       notice = null;
+      tracked = null;
+      observation = null;
     });
     try {
       final row = await widget.read(['incident-review'], {'tag': requested});
@@ -74,17 +98,7 @@ class _IncidentPanelState extends State<_IncidentPanel> {
         throw const FormatException();
       }
       pending = Map<String, dynamic>.unmodifiable(row);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || pending == null || cancel.context?.mounted != true) return;
-        final focused = FocusManager.instance.primaryFocus;
-        if (focused != null && focused is! FocusScopeNode &&
-            focused.context?.mounted == true &&
-            focused.context?.findAncestorStateOfType<_IncidentPanelState>() != this) {
-          return;
-        }
-        cancel.requestFocus();
-        Scrollable.ensureVisible(cancel.context!, alignment: 0.5);
-      });
+      focusAfterLayout(cancel);
     } on ProductRejected catch (error) {
       notice = switch (error.status) {
         403 => 'Equipment read access and owner permission required.',
@@ -105,6 +119,11 @@ class _IncidentPanelState extends State<_IncidentPanel> {
     setState(() {
       busy = true;
       pending = null;
+      tracked = row;
+      revision = row['revision'] as int;
+      lastState = 'open';
+      severity = row['severity'] as String;
+      resolved = null;
     });
     const uncertain = 'Acknowledgement unconfirmed. Check incident history before retrying.';
     try {
@@ -115,6 +134,8 @@ class _IncidentPanelState extends State<_IncidentPanel> {
           !fields.every((key) => receipt.containsKey(key) && receipt[key] == row[key])) {
         throw const FormatException();
       }
+      revision++;
+      lastState = 'acknowledged';
       notice = 'Acknowledged ${row['tag']}. Audit reference ${receipt['audit_id']}';
     } on ProductRejected catch (error) {
       notice = switch (error.status) {
@@ -125,7 +146,61 @@ class _IncidentPanelState extends State<_IncidentPanel> {
     } catch (_) {
       notice = uncertain;
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(check);
+      }
+    }
+  }
+
+  Future<void> checkStatus() async {
+    final row = tracked;
+    if (row == null || busy) return;
+    setState(() {
+      busy = true;
+      observation = null;
+    });
+    try {
+      final reply = await widget.read([
+        'equipment', row['equipment_id'] as String,
+        'incidents', row['incident_id'] as String, 'status',
+      ], const {});
+      if (!mounted || !identical(row, tracked)) return;
+      const identity = {...ids, 'tag', 'opened'};
+      final version = reply['revision'];
+      final state = reply['status'];
+      final level = reply['severity'];
+      final closed = reply['resolved'];
+      if (reply.length != identity.length + 4 ||
+          !reply.containsKey('resolved') ||
+          identity.any((key) => row[key] != reply[key]) ||
+          version is! int || version < revision ||
+          state is! String || !const {'open', 'acknowledged', 'resolved'}.contains(state) ||
+          level is! String || !const {'high', 'critical'}.contains(level) ||
+          (state == 'resolved'
+              ? !validTime(closed) || (closed as int) <= (row['opened'] as int)
+              : closed != null) ||
+          (version == revision && (state != lastState || level != severity)) ||
+          (resolved != null && (resolved != closed || level != severity))) {
+        throw const FormatException();
+      }
+      revision = version;
+      lastState = state;
+      severity = level;
+      resolved = closed as int?;
+      final result = switch (state) {
+        'open' => 'Open. Review the incident again.',
+        'acknowledged' => 'Acknowledged and still open.',
+        _ => 'Resolved ${utc(resolved!)} UTC.',
+      };
+      observation = 'Stored status for ${row['tag']} ($level): $result';
+    } catch (_) {
+      observation = 'Status unavailable. Check the history before retrying.';
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(check);
+      }
     }
   }
 
@@ -145,6 +220,8 @@ class _IncidentPanelState extends State<_IncidentPanel> {
             onChanged: (_) => setState(() {
               notice = null;
               pending = null;
+              tracked = null;
+              observation = null;
             }),
             onSubmitted: (_) => review(),
             decoration: const InputDecoration(labelText: 'Incident equipment tag'),
@@ -172,6 +249,16 @@ class _IncidentPanelState extends State<_IncidentPanel> {
             ),
           ],
           if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+          if (tracked != null && !busy) ...[
+            SelectableText('Incident · ${tracked!['incident_id']}'),
+            OutlinedButton(
+              focusNode: check,
+              onPressed: checkStatus,
+              child: const Text('Check incident status'),
+            ),
+            if (observation != null)
+              Semantics(liveRegion: true, child: Text(observation!)),
+          ],
         ]),
       ),
     );

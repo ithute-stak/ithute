@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ithute_business_documents/src/create_delivery.dart';
 import 'package:ithute_shared/ithute_shared.dart';
@@ -68,6 +69,53 @@ void main() {
       ],
     });
     expect(find.textContaining('DLV-2026-000001'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('keyboard correction retains the form and requires a deliberate save', (tester) async {
+    final calls = <Map<String, dynamic>>[];
+    await open(tester, (request) async { calls.add(request); return receipt; });
+    Future<void> key(LogicalKeyboardKey value) async {
+      await tester.sendKeyEvent(value);
+      await tester.pumpAndSettle();
+    }
+    await press(tester, 'Review delivery note');
+    final edit = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Edit details'));
+    expect(edit.focusNode!.hasPrimaryFocus, isTrue);
+    await key(LogicalKeyboardKey.escape);
+    expect(find.text('Save delivery note'), findsNothing);
+    final review = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Review delivery note'));
+    expect(review.focusNode!.hasPrimaryFocus, isTrue);
+    expect(tester.widgetList<EditableText>(find.byType(EditableText)).last.controller.text, '3');
+    await key(LogicalKeyboardKey.enter);
+    await key(LogicalKeyboardKey.tab);
+    expect(calls, isEmpty);
+    await key(LogicalKeyboardKey.enter);
+    expect(calls.single['request_id'], scope['request_id']);
+    expect(find.textContaining('DLV-2026-000001'), findsOneWidget);
+    final start = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'New delivery note'));
+    expect(start.focusNode!.hasPrimaryFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an uncertain save focuses the warning without replay or discard', (tester) async {
+    final calls = <Map<String, dynamic>>[];
+    await open(tester, (request) async {
+      calls.add(request);
+      return {...receipt, 'revision': 1.0};
+    });
+    await press(tester, 'Review delivery note');
+    await press(tester, 'Save delivery note');
+    final warning = find.textContaining('unconfirmed');
+    expect(warning, findsOneWidget);
+    expect(Focus.of(tester.element(warning)).hasPrimaryFocus, isTrue);
+    for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.escape]) {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+      expect(find.text('Retry same request'), findsOneWidget);
+      expect(find.text('3 × Parcel'), findsOneWidget);
+      expect(calls, hasLength(1));
+    }
     expect(tester.takeException(), isNull);
   });
 

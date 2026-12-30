@@ -205,6 +205,85 @@ class Workflows(unittest.TestCase):
         with self.sessions() as db:
             self.assertIsNone(db.scalar(select(Audit).filter_by(action="acknowledge")))
 
+    def test_review_needs_current_read_entitlement(self):
+        from ithute_shared.licensing import ProductLicenses, Subscription
+
+        retirement = self.base.removesuffix("/equipment") + "/retirement"
+        incident = self.base.removesuffix("/equipment") + "/incident-review"
+        previous = self.client.get(retirement, params={"tag": "ABC"}).json()
+        policy = ProductLicenses(
+            "hardware", {"limited": {"hardware": ["manage"]}},
+            [Subscription(str(self.tenant), "limited", "active", 0, int(time()) + 600)],
+            required={"hardware.manage":"manage", "hardware.read":"view"},
+        )
+        policy.install(self.client.app)
+        self.assertEqual(self.client.get(retirement, params={"tag":"ABC"}).status_code, 403)
+        self.assertEqual(self.client.post(retirement, json=previous).status_code, 403)
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        with self.sessions() as db:
+            from ithute_hardware.storage import Incident
+            alert = db.scalars(select(Incident)).one()
+            preview = dict(previous, incident_id=str(alert.id), opened=alert.opened,
+                           severity=alert.severity, summary=alert.summary, maintenance_until=None,
+                           revision=2)
+        self.assertEqual(self.client.post(incident, json=preview).status_code, 403)
+        with self.sessions() as db:
+            self.assertEqual(sorted(db.scalars(select(Audit.action))), ["collect", "register"])
+
+    def test_stored_incident_status_is_scoped_and_audited(self):
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        review = self.base.removesuffix("/equipment") + "/incident-review"
+        item = self.client.get(review, params={"tag":"ABC"}).json()
+        path = self.item + "/incidents/" + item["incident_id"] + "/status"
+        expected = {k:item[k] for k in ("tenant_id", "equipment_id", "server_id", "incident_id",
+                                       "opened", "severity", "tag", "revision")}
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.json(), dict(expected, status="open", resolved=None))
+        self.assertEqual(self.client.post(review, json=item).status_code, 200)
+        self.rights.remove("hardware.manage")
+        for right in ("hardware.read", "platform.owner"):
+            self.rights.remove(right)
+            self.assertEqual(self.client.get(path).status_code, 403)
+            self.rights.add(right)
+        self.assertEqual(self.client.get(path.replace(str(self.tenant),str(self.other)),
+            headers={"Authorization": f"Bearer {self.other}"}).status_code, 404)
+        for field in ("incident_id", "equipment_id"):
+            self.assertEqual(self.client.get(path.replace(item[field], str(uuid4()))).status_code, 404)
+        self.assertEqual(self.client.get(path).json(),
+                         dict(expected, revision=3, status="acknowledged", resolved=None))
+        with self.sessions.begin() as db:
+            event = db.scalars(select(Audit).filter_by(action="acknowledge")).one()
+            event.actor = uuid4()
+        self.assertEqual(self.client.get(path).status_code, 409)
+
+    def test_stored_status_requires_fresh_review_after_a_severity_change(self):
+        from unittest.mock import patch
+
+        review = self.base.removesuffix("/equipment") + "/incident-review"
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        initial = self.client.get(review, params={"tag": "ABC"}).json()
+        path = self.item + "/incidents/" + initial["incident_id"] + "/status"
+        self.assertEqual(self.client.post(review, json=initial).status_code, 200)
+        self.sample = replace(
+            self.sample, issued=self.sample.issued + 1, nonce=uuid4().hex,
+            payload={**self.sample.payload, "thermal": {"zones_seen": 0}},
+        )
+        with patch("ithute_hardware.service.predict_hardware_drift", return_value={"state":"high"}):
+            self.assertEqual(self.client.post(self.collect).status_code, 200)
+        state = self.client.get(path).json()
+        self.assertEqual((state["status"], state["severity"], state["revision"]), ("open", "high", 4))
+        self.assertEqual(self.client.post(review, json=initial).status_code, 409)
+        updated = self.client.get(review, params={"tag": "ABC"}).json()
+        self.assertEqual(updated["incident_id"], initial["incident_id"])
+        self.assertEqual(self.client.post(review, json=updated).status_code, 200)
+        self.assertEqual(self.client.get(path).json(), dict(state, status="acknowledged", revision=5))
+        self.sample = replace(self.sample, issued=self.sample.issued + 1, nonce=uuid4().hex)
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        self.assertEqual(self.client.get(path).json(),
+                         dict(state, status="resolved", revision=6, resolved=self.sample.issued))
+
     def test_lifecycle(self):
         self.assertEqual(
             self.client.post(self.base, json=self.registration).status_code, 409

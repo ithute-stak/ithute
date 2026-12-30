@@ -29,6 +29,14 @@ Critical health or high predicted risk opens an incident. A later reading withou
 
 Run `python -m unittest discover -s products/hardware/backend/tests` after installation. The PostgreSQL concurrency check in scripts/regression/hardware.py requires a fresh disposable hardware_tmp database on loopback and PGPORT. It uses synthetic readings only.
 
+## Check an interrupted incident review
+
+After confirming, choose **Check incident status**. The read-only route `GET equipment/{equipment_id}/incidents/{incident_id}/status` under the Hardware tenant prefix requires the owner role and hardware.read. It shows the exact stored incident even when the directory is offline or the equipment has since been retired. It does not collect a reading, contact the directory, identify an operator or issue a second acknowledgement. Changing the tag, starting another review or signing out clears the lookup.
+
+A severity change can reopen review on the same incident. If the status is open, load a fresh review. If acknowledged, continue monitoring. A later healthy reading can resolve the incident. Reconcile the audit separately when a response is lost or the history is inconsistent. The stored state alone cannot establish the result of a specific request or the equipment's current condition.
+
+Reviewed incident and retirement confirmations recheck hardware.read against the current licence as well as the session. A saved preview cannot replace that entitlement.
+
 ## Review an equipment retirement
 
 In the independent client, enter the tag and select **Review retirement**. Check the equipment and server IDs, then cancel or confirm. The server keeps running. Retirement stops new readings and changes to this asset. It preserves existing readings and incident history. If no matching audit receipt arrives, inspect inventory before retrying.

@@ -101,7 +101,11 @@ def install(app, access, service):
             grant: ProductSession = Depends(access.require(permission)),
         ):
             response.headers["Cache-Control"] = "private, no-store"
-            if require_read and "hardware.read" not in grant.permissions:
+            if require_read and (
+                "hardware.read" not in grant.permissions
+                or (access.licenses is not None
+                    and not access.licenses.permits(grant.tenant, "hardware.read"))
+            ):
                 raise HTTPException(403, "Equipment read access required")
             if "platform.owner" not in grant.permissions:
                 raise HTTPException(403, "Owner required")
@@ -118,6 +122,14 @@ def install(app, access, service):
                 yield db, tenant, actor
 
         return Depends(session)
+
+    def equipment_revision():
+        return (
+            select(func.count(m.Audit.id))
+            .where(m.Audit.equipment_id == m.Equipment.id)
+            .correlate(m.Equipment)
+            .scalar_subquery()
+        )
 
     read = scoped("hardware.read")
     manage = scoped("hardware.manage")
@@ -200,6 +212,46 @@ def install(app, access, service):
         save(scope, row, "collect", sample.id)
         return result
 
+    @app.get(item + "/incidents/{incident_id}/status")
+    def incident_status(equipment_id: UUID, incident_id: UUID, scope=read):
+        # Read stored evidence even after retirement or a directory outage.
+        # Never use a historical acknowledgement after a severity change.
+        db, tenant, _ = scope
+        matching = (
+            select(m.Audit.id)
+            .where(
+                m.Audit.equipment_id == m.Equipment.id,
+                m.Audit.action == "acknowledge",
+                m.Audit.reference == m.Incident.id,
+                m.Audit.actor == m.Incident.acknowledged_by,
+            )
+            .correlate(m.Equipment, m.Incident)
+            .exists()
+        )
+        found = db.execute(
+            select(m.Equipment, m.Incident, equipment_revision(), matching)
+            .join(m.Incident, m.Incident.equipment_id == m.Equipment.id)
+            .where(m.Equipment.tenant_id == tenant, m.Equipment.id == equipment_id,
+                   m.Incident.id == incident_id)
+        ).one_or_none()
+        if not found:
+            raise HTTPException(404, "Unknown incident")
+        row, alert, version, audited = found
+        if (
+            version < 1 or alert.opened < 1 or alert.severity not in ("high", "critical")
+            or (alert.acknowledged_by is not None and not audited)
+            or (alert.resolved is not None and alert.resolved <= alert.opened)
+            or (row.retired and alert.resolved is None)
+        ):
+            raise HTTPException(409, "Incident history requires review")
+        status = "acknowledged" if audited else "open"
+        return dict(
+            tenant_id=tenant, equipment_id=row.id, server_id=row.server_id,
+            incident_id=alert.id, opened=alert.opened, severity=alert.severity,
+            tag=row.tag, revision=version, resolved=alert.resolved,
+            status="resolved" if alert.resolved is not None else status,
+        )
+
     @app.post(item + "/incidents/{incident_id}/acknowledge")
     def acknowledge(equipment_id: UUID, incident_id: UUID, scope=manage):
         row = equipment(scope, equipment_id, True)
@@ -248,12 +300,7 @@ def install(app, access, service):
         db, tenant, _ = scope
         # Inspect the asset, alert and revision together. The account lock
         # serializes confirmation with collection, maintenance and retirement.
-        revision = (
-            select(func.count(m.Audit.id))
-            .where(m.Audit.equipment_id == m.Equipment.id)
-            .correlate(m.Equipment)
-            .scalar_subquery()
-        )
+        revision = equipment_revision()
         rows = db.execute(
             select(m.Equipment, m.Incident, revision)
             .select_from(m.Equipment)
@@ -322,12 +369,7 @@ def install(app, access, service):
         db, tenant, _ = scope
         # Take the asset and its audit revision from a single snapshot. A
         # maintenance start followed by a clear still invalidates prior review.
-        revision = (
-            select(func.count(m.Audit.id))
-            .where(m.Audit.equipment_id == m.Equipment.id)
-            .correlate(m.Equipment)
-            .scalar_subquery()
-        )
+        revision = equipment_revision()
         result = db.execute(
             select(m.Equipment, revision).where(
                 m.Equipment.tenant_id == tenant, m.Equipment.tag == tag

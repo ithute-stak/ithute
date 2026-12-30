@@ -581,6 +581,16 @@ The [offline Developer mapping](PHASE_71_SEEDS.md#disabled-developer-client-v1) 
 
 The starting draft at 52a7be510d6ffe4dcc9a014d8e3519971359603d passed all 16 workflows and 20 architecture jobs. Two new local tests initially returned 404. After adding the scoped status query all 15 Operations backend tests passed. The PostgreSQL [recovery exercise](ISOLATED_OPERATIONS.md#verify-an-operations-acknowledgement-after-restore) matched six tables and 20 rows. It checked a single acknowledgement under contention, read-only checks during an observation outage and the same stored status after restore. The new local login drill passed with and without MFA, including cancelled licensing and revocation. Starlette warned about the deprecated TestClient transport. The UI adds a keyboard status check after confirmation, conflict or a lost reply. Verify its narrow-screen tests on the exact draft revision. Human accessibility review and independent incident history remain open.
 
+## Phase 70 · Hardware incident status and licence changes
+
+All 16 workflows and all 20 architecture jobs passed on f52c1c6e6a8b2e03fc483b0d44e28b264b47effb. The Operations job passed 15 backend and 16 Flutter cases. The independent Hardware test initially accepted a saved retirement after the licence lost read access. Both reviewed confirmations now enforce the current read entitlement. The new scoped status read reconciles the stored acknowledgement against the incident and actor in a single snapshot. A mismatched actor is refused. A simulated change of severity requires a fresh review. The existing direct management endpoints retain their contracts.
+
+All 13 Hardware backend cases passed locally. The separate [two-account session test](ISOLATED_OPERATIONS.md#review-an-open-hardware-incident) verified current licensing, status during an outage, independent sign-out and one actor-bound acknowledgement. Four competing confirmations produced one success and three conflicts. The native PostgreSQL exercise compared five tables and 12 rows after restore and checked the resolved incident on retired equipment. Starlette's TestClient deprecation warning remains. Check the Flutter cases on the draft revision. Historical evidence, live directory acceptance and assistive technology review remain open.
+
+## Phase 70 · Keyboard correction and uncertain delivery saves
+
+Business Documents now focuses Edit details before the first save and returns to review on Escape without clearing the draft. A malformed revision or lost receipt keeps the original request and focuses the warning. A retry remains explicit. The local 12 backend cases, four-writer creation check, seven-table restore with 35 rows and separate delivery import replay and rollback passed. Verify the new keyboard tests in CI. No live deliveries, financial activity or score changes.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
