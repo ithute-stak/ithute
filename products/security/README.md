@@ -117,6 +117,43 @@ and sequence usage. Protect backups independently against database-owner changes
 Events include local account changes, known account failures, lockouts, successful
 sign-ins, role decisions and revocations. The failed count excludes unknown users.
 
+### Rehearse a change to an existing role
+
+Use disposable stores and synthetic accounts. For the Security app, use a
+requester with `guard.request`, a different reviewer with `guard.review`, a
+target and a tenant auditor with `guard.audit`. Keep the requester and reviewer
+distinct from the target. Use MFA for administrative sessions. Give a second
+tenant the same target subject to expose any confusion between the two accounts.
+
+1. In the first tenant open **Request a role change**, enter the target subject
+   and choose **Check assignment**. Confirm the displayed tenant, requester,
+   current role and each proposed permission before **Submit for review**.
+   If the response is lost, have the independent reviewer check **Review role
+   requests** and the auditor check **Audit history** before any retry. A
+   requester alone cannot see the reviewer queue.
+2. For a withdrawal choose **Remove assigned role**. The reviewer checks the
+   account, requester, expiry and permission list before **Approve** and
+   **Confirm approval**. Verify a fresh session retains the direct grants and
+   loses the managed permissions. The old target session must fail. The
+   account in the second tenant must retain its original session and grants.
+3. Record the reviewed event boundaries and complete role definitions for
+   each revision separately. If you change the meaning of an existing role,
+   do not infer approval of the replacement from the old name. In the
+   disposable exercise withdraw the old assignment first, then run the
+   request and independent decision again under the new definition.
+4. Run `python -m scripts.independence.test_role_recovery --catalog` from the
+   repository root with all product adapters installed. Follow the
+   [multi-period verification procedure](../../docs/product-independence/ISOLATED_OPERATIONS.md#verify-roles-across-policy-changes)
+   before interpreting any match. The exercise checks local history only.
+   It cannot authorize import of host bindings.
+
+| Observation | Safe next check |
+| --- | --- |
+| The preview reports a conflict | Check the pending queue and audit with separately authorized accounts. Reopen the assignment only after resolving the conflict. |
+| A decision expires or its role changes | Discard the stale form. Require a fresh review with current permissions and a new independent decision. |
+| A restored copy still grants the old role | Isolate the copy. Preserve the source and decision records. Repeat from a clean disposable restore. |
+| The event history or reviewer roster is incomplete | Stop the comparison. Obtain independently reviewed history. Do not recreate decisions or remove the event guard. |
+
 ### Optional central oversight
 
 No central service is required. Both ends must explicitly allow the tenant and

@@ -1,7 +1,7 @@
 """Read-only role and decision reconciliation on two frozen product stores."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from hashlib import sha256
 import json
 import re
@@ -74,7 +74,7 @@ def _check_role(product, role, rights):
     ProductSession(product, "role", "local", frozenset(rights), 0)
 
 
-def _capture(engine, product, *, catalog=None):
+def _capture(engine, product, *, catalog=None, periods=None):
     if type(product) is not str or not re.fullmatch("[a-z][a-z0-9_]*", product):
         raise ValueError("Expected a product identifier")
     digest = sha256(b"ithute.role-review.v1\0")
@@ -171,6 +171,8 @@ def _capture(engine, product, *, catalog=None):
                 decisions += 1
         if set(history) != set(proposals):
             raise ValueError("Missing request audit")
+        if periods is not None:
+            _check_periods(product, periods, owners, proposals, history)
         approvals = sorted(
             (r for r in proposals.values() if r.status == "approved"),
             key=lambda r: history[r.id][-1].id,
@@ -303,4 +305,207 @@ def reconcile_policy(source, restored, approved, *, source_revision, restored_re
         accounts=current.history.accounts,
         requests=current.history.requests,
         decisions=current.history.decisions,
+    )
+
+
+@dataclass(frozen=True, repr=False)
+class RolePeriodV3:
+    """Independent, complete catalog and authority roster between two role event IDs."""
+
+    product: str
+    revision: str
+    first_event: int
+    last_event: int
+    roles: tuple[tuple[str, tuple[str, ...]], ...]
+    requesters: tuple[tuple[str, str], ...]
+    reviewers: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, repr=False)
+class TimelineReviewV3:
+    history: RoleReviewV1
+    periods: int
+    timeline_digest: str
+
+
+def _period_catalog(product, period, owners):
+    if (
+        type(period) is not RolePeriodV3
+        or type(period.product) is not str
+        or period.product != product
+        or type(period.revision) is not str
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", period.revision)
+        or type(period.first_event) is not int
+        or type(period.last_event) is not int
+        or not 0 < period.first_event <= period.last_event
+        or type(period.roles) is not tuple
+    ):
+        raise ValueError("Invalid product policy period")
+    for roster in (period.requesters, period.reviewers):
+        if (
+            type(roster) is not tuple
+            or not roster
+            or any(
+                type(pair) is not tuple
+                or len(pair) != 2
+                or not all(type(value) is str for value in pair)
+                or pair not in owners
+                for pair in roster
+            )
+            or tuple(sorted(set(roster))) != roster
+        ):
+            raise ValueError("Incomplete or ambiguous decision authority")
+    catalog = {}
+    for item in period.roles:
+        if type(item) is not tuple or len(item) != 2 or type(item[1]) is not tuple:
+            raise ValueError("Expected an immutable role definition")
+        name, rights = item
+        _check_role(product, name, list(rights))
+        if not name or name in catalog:
+            raise ValueError("Empty or repeated role")
+        catalog[name] = rights
+    if list(catalog) != sorted(catalog):
+        raise ValueError("Expected ordered role definitions")
+    return catalog
+
+
+def _check_periods(product, periods, owners, proposals, history):
+    """Check an externally supplied event partition. Never infer policy from a grant."""
+    ordered = sorted(
+        (e for group in history.values() for e in group), key=lambda e: e.id
+    )
+    revisions = set()
+    versions = defaultdict(int)
+    granted = set()
+    index = 0
+    last_time = 0
+    for period in periods:
+        catalog = _period_catalog(product, period, owners)
+        if (
+            index == len(ordered)
+            or ordered[index].id != period.first_event
+            or period.revision in revisions
+            or granted
+        ):
+            raise ValueError(
+                "Uncovered events, repeated revision or grant crossing a policy change"
+            )
+        revisions.add(period.revision)
+        pending = {}
+        by_principal = defaultdict(set)
+        makers, reviewers = set(period.requesters), set(period.reviewers)
+
+        def close_request(key):
+            row = pending.pop(key, None)
+            if row is None:
+                raise ValueError("Decision outside the reviewed period")
+            for subject in (row.target, row.requester):
+                by_principal[row.tenant, subject].discard(key)
+            return row
+
+        while index < len(ordered) and ordered[index].id <= period.last_event:
+            event = ordered[index]
+            index += 1
+            row = proposals[event.reference]
+            target = row.tenant, row.target
+            if event.at < last_time or row.version != versions[target]:
+                raise ValueError("Unexpected event time or membership version")
+            last_time = event.at
+            principal = event.tenant, event.actor
+            if event.action == "role.requested":
+                if principal not in makers or (
+                    row.role and catalog.get(row.role) != tuple(row.permissions)
+                ):
+                    raise ValueError("Requester or role outside the reviewed policy")
+                pending[row.id] = row
+                by_principal[target].add(row.id)
+                by_principal[principal].add(row.id)
+                continue
+            if principal not in reviewers:
+                raise ValueError("Decision outside the reviewed authority")
+            close_request(row.id)
+            if event.action == "role.approved":
+                versions[target] += 1
+                if row.role:
+                    granted.add(target)
+                else:
+                    granted.discard(target)
+                # ProductSecurity.invalidate cancels pending requests involving
+                # the changed account. Other cancellation causes need separate evidence.
+                for key in tuple(by_principal[target]):
+                    if close_request(key).status != "cancelled":
+                        raise ValueError("Invalidated proposal still active")
+        if pending or ordered[index - 1].id != period.last_event:
+            raise ValueError("Open decisions or unverified policy boundary")
+    if index != len(ordered):
+        raise ValueError("Role history continues beyond the reviewed periods")
+
+
+def _with_timeline(policy, revision, periods):
+    catalog = _policy_snapshot(policy, revision)
+    product, engine = policy.product, policy.engine
+    if type(periods) is not tuple or len(periods) < 2:
+        raise ValueError("Multiple frozen policy periods required")
+    name, history = _capture(engine, product, periods=periods)
+    if (
+        periods[-1].revision != revision
+        or dict(periods[-1].roles) != {k: tuple(v) for k, v in catalog.items()}
+        or policy.engine is not engine
+        or policy.product != product
+        or _policy_snapshot(policy, revision) != catalog
+    ):
+        raise ValueError("Current policy differs from the reviewed timeline")
+    material = json.dumps(
+        ["ithute.role-policy.v3", history.digest, [astuple(p) for p in periods]],
+        separators=(",", ":"),
+    ).encode("ascii")
+    return name, TimelineReviewV3(history, len(periods), sha256(material).hexdigest())
+
+
+def review_timeline(policy, revision, periods):
+    """Review one frozen store against externally supplied periods and current policy."""
+    return _with_timeline(policy, revision, periods)[1]
+
+
+def reconcile_timeline(
+    source,
+    restored,
+    approved,
+    *,
+    source_revision,
+    restored_revision,
+    source_periods,
+    restored_periods
+):
+    """Read two isolated copies. No role, permission or session changes."""
+    if (
+        type(approved) is not TimelineReviewV3
+        or source is restored
+        or type(approved.periods) is not int
+        or approved.periods < 2
+        or type(approved.timeline_digest) is not str
+        or not re.fullmatch("[0-9a-f]{64}", approved.timeline_digest)
+    ):
+        raise ValueError("Independent policy timeline review required")
+    _validate_history(approved.history)
+    original_engine = getattr(source, "engine", None)
+    origin, current = _with_timeline(source, source_revision, source_periods)
+    copy, recovered = _with_timeline(restored, restored_revision, restored_periods)
+    if (
+        origin == copy
+        or current != approved
+        or recovered != approved
+        or source.engine is not original_engine
+        or source.product != current.history.product
+        or _policy_snapshot(source, source_revision)
+        != {k: list(v) for k, v in source_periods[-1].roles}
+    ):
+        raise ValueError(
+            "Policy timeline or role history differs from the approved review"
+        )
+    return dict(
+        accounts=current.history.accounts,
+        requests=current.history.requests,
+        decisions=current.history.decisions,
+        periods=current.periods,
     )

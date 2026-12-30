@@ -16,7 +16,7 @@ def exercise(product):
     from ithute_shared.login import ProductLogin, initialize
     from ithute_shared.login.storage import accounts
     from ithute_shared.security import ProductSecurity, initialize as setup, record
-    from ithute_shared.security.storage import requests, members
+    from ithute_shared.security.storage import requests, members, events
     from .rehearse import disposable
     from . import role_recovery
     from .role_recovery import review, reconcile, review_policy, reconcile_policy
@@ -24,8 +24,9 @@ def exercise(product):
 
     foreign = "security" if product != "security" else "hardware"
     with disposable() as (fresh, pg):
-        source, old, granted, new = [
-            fresh("roles_" + suffix) for suffix in ("source", "old", "granted", "new")
+        source, old, granted, new, evolved = [
+            fresh("roles_" + suffix)
+            for suffix in ("source", "old", "granted", "new", "evolved")
         ]
         initialize(source, product)
         setup(source, product)
@@ -112,7 +113,12 @@ def exercise(product):
             def copy(name):
                 # Only the dedicated synthetic decision store is under test.
                 # Restore its schema without credentials or session material.
-                destination = {"old": old, "granted": granted, "new": new}[name]
+                destination = {
+                    "old": old,
+                    "granted": granted,
+                    "new": new,
+                    "evolved": evolved,
+                }[name]
                 pg(
                     "pg_dump",
                     "-Fc",
@@ -376,10 +382,181 @@ def exercise(product):
                 )
             )
         reject(lambda: review(old, product))
-        for engine in (source, old, granted, new):
+
+        # The first catalog has no outstanding grant. Change its operator role,
+        # then request a fresh grant through the product's own signed-in adapter.
+        def role_ids():
+            with source.connect() as db:
+                return db.scalars(
+                    select(events.c.id)
+                    .where(events.c.action.like("role.%"))
+                    .order_by(events.c.id)
+                ).all()
+
+        ids = role_ids()
+        assert len(ids) == 7
+        prior = role_recovery.RolePeriodV3(
+            product,
+            revision,
+            ids[0],
+            ids[-1],
+            (("operator", (product + ".collect",)),),
+            (("a", "maker"),),
+            (("a", "reviewer"),),
+        )
+        policy.roles = {"operator": [product + ".inspect"]}
+        next_revision = "fixture.2"
+        with TestClient(app) as client:
+            with source.connect() as db:
+                account = db.scalar(
+                    select(accounts.c.id).filter_by(tenant="a", subject="member")
+                )
+                assert not policy.role_permissions(db, account)
+            next_request = propose("operator")
+            decide(next_request, True)
+            assert login.resolve(current) is None
+            assert login.resolve(other).permissions == {product + ".read"}
+            assert login.resolve(
+                login.local("a", "member", password)["token"]
+            ).permissions == {
+                product + ".read",
+                product + ".inspect",
+            }
+            copy("evolved")
+        ids = role_ids()
+        assert len(ids) == 9
+        present = replace(
+            prior,
+            revision=next_revision,
+            first_event=ids[-2],
+            last_event=ids[-1],
+            roles=(("operator", (product + ".inspect",)),),
+        )
+        timeline = (prior, present)
+        backup = ProductSecurity(
+            product, evolved, roles={"operator": [product + ".inspect"]}
+        )
+        reject(lambda: review_policy(policy, next_revision))
+        reject(lambda: review_policy(backup, next_revision))
+        evidence = role_recovery.review_timeline(policy, next_revision, timeline)
+        assert evidence.timeline_digest not in repr(evidence)
+
+        def verify_periods(
+            left=timeline, right=timeline, copy_policy=backup, proof=evidence
+        ):
+            return role_recovery.reconcile_timeline(
+                policy,
+                copy_policy,
+                proof,
+                source_revision=next_revision,
+                restored_revision=next_revision,
+                source_periods=left,
+                restored_periods=right,
+            )
+
+        for _ in range(2):
+            assert verify_periods() == dict(
+                accounts=4, requests=5, decisions=4, periods=2
+            )
+        assert review(source, product) == review(evolved, product) == evidence.history
+        with evolved.connect() as db:
+            assert backup.role_permissions(db, account) == {product + ".inspect"}
+        reject(lambda: verify_periods(copy_policy=policy))
+        reject(
+            lambda: verify_periods(
+                copy_policy=ProductSecurity(
+                    product, source.execution_options(), roles=policy.roles
+                )
+            )
+        )
+
+        # A reload of the source while the restored policy is being checked
+        # must invalidate the combined review too.
+        def change_during_second_capture(engine, *args, **kwargs):
+            result = capture(engine, *args, **kwargs)
+            if engine is evolved:
+                policy.roles["late"] = [product + ".read"]
+            return result
+
+        with patch.object(
+            role_recovery, "_capture", side_effect=change_during_second_capture
+        ):
+            reject(verify_periods)
+        del policy.roles["late"]
+        reject(
+            lambda: verify_periods(
+                copy_policy=ProductSecurity(product, granted, roles=policy.roles)
+            )
+        )
+        reject(lambda: verify_periods(proof=approved))
+        reject(lambda: verify_periods(proof=replace(evidence, periods=True)))
+        reject(
+            lambda: verify_periods(proof=replace(evidence, timeline_digest="0" * 64))
+        )
+        reject(lambda: role_recovery.review_timeline(policy, revision, timeline))
+        reject(
+            lambda: role_recovery.review_timeline(
+                ProductSecurity(product, source, roles=expanded),
+                next_revision,
+                timeline,
+            )
+        )
+        reject(lambda: role_recovery.review_timeline(policy, next_revision, (present,)))
+        for bad_prior in (
+            replace(prior, product=foreign),
+            replace(prior, revision=next_revision),
+            replace(prior, first_event=True),
+            replace(prior, first_event=ids[1]),
+            replace(prior, last_event=ids[-2]),
+            replace(prior, roles=present.roles),
+            replace(prior, roles=prior.roles * 2),
+            replace(prior, roles=(("operator", (foreign + ".collect",)),)),
+            replace(prior, requesters=(("b", "member"),)),
+            replace(prior, reviewers=(("a", "maker"),)),
+            replace(prior, reviewers=(("b", "reviewer"),)),
+            replace(prior, reviewers=prior.reviewers * 2),
+        ):
+            reject(
+                lambda: role_recovery.review_timeline(
+                    policy, next_revision, (bad_prior, present)
+                )
+            )
+        # Refuse an in-flight approval or an outstanding grant at the boundary.
+        for split in (1, 3):
+            moved = (
+                replace(prior, last_event=ids[split - 1]),
+                replace(present, first_event=ids[split]),
+            )
+            reject(lambda: role_recovery.review_timeline(policy, next_revision, moved))
+        reject(
+            lambda: verify_periods(
+                right=(prior, replace(present, last_event=ids[-1] + 1))
+            )
+        )
+        reject(
+            lambda: verify_periods(right=(prior, replace(present, first_event=ids[-1])))
+        )
+        reject(
+            lambda: verify_periods(right=(prior, replace(present, last_event=ids[-2])))
+        )
+        # Equally altered histories on both sides are insufficient, even for unused roles.
+        for altered in (
+            replace(prior, revision="fixture.0"),
+            replace(prior, roles=prior.roles + (("unused", (product + ".read",)),)),
+            replace(prior, reviewers=prior.reviewers + (("b", "member"),)),
+        ):
+            changed = (altered, present)
+            assert (
+                role_recovery.review_timeline(policy, next_revision, changed)
+                != evidence
+            )
+            reject(lambda: verify_periods(right=changed))
+            reject(lambda: verify_periods(left=changed, right=changed))
+        assert verify_periods()["periods"] == 2
+        for engine in (source, old, granted, new, evolved):
             engine.dispose()
     print(
-        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks, policy v2 and catalog drift",
+        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks, policy v2 and catalog drift, two policy periods and authority drift (v3)",
         flush=True,
     )
 
