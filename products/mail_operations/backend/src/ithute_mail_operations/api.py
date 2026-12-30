@@ -229,6 +229,33 @@ def install(app, access, service):
         states = checked_states(db, tenant, request.snapshot_id, [request])
         return resource, states[request.queue_id]
 
+    @app.get(prefix + "/queue/reviews/{snapshot_id}/{queue_id}/{action}/receipt")
+    def request_receipt(
+        snapshot_id: UUID,
+        queue_id: str,
+        action: Literal["retry", "delete"],
+        reader: ProductSession = Depends(access.require("mail.queue.read")),
+        scope=scoped("mail.queue.review"),
+    ):
+        # Observe only the original operator's local record, even during a queue outage.
+        db, tenant, actor = scope
+        if reader.subject != str(actor.id) or reader.tenant != str(tenant):
+            raise HTTPException(403, "Queue session changed")
+        if _queue_id(queue_id) != queue_id:
+            raise HTTPException(422, "Canonical queue ID required")
+        request = db.get(m.QueueReview, (tenant, snapshot_id, queue_id))
+        if not request or request.actor != actor.id or request.action != action:
+            raise HTTPException(404, "Unknown queue request")
+        _, status = prior_decision(db, tenant, request)
+        return dict(
+            tenant_id=tenant,
+            snapshot_id=snapshot_id,
+            queue_id=queue_id,
+            action=action,
+            status=status,
+            dispatched=False,
+        )
+
     @app.get(prefix + "/queue/reviews/{snapshot_id}/{queue_id}/{action}/status")
     def decision_status(
         snapshot_id: UUID,

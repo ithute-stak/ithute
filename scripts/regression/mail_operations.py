@@ -124,6 +124,7 @@ def run():
         assert client.get(prefix + "/nodes/health").json()["status"] == "critical"
         path = prefix + "/queue/reviews"
         original = current = QueueSnapshot(tenant, uuid4(), ("AB123*", "CD456"))
+        receipt_url = path + f"/{original.id}/AB123/retry/receipt"
         data = dict(snapshot_id=str(current.id), queue_id="ab123", action="retry")
         assert client.post(path, json=data).json() == dict(
             status="pending", dispatched=False
@@ -147,6 +148,7 @@ def run():
             creation = db.scalars(select(Audit).filter_by(action="queue.review.retry")).one()
             original_actor, creation_id = creation.actor, creation.id
             creation.actor = uuid4()
+        assert client.get(receipt_url).status_code == 409
         assert client.get(path, headers=reviewer).status_code == 409
         with ThreadPoolExecutor(2) as pool:
             conflicts = list(pool.map(decide, ("first", "second")))
@@ -168,6 +170,7 @@ def run():
             (replace(original, deferred=("CD456",)), 409),
         ]:
             assert decide("first").status_code == code
+            assert client.get(receipt_url).json()["status"] == "pending"
         current = original
         with sessions() as db:
             assert len(db.scalars(select(Audit)).all()) == 2
@@ -188,6 +191,8 @@ def run():
         assert all(r.status_code == 200 and r.json() == dict(
             data, queue_id="AB123", tenant_id=str(tenant), **approved,
         ) for r in receipts)
+        assert client.get(receipt_url).json() == receipts[0].json()
+        assert client.get(receipt_url, headers=reviewer).status_code == 404
         unavailable = False
         assert decide("first", "rejected").status_code == 409
         assert client.post(path, json=data).json() == approved
@@ -205,6 +210,7 @@ def run():
             duplicate_id = duplicate.id
         assert decide("first").status_code == 409
         assert client.get(status_url, headers=reviewer).status_code == 409
+        assert client.get(receipt_url).status_code == 409
         print("Concurrent offline decision reads and damaged history refusal passed")
         assert decide("second", "rejected").status_code == 409
         assert client.post(path, json=data).status_code == 409
@@ -216,6 +222,7 @@ def run():
             event_id, recorded_at = event.id, event.created_at
             event.created_at = request.created_at - timedelta(seconds=1)
         assert client.get(status_url, headers=reviewer).status_code == 409
+        assert client.get(receipt_url).status_code == 409
         assert decide("first").status_code == 409
         with sessions.begin() as db:
             db.get(Audit, event_id).created_at = recorded_at
@@ -262,6 +269,15 @@ def run():
         assert next(r.json() for r in responses if r.status_code == 200) == dict(
             data, dispatched=False, status="pending", tenant_id=str(tenant),
         )
+        receipt = f"{path}/{current.id}/EFA52/retry/receipt"
+        for name in ("first", "second"):
+            result = client.get(receipt, headers={"Authorization": f"Bearer {name}"})
+            if name == winner:
+                assert result.status_code == 200 and result.json() == dict(
+                    data, dispatched=False, status="pending", tenant_id=str(tenant),
+                )
+            else:
+                assert result.status_code == 404
         assert decide(winner).status_code == 403
         assert len(requests) == 1
         print("Queue request ownership, replay and separation passed without dispatch")

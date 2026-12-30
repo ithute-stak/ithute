@@ -338,6 +338,7 @@ jobs:
           python -m scripts.independence.test_office_hosted_seed
           python -m scripts.independence.test_maildir_group_seed
           python -m scripts.independence.test_queue_recovery
+          python -m scripts.independence.test_queue_session
           python -m scripts.independence.test_domain_order_seed
           python -m scripts.independence.test_domain_review
           python -m scripts.independence.test_domain_addresses

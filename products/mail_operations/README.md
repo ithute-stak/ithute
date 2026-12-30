@@ -14,6 +14,12 @@ Routing and DNS previews do not write maps or publish DNS. Node health uses loca
 
 Run python -m unittest discover -s products/mail_operations/backend/tests. Run scripts/regression/mail_operations.py only on a fresh loopback mail_operations_tmp database with PGPORT set. Tests use synthetic identities and no live mail services.
 
+## Checking a lost request reply
+
+If submission was interrupted, choose **Check saved request** in the same signed-in panel. The check uses the snapshot, queue ID and retry or deletion review you just confirmed. The original requester needs both `mail.queue.read` and `mail.queue.review`. A pending receipt can be checked again. **Dismiss check** clears only the panel's local reference. It does not cancel a request. Do not submit a second request to discover the first one's status.
+
+The tenant route `GET /queue/reviews/{snapshot_id}/{queue_id}/{action}/receipt` reads the local request and audit history even when the queue is unavailable. A different operator, wrong action or absent record yields the same 404. A 404 can also mean that a write has yet to commit. An approval is a local review outcome only. Verify the independent transport outcome separately before considering any external action.
+
 ## Checking a lost decision reply
 
 Use **Check saved decision** after an uncertain approval or rejection. The separate reviewer needs both `mail.queue.read` and `mail.queue.approve` for this lookup. The tenant route `GET /queue/reviews/{snapshot_id}/{queue_id}/{action}/status` accepts the original snapshot UUID, canonical queue ID and requested action. It returns the locally recorded state without operator identities. A pending result is an observation at read time. Check again or reload the pending reviews before considering a new decision. A conflict requires reconciliation. The saved decision does not prove delivery, deletion or retry.

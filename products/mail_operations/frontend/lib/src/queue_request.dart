@@ -18,20 +18,79 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
   String? snapshot;
   String? action;
   String? message;
+  Map<String, String>? outstanding;
+  final checkButton = FocusNode();
   bool busy = false;
 
   @override
   void dispose() {
+    checkButton.dispose();
     input.dispose();
     super.dispose();
   }
 
   void clear() {
+    outstanding = null;
     snapshot = action = message = null;
   }
 
+  void finishRequest() {
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (outstanding == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || outstanding == null || checkButton.context == null) return;
+      final current = FocusManager.instance.primaryFocus;
+      if (current != null && current is! FocusScopeNode &&
+          current.context?.mounted == true &&
+          current.context?.findAncestorStateOfType<_QueueRequestPanelState>() != this) {
+        return;
+      }
+      checkButton.requestFocus();
+      Scrollable.ensureVisible(checkButton.context!, alignment: 0.5);
+    });
+  }
+
+  Future<void> checkReceipt() async {
+    final entry = outstanding;
+    if (busy || entry == null) return;
+    setState(() {
+      message = null;
+      busy = true;
+    });
+    try {
+      final result = await widget.read([
+        'queue', 'reviews', entry['snapshot_id']!, entry['queue_id']!, entry['action']!, 'receipt',
+      ], const {});
+      if (!mounted || outstanding != entry) return;
+      // ProductRead checks the current session's tenant. Require the echoed scope too.
+      final tenant = result['tenant_id'];
+      final status = result['status'];
+      if (result.length != 6 || tenant is! String ||
+          !RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$').hasMatch(tenant) ||
+          !entry.keys.every((key) => result[key] == entry[key]) ||
+          result['dispatched'] != false ||
+          !const {'pending', 'approved', 'rejected'}.contains(status)) {
+        throw const FormatException();
+      }
+      message = 'Saved request for ${entry['queue_id']} is $status. This check sent no queue action.';
+      if (status != 'pending') outstanding = null;
+    } on ProductRejected catch (error) {
+      message = switch (error.status) {
+        403 => 'Cannot check your request. Check your access.',
+        404 => 'Request unconfirmed. No matching record is visible yet.',
+        409 => 'Conflicting review history. Ask an administrator to reconcile it.',
+        _ => 'Request unconfirmed. Check again later.',
+      };
+    } catch (_) {
+      message = 'Request unconfirmed. Check again later.';
+    } finally {
+      finishRequest();
+    }
+  }
+
   Future<void> inspect() async {
-    if (busy) return;
+    if (busy || outstanding != null) return;
     final key = input.text.trim().toUpperCase();
     final pattern = RegExp(r'^[0-9A-F]{5,32}$');
     setState(() {
@@ -64,14 +123,14 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
 
   Future<void> confirm() async {
     if (busy || action == null || snapshot == null) return;
-    final request = <String, dynamic>{
-      'snapshot_id': snapshot, 'action': action, 'queue_id': input.text.trim().toUpperCase(),
-    };
+    final request = Map<String, String>.unmodifiable({
+      'snapshot_id': snapshot!, 'action': action!, 'queue_id': input.text.trim().toUpperCase(),
+    });
     setState(() {
       clear();
       busy = true;
     });
-    const uncertain = 'Request unconfirmed. Check the current review before retrying.';
+    const uncertain = 'Request unconfirmed. Check the saved request before trying again.';
     try {
       final result = await widget.save(request);
       final status = result['status'];
@@ -82,16 +141,18 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
       }
       message = 'Review $status. No queue action was sent.';
     } on ProductRejected catch (e) {
+      if (!const {403, 409}.contains(e.status)) outstanding = request;
       message = switch (e.status) {
         403 => 'Queue reading and review permissions are required.',
         409 => 'Queue or request changed. Check the item again.',
-        503 => 'Queue unavailable. Check the item again later.',
+        503 => 'Queue unavailable. Check the saved request before trying again.',
         _ => uncertain,
       };
     } catch (_) {
+      outstanding = request;
       message = uncertain;
     } finally {
-      if (mounted) setState(() => busy = false);
+      finishRequest();
     }
   }
 
@@ -103,11 +164,21 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
         Text('Request a queue review', style: Theme.of(context).textTheme.titleLarge),
         const Text('A separate reviewer must decide. This form never retries or deletes mail.'),
         TextField(
-          controller: input, enabled: !busy, onChanged: (_) => setState(clear),
+          controller: input, enabled: !busy && outstanding == null, onChanged: (_) => setState(clear),
           decoration: const InputDecoration(labelText: 'Deferred queue ID'),
         ),
         if (busy)
           const LinearProgressIndicator(semanticsLabel: 'Checking queue request')
+        else if (outstanding != null) ...[
+          Text('Check the saved ${outstanding!['action']} review for ${outstanding!['queue_id']}.'),
+          SelectableText('Snapshot · ${outstanding!['snapshot_id']}'),
+          FilledButton(
+            focusNode: checkButton,
+            onPressed: checkReceipt,
+            child: const Text('Check saved request'),
+          ),
+          TextButton(onPressed: () => setState(clear), child: const Text('Dismiss check')),
+        ]
         else if (snapshot == null)
           OutlinedButton(onPressed: inspect, child: const Text('Check queue ID'))
         else if (action == null)

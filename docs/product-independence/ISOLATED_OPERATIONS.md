@@ -624,6 +624,12 @@ Use the second, untouched copy for recovery. Verify disabled licensing, ineligib
 
 ## Queue request evidence
 
+### Requester receipt after an interrupted response
+
+While still signed in as the original operator, use **Check saved request**. Only a configured tenant reader with permission to request reviews can use `GET /queue/reviews/{snapshot_id}/{queue_id}/{action}/receipt`. Match the canonical ID and action to the frozen snapshot. A later observation can reuse an ID. Never fall back to the current queue. If there is no match, leave the outcome unresolved. Resolve conflicts against the reviewed capture before making any decision. Dismissing the check or leaving the session discards the in-memory reference. A local receipt never establishes transport or delivery.
+
+In a disposable copy, retain the original approval, rejection and a later pending deletion under a reused ID. Disconnect the provider. Check each receipt as its requester and check the separate reviewer status. Require matching state and unchanged tables. The other operator must not be able to retrieve the requester's receipt. Repeat after disabling each required feature and revoking the session. Keep existing request and decision permissions separate.
+
 Install the shared and Mail Operations backends locally. Run `python -m unittest discover -s products/mail_operations/backend/tests`, the [loopback regression](../../products/mail_operations/README.md) against an empty disposable `mail_operations_tmp`, then the two isolated exercises.
 
 ```sh

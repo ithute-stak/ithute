@@ -241,6 +241,11 @@ def run():
                         payload(code, action), tenant_id=str(tenant),
                         status=decision, dispatched=False,
                     )
+                    own = http.get(
+                        f"{path}/{key}/{code}/{action}/receipt",
+                        headers={"Authorization": "Bearer request"},
+                    )
+                    assert own.status_code == 200 and own.json() == reply.json()
                     assert snapshot(older) == after
                     assert post(http, code, action, decision).json() == dict(
                         status=decision, dispatched=False,
@@ -401,7 +406,25 @@ def run():
                     status="pending",
                     dispatched=False,
                 )
+                receipt = f"{path}/{pending.snapshot}/{pending.queue_id}/delete/receipt"
+                auth = {"Authorization": "Bearer request"}
+                assert http.get(receipt, headers=auth).json() == result.json()
+                assert (
+                    http.get(receipt.replace("delete", "retry"), headers=auth).status_code == 404
+                )
+                original = http.get(f"{path}/{key}/{pending.queue_id}/retry/receipt", headers=auth)
+                assert original.status_code == 200 and original.json() == dict(
+                    payload(pending.queue_id, "retry"),
+                    tenant_id=str(tenant),
+                    status="approved",
+                    dispatched=False,
+                )
+                assert (
+                    http.get(receipt, headers={"Authorization": "Bearer review"}).status_code
+                    == 404
+                )
             assert snapshot(copy) == snapshot(history_source)
+            print("Requester receipts matched both decisions and the pending reused ID offline")
             for engine in (history_source, history_target, copy):
                 engine.dispose()
             print(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:ithute_mail_operations/src/queue_request.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -190,9 +191,10 @@ void main() {
     expect(find.text('Next'), findsNothing);
   });
 
-  Future<void> prepare(WidgetTester tester, ProductSave save, {bool duplicate = false}) async {
+  Future<void> prepare(WidgetTester tester, ProductSave save, {bool duplicate = false, ProductRead? lookup}) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: requestPanel((path, query) async {
+        if (path.length > 1 && lookup != null) return lookup(path, query);
         expect(path, ['queue']);
         return {
           'snapshot_id': row['snapshot_id'],
@@ -252,4 +254,94 @@ void main() {
       expect(find.text('Confirm request'), findsNothing);
     });
   }
+
+  testWidgets('requester checks the original review by keyboard without replay', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var writes = 0;
+    final reads = <List<String>>[];
+    await prepare(tester, (_) async {
+      writes++;
+      throw StateError('private transport detail');
+    }, lookup: (path, query) async {
+      reads.add(path);
+      if (reads.length == 1) return {...receipt, 'status': 'pending'};
+      return receipt;
+    });
+    await press(tester, 'Request retry review');
+    await press(tester, 'Confirm request');
+    expect(find.textContaining('private transport'), findsNothing);
+    expect(find.text('Check queue ID'), findsNothing);
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(reads[i], ['queue', 'reviews', row['snapshot_id'], 'AB123', 'retry', 'receipt']);
+      expect(find.textContaining(i == 0 ? 'AB123 is pending' : 'AB123 is rejected'), findsOneWidget);
+    }
+    expect(find.text('Check saved request'), findsNothing);
+    expect(find.text('Check queue ID'), findsOneWidget);
+    expect(writes, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('receipt scope, dispatch and history conflicts cannot confirm a request', (tester) async {
+    final wrong = [
+      {...receipt, 'tenant_id': null},
+      {...receipt, 'snapshot_id': receipt['tenant_id']},
+      {...receipt, 'action': 'delete'},
+      {...receipt, 'queue_id': 'ABC99'},
+      {...receipt, 'status': 'sent'},
+      {...receipt, 'dispatched': true},
+      {...receipt, 'actor': 'private identity'},
+    ];
+    var writes = 0;
+    var count = 0;
+    await prepare(tester, (payload) async {
+      writes++;
+      return {...payload, 'action': 'delete', 'status': 'pending', 'dispatched': false};
+    }, lookup: (_, _) async {
+      final i = count++;
+      if (i < wrong.length) return wrong[i];
+      throw ProductRejected([404, 409, 403][i - wrong.length]);
+    });
+    await press(tester, 'Request retry review');
+    await press(tester, 'Confirm request');
+    for (var i = 0; i < wrong.length + 3; i++) {
+      await press(tester, 'Check saved request');
+      expect(find.textContaining('Saved request for'), findsNothing);
+      expect(find.textContaining('private identity'), findsNothing);
+      expect(find.text('Confirm request'), findsNothing);
+    }
+    expect(count, wrong.length + 3);
+    await press(tester, 'Dismiss check');
+    expect(find.text('Check saved request'), findsNothing);
+    expect(find.text('Check queue ID'), findsOneWidget);
+    expect(writes, 1);
+  });
+
+  testWidgets('only one check runs after a lost deletion review response', (tester) async {
+    final waiting = Completer<Map<String, dynamic>>();
+    var writes = 0;
+    final reads = <List<String>>[];
+    await prepare(tester, (_) async {
+      writes++;
+      throw const ProductRejected(503);
+    }, lookup: (path, query) {
+      reads.add(path);
+      return waiting.future;
+    });
+    await press(tester, 'Request deletion review');
+    await press(tester, 'Confirm request');
+    final button = find.text('Check saved request');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.tap(button);
+    await tester.pump();
+    expect(reads.single, ['queue', 'reviews', row['snapshot_id'], 'AB123', 'delete', 'receipt']);
+    expect(find.text('Confirm request'), findsNothing);
+    waiting.complete({...receipt, 'action': 'delete', 'status': 'approved'});
+    await tester.pumpAndSettle();
+    expect(find.textContaining('AB123 is approved'), findsOneWidget);
+    expect(writes, 1);
+  });
 }
