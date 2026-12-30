@@ -156,6 +156,12 @@ A failed or incomplete folder probe must leave the earlier fingerprint intact. A
 
 With the disposable PostgreSQL tools and product dependencies installed, run `python -I scripts/independence/rehearse.py --native developer`. The owner review requires developer.review, developer.step_up and platform.owner. The requesting account cannot decide. Approval checks the current product entitlement under the tenant lock. A policy outage leaves the request pending. Compare the one decision audit, reviewer and status before accepting a retry. The legacy request route remains available.
 
+## Verify Office ownership and retention before opening a restore
+
+Use the [Office recovery contract](../../products/office/README.md) and the native Office command below. The rehearsal constructs its expected heads from synthetic fixture inputs before writing revisions. Verify two owners, six documents and nine versions in read-only transactions before unwrapping the document key. The library audit checks the latest five revisions or the entire history for a younger document. The same document ID under a different owner is a separate document. A missing approval, wrong owner or stale head must stop verification. The original manifest must fail after the post-restore save.
+
+Keep the independently approved list and keys separate from both frozen stores. A match only covers retained records, including encrypted content. Older versions already outside retention, deleted documents, independently authenticated ownership and service key custody are outside this proof.
+
 ## Check Office concurrency after recovery
 
 Run `python -I scripts/independence/rehearse.py --native office` with the disposable PostgreSQL toolchain. After the nine-row comparison and decryption checks, two connections on the restored fixture contend for the same owner and document. The test waits for PostgreSQL to report the waiting session before allowing the save to finish. The older removal must fail with 409. Both revisions must reopen and replaying the identical save must return the same revision. A timeout is a failure. The lock uses the default READ COMMITTED isolation and requires no schema migration.

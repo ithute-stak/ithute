@@ -59,3 +59,13 @@ Initialization refuses a populated database. Service startup only checks
 the version table and rejects platform or mailbox schemas. Existing documents
 remain in their original store. Copying or switching production data
 requires a separate migration and reconciliation plan.
+
+## Offline recovery audit
+
+Run `python -I scripts/independence/rehearse.py --native office` at the repository root with the shared backend, PostgreSQL tools and synthetic test dependencies. The original and restored databases must be frozen, dedicated to Office and separately named. This exercise creates its own databases.
+
+The optional `ithute_office.cloud.recovery.verify_restore(source, restored, approved)` check accepts two SQLAlchemy engines and a `LibraryV1` manifest. Each entry in the immutable heads tuple specifies an owner scope, document ID, kind and latest revision. Prepare that list separately from the database being checked. Keep it private and outside version control. Include every retained document, including documents whose IDs also appear under another owner. Mixed document kinds for the same owner and ID, empty manifests and libraries above the current limit require independent review.
+
+The check compares the original and restored encrypted titles and pages, timestamps and the retained revision sequence for every approved document. It returns counts only. Stop on any discrepancy. Never repair a manifest by generating it from a failed restore. A match cannot prove who owns a scope, confirm key custody or detect identical incorrect contents in both snapshots. Reopen with separate recovery key material and compare known content before considering any change of service.
+
+See [the Phase 71 instructions](../../docs/product-independence/PHASE_71_SEEDS.md) for the separate manual rehearsal using an unchanged scope and an approved Office-only extract. The rehearsal is outside the application startup path.

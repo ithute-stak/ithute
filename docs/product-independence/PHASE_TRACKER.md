@@ -314,6 +314,15 @@ Local regression evidence for the combined changes:
 - Fourteen architecture and three packaging tests passed. Run `python -m scripts.independence.measure_workflows` in normal and reverse order. Both samples completed 980 reads. The highest parallel p95 was 388.20 ms for Billing forward and 255.34 ms for Business Documents in reverse. These small synthetic runs overlapped login tests. A separate simulated inbox read had 276.71 ms parallel p95. They are not service targets.
 - The score validator checked 224 entries. The target check returned 1 with all 14 products below 152. Check the exact new SHA before assigning any further evidence. No score changes or production actions.
 
+### Phase 71 Office versions and independent recovery evidence
+
+Parent 5d1059b passed 16 workflows and 20 architecture jobs. The dedicated synthetic Office import uses the seven columns from host migration 0107. Its v1 manifest preserves original owner scope, document, revision, kind, creation time and both encrypted fields. An independent approved mapping and compatible target decryptor are prerequisites. It never reads from the combined platform database. See [the manual seed rehearsal](PHASE_71_SEEDS.md) and [recovery checks](ISOLATED_OPERATIONS.md).
+
+- The local v1 test passed with six retained revisions, a shared document ID under two owners and concurrent inserts of six and zero. It refused the wrong codec, missing and changed ownership, a late revision mismatch, mixed schemas, row security, schema drift and a missing primary key. The failed batch left zero rows. All retained versions reopened after restore and replay inserted zero.
+- The separate native Office test verified two owners, six documents and nine encrypted versions across three formats. Missing approvals and a stale manifest failed. The test retained the wrong-key, cross-owner and competing save checks. All ten Office backend tests passed locally.
+- Final local discovery passed 299 shared and product backend tests. The same 68 Accounting and two Dovecot cases remained unavailable locally. The seven manual business seed rehearsals, ten API isolation checks, three packaging and 14 architecture tests passed. Thirteen native restores matched 416 rows in 95 tables. All 14 shared restores, both login matrices and 14 MFA flows passed in this window. TestClient deprecation warnings remain.
+- The branch still requires independent evidence of the original tenant and mailbox mappings, key custody and the contents of any future extract. The tests cover synthetic inputs only. The operator modules do not run automatically in CI. No product reached 152/160.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

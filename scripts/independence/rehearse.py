@@ -420,6 +420,7 @@ def seed_office(engine):
     from sqlalchemy.orm import Session
     from ithute_office.cloud.models import Document, Library, Revision, Snapshot
     from ithute_office.cloud.store import VersionStore, register_versions
+    from ithute_office.cloud.recovery import LibraryV1, verify_restore
 
     versions = register_versions(MetaData())
     versions.create(engine)
@@ -431,6 +432,7 @@ def seed_office(engine):
     second = secrets.token_hex(32)
     documents_to_check = []
     other_copies = []
+    approved_heads = []
 
     def service(material):
         codec = Fernet(material)
@@ -449,6 +451,10 @@ def seed_office(engine):
                 kind=kind,
                 document=uuid4().hex,
             )
+            approved_heads.extend([
+                (owner, item["document"], kind, 2),
+                (second, item["document"], kind, 1),
+            ])
             for revision in (1, 2):
                 text = f"sample {kind} revision {revision}"
                 page = dict(
@@ -475,8 +481,25 @@ def seed_office(engine):
             assert "sample " not in row.title and "sample " not in row.payload
 
     del store, key
+    manifest = LibraryV1(tuple(approved_heads))
 
     def reopen(target):
+        counts = dict(owners=2, documents=6, revisions=9)
+        assert verify_restore(engine, target, manifest) == counts
+
+        def refuse(approval):
+            try:
+                verify_restore(engine, target, approval)
+            except ValueError:
+                return
+            raise AssertionError("Unverified Office recovery accepted")
+
+        refuse(LibraryV1(manifest.heads[1:]))
+        _, document, kind, _ = manifest.heads[0]
+        for change in ((secrets.token_hex(32), document, kind, 2),
+                       (owner, document, kind, 1)):
+            refuse(LibraryV1((change, *manifest.heads[1:])))
+        assert verify_restore(engine, target, manifest) == counts
         try:
             Fernet(Fernet.generate_key()).decrypt(wrapped)
         except InvalidToken:
@@ -518,6 +541,8 @@ def seed_office(engine):
                 raise AssertionError("Unexpected Office codec accepted")
         stale, _, page = documents_to_check[1]
         verify_office_save_race(target, restored, stale, page)
+        # The original manifest cannot certify a library after a new save.
+        refuse(manifest)
 
     return reopen
 
