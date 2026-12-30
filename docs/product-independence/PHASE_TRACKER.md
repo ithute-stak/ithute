@@ -515,6 +515,12 @@ The restricted Accounting comparison can now validate each reader's accounts aga
 
 At 6c9e61e all 16 workflows and 20 architecture jobs passed, including the 1,168 backend regressions, 18 native Flutter and 117 Chrome tests. The local Accounting revision passed 334 shared and product cases with 70 full Accounting cases and two Dovecot cases requiring CI. Thirteen explicit business seed modules, 13 native restores, 14 common restores, both 196-pair authentication modes and isolated security checks passed locally. Deprecation warnings remain.
 
+## Restricted chart correction and offline asset mapping
+
+At 6058d53 all 113 Accounting tests and the two-account restored replay passed. The 213-company comparison verified 208 with active readers, with three unassigned and two inactive-only companies. A subsequent fault injection incorrectly expected owner inventory to accept a restrictive policy. The existing check correctly failed closed. An isolated PostgreSQL policy fixture now passes both denial paths and the clean recheck. Full PostgreSQL suite confirmation is pending. A psycopg connection ResourceWarning appeared in the earlier run.
+
+The disabled Operations server and retired Hardware equipment rehearsal passed locally on separate stores. Both refused all 18 dependent links, ambiguous allocations and active organisations. Concurrent replay, forced audit rollback and comparison after restore passed. The shared primary key check now verifies ordered composite keys too. All eight previously affected seed modules passed locally, including the 14-target organisation race.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

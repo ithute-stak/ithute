@@ -245,6 +245,16 @@ The host model in `apps/backend/app/models/general_ledger.py` uses a global char
 
 Approval custody, source authenticity, changes after capture, legacy account codes above the local length limit and historical posting reconciliation remain outstanding. The mapping does not authorise a live import.
 
+## Retired inventory v1
+
+Run `python -m scripts.independence.test_asset_seed` with the Operations, Hardware and shared packages plus local PostgreSQL. Use the offline adapter only on trusted, frozen copies. Nothing contacts infrastructure.
+
+The source infrastructure_servers row has no tenant column. A tenant_infrastructure_allocations row records cost allocation. Require a separate, independently reviewed RetirementV1 for each product with verified ownership, original server ID, allocation ID, timestamps, configuration and review reference. For Hardware also require an externally verified retired equipment ID and tag. These synthetic records do not authenticate reviewers or prove ownership.
+
+Only one disabled, unlinked server with one inactive manual allocation is eligible. Any second allocation, node link, address, provider, notes, active state, unsupported role or dependent history stops the rehearsal. The source checks 19 incoming server relationships including both directions of network grants and observations. No billing amounts, agent payloads, secrets, readings or commands are selected.
+
+Use `stage(db, source, approved)` to preview on an inactive organisation with a matching local account. Explicit apply requires a separate operator and caller-owned transaction. Operations retains a disabled inventory entry and Hardware retains retired equipment only. Reconcile the audit review reference and deterministic event ID, which detects drift but does not authenticate a review. Roll back the caller transaction or discard the disposable copy. An asset that has gained history requires separate reconciliation.
+
 ## Remaining mappings
 
 The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
@@ -260,8 +270,8 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | Hosting | Placed, configured or linked projects, historical permissions, plan and quota approval, databases, sources and pending operations |
 | Domains | Verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
-| Hardware | Devices, site ownership and ordered telemetry. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |
-| Operations | The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
+| Hardware | Non-retired devices, independent site and retirement evidence, ordered telemetry and incident history. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |
+| Operations | Shared or enabled servers, active allocations, linked nodes, historical reviews and provider records. The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
 | Developer | The host developer client uses owner_ref and a list of products. Resolve tenant, local subject, per-product scope approvals and revocation history independently before splitting any record. |
 | Security | Local role bindings, reviewer history and policy versions |
 | Identity | Account references, linkage consent and revocation history |

@@ -291,7 +291,7 @@ assert coverage["verified"] + coverage["without_reader"] == len(portfolio)
 print("Accounting portfolio", totals, coverage)
 
 # The clerk can still read journal lines if an accounts policy silently
-# conceals their chart. The owner comparison alone would pass.
+# conceals their chart. The owner check also rejects any restrictive policy.
 from psycopg import sql
 with psycopg.connect(dbname="recovery_tmp") as admin:
     admin.execute(sql.SQL("""
@@ -299,17 +299,44 @@ with psycopg.connect(dbname="recovery_tmp") as admin:
         AS RESTRICTIVE FOR SELECT TO books_api
         USING (current_setting('accounting.subject', true) IS DISTINCT FROM {})
     """).format(sql.Literal(clerk.subject)))
-try:
-    assert verify_charts(restored_owner, charts) == chart_counts
+def reject_hidden_chart():
     try:
         verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts)
     except ValueError as exc:
         assert str(exc) == "Journal line without a visible account"
     else:
         raise AssertionError("Hidden clerk chart was accepted")
+
+try:
+    try:
+        verify_charts(restored_owner, charts)
+    except ValueError as exc:
+        assert str(exc) == "Incomplete Accounting inventory visibility"
+    else:
+        raise AssertionError("Restrictive policy passed maintenance verification")
+    reject_hidden_chart()
 finally:
     with psycopg.connect(dbname="recovery_tmp") as admin:
         admin.execute("DROP POLICY synthetic_missing_chart ON accounting.accounts")
+# Reproduce a bad runtime selector without a restrictive policy. Preserve
+# the original policy expression from the disposable database verbatim.
+with psycopg.connect(dbname="recovery_tmp") as admin:
+    original = admin.execute("""
+        SELECT pg_get_expr(polqual,polrelid) FROM pg_policy
+        WHERE polrelid='accounting.accounts'::regclass AND polname='scoped_read'
+    """).fetchone()[0]
+    admin.execute(sql.SQL("""
+        ALTER POLICY scoped_read ON accounting.accounts
+        USING (({}) AND current_setting('accounting.subject', true) IS DISTINCT FROM {})
+    """).format(sql.SQL(original), sql.Literal(clerk.subject)))
+try:
+    assert verify_charts(restored_owner, charts) == chart_counts
+    reject_hidden_chart()
+finally:
+    with psycopg.connect(dbname="recovery_tmp") as admin:
+        admin.execute(sql.SQL("ALTER POLICY scoped_read ON accounting.accounts USING ({})").format(
+            sql.SQL(original)))
+assert verify_charts(restored_owner, charts) == chart_counts
 assert verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts) == coverage
 print("Accounting restored charts and missing clerk account rejection", chart_counts)
 

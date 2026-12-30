@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+Offline tests staged a disabled Operations asset and retired Hardware equipment only with separate synthetic approvals. Neither test proves real ownership or establishes safe activation. The full Accounting database tests passed at 6058d53 but a later injected policy exposed an incorrect test expectation. Keep restore acceptance pending the corrected job.
+
 At 02df523 all 16 workflows passed, including all 20 architecture jobs. Local negative tests on the next revision blocked a second product identity during organisation, catalog, delivery, application, profile and thread staging. These fixtures cannot verify prior owner approvals, historical grants or real source provenance. Scores remain unchanged.
 
 At [6ff6127](https://github.com/ithute-stak/ithute/commit/6ff6127e48e33f8d830ce4ad88b1dde8e7580516) all 16 workflows and 20 architecture jobs passed. Accounting passed 108 PostgreSQL cases and rejected unscoped account and same-company clerk audit leaks on restore. All 34 shared widgets passed, including wrong-tenant local login with and without security. The backend passed 1,168 tests with three warnings. Frontend regression recorded 18 native and 117 Chrome passes. The next [local exercises](ISOLATED_OPERATIONS.md) use ephemeral reviewer keys and synthetic usage. The [Office membership projection](PHASE_71_SEEDS.md) cannot establish historical authority. Scores remain unchanged.

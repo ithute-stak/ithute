@@ -22,18 +22,20 @@ def _require_tables(db, tables, *, apply):
     db.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": original}
     )
-    # Compare the declared single-column primary keys as well as row visibility.
+    # Compare all key columns in declared order as well as row visibility.
     actual = db.execute(
         text("""
-        SELECT n.nspname || '.' || c.relname, a.attname
+        SELECT n.nspname || '.' || c.relname,
+               ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY k(num, pos)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=k.num
+                     WHERE k.pos<=i.indnkeyatts ORDER BY k.pos)
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_catalog.pg_index i ON i.indrelid=c.oid
-        JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=i.indkey[0]
         WHERE c.oid=ANY(CAST(:names AS regclass[]))
           AND c.relkind='r' AND NOT c.relispartition AND NOT c.relrowsecurity
           AND NOT c.relhasrules AND i.indisprimary AND i.indisvalid
-          AND i.indisready AND i.indimmediate AND i.indnkeyatts=1
+          AND i.indisready AND i.indimmediate
           AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits
                           WHERE inhparent=c.oid OR inhrelid=c.oid)
           AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger
@@ -42,7 +44,7 @@ def _require_tables(db, tables, *, apply):
         {"names": names},
     )
     keys = [(t.fullname, tuple(t.primary_key.columns.keys())) for t in tables]
-    if sorted((name, (column,)) for name, column in actual) != sorted(keys):
+    if sorted((name, tuple(columns)) for name, columns in actual) != sorted(keys):
         raise ValueError("Filtered, unkeyed or extended target table")
 
     unique = db.execute(
