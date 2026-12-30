@@ -102,6 +102,7 @@ class JournalEvidenceTests(TestCase):
                 recovery.verify_runtime_portfolio(None, (extra,), grants)
             connect.assert_not_called()
             db = connect.return_value.__enter__.return_value
+            db.execute.return_value.__iter__.return_value = self._privileges()
             fetched = db.execute.return_value.fetchone
             fetched.return_value = {"escaped": False}
             self.assertEqual(
@@ -125,6 +126,7 @@ class JournalEvidenceTests(TestCase):
             recovery, "authorize", return_value=True
         ), patch.object(recovery, "_inventory") as measure:
             db = connect.return_value.__enter__.return_value
+            db.execute.return_value.__iter__.return_value = self._privileges()
             for leaks in ([True], [False, True]):
                 db.execute.return_value.fetchone.side_effect = [
                     {"escaped": leak} for leak in leaks
@@ -143,6 +145,7 @@ class JournalEvidenceTests(TestCase):
             recovery, "authorize", return_value=True
         ) as auth, patch.object(recovery, "_inventory") as measure:
             db = connect.return_value.__enter__.return_value
+            db.execute.return_value.__iter__.return_value = self._privileges()
             db.execute.return_value.fetchone.return_value = {"escaped": False}
             measure.side_effect = [
                 self.approved,
@@ -171,6 +174,7 @@ class JournalEvidenceTests(TestCase):
             recovery, "_inventory", return_value=self.approved
         ) as measure:
             db = connect.return_value.__enter__.return_value
+            db.execute.return_value.__iter__.return_value = self._privileges()
             db.execute.return_value.fetchone.side_effect = [
                 {"escaped": False},
                 {"escaped": True},
@@ -190,6 +194,49 @@ class JournalEvidenceTests(TestCase):
             auth.return_value = True
             with self.assertRaises(PermissionError):
                 recovery.verify_runtime_portfolio(None, (item,), grants)
+
+    @staticmethod
+    def _privileges():
+        names = (*recovery._COMPANY_TABLES, "memberships", "audit", "revisions")
+        return [
+            dict(
+                relname=name,
+                restricted=True,
+                insertable=["company_id"] if name == "customers" else [],
+                updatable=["active"] if name == "customers" else [],
+            )
+            for name in names
+        ]
+
+    def test_runtime_privileges_checked_before_any_reader(self):
+        from ithute_accounting.persistence.recovery import GrantReviewV1
+
+        item = recovery.CompanyBooksV1(self.scope.company, self.approved)
+        grants = GrantReviewV1((), (self.scope,))
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "authorize"
+        ) as auth, patch.object(recovery, "_inventory") as measure:
+            db = connect.return_value.__enter__.return_value
+            for name, change in (
+                ("memberships", dict(updatable=["active"])),
+                ("audit", dict(insertable=["company_id"])),
+                ("customers", dict(updatable=["company_id"])),
+                ("accounts", dict(restricted=None)),
+                ("stock_moves", dict(restricted=False)),
+                ("revisions", None),
+            ):
+                rows = self._privileges()
+                selected = next(row for row in rows if row["relname"] == name)
+                if change is None:
+                    rows.remove(selected)
+                else:
+                    selected.update(change)
+                db.execute.return_value.__iter__.return_value = rows
+                with self.subTest(relation=name), self.assertRaises(PermissionError):
+                    recovery.verify_runtime_portfolio(None, (item,), grants)
+            auth.assert_not_called()
+            measure.assert_not_called()
+            db.execute.return_value.fetchone.assert_not_called()
 
     def test_scope_probe_covers_every_company_table_in_the_migrations(self):
         import re

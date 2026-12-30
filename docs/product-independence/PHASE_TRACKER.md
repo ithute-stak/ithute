@@ -785,6 +785,14 @@ Local `python -m scripts.independence.test_office_hosted_seed` passed a shared d
 
 The existing persistence job now also runs the [14-product session backlog exercise](PERFORMANCE.md#independent-runner-comparison). Compare runner output with local results before evaluating performance. Independent authority, historical changes, key custody and assistive technology acceptance remain open.
 
+## Phase 70 Accounting runtime permissions on restored stores
+
+The [runtime portfolio review](ISOLATED_OPERATIONS.md#accounting-runtime-permissions-after-restore) now checks effective privileges even on empty tables. It compares direct writes to the approved columns, checks row security and rejects excess creation or delegation rights before inspecting any journals. This is a read-only offline check. The application, migrations, roles and operational grants are unchanged.
+
+Local `python -m scripts.independence.test_accounting_visibility` rejected 13 permission changes and a missing history relation. The first combined run kept row security enabled for the later visibility fixtures. A rollback now isolates the privilege test and all 25 visibility checks pass. Four mocked portfolio tests first lacked the new metadata. They retain their original assertions with complete fixtures. The new regression rejects excessive privileges before selecting a reader. The Accounting unit run passed 45 tests with 71 awaiting the dedicated PostgreSQL runner. The corporate chart projection and restored comparison passed locally.
+
+The disposable Accounting restore script exercises five temporary changes under the restricted login and then checks the original coverage again. Verify its result on the exact commit. Unresolved source authority and historical balances remain separate.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

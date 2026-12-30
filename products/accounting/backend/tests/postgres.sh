@@ -290,6 +290,35 @@ assert coverage["verified"] == len({s.company.id for s in active})
 assert coverage["verified"] + coverage["without_reader"] == len(portfolio)
 print("Accounting portfolio", totals, coverage)
 
+# Only this disposable restore gets temporary privilege changes. Verify the
+# actual runtime login, even if no protected data is currently visible.
+for change, undo in (
+    ("GRANT CREATE ON DATABASE recovery_tmp TO books_api",
+     "REVOKE CREATE ON DATABASE recovery_tmp FROM books_api"),
+    ("GRANT UPDATE(active) ON accounting.memberships TO books_api",
+     "REVOKE UPDATE(active) ON accounting.memberships FROM books_api"),
+    ("GRANT UPDATE(company_id) ON accounting.customers TO books_api",
+     "REVOKE UPDATE(company_id) ON accounting.customers FROM books_api"),
+    ("GRANT INSERT ON accounting.audit TO PUBLIC",
+     "REVOKE INSERT ON accounting.audit FROM PUBLIC"),
+    ("ALTER TABLE accounting.stock_layers NO FORCE ROW LEVEL SECURITY",
+     "ALTER TABLE accounting.stock_layers FORCE ROW LEVEL SECURITY"),
+):
+    with psycopg.connect(dbname="recovery_tmp") as admin:
+        admin.execute(change)
+    try:
+        try:
+            verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts)
+        except PermissionError as exc:
+            assert str(exc) == "Unexpected Accounting runtime privileges"
+        else:
+            raise AssertionError("Unexpected restored runtime privileges accepted")
+    finally:
+        with psycopg.connect(dbname="recovery_tmp") as admin:
+            admin.execute(undo)
+assert verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts) == coverage
+print("Accounting restored runtime rejected five privilege changes and reverified coverage")
+
 # The clerk can still read journal lines if an accounts policy silently
 # conceals their chart. The owner check also rejects any restrictive policy.
 from psycopg import sql

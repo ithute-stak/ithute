@@ -274,6 +274,86 @@ def _require_scope(db, company=None, subject=None, role=None):
         raise PermissionError("Runtime reader exceeded approved scope")
 
 
+# The runtime grants in migrate.py permit direct edits to only these fields.
+# Commands such as posting and reconciliation use restricted functions instead.
+_INSERT_COLUMNS = {
+    "accounts": None,
+    "fiscal_years": None,
+    "periods": {"company_id", "year_id", "year_starts", "year_ends", "starts", "ends"},
+    "posting_rules": {
+        "company_id",
+        "source",
+        "kind",
+        "debit",
+        "credit",
+        "tax",
+        "enabled",
+    },
+    "customers": {"company_id", "code", "name", "email"},
+    "suppliers": {"company_id", "code", "name", "email"},
+    "cashbooks": {"company_id", "account_id", "kind"},
+    "warehouses": {"company_id", "code", "name"},
+    "locations": {"company_id", "code", "name", "warehouse_id"},
+    "products": {
+        "company_id",
+        "code",
+        "name",
+        "kind",
+        "costing",
+        "stock_account",
+        "cogs_account",
+        "variance_account",
+        "reorder_level",
+    },
+}
+_UPDATE_COLUMNS = {
+    "periods": {"closed"},
+    "customers": {"name", "email", "active"},
+    "suppliers": {"name", "email", "active"},
+}
+
+
+def _require_runtime_privileges(db):
+    """Reject excess effective privileges even where no rows could reveal them."""
+    expected = {*_COMPANY_TABLES, "memberships", "audit", "revisions"}
+    rows = db.execute(
+        """
+        SELECT c.relname,
+            c.relkind='r' AND NOT c.relispartition
+            AND NOT pg_has_role(c.relowner,'USAGE')
+            AND NOT has_database_privilege(current_database(),'CREATE')
+            AND NOT has_schema_privilege(n.oid,'CREATE')
+            AND has_table_privilege(c.oid,'SELECT')
+            AND NOT has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')
+            AND NOT has_any_column_privilege(c.oid,
+                'REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
+            AND CASE WHEN c.relname='revisions' THEN NOT c.relrowsecurity
+                     ELSE c.relforcerowsecurity AND row_security_active(c.oid) END AS restricted,
+            ARRAY(SELECT attname FROM pg_attribute
+                  WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
+                    AND has_column_privilege(c.oid,attnum,'INSERT')) AS insertable,
+            ARRAY(SELECT attname FROM pg_attribute
+                  WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
+                    AND has_column_privilege(c.oid,attnum,'UPDATE')) AS updatable
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='accounting' AND c.relname::text=ANY(%s::text[])
+        """,
+        (sorted(expected),),
+    )
+    for row in rows:
+        name = row["relname"]
+        allowed = _INSERT_COLUMNS.get(name, set())
+        if (
+            row["restricted"] is not True
+            or (allowed is not None and not set(row["insertable"]) <= allowed)
+            or not set(row["updatable"]) <= _UPDATE_COLUMNS.get(name, set())
+        ):
+            raise PermissionError("Unexpected Accounting runtime privileges")
+        expected.remove(name)
+    if expected:
+        raise PermissionError("Missing Accounting runtime tables")
+
+
 def verify_runtime_portfolio(runtime_url, approved, grants, *, charts=None):
     """Check every approved reader, plus revoked subjects, under runtime row security.
 
@@ -299,6 +379,7 @@ def verify_runtime_portfolio(runtime_url, approved, grants, *, charts=None):
     if not covered:
         raise ValueError("No approved runtime reader")
     with connect(runtime_url, read_snapshot=True) as db:
+        _require_runtime_privileges(db)
         _require_scope(db)
         for key in sorted(captured.keys() - current.keys()):
             # authorize sets both transaction-local selectors even on denial.
