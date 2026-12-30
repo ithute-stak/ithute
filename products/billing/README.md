@@ -27,6 +27,12 @@ Under `/api/v1/billing/tenants/{tenant_id}`, GET supports `summary`,
 `entitlements/{resource}`, `invoices` and `payments`. History is limited
 to the most recent 100 rows per tenant. Payment responses exclude payloads.
 
+## Save a plan for internal review
+
+A manager with both `billing.read` and `billing.manage` can review and replace the organisation's draft in the standalone app. This choice never activates a subscription, changes catalog terms or creates charges. The meter must be available for new choices. Withdrawal and review of a prior choice still work during an outage.
+
+The feature is off by default. In a disposable standalone database only, provision the optional table once using `ithute_billing.plan_drafts.provision(engine)` after the original schema has been initialized. Set `plan_drafts=True` in the factory above to enable GET and POST at `plan-draft` under the tenant prefix. If a save is uncertain, reload the latest draft before deciding again. Follow the [operator checks](../../docs/product-independence/ISOLATED_OPERATIONS.md#review-a-billing-plan-draft) for grants, revision handling and recovery. Run `python -m scripts.independence.test_plan_draft` with the shared security dependencies and local PostgreSQL tools.
+
 ## Integration boundary
 
 Trusted application code constructs `Billing(usage)` from

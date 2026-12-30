@@ -18,7 +18,8 @@ def run(secured):
     from ithute_billing.catalog import DEFAULT_PLANS
     from ithute_billing.database import initialize
     from ithute_billing.models import BillingPlan, SubscriptionStatus
-    from ithute_billing.plan_drafts import history, provision
+    from ithute_billing.database import draft_history as history
+    from ithute_billing.plan_drafts import provision
     from ithute_billing.service import Billing
     from ithute_billing.usage import Usage
     from ithute_shared.login import ProductLogin, initialize as init_login

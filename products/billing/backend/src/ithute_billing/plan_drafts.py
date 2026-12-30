@@ -7,47 +7,15 @@ import re
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Response
-from sqlalchemy import (
-    CheckConstraint,
-    Column,
-    DateTime,
-    Integer,
-    MetaData,
-    String,
-    Table,
-    func,
-    select,
-)
-from sqlalchemy.dialects.postgresql import UUID as PgUUID, insert
-from sqlalchemy.exc import SQLAlchemyError
 
+from . import database
 from .catalog import LEGACY_PLAN_CODES
-from .models import BillingPlan
 from .pricing import calculate_overage, _limits
-
-# Separate from the legacy schema and explicit even on a fresh installation.
-history = Table(
-    "plan_draft_history_v1",
-    MetaData(schema="billing"),
-    Column("tenant_id", PgUUID, primary_key=True),
-    Column("revision", Integer, primary_key=True),
-    Column("actor", String, nullable=False),
-    Column("plan_id", PgUUID),
-    Column("terms", String(64)),
-    Column("review", String(64), nullable=False),
-    Column(
-        "saved_at", DateTime(timezone=True), nullable=False, server_default=func.now()
-    ),
-)
 
 
 def provision(engine):
-    """Explicit one-time addition to an initialized standalone Billing store."""
-    with engine.begin() as db:
-        if db.dialect.name != "postgresql":
-            raise ValueError("Dedicated PostgreSQL Billing store required")
-        db.execute(select(BillingPlan.id).limit(0))
-        history.create(db, checkfirst=False)
+    """Add draft storage explicitly to a dedicated standalone store."""
+    database.provision_drafts(engine)
 
 
 def _error(status=409):
@@ -67,13 +35,12 @@ def _digest(*values):
 
 def _terms(plan):
     fields = {}
-    for column in BillingPlan.__table__.columns:
-        value = getattr(plan, column.key)
+    for key, value in database.plan_fields(plan).items():
         if isinstance(value, datetime):
             value = value.astimezone(timezone.utc).isoformat()
         if isinstance(value, UUID):
             value = str(value)
-        fields[column.key] = value
+        fields[key] = value
     return _digest("billing.plan.v1", fields)
 
 
@@ -89,22 +56,10 @@ def _review(grant, previous, terms, metrics):
     )
 
 
-def _latest(db, tenant):
-    return db.execute(
-        select(history)
-        .where(history.c.tenant_id == tenant)
-        .order_by(history.c.revision.desc())
-        .limit(1)
-    ).first()
-
-
 def _catalog(service, db, *, lock=False):
-    query = service.public_plan_query().where(BillingPlan.retired_at.is_(None))
-    if lock:
-        query = query.with_for_update(read=True)
     plans = {}
     seen = set()
-    for plan in db.scalars(query):
+    for plan in database.candidate_plans(service, db, lock=lock):
         code = plan.code.strip().casefold()
         if code.startswith("effective-") or code in LEGACY_PLAN_CODES:
             continue
@@ -177,8 +132,8 @@ def install(app, prefix, access, sessions, service, usage):
     def inspect(ctx=Depends(manager)):
         tenant, grant = ctx
         try:
-            with sessions() as db:
-                prior = _latest(db, tenant)
+            with database.draft_transaction(sessions) as db:
+                prior = database.latest_draft(db, tenant)
                 plans = _catalog(service, db)
                 saved = None
                 withdraw = None
@@ -216,7 +171,7 @@ def install(app, prefix, access, sessions, service, usage):
                         ]
                     ),
                 )
-        except SQLAlchemyError:
+        except database.DraftStorageError:
             raise _error(503) from None
 
     @app.post(path)
@@ -235,8 +190,8 @@ def install(app, prefix, access, sessions, service, usage):
         ):
             raise _error(422)
         try:
-            with sessions() as db, db.begin():
-                prior = _latest(db, tenant)
+            with database.draft_transaction(sessions) as db:
+                prior = database.latest_draft(db, tenant)
                 if (prior.revision if prior else 0) != revision:
                     if (
                         prior
@@ -266,24 +221,17 @@ def install(app, prefix, access, sessions, service, usage):
                     terms = _terms(plan)
                     if prior and prior.plan_id == plan.id and prior.terms == terms:
                         raise _error()
-                # Competing saves from one review cannot append two revisions.
-                wrote = db.execute(
-                    insert(history)
-                    .values(
-                        tenant_id=tenant,
-                        revision=revision + 1,
-                        actor=grant.subject,
-                        plan_id=plan.id if plan else None,
-                        terms=terms,
-                        review=review,
-                    )
-                    .on_conflict_do_nothing(
-                        index_elements=[history.c.tenant_id, history.c.revision]
-                    )
-                    .returning(history.c.revision)
-                ).scalar_one_or_none()
+                wrote = database.append_draft(
+                    db,
+                    tenant,
+                    revision + 1,
+                    grant.subject,
+                    plan.id if plan else None,
+                    terms,
+                    review,
+                )
                 if wrote is None:
                     raise _error()
                 return _receipt(tenant, wrote, ident, review)
-        except SQLAlchemyError:
+        except database.DraftStorageError:
             raise _error(503) from None
