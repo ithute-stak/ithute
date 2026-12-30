@@ -141,12 +141,13 @@ class _ProductSessionState extends State<ProductSessionView> {
       (resource, query) => exchange(scope, resource, query);
 
   ProductSave scopedSave(int scope, ProductEditor editor) =>
-      (fields) => exchange(scope, [editor.resource, ...editor.path], const {}, fields);
+      (fields) => exchange(scope, [editor.resource, ...editor.path], const {}, fields: fields);
 
   Future<Map<String, dynamic>> exchange(
-    int scope, List<String> resource, Map<String, String> query,
-    [Map<String, dynamic>? fields]
-  ) async {
+    int scope, List<String> resource, Map<String, String> query, {
+    Map<String, dynamic>? fields,
+    bool put = false,
+  }) async {
     final token = verifiedToken;
     final tenantId = verifiedTenant;
     if (!mounted || generation != scope || token == null || tenantId == null ||
@@ -158,7 +159,8 @@ class _ProductSessionState extends State<ProductSessionView> {
     final origin = widget.origin ?? Uri.base;
     final path = '/api/v1/${widget.product}/tenants/$tenantId/${resource.join('/')}';
     final uri = origin.resolve(path).replace(queryParameters: query.isEmpty ? null : query);
-    final request = http.Request(fields == null ? 'GET' : 'POST', uri)
+    final method = put ? 'PUT' : (fields == null ? 'GET' : 'POST');
+    final request = http.Request(method, uri)
       ..followRedirects = false
       ..headers['Authorization'] = 'Bearer $token';
     if (fields != null) {
@@ -180,7 +182,7 @@ class _ProductSessionState extends State<ProductSessionView> {
           throw const FormatException();
         }
       }
-      if (body is List && fields == null) {
+      if (body is List && method == 'GET') {
         for (final row in body) {
           validate(row as Map<String, dynamic>);
         }
@@ -205,8 +207,14 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (before != null) 'before': before,
     }),
     acknowledge: (id) async {
-      final result = await exchange(scope, ['inbox', id, 'read'], {}, {});
+      final result = await exchange(scope, ['inbox', id, 'read'], {}, fields: {});
       if (result['read_at'] is! int) throw const FormatException();
+    },
+    configure: (enabled) async {
+      final result = await exchange(
+        scope, ['inbox', 'preferences'], {'enabled': enabled.toString()}, put: true,
+      );
+      if (result['enabled'] != enabled) throw const FormatException();
     },
   );
 
@@ -220,7 +228,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     },
     decide: (id, approve) async {
       final result = await exchange(
-        scope, ['security', 'requests', id, 'decision'], {}, {'approve': approve},
+        scope, ['security', 'requests', id, 'decision'], {}, fields: {'approve': approve},
       );
       return result['status'] == (approve ? 'approved' : 'rejected');
     },

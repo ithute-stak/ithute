@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -23,9 +24,9 @@ http.Response session({bool enabled = true}) => http.Response(
   headers: {if (enabled) 'x-ithute-inbox': 'v1'},
 );
 
-http.Response page(int start, int count, {bool more = false}) => http.Response(
+http.Response page(int start, int count, {bool more = false, bool enabled = true}) => http.Response(
   jsonEncode({
-    'enabled': true,
+    'enabled': enabled,
     'items': List.generate(count, (index) => {
       'id': identifier(start - index),
       'created': 100,
@@ -58,6 +59,89 @@ Future<void> open(WidgetTester tester, MockClient client) async {
 }
 
 void main() {
+  testWidgets('keyboard mute preserves history and reopen reads the preference', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 560);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var enabled = true;
+    final writes = <String>[];
+    await open(tester, MockClient((request) async {
+      if (request.url.path.endsWith('/session')) return session();
+      if (request.method == 'GET') return page(1, 1, enabled: enabled);
+      writes.add('${request.method} ${request.url.path}?${request.url.query} '
+          '${request.headers['Authorization']} ${request.followRedirects}');
+      enabled = request.url.queryParameters['enabled'] == 'true';
+      return http.Response(jsonEncode({'enabled': enabled}), 200);
+    }));
+    await press(tester, 'Open notifications');
+    final mute = find.text('Mute new notifications');
+    await tester.ensureVisible(mute);
+    Focus.of(tester.element(mute)).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('New notifications muted.'), findsOneWidget);
+    expect(find.text('Private update'), findsOneWidget);
+    await press(tester, 'Close notifications');
+    await press(tester, 'Open notifications');
+    await press(tester, 'Enable new notifications');
+    expect(find.text('New notifications enabled.'), findsOneWidget);
+    expect(writes, [
+      'PUT $inbox/preferences?enabled=false Bearer $token false',
+      'PUT $inbox/preferences?enabled=true Bearer $token false',
+    ]);
+    await press(tester, 'Clear session');
+  });
+
+  testWidgets('uncertain or foreign preference replies require a new read', (tester) async {
+    final replies = [
+      http.Response('', 503),
+      http.Response('{"enabled":true}', 200),
+      http.Response('{"enabled":false,"tenant":"other"}', 200),
+      http.Response('{"enabled":false,"product":"hosting"}', 200),
+    ];
+    await open(tester, MockClient((request) async {
+      if (request.url.path.endsWith('/session')) return session();
+      if (request.method == 'PUT') return replies.removeAt(0);
+      return page(0, 0);
+    }));
+    await press(tester, 'Open notifications');
+    for (var i = 0; i < 4; i++) {
+      await press(tester, 'Mute new notifications');
+      expect(find.textContaining('Preference unconfirmed'), findsOneWidget);
+      expect(find.text('Enable new notifications'), findsNothing);
+      expect(find.text('Mute new notifications'), findsNothing);
+      await press(tester, 'Latest notifications');
+    }
+    expect(replies, isEmpty);
+    await press(tester, 'Clear session');
+  });
+
+  testWidgets('clear during preference write ignores late receipt', (tester) async {
+    final pending = Completer<http.Response>();
+    var writes = 0;
+    await open(tester, MockClient((request) async {
+      if (request.url.path.endsWith('/session')) return session();
+      if (request.method == 'GET') return page(0, 0, enabled: false);
+      writes++;
+      return pending.future;
+    }));
+    await press(tester, 'Open notifications');
+    final enable = find.text('Enable new notifications');
+    await tester.tap(enable);
+    await tester.pump();
+    await tester.tap(enable);
+    await tester.pump();
+    expect(writes, 1);
+    await tester.tap(find.text('Clear session'));
+    await tester.pump();
+    pending.complete(http.Response('{"enabled":true}', 200));
+    await tester.pumpAndSettle();
+    expect(find.text('New notifications enabled.'), findsNothing);
+    expect(find.text('Verify session'), findsOneWidget);
+  });
+
   testWidgets('no inbox request or button without local capability', (tester) async {
     final requests = <String>[];
     await open(tester, MockClient((request) async {

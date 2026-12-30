@@ -549,6 +549,22 @@ def run(secured=False):
             params={"before": cursor},
             headers=headers,
         ).status_code == 403
+        preference = inbox_path + "/preferences"
+        assert client.put(
+            base + "/tenants/" + other_tenant + "/inbox/preferences",
+            params={"enabled": "false"},
+            headers=headers,
+        ).status_code == 403
+        assert newest["enabled"] is True
+        for enabled in (False, False, True):
+            changed = client.put(preference, params={"enabled": enabled}, headers=headers)
+            assert changed.status_code == 200 and "no-store" in changed.headers["cache-control"]
+            assert changed.json() == {"enabled": enabled}
+            page = client.get(inbox_path, headers=headers).json()
+            assert page == {**newest, "enabled": enabled}
+            # Neither a duplicate opt-out nor opting in revives a muted event.
+            assert inbox.post(tenant, local, "muted", "Silent", "Local only") is None
+        assert inbox.post(tenant, local, "resumed", "Resumed", "Local only")
         licensed = client.get(base + "/tenants/" + tenant + "/license", headers=headers)
         assert licensed.json()["features"] == [product + ".usage"]
         assert (

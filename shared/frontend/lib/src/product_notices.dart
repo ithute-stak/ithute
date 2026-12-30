@@ -7,10 +7,12 @@ class ProductNotices extends StatefulWidget {
     super.key,
     required this.load,
     required this.acknowledge,
+    this.configure,
   });
 
   final Future<Map<String, dynamic>> Function(String? before) load;
   final Future<void> Function(String id) acknowledge;
+  final Future<void> Function(bool enabled)? configure;
 
   @override
   State<ProductNotices> createState() => _ProductNoticesState();
@@ -42,6 +44,7 @@ class _ProductNoticesState extends State<ProductNotices> {
   List<_Notice>? items;
   bool busy = false;
   bool more = false;
+  bool? enabled;
   String? status;
 
   Future<void> fetch([String? before]) async {
@@ -50,6 +53,7 @@ class _ProductNoticesState extends State<ProductNotices> {
       busy = true;
       status = null;
       items = null;
+      enabled = null;
       more = false;
     });
     try {
@@ -57,6 +61,7 @@ class _ProductNoticesState extends State<ProductNotices> {
       if (!mounted) return;
       final rows = data['items'] as List;
       final hasMore = data['more'] as bool;
+      final preference = widget.configure == null ? null : data['enabled'] as bool;
       if (rows.length > 50 || (hasMore && rows.length != 50)) {
         throw const FormatException();
       }
@@ -68,6 +73,7 @@ class _ProductNoticesState extends State<ProductNotices> {
       setState(() {
         busy = false;
         items = page;
+        enabled = preference;
         more = hasMore;
         if (page.isEmpty) {
           status = before == null ? 'No notifications.' : 'No older notifications.';
@@ -78,6 +84,33 @@ class _ProductNoticesState extends State<ProductNotices> {
       setState(() {
         busy = false;
         status = 'Could not load notifications. Open notifications to try again.';
+      });
+    }
+  }
+
+  Future<void> changePreference() async {
+    final configure = widget.configure;
+    final current = enabled;
+    if (busy || current == null || configure == null) return;
+    setState(() {
+      busy = true;
+      status = null;
+    });
+    try {
+      await configure(!current);
+      if (!mounted) return;
+      setState(() {
+        enabled = !current;
+        busy = false;
+        status = current ? 'New notifications muted.' : 'New notifications enabled.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      // A timeout may follow a successful write. Read again before another change.
+      setState(() {
+        enabled = null;
+        busy = false;
+        status = 'Preference unconfirmed. Select Latest notifications to check.';
       });
     }
   }
@@ -122,6 +155,7 @@ class _ProductNoticesState extends State<ProductNotices> {
               TextButton(
                 onPressed: busy ? null : () => setState(() {
                   items = null;
+                  enabled = null;
                   status = null;
                   more = false;
                 }),
@@ -129,6 +163,15 @@ class _ProductNoticesState extends State<ProductNotices> {
               ),
           ],
         ),
+        if (page != null && enabled != null) ...[
+          Text(enabled!
+              ? 'Muting keeps your history. New notices will be discarded while muted.'
+              : 'New notices are muted. Enabling them only affects future notices.'),
+          OutlinedButton(
+            onPressed: busy ? null : changePreference,
+            child: Text(enabled! ? 'Mute new notifications' : 'Enable new notifications'),
+          ),
+        ],
         if (busy)
           const LinearProgressIndicator(semanticsLabel: 'Updating notifications'),
         if (status != null)
