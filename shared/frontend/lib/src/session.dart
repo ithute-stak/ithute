@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'product_overview.dart';
+import 'product_notices.dart';
 import 'session_devices.dart';
 import 'role_review.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
@@ -67,6 +68,7 @@ class _ProductSessionState extends State<ProductSessionView> {
   final otp = TextEditingController();
   final ticket = TextEditingController();
   bool lifecycle = false;
+  bool hasInbox = false;
   String? purpose;
   String? notice;
   bool security = false;
@@ -105,6 +107,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     ticket.clear();
     purpose = notice = null;
     lifecycle = false;
+    hasInbox = false;
     challenge = security = false;
     issued = verifiedToken = verifiedTenant = null;
     local = sso = false;
@@ -195,6 +198,17 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (widget.client == null) client.close();
     }
   }
+
+  Widget noticePanel(int scope) => ProductNotices(
+    key: ValueKey('notices-$scope'),
+    load: (before) => exchange(scope, ['inbox'], {
+      if (before != null) 'before': before,
+    }),
+    acknowledge: (id) async {
+      final result = await exchange(scope, ['inbox', id, 'read'], {}, {});
+      if (result['read_at'] is! int) throw const FormatException();
+    },
+  );
 
   Widget reviewPanel(int scope, String subject, String tenantId) => RoleReview(
     key: ValueKey('review-$scope'),
@@ -331,7 +345,9 @@ class _ProductSessionState extends State<ProductSessionView> {
         final rights = body['permissions'];
         permissions = rights is List ? rights.whereType<String>().toSet() : const {};
         if (permissions.contains('guard.review')) reviewer = subject;
-        if (reviewer != null || widget.overview != null || widget.workspace != null || widget.editor != null || widget.additionalEditors.isNotEmpty || (showSessions && issued != null)) {
+        hasInbox = result.headers['x-ithute-inbox'] == 'v1' &&
+            token.startsWith('local.$product.');
+        if (hasInbox || reviewer != null || widget.overview != null || widget.workspace != null || widget.editor != null || widget.additionalEditors.isNotEmpty || (showSessions && issued != null)) {
           verifiedToken = token;
           verifiedTenant = tenant;
         }
@@ -481,6 +497,7 @@ class _ProductSessionState extends State<ProductSessionView> {
                         client: widget.client,
                         onExpired: () => setState(clear),
                       ),
+                    if (hasInbox && verifiedToken != null) noticePanel(generation),
                     if (reviewer != null && verifiedTenant != null)
                       reviewPanel(generation, reviewer!, verifiedTenant!),
                     if (security && issued != null && verifiedTenant != null)

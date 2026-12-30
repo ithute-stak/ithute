@@ -260,3 +260,27 @@ The two runs of `python -m scripts.independence.measure_tenant_sessions` each ex
 Across 14 products, `measure_workflows` and its `--reverse` run exercised 420 serial and 560 concurrent reads each. The highest serial p95 was 95.80 ms for Domains in the first order and 174.14 ms for Customer Operations in reverse. Concurrent p95 peaked at 245.66 ms for Mail Operations and 286.55 ms for Operations respectively. The slowest read was 358.21 ms. This is a local fixture measurement.
 
 One separate `measure_imail` run had concurrent p95 values of 129.60 ms for attachments, 80.53 ms for a simulated IMAP message and 32.45 ms for the signature. Each case used 30 serial and 40 concurrent requests. The attachment fixture used 64 files of 65,536 bytes each. Keep production sizing and device performance open.
+
+
+## Private notification pages under concurrent reads
+
+Run `python -m scripts.independence.measure_notices` with the disposable PostgreSQL tools and shared package. These results are from a local fixture based on 72e9347 with notification paging. Each database contained two tenants with 1,001 synthetic visible notices each. All notices shared a timestamp. Four clients, two per tenant, each followed 21 pages. The harness checked exact descending IDs, private responses, unread state and rejection of a cursor from the other tenant.
+
+The run covered 1,176 page requests and 56 foreign cursor checks. Timings include the in-process client and API through response receipt. They exclude fixture setup, initial authentication and the foreign cursor checks. Other local tests overlapped part of the run. These are short samples without network, device or sustained production load.
+
+| Product | Pages | Median ms | p95 ms | Maximum ms |
+| --- | ---: | ---: | ---: | ---: |
+| accounting | 84 | 86.78 | 216.55 | 455.43 |
+| billing | 84 | 62.91 | 92.81 | 125.46 |
+| business_documents | 84 | 68.94 | 217.23 | 255.58 |
+| customer_operations | 84 | 125.19 | 355.75 | 489.46 |
+| developer | 84 | 79.70 | 157.74 | 173.91 |
+| domains | 84 | 68.88 | 93.08 | 231.47 |
+| hardware | 84 | 64.46 | 91.50 | 99.24 |
+| hosting | 84 | 63.02 | 127.14 | 164.84 |
+| identity | 84 | 81.45 | 168.92 | 304.71 |
+| imail | 84 | 40.95 | 75.76 | 138.90 |
+| mail_operations | 84 | 90.78 | 265.35 | 381.83 |
+| office | 84 | 102.99 | 165.78 | 287.11 |
+| operations | 84 | 64.64 | 104.13 | 296.44 |
+| security | 84 | 73.06 | 146.43 | 257.85 |

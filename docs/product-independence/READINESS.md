@@ -80,6 +80,7 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+- Shared notification paging passed local account, tenant, revocation, same-time ordering and ambiguous-ID checks. A simulated login rehearsal traversed 51 notices per product with security off and on. Only the opt-in product inbox and shared panel are in scope. Native client support and manual accessibility acceptance remain separate. No score increase.
 - At [e71ac91](https://github.com/ithute-stak/ithute/commit/e71ac91488837321900091656bdbea1b51d1e916) all 16 workflows and 20 architecture jobs passed, including verification of all 14 source kits. The local catalog role and grouped mailbox checks extend recovery evidence. They do not establish independent provider acceptance, actual historical authority, screen-reader coverage or sustained production capacity.
 - The arithmetic check validated 224 entries. The separate `python scripts/independence/check_readiness.py --require-target` check returned 1 for all 14 products below 152. Relative to the [opening Phase 70 matrix](https://github.com/ithute-stak/ithute/blob/02825e17f938a016c2ad71ca8ced9369b4f43e20/docs/product-independence/READINESS.md), Identity and Security have gained three points each, iMail and Accounting one each, Office none and the remaining nine products two each. No additional points were assigned for this rehearsal.
 

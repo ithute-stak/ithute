@@ -127,8 +127,15 @@ class ProductAccess:
             from fastapi.responses import JSONResponse
 
             session = await self.authenticate(request)
+            headers = {"Cache-Control": "private, no-store"}
+            if (
+                isinstance(self._verify, ProductLogin)
+                and getattr(app.state, "product_inbox_login", None) is self._verify
+                and request.headers["authorization"].partition(" ")[2].startswith(self._verify.prefix)
+            ):
+                headers["X-Ithute-Inbox"] = "v1"
             return JSONResponse({
                 "product": session.product, "subject": session.subject,
                 "tenant": session.tenant, "permissions": sorted(session.permissions),
                 "expires_at": session.expires_at,
-            }, headers={"Cache-Control": "private, no-store"})
+            }, headers=headers)

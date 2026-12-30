@@ -368,6 +368,16 @@ The check compares metadata, recipient and content evidence, decoded attachments
 
 Use Previous records and Next records on an authenticated product overview. Each page contains at most 20 rows from the current validated response. Paging stays local and requires no new request. A service reporting more results than it returned still needs its product-specific continuation contract. A changed session, product configuration or tenant discards the old view. Test with `flutter test test/product_overview_test.dart` in shared/frontend including the 320-pixel keyboard and delayed-response cases.
 
+## Read earlier product notifications
+
+Use a disposable product with its existing ProductLogin and ProductInbox installed together. The authenticated session response advertises `X-Ithute-Inbox: v1` only for a local product token on that application. The session JSON is unchanged. Without the capability the shared view makes no notification requests and shows no notification controls. No inbox, account or message delivery is provisioned at startup.
+
+In the shared Flutter session view choose **Open notifications**. When more than 50 notices are visible, choose **Older notifications** for the next page. **Latest notifications** refreshes from the start. Reading the list leaves the status unchanged. **Mark as read** updates one visible item after server acknowledgement. Refresh after an uncertain response. **Close notifications** clears the displayed items. Signing out, changing scope or expiry discards the view and any late reply.
+
+The tenant inbox GET accepts the preceding page's final visible ID as the optional `before` query parameter. The server looks up its time and ID within the authenticated account and uses that descending sort order for the next page. This is a moving list. Refresh the first page to see later arrivals. The cursor conveys no authority. Missing, hidden, foreign or ambiguous IDs return 404. Malformed or repeated cursors return 400. Clients never receive internal event keys.
+
+Run `python -m unittest discover -s shared/backend/tests -p test_notices.py` with the shared package installed. In the disposable PostgreSQL login harness run both security modes with 51 synthetic notices per product. In shared/frontend run `flutter test test/notices_test.dart`. Check keyboard navigation, status announcements and wrapped text with assistive technology separately. These are private in-product notices. No real transport, mailboxes or provider access are required.
+
 ## Verify a hosted iMail archive in isolation
 
 Run the [Maildir rehearsal](PHASE_71_SEEDS.md#imail-hosted-maildir-v1), then the iMail backend tests. The synthetic two-folder case checks all four messages, both body alternatives, binary attachments, read flags, UID files and timestamps. A second case rechecks both mailbox projections even on replay. Use the existing network-disabled Dovecot job for the independent provider reopen. It checks the original path-only archive as well as a separate owner-bound trial against the same UID validity, UID, unseen count and raw content. Treat a skip as missing evidence.

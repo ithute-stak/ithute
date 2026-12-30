@@ -514,6 +514,7 @@ def run(secured=False):
         assert client.get(base + "/session", headers=headers).status_code == 401
         sso = authenticate(client, product)
         headers = {"Authorization": "Bearer " + sso}
+        assert client.get(base + "/session", headers=headers).headers["X-Ithute-Inbox"] == "v1"
         inbox_path = base + "/tenants/" + tenant + "/inbox"
         messages = client.get(inbox_path, headers=headers).json()["items"]
         assert [item["id"] for item in messages] == [notice]
@@ -529,6 +530,25 @@ def run(secured=False):
             ).status_code
             == 403
         )
+        # Use real product-local PostgreSQL notices. No external delivery.
+        expected_notices = {notice}
+        for index in range(50):
+            expected_notices.add(
+                inbox.post(tenant, local, f"page-{index}", "Ready", "Local only")
+            )
+        assert len(expected_notices) == 51 and None not in expected_notices
+        newest = client.get(inbox_path, headers=headers).json()
+        assert newest["more"] and len(newest["items"]) == 50
+        cursor = newest["items"][-1]["id"]
+        older = client.get(inbox_path, params={"before": cursor}, headers=headers)
+        assert older.status_code == 200 and "no-store" in older.headers["cache-control"]
+        assert not older.json()["more"] and len(older.json()["items"]) == 1
+        assert {item["id"] for item in newest["items"] + older.json()["items"]} == expected_notices
+        assert client.get(
+            base + "/tenants/" + other_tenant + "/inbox",
+            params={"before": cursor},
+            headers=headers,
+        ).status_code == 403
         licensed = client.get(base + "/tenants/" + tenant + "/license", headers=headers)
         assert licensed.json()["features"] == [product + ".usage"]
         assert (

@@ -547,6 +547,14 @@ Local unittest discovery passed 14 architecture, three packaging and three readi
 
 The [Domains group test](PHASE_71_SEEDS.md#complete-closed-registration-history-v1) reproduced an unrecognised audit action on a selected order being ignored during preview. All actions on that resource now enter conflict checks. The local synthetic PostgreSQL rehearsal rejected mixed owners, partial history, actor drift, ambiguous audits and changed order terms. A second audit failure left zero inserted orders and audits. Concurrent retries inserted two and zero orders respectively. Both IDs and audits reconciled after restore. The original single-order exercise and 11 Domains unit tests passed, along with 14 architecture and six independence tests. The local Starlette TestClient deprecation warning remains. No external authority or live registration was tested.
 
+## Product inbox continuation and explicit acknowledgement
+
+[72e9347](https://github.com/ithute-stak/ithute/commit/72e9347367d961b646a8300bf5556caefb5083db) passed all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52715436063). The local run covered 15 explicit business seed exercises, 13 native and 14 common restores. Local product and shared discovery passed 334 cases with 71 Accounting and two Dovecot skips. The separate CI PostgreSQL job ran all 114 Accounting tests. Backend CI passed 1,168 cases with three warnings.
+
+A local regression reproduced the first 50 notifications repeating on continuation. ProductInbox now uses an account-scoped cursor and rejects ambiguous acknowledgements. The optional shared Flutter panel opens only on request after a local session advertises support. [Verification steps](ISOLATED_OPERATIONS.md#read-earlier-product-notifications) cover close, expiry, paging and uncertain writes. Check the shared Flutter job on the new head for five new widget cases. Flutter was unavailable locally.
+
+All 64 shared backend tests passed locally including six inbox cases. The disposable login checks covered a 51-notice traversal on all 14 adapters with security off and on, both 196-pair runs and 14 simulated MFA flows. The [four-client exercise](PERFORMANCE.md#private-notification-pages-under-concurrent-reads) verified 1,176 pages, 56 denied foreign cursors and 56,056 notice reads. Local Starlette TestClient deprecation remains. No external messages, live accounts or score changes.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

@@ -89,3 +89,89 @@ class InboxTests(TestCase):
         self.assertEqual(self.client.get(self.base, headers=headers).status_code, 401)
         with self.assertRaises(ValueError):
             self.inbox.post(*args)
+
+    def test_session_advertises_only_an_installed_inbox(self):
+        headers = self.user("first")
+        path = "/api/v1/billing/session"
+        result = self.client.get(path, headers=headers)
+        self.assertEqual(result.headers["X-Ithute-Inbox"], "v1")
+        self.assertNotIn("X-Ithute-Inbox", self.client.get(path).headers)
+        plain = FastAPI()
+        self.login.install(plain, "billing")
+        with TestClient(plain) as client:
+            response = client.get(path, headers=headers)
+            self.assertEqual(response.json(), result.json())
+            self.assertNotIn("X-Ithute-Inbox", response.headers)
+
+    def test_older_pages_stay_scoped_and_stable(self):
+        headers = self.user("first")
+        other = self.user("second")
+        with patch("ithute_shared.login.notices.time", return_value=123):
+            ids = [
+                self.inbox.post("one", "first", str(n), "Ready", "Private")
+                for n in range(102)
+            ]
+        expected = sorted(ids, reverse=True)
+        first = self.client.get(self.base, headers=headers).json()
+        self.assertEqual(set(first), {"items", "enabled", "more"})
+        self.assertEqual([i["id"] for i in first["items"]], expected[:50])
+        self.assertTrue(first["more"])
+        anchor = first["items"][-1]["id"]
+        self.inbox.post("one", "first", "new", "Newer", "Private")
+        self.client.post(
+            f"{self.base}/{anchor}/read", headers=headers
+        ).raise_for_status()
+        url = f"{self.base}?before={anchor}"
+        page = self.client.get(url, headers=headers)
+        self.assertIn("no-store", page.headers["cache-control"])
+        self.assertEqual([i["id"] for i in page.json()["items"]], expected[50:100])
+        self.assertTrue(page.json()["more"])
+        self.assertEqual(self.client.get(url, headers=headers).json(), page.json())
+        last = self.client.get(
+            self.base, params={"before": expected[99]}, headers=headers
+        ).json()
+        self.assertEqual([i["id"] for i in last["items"]], expected[100:])
+        self.assertFalse(last["more"])
+        self.assertEqual(
+            self.client.get(
+                self.base, params={"before": expected[-1]}, headers=headers
+            ).json()["items"],
+            [],
+        )
+        for invalid in (
+            self.client.get(url, headers=other),
+            self.client.get(self.base, params={"before": "0" * 32}, headers=headers),
+        ):
+            self.assertEqual(invalid.status_code, 404)
+            self.assertIn("no-store", invalid.headers["cache-control"])
+            self.assertNotIn(anchor, invalid.text)
+        self.assertEqual(
+            self.client.get(url.replace("/one/", "/two/"), headers=headers).status_code,
+            403,
+        )
+        self.login.change("one", "first", active=False)
+        self.assertEqual(self.client.get(url, headers=headers).status_code, 401)
+
+    def test_invalid_or_hidden_page_anchor(self):
+        headers = self.user("first")
+        key = self.inbox.post("one", "first", "event", "Ready", "Private")
+        for query in ("before=", "before=invalid", f"before={key}&before={key}"):
+            response = self.client.get(f"{self.base}?{query}", headers=headers)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("no-store", response.headers["cache-control"])
+        with self.engine.begin() as db:
+            db.execute(notices.update().values(visible=False))
+        response = self.client.get(self.base, params={"before": key}, headers=headers)
+        self.assertEqual(response.status_code, 404)
+
+    def test_ambiguous_notice_cannot_advance_or_mark_two_records(self):
+        headers = self.user("first")
+        key = self.inbox.post("one", "first", "original", "Ready", "Private")
+        self.inbox.post("one", "first", "other", "Ready", "Another")
+        with self.engine.begin() as db:
+            db.execute(notices.update().values(id=key))
+        page = self.client.get(self.base, params={"before": key}, headers=headers)
+        mark = self.client.post(f"{self.base}/{key}/read", headers=headers)
+        self.assertEqual((page.status_code, mark.status_code), (404, 404))
+        with self.engine.connect() as db:
+            self.assertEqual(db.scalars(select(notices.c.read_at)).all(), [None, None])

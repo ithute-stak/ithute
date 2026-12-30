@@ -1,5 +1,6 @@
 """Product-local inbox. This module has no delivery network or outbound transport."""
 
+import re
 from time import time
 from uuid import uuid4
 
@@ -123,8 +124,28 @@ class ProductInbox:
                 raise HTTPException(503, "Inbox unavailable", headers=headers) from None
 
         @app.get(base)
-        def listing(ctx=Depends(scope)):
+        def listing(request: Request, ctx=Depends(scope)):
             db, key = ctx
+            visible = (notices.c.account == key, notices.c.visible.is_(True))
+            anchors = request.query_params.getlist("before")
+            filters = list(visible)
+            if anchors:
+                if len(anchors) != 1 or not re.fullmatch(r"[0-9a-f]{32}", anchors[0]):
+                    raise HTTPException(400, "Invalid notice cursor", headers=headers)
+                # Resolve the boundary using this account's visible records only.
+                # Posting and acknowledgement also lock this account row.
+                boundary = db.execute(
+                    select(notices.c.created, notices.c.id)
+                    .where(*visible, notices.c.id == anchors[0])
+                    .limit(2)
+                ).all()
+                if len(boundary) != 1:
+                    raise HTTPException(404, "Notice unavailable", headers=headers)
+                created, identifier = boundary[0]
+                filters.append(
+                    (notices.c.created < created)
+                    | ((notices.c.created == created) & (notices.c.id < identifier))
+                )
             rows = (
                 db.execute(
                     select(
@@ -134,7 +155,7 @@ class ProductInbox:
                         notices.c.created,
                         notices.c.read_at,
                     )
-                    .filter_by(account=key, visible=True)
+                    .where(*filters)
                     .order_by(notices.c.created.desc(), notices.c.id.desc())
                     .limit(51)
                 )
@@ -171,11 +192,13 @@ class ProductInbox:
                 notices.c.id == identifier,
                 notices.c.visible.is_(True),
             )
-            row = db.execute(select(notices.c.read_at).where(*match)).first()
-            if row is None:
+            rows = db.execute(select(notices.c.read_at).where(*match).limit(2)).all()
+            if len(rows) != 1:
                 raise HTTPException(404, "Notice unavailable", headers=headers)
-            seen = row.read_at
+            seen = rows[0].read_at
             if seen is None:
                 seen = int(time())
                 db.execute(notices.update().where(*match).values(read_at=seen))
             return JSONResponse({"read_at": seen}, headers=headers)
+
+        app.state.product_inbox_login = login
