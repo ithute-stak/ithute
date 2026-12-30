@@ -4,6 +4,9 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from ithute_shared import ProductAccess, ProductSession, Verifier
 
 from .database import invoices, payments
+from .catalog import LEGACY_PLAN_CODES
+from .models import BillingPlan
+from .pricing import _limits, calculate_overage
 from .service import Billing
 from .usage import Usage
 
@@ -26,7 +29,9 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None) -> 
             return Usage(tenant=tenant, **reading.metrics()).metrics()
         except (OSError, AttributeError, TypeError, ValueError, KeyError):
             raise HTTPException(
-                503, "Billing usage unavailable", headers={"Cache-Control": "private, no-store"}
+                503,
+                "Billing usage unavailable",
+                headers={"Cache-Control": "private, no-store"},
             ) from None
 
     service = Billing(usage)
@@ -46,6 +51,47 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None) -> 
     def summary(tenant=Depends(authorize)):
         with sessions() as db:
             return service.billing_summary(db, tenant)
+
+    @app.get(prefix + "/plan-comparison")
+    def compare(tenant=Depends(authorize)):
+        """One tenant reading across the public catalog. Never issue an entitlement."""
+        with sessions() as db:
+            metrics = usage(db, tenant)
+            plans = (
+                service.public_plan_query()
+                .where(BillingPlan.retired_at.is_(None))
+                .order_by(BillingPlan.code)
+            )
+            items = []
+            for plan in db.scalars(plans):
+                code = plan.code.strip().casefold()
+                if code.startswith("effective-") or code in LEGACY_PLAN_CODES:
+                    continue
+                overage = calculate_overage(plan, metrics)
+                if (
+                    not code
+                    or not plan.name.strip()
+                    or any(value < 0 for value in _limits(plan).values())
+                    or any(value < 0 for value in overage["rates"].values())
+                ):
+                    raise HTTPException(
+                        503,
+                        "Plan comparison unavailable",
+                        headers={"Cache-Control": "private, no-store"},
+                    )
+                exceeded = [item["metric"] for item in overage["items"]]
+                coverage = "included"
+                if exceeded:
+                    coverage = "metered" if overage["fully_priced"] else "over_limit"
+                items.append(
+                    dict(
+                        code=plan.code,
+                        name=plan.name,
+                        coverage=coverage,
+                        exceeded=exceeded,
+                    )
+                )
+            return {"tenant_id": str(tenant), "items": items}
 
     @app.get(prefix + "/entitlements/{resource}")
     def entitlement(

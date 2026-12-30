@@ -26,7 +26,12 @@ def run():
     )
     from ithute_office.cloud.store import VersionStore, register_versions
     from .office_hosted_seed import HostedOwnerV1, stage_hosted
-    from .office_authority_seed import AuthorityV1, stage_authorized
+    from .office_authority_seed import (
+        AuthorityV1,
+        CreatorV2,
+        SplitAuthorityV2,
+        stage_authorized,
+    )
     from .rehearse import disposable
     from .test_customer_profile_seed import reject
 
@@ -330,6 +335,98 @@ def run():
         challenge_authority(restored, 2)
         with restored.begin() as db:
             assert strict(db) == dict(source=2, matched=2, inserted=0)
+        # A separate synthetic approval history for the first domain. Keep
+        # the second on v1 to check mixed evidence and tenant separation.
+        original = records[0]
+        dns = CreatorV2(uuid4(), uuid4(), "dns_admin", start, original.joined)
+        mail = CreatorV2(
+            first.creator,
+            original.membership,
+            "mail_admin",
+            original.user_created,
+            original.verified + timedelta(hours=1),
+        )
+        proof = SplitAuthorityV2(
+            first,
+            dns,
+            mail,
+            original.approved,
+            original.domain_created,
+            original.verified,
+            original.mailbox_created,
+        )
+        separate = (proof, records[1])
+        with authority.begin() as db:
+            for stmt in (
+                "INSERT INTO users VALUES (:dns,true,:created)",
+                "INSERT INTO tenant_memberships VALUES (:membership,:tenant,:dns,'dns_admin','active',:joined)",
+                "UPDATE domains SET created_by_user_id=:dns WHERE id=:domain",
+                "UPDATE tenant_memberships SET role='mail_admin',created_at=:mail_joined WHERE id=:mail_member",
+            ):
+                db.execute(
+                    text(stmt),
+                    dict(
+                        dns=dns.user,
+                        tenant=first.tenant,
+                        domain=first.domain,
+                        created=dns.created,
+                        membership=dns.membership,
+                        joined=dns.joined,
+                        mail_joined=mail.joined,
+                        mail_member=mail.membership,
+                    ),
+                )
+        split = fresh("hosted_split")
+        table.create(split)
+        calls.clear()
+        with split.begin() as db:
+            reject(lambda: strict(db))
+            for change in (
+                dict(domain_admin=replace(dns, role="mail_admin")),
+                dict(mailbox_admin=replace(mail, role="dns_admin")),
+                dict(mailbox_admin=replace(mail, role="auditor")),
+                dict(domain_admin=replace(dns, joined=original.mailbox_created)),
+                dict(domain_admin=replace(dns, membership=mail.membership)),
+                dict(mailbox_admin=replace(mail, user=second.creator)),
+                dict(domain_admin=replace(dns, user=second.creator)),
+                dict(mailbox_admin=replace(mail, joined=captured)),
+                dict(verified=captured),
+            ):
+                reject(lambda: strict(db, (replace(proof, **change), records[1])))
+            assert not calls and db.scalar(total) == 0
+        # Reject a role mismatch even if the substituted role would also suffice.
+        with authority.begin() as db:
+            db.execute(
+                text("UPDATE tenant_memberships SET role='tenant_admin' WHERE id=:key"),
+                dict(key=dns.membership),
+            )
+        with split.begin() as db:
+            reject(lambda: strict(db, separate))
+            assert not calls and db.scalar(total) == 0
+        with authority.begin() as db:
+            db.execute(
+                text("UPDATE tenant_memberships SET role='dns_admin' WHERE id=:key"),
+                dict(key=dns.membership),
+            )
+        with split.begin() as db:
+            assert strict(db, separate, apply=False)["inserted"] == 0
+            assert db.scalar(total) == 0
+            assert strict(db, separate)["inserted"] == 2
+            db.rollback()
+
+        def competing_split(_):
+            with split.begin() as db:
+                gate.wait(timeout=10)
+                return strict(db, separate)["inserted"]
+
+        with ThreadPoolExecutor(2) as workers:
+            assert sorted(workers.map(competing_split, range(2))) == [0, 2]
+        assert verify_restore(source, split, seal) == dict(
+            owners=2, documents=2, revisions=2
+        )
+        with restored.begin() as db:
+            assert strict(db, separate) == dict(source=2, matched=2, inserted=0)
+        split.dispose()
         authority.dispose()
         for engine in (before, after):
             for drift, original in [
@@ -379,7 +476,7 @@ def run():
         for engine in (before, after, source, target, restored):
             engine.dispose()
     print(
-        "Hosted Office authority and ownership passed two tenants, replay, drift, rollback and restore"
+        "Hosted Office v1 and split authority v2 passed two tenants, replay, drift, rollback and restore"
     )
 
 

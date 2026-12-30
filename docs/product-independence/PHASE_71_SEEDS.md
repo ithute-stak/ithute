@@ -199,6 +199,14 @@ Run `python -m scripts.independence.test_office_hosted_seed`. This additional op
 2. In the caller's private staging transaction use `stage_authorized(db, source, seal, records, before, after, decrypt, authority=projection, captured=cutoff)`. Supply an immutable tuple of approvals and an aware capture timestamp. Tenant approval and user creation must precede or coincide with membership. Domain creation, ownership verification and mailbox creation must follow in order. Every retained revision must fall between mailbox creation and capture.
 3. Review counts, then explicitly request `apply=True` on the disposable target. The complete sealed history and both directory checks still run before decoding. Repeat after rollback, competing import and restore. Hold on any mismatch. Never infer a missing membership or substitute a new owner. Same-tenant role history, later changes and independent source provenance still need external review.
 
+### Office separate domain and mailbox creators v2
+
+Run `python -m scripts.independence.test_office_hosted_seed` with the Identity policy package available on the offline rehearsal path. The host domain route checks `dns.manage` and the mailbox route checks `mail.manage`. Their legacy permissions resolve through `apps/backend/app/core/rbac.py` to `products/identity/backend/src/ithute_identity/policy.py`. This check adds no Identity dependency to the running Office product.
+
+Use `SplitAuthorityV2` only with different creators and separate `CreatorV2` records for both. Retain each original user, membership ID, exact role, creation time and joining time. The mailbox creator must match the approved mailbox owner projection. Both active memberships must belong to the approved tenant. Each user must have joined by the corresponding action, after user creation and tenant approval. A domain must be verified before the mailbox is created. Any role substitution requires new review, even one with equivalent permission. Never copy a legacy role into product grants.
+
+The fixture combines a DNS administrator and a mail administrator on one tenant with the original single administrator on another. It exercises invalid subjects, insufficient roles, grant drift before decryption, rollback, two competing imports and comparison against the restored ciphertext. It does not prove historical permission changes, delegated reseller rights, past entitlements or custody of the encryption key.
+
 ## Business Documents delivery notes v1
 
 Run `python -m scripts.independence.test_delivery_seed` with the shared and Business Documents packages, document engine, cryptography, httpx, psycopg and PostgreSQL tools. The fixture generates its own keys and data. No provider, startup hook, export utility or external database configuration is involved.
@@ -229,7 +237,7 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines, billed or partial usage, open periods and historical meter authority |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |
 | iMail | Independent mailbox and capture provenance, non-hosted or changed owners, provider-specific folders and metadata, externally referenced attachments and queue decisions |
-| Office | Independent provenance, creator roles outside the single tenant administrator rehearsal, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
+| Office | Independent provenance, historical and delegated creator permissions, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
 | Hosting | Placed, configured or linked projects, historical permissions, plan and quota approval, databases, sources and pending operations |
 | Domains | Verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |

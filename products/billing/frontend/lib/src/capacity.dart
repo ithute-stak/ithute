@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
-Widget capacityPanel(ProductRead read) => CapacityPanel(read: read);
+import 'comparison.dart';
+
+Widget capacityPanel(ProductRead read) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  children: [CapacityPanel(read: read), PlanComparison(read: read)],
+);
 
 class CapacityPanel extends StatefulWidget {
   const CapacityPanel({super.key, required this.read});

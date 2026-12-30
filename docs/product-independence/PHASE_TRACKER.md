@@ -481,6 +481,16 @@ Local evidence includes 12 business seed modules, 13 native and 14 common restor
 
 After a password login the shared Flutter view now compares the verified tenant to the submitted tenant before saving the session or showing a workspace. Pasted tokens and SSO continue to use the verified session tenant. The two new widget tests use simulated responses with security disabled and enabled. Verify both in the shared CI job.
 
+## Phases 70 and 71 · Reviewed deliveries, separate Office creators and Billing comparison
+
+The 6ff6127 correction set passed all 16 workflows and 20 architecture jobs, including the two new shared login checks and the restored Accounting role probes. The Accounting portfolio counted 208 companies, 126 journals and 285 lines. The runtime verified 205 companies and 287 active grants before the synthetic revocation. Three companies lacked a current reader. No grant was added to close that gap.
+
+The signed iMail exercise passed on two synthetic restores. It rejected tampered scopes, sender routes and content. Expiry during a write rolled back the receipt. Concurrent signed replays reconciled each hosted and relay job once. Review signatures here do not establish independent transport acceptance. The Office fixture mixed single and separate creators across two tenants, rejected an equivalent permission with a changed role before decryption, and passed rollback, contention and restored comparison. All twelve business mapping modules passed locally.
+
+Billing now compares one meter reading against public plan allowances. Synthetic PostgreSQL tests passed for tenant differences, hidden and retired plans, hard caps, missing rates, five meter failures, bad catalog data and concurrent comparison without additional usage snapshots. The three new Flutter tests require CI. No subscription or payment action is exposed by this endpoint.
+
+Local rerun for the combined changes passed 330 shared and product tests with 69 Accounting database skips and two Dovecot skips, 13 native and 14 common restores, 14 architecture and three packaging tests, two session tests, ten provider checks, both 196-pair audience matrices, 14 MFA flows and isolated security regressions. Flutter, btree_gist and Dovecot still require exact-head CI. Starlette and Redis deprecation warnings remain.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

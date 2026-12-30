@@ -54,6 +54,74 @@ class AuthorityV1:
             raise ValueError("Unverified Office ownership chronology")
 
 
+@dataclass(frozen=True, repr=False)
+class CreatorV2:
+    user: UUID
+    membership: UUID
+    role: str
+    created: datetime
+    joined: datetime
+
+    def validate(self, approved, action_time, permission):
+        # The legacy policy is a rehearsal dependency only. No role is granted.
+        from ithute_identity.policy import has_permission
+
+        if (
+            any(
+                type(key) is not UUID or not key.int
+                for key in (self.user, self.membership)
+            )
+            or type(self.role) is not str
+            or not has_permission(self.role, permission)
+            or any(
+                type(value) is not datetime or value.utcoffset() is None
+                for value in (self.created, self.joined)
+            )
+            or not max(approved, self.created) <= self.joined <= action_time
+        ):
+            raise ValueError("Unverified Office creator membership")
+
+
+@dataclass(frozen=True, repr=False)
+class SplitAuthorityV2:
+    owner: HostedOwnerV1
+    domain_admin: CreatorV2
+    mailbox_admin: CreatorV2
+    approved: datetime
+    domain_created: datetime
+    verified: datetime
+    mailbox_created: datetime
+
+    def validate(self, captured):
+        if (
+            type(self.owner) is not HostedOwnerV1
+            or type(self.domain_admin) is not CreatorV2
+            or type(self.mailbox_admin) is not CreatorV2
+            or self.mailbox_admin.user != self.owner.creator
+            or self.domain_admin.user == self.mailbox_admin.user
+            or self.domain_admin.membership == self.mailbox_admin.membership
+            or any(
+                type(value) is not datetime or value.utcoffset() is None
+                for value in (
+                    self.approved,
+                    self.domain_created,
+                    self.verified,
+                    self.mailbox_created,
+                    captured,
+                )
+            )
+            or not self.approved
+            <= self.domain_created
+            <= self.verified
+            <= self.mailbox_created
+            <= captured
+        ):
+            raise ValueError("Invalid Office split authority")
+        self.owner.scope()
+        self.domain_admin.validate(self.approved, self.domain_created, "dns.manage")
+        self.mailbox_admin.validate(self.approved, self.mailbox_created, "mail.manage")
+
+
 # Exact, purpose-limited columns. Do not accept a full host or a credentials store.
 _FIELDS = {
     "users": "id is_active created_at",
@@ -82,22 +150,35 @@ def _expected(records):
 
     for record in records:
         o = record.owner
-        add("users", o.creator, True, record.user_created)
         add("tenants", o.tenant, "active", record.approved, None)
-        add(
-            "tenant_memberships",
-            record.membership,
-            o.tenant,
-            o.creator,
-            "tenant_admin",
-            "active",
-            record.joined,
-        )
+        if type(record) is SplitAuthorityV2:
+            creators = (record.domain_admin, record.mailbox_admin)
+        else:
+            creators = (
+                CreatorV2(
+                    o.creator,
+                    record.membership,
+                    "tenant_admin",
+                    record.user_created,
+                    record.joined,
+                ),
+            )
+        for actor in creators:
+            add("users", actor.user, True, actor.created)
+            add(
+                "tenant_memberships",
+                actor.membership,
+                o.tenant,
+                actor.user,
+                actor.role,
+                "active",
+                actor.joined,
+            )
         add(
             "domains",
             o.domain,
             o.tenant,
-            o.creator,
+            creators[0].user,
             o.address.split("@")[1],
             "verified",
             True,
@@ -185,8 +266,8 @@ def stage_authorized(
     ):
         raise ValueError("Expected private Office approval inputs")
     for record in records:
-        if type(record) is not AuthorityV1:
-            raise ValueError("Expected Office authority v1")
+        if type(record) not in (AuthorityV1, SplitAuthorityV2):
+            raise ValueError("Expected Office authority v1 or split v2")
         record.validate(captured)
     approved = tuple(record.owner for record in records)
     _review(seal, approved)

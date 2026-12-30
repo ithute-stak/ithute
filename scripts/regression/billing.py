@@ -1,6 +1,7 @@
 """Run against a disposable local, empty billing_tmp database with synthetic data."""
 
 import os
+from datetime import datetime, timezone
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -53,8 +54,9 @@ def run():
             return Usage(scope, -1, 1, 0, 0, 0, 0, 0, 0, 0)
         if failure == "partial":
             from types import SimpleNamespace
+
             return SimpleNamespace(tenant=scope, metrics=lambda: {"mailboxes": 1})
-        return Usage(scope, 12, 1, 0, 0, 0, 0, 0, 0, 0)
+        return Usage(scope, 12 if scope == tenant else 1, 1, 0, 0, 0, 0, 0, 0, 0)
 
     service = Billing(lambda db, tid: meter(tid).metrics())
     with sessions() as db:
@@ -102,15 +104,83 @@ def run():
                 headers={"Authorization": "Bearer " + token},
             )
 
-        for route in ("summary", "invoices", "payments", "entitlements/mailbox"):
+        for route in (
+            "summary",
+            "invoices",
+            "payments",
+            "entitlements/mailbox",
+            "plan-comparison",
+        ):
             assert get(route, "viewer").status_code == 403
             assert get(route, "other").status_code == 403
             response = get(route)
             assert response.status_code == 200, response.text
             assert "no-store" in response.headers["cache-control"]
+        assert get("plan-comparison").json() == dict(tenant_id=str(tenant), items=[])
+        with sessions.begin() as db:
+            for code, options in (
+                ("within", dict(included_mailboxes=12)),
+                ("hard", {}),
+                ("metered", dict(allow_metered_overages=True, overage_mailbox_minor=1)),
+                ("unpriced", dict(allow_metered_overages=True)),
+                ("hidden", dict(customer_visible=False)),
+                ("old", dict(lifecycle_state="legacy")),
+                ("retired", dict(retired_at=datetime.now(timezone.utc))),
+                ("effective-tenant", {}),
+                ("Effective-tenant-2", {}),
+                ("inactive", dict(is_active=False)),
+            ):
+                values = dict(
+                    code=code,
+                    name=code,
+                    monthly_price_minor=0,
+                    included_mailboxes=11,
+                    included_domains=1,
+                    included_storage_mb=1,
+                    max_api_keys=1,
+                )
+                db.add(BillingPlan(**(values | options)))
         baseline = get("summary").json()
+        first, repeat = race(lambda: get("plan-comparison").json())
+        assert first == repeat and first["tenant_id"] == str(tenant)
+        assert {item["code"]: item["coverage"] for item in first["items"]} == {
+            "within": "included",
+            "hard": "over_limit",
+            "metered": "metered",
+            "unpriced": "over_limit",
+        }
+        for item in first["items"]:
+            assert set(item) == {"name", "code", "coverage", "exceeded"}
+            assert item["exceeded"] == (
+                [] if item["code"] == "within" else ["mailboxes"]
+            )
+        with sessions() as db:
+            assert db.scalar(select(func.count()).select_from(UsageSnapshot)) == 1
+        peer = get("plan-comparison", "other", other).json()
+        assert peer["tenant_id"] == str(other) and len(peer["items"]) == 4
+        assert all(
+            row["coverage"] == "included" and not row["exceeded"]
+            for row in peer["items"]
+        )
+        with sessions.begin() as db:
+            db.scalar(
+                select(BillingPlan).where(BillingPlan.code == "hard")
+            ).included_mailboxes = -1
+        failed = get("plan-comparison")
+        assert (
+            failed.status_code == 503 and "no-store" in failed.headers["cache-control"]
+        )
+        assert failed.json() == {"detail": "Plan comparison unavailable"}
+        with sessions.begin() as db:
+            db.scalar(
+                select(BillingPlan).where(BillingPlan.code == "hard")
+            ).included_mailboxes = 11
+        assert get("plan-comparison").json() == first
+        print(
+            "Plan comparison passed scope, visibility, metering and concurrent read checks"
+        )
         for failure in ("timeout", "missing", "wrong", "negative", "partial"):
-            for path in ("summary", "entitlements/mailbox"):
+            for path in ("summary", "entitlements/mailbox", "plan-comparison"):
                 assert get(path, "viewer").status_code == 403
                 assert get(path, "other").status_code == 403
                 result = get(path)
@@ -123,8 +193,14 @@ def run():
         assert get("summary").json() == baseline
         print("Billing meter failures contained and historical reads preserved")
         resources = (
-            "domain", "mailbox", "storage", "api_key", "hosting_project",
-            "hosting_storage", "hosting_database", "hosting_database_storage",
+            "domain",
+            "mailbox",
+            "storage",
+            "api_key",
+            "hosting_project",
+            "hosting_storage",
+            "hosting_database",
+            "hosting_database_storage",
             "hosting_source_storage",
         )
         for resource in resources:

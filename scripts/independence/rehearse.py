@@ -588,7 +588,7 @@ def seed_office(engine):
     return reopen
 
 
-def seed_mail(engine):
+def seed_mail(engine, *, check_approval=None):
     """Recover scheduled mail through scoped repositories and in-memory transports."""
     from base64 import b64encode
     from datetime import datetime, timedelta, timezone
@@ -892,6 +892,8 @@ def seed_mail(engine):
                 ) == "would_reconcile"
                 assert reconcile_acceptance(db, engine, receipt, policy, apply=True) == "reconciled"
                 db.rollback()
+            if check_approval is not None:
+                check_approval(sessions, engine, approval, policy)
             ready = Barrier(2)
 
             def reconcile(_):
