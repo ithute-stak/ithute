@@ -356,6 +356,16 @@ Run the iMail persistence tests with two fresh local PostgreSQL databases, plus 
 
 Use the scoped inventory for this check. The legacy unscoped count comparison remains diagnostic. Keep invoice and draft-linked jobs on hold for independent review. No SMTP call, dispatch, automatic retry or worker restart belongs to this drill.
 
+## Check a correction after a lost reply
+
+For an untracked delivery note or quotation with an uncertain correction, use **Check saved revision**. The comparison stays in the current signed-in panel. It reads the same document through the scoped account API. It never reserves a new number, resubmits the change or sends a message.
+
+- Require the original ID, document kind, issuer, recipient, issue date and reference. Only the immediately following revision with the proposed detail or deadline is a match. This describes the stored value without asserting who wrote it.
+- If the original revision and value remain, check again before editing. A slow request might still finish. If another revision appeared, reopen and review it. Never replace a newer revision automatically.
+- Close the check to discard the in-memory comparison. A denied or missing document ends the check. A malformed or unavailable response leaves the check unresolved. After changing accounts or closing the page, reopen the document under the authorised account.
+- In products/business_documents/frontend run `flutter test test/app_test.dart` and repeat with `--platform chrome`. Use a 320-pixel viewport. Verify keyboard focus moves to the read-only button and Enter issues one read. Check identity mismatch, changed issuer, tracking, outage and later revisions. Repeat with a screen reader separately.
+- In the disposable native restore below, verify both revision-two records after disregarding the write replies. Expect two matching reads each, denial for an unrelated owner and tenant, read-only write denial and conflict on a stale revision. Compare all seven tables with the pre-read snapshot.
+
 ## Verify first delivery saves across a restore
 
 In the standalone Business Documents app use a synthetic delivery note at 320 pixels wide. Review and press Escape to return to the form with all quantities intact. Press Enter on Review, then Tab from Edit details to Save. After an uncertain response, focus must remain on the warning. Enter and Escape there must neither replay nor discard the note. Retry only with the same request. Run `flutter test --no-pub test/create_delivery_test.dart` in the product frontend and `python -m scripts.independence.test_delivery_seed` from the repository root with the shared backend and document engine installed.

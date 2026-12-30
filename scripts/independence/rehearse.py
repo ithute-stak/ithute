@@ -256,7 +256,8 @@ def seed_delivery(engine):
         rights = {"documents.read"}
         if token == "writer":
             rights.add("documents.write")
-        return ProductSession("business_documents", "restore", str(tenant),
+        subject = "other" if token == "other" else "restore"
+        return ProductSession("business_documents", subject, str(tenant),
                               frozenset(rights), int(time()) + 120)
 
     original = service(engine, key)
@@ -325,6 +326,28 @@ def seed_delivery(engine):
         assert response.status_code == 200
         receipt = response.json()
 
+    # Use separate encrypted documents so the original five PDF checks still
+    # compare revision one. Keep only the intended values, not the save replies.
+    root = path.rsplit("/", 1)[0]
+    corrections = []
+    with original.sessions.begin() as db, patch("httpx.post") as worker:
+        worker.return_value.json.return_value = totals
+        db.add(Owner(id=uuid4(), subject="other", tenant_id=tenant,
+                     address="other@example.invalid", status="active"))
+        for template, detail in [(document, "Second entrance"), (extra[0][1], "2027-01-09")]:
+            draft = template.model_copy(deep=True)
+            draft.reference = original.store.next_reference(db, owner, draft)
+            original_row = original.store.save(db, owner, Save(data=draft), commit=False)
+            change = dict(id=str(original_row["id"]), revision=1, detail=detail)
+            if draft.kind == "quotation":
+                change.update(kind=draft.kind, reference=draft.reference, previous=draft.detail)
+            corrections.append((change, draft))
+    with TestClient(create_app(verify=verify, service=original)) as client, patch("httpx.post") as worker:
+        worker.return_value.json.return_value = totals
+        client.headers["Authorization"] = "Bearer writer"
+        for change, _ in corrections:
+            assert client.post(root + "/document-detail", json=change).status_code == 200
+
     def reopen(restored):
         recovered = service(restored, key)
         before = snapshot(restored)
@@ -336,7 +359,26 @@ def seed_delivery(engine):
             assert result.status_code == 200 and result.json() == receipt
             assert client.post(path, json=request | dict(detail="Other")).status_code == 409
             assert client.post(path.replace(str(tenant), str(uuid4())), json=request).status_code == 403
+            with patch("httpx.post", side_effect=AssertionError("Unexpected provider call")):
+                for change, draft in corrections:
+                    url = root + "/documents/" + change["id"]
+                    client.headers["Authorization"] = "Bearer reader"
+                    for _ in range(2):
+                        response = client.get(url)
+                        assert response.status_code == 200
+                        assert "no-store" in response.headers["cache-control"]
+                        current = response.json()
+                        assert current["id"] == change["id"] and current["revision"] == 2
+                        assert current["tracked"] is False
+                        assert current["data"] == draft.model_dump(mode="json") | {"detail": change["detail"]}
+                    assert client.post(root + "/document-detail", json=change).status_code == 403
+                    assert client.get(url.replace(str(tenant), str(uuid4()))).status_code == 403
+                    client.headers["Authorization"] = "Bearer other"
+                    assert client.get(url).status_code == 404
+                    client.headers["Authorization"] = "Bearer writer"
+                    assert client.post(root + "/document-detail", json=change).status_code == 409
         assert snapshot(restored) == before
+        print("Restored delivery and quotation corrections matched without replay, owner leakage or renumbering")
         with recovered.sessions() as db:
             for archive_id, source, preview in [(entry.id, document, expected), *extra]:
                 row = recovered.store.read(db, owner, archive_id)

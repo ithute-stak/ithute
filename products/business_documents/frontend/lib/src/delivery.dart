@@ -33,10 +33,28 @@ class _DeliveryPanelState extends State<DeliveryPanel> {
   bool more = false;
   String? message;
   String? issued;
-  ({String id, int revision, String reference, String previous})? note;
+  ({String id, int revision, String reference, String previous,
+    String? company, String? party, String? date})? note;
+  String? unconfirmed;
+  final checkButton = FocusNode();
+
+  void focusCheck() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || checkButton.context?.mounted != true) return;
+      final current = FocusManager.instance.primaryFocus;
+      if (current != null && current is! FocusScopeNode &&
+          current.context?.mounted == true &&
+          current.context?.findAncestorStateOfType<_DeliveryPanelState>() != this) {
+        return;
+      }
+      checkButton.requestFocus();
+      Scrollable.ensureVisible(checkButton.context!, alignment: 0.5);
+    });
+  }
 
   @override
   void dispose() {
+    checkButton.dispose();
     detail.dispose();
     super.dispose();
   }
@@ -97,8 +115,11 @@ class _DeliveryPanelState extends State<DeliveryPanel> {
           reference.isEmpty || original.compareTo(issue) < 0)) {
         throw const FormatException();
       }
-      note = (id: id, revision: row['revision'] as int,
-              reference: reference, previous: original);
+      final revision = row['revision'] as int;
+      if (revision < 1 || revision >= 2147483647) throw const FormatException();
+      note = (id: id, revision: revision, reference: reference, previous: original,
+              company: data['company'] as String?, party: data['party'] as String?,
+              date: data['issued'] as String?);
       issued = issue;
       detail.text = original;
     } catch (_) {
@@ -111,13 +132,64 @@ class _DeliveryPanelState extends State<DeliveryPanel> {
   void close(String? status) {
     note = null;
     issued = null;
+    unconfirmed = null;
     detail.clear();
     message = status;
   }
 
+  // A timeout may arrive after the write committed. Only compare a fresh
+  // tenant-scoped read. Never retry the mutation or infer who made a change.
+  Future<void> checkRevision() async {
+    final original = note;
+    final proposed = unconfirmed;
+    if (original == null || proposed == null || busy) return;
+    setState(() {
+      busy = true;
+      message = 'Checking the saved revision…';
+    });
+    try {
+      final row = await widget.read(['documents', original.id], {});
+      if (!mounted) return;
+      final data = row['data'] as Map;
+      final revision = row['revision'] as int;
+      final actual = data['detail'] as String;
+      if (row['id'] != original.id || row['tracked'] != false ||
+          data['kind'] != (issued == null ? 'delivery' : 'quotation') ||
+          original.reference.trim().isEmpty || data['reference'] != original.reference ||
+          (original.company ?? '').trim().isEmpty || data['company'] != original.company ||
+          (original.party ?? '').trim().isEmpty || data['party'] != original.party ||
+          !_calendarDay(original.date ?? '') || data['issued'] != original.date ||
+          revision < original.revision || revision > 2147483647 ||
+          actual.trim().isEmpty || (issued != null && !_calendarDay(actual))) {
+        throw const FormatException();
+      }
+      if (revision == original.revision + 1 && actual == proposed) {
+        close('Revision $revision of ${original.reference} matches your correction.');
+      } else if (revision == original.revision && actual == original.previous) {
+        message = 'Revision $revision is still unchanged. Check again before editing.';
+      } else {
+        close('The document changed. Reopen it to review revision $revision before editing.');
+      }
+    } on ProductRejected catch (error) {
+      if (!mounted) return;
+      if (const {401, 403, 404}.contains(error.status)) {
+        close('The document is unavailable to this account.');
+      } else {
+        message = 'Unable to verify the correction. Try checking again.';
+      }
+    } catch (_) {
+      if (mounted) message = 'Unable to verify the correction. Try checking again.';
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        if (unconfirmed != null) focusCheck();
+      }
+    }
+  }
+
   Future<void> save() async {
     final current = note;
-    if (current == null || busy) return;
+    if (current == null || busy || unconfirmed != null) return;
     final value = detail.text.trim();
     final issue = issued;
     final noun = issue == null ? 'note' : 'quotation';
@@ -160,11 +232,16 @@ class _DeliveryPanelState extends State<DeliveryPanel> {
         items = null;
         more = false;
         pages.length = 1;
-        close(error is ProductRejected && error.status == 409
-            ? 'This revision cannot be saved. Reopen the $noun to check for changes.'
-            : error is ProductRejected && error.status == 403
-                ? 'Editing is unavailable for this account.'
-                : 'Save unconfirmed. Reopen the $noun before trying again.');
+        if (error is ProductRejected && error.status == 409) {
+          close('This revision cannot be saved. Reopen the $noun to check for changes.');
+        } else if (error is ProductRejected && const {401, 403, 404}.contains(error.status)) {
+          close('Editing is unavailable for this account.');
+        } else {
+          unconfirmed = value;
+          focusCheck();
+          detail.clear();
+          message = 'Save unconfirmed. Check the saved revision before editing again.';
+        }
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -194,6 +271,18 @@ class _DeliveryPanelState extends State<DeliveryPanel> {
             TextButton(onPressed: busy ? null : () => load(-1), child: const Text('Previous page')),
           if (more)
             TextButton(onPressed: busy ? null : () => load(1), child: const Text('Next page')),
+        ] else if (unconfirmed != null) ...[
+          Semantics(header: true, child: Text('Check ${current.reference} · Revision ${current.revision}')),
+          const Text('Checking reads the current document without sending another change.'),
+          FilledButton(
+            focusNode: checkButton,
+            onPressed: busy ? null : checkRevision,
+            child: const Text('Check saved revision'),
+          ),
+          TextButton(
+            onPressed: busy ? null : () => setState(() => close('Reopen the document before editing.')),
+            child: const Text('Close check'),
+          ),
         ] else ...[
           Semantics(header: true, child: Text(issued == null
               ? 'Delivery ${current.reference} · Revision ${current.revision}'
