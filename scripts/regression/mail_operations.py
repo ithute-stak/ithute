@@ -141,6 +141,20 @@ def run():
         assert client.get(path, headers=reviewer).json() == [
             dict(data, queue_id="AB123")
         ]
+        # A damaged capture with an unrelated request actor cannot be decided,
+        # even when the snapshot is current and reviewers have permission.
+        with sessions.begin() as db:
+            creation = db.scalars(select(Audit).filter_by(action="queue.review.retry")).one()
+            original_actor, creation_id = creation.actor, creation.id
+            creation.actor = uuid4()
+        assert client.get(path, headers=reviewer).status_code == 409
+        with ThreadPoolExecutor(2) as pool:
+            conflicts = list(pool.map(decide, ("first", "second")))
+        assert [reply.status_code for reply in conflicts] == [409, 409]
+        with sessions.begin() as db:
+            assert len(db.scalars(select(Audit)).all()) == 2
+            db.get(Audit, creation_id).actor = original_actor
+        print("Mail Operations conflicting queue requester blocked both decisions")
         assert decide("fixture").status_code == 403
         assert decide("reader").status_code == 403
         assert decide("first", queue_id="CD456").status_code == 404

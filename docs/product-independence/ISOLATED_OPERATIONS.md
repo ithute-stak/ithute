@@ -546,3 +546,16 @@ Run `python -m scripts.independence.test_hosting_cancellation` with the shared a
 Compare the complete Hosting schema with two disposable restores. On the first copy change only the synthetic creation actor. The original owner must receive a conflict, the second manager must not find the reservation, and the audit, usage and queued state must remain unchanged. Keep a conflicting restore isolated. Never edit its audit to force acceptance.
 
 Use the second, untouched copy for recovery. Verify disabled licensing, ineligible package and different manager denials. Cancel as the original requester and discard the response body. In a fresh client verify the same record, released database count and bytes, one creation and one cancellation event and a rejected replay. Sign out and confirm the old token cannot read the reservation. Compare the original and conflicting stores again. No placement or credential callback may run on either restore.
+
+## Queue request evidence
+
+Install the shared and Mail Operations backends locally. Run `python -m unittest discover -s products/mail_operations/backend/tests`, the [loopback regression](../../products/mail_operations/README.md) against an empty disposable `mail_operations_tmp`, then the two isolated exercises.
+
+```sh
+python -m scripts.independence.test_queue_session
+python -m scripts.independence.test_queue_recovery
+```
+
+Check the requester, action and recorded instant against the matching audit. The batch fixture includes 32 entries, another tenant and a reused ID at a different instant. A missing, conflicting or duplicate event and two snapshots claiming the same request must each stop the affected operation. An orphaned decision must not acquire a new request. On PostgreSQL, both reviewers must get conflicts with no new decision while the creator disagrees. With intact evidence, concurrent approvals return the same saved outcome.
+
+The isolated session repeat measured 40 reads with four concurrent readers of one saved review. Median latency was 117.31 ms, p95 was 263.67 ms and the maximum was 276.53 ms. This small local sample does not settle the earlier login contention finding. Verify the distinct-source recovery test independently, including rollback, replay and lost responses with the adapter unavailable. A local review never dispatches a retry or deletion.

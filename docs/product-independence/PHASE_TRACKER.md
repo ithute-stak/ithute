@@ -739,6 +739,12 @@ At [34c6c8f](https://github.com/ithute-stak/ithute/commit/34c6c8f8c496297c5e794f
 
 A disposable Hosting restore with a conflicting creation actor accepted cancellation and released quota. After the change both competing cancellations returned conflict and left the quota occupied. Locally 13 backend cases, the PostgreSQL race regression, the [two-copy recovery exercise](ISOLATED_OPERATIONS.md#hosting-cancellation-after-restore) and both suspended project rehearsals passed. Check these on the new draft SHA. Historical placement authority and live provider reconciliation remain outside this evidence.
 
+## Phase 70 Mail Operations request integrity
+
+At [c216bff](https://github.com/ithute-stak/ithute/commit/c216bffa3a9b0675721dde557d6decc09b54e10f) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52790346461) passed. [Hosting](https://github.com/ithute-stak/ithute/actions/runs/52790346461/job/163402698385) passed 13 backend, seven native and seven Chrome tests. The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52790346461/job/163402697556) confirmed conflicting creator denial, retained quota and clean cancellation after restore.
+
+In a synthetic queue the pending list, exact lookup and approval returned success even when the requester differed from the creation audit. All three now return conflict and preserve the original audit. Locally 16 backend tests, the PostgreSQL concurrency regression, [session and recovery drills](ISOLATED_OPERATIONS.md#queue-request-evidence) passed. Verify the branch workflows before advancing. Trusted capture, historical routing authority and transport outcome evidence remain open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

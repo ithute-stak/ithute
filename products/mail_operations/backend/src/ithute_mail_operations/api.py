@@ -4,11 +4,12 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Response
 from ithute_shared import ProductSession
 from pydantic import BaseModel, Field, SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 from . import storage as m
 from .service import QueueSnapshot, audit, serialize, mailbox
 from .authentication import recommended_records, normalize_selector
 from .queue import _queue_id
+from .review_history import checked_states
 
 
 class Create(BaseModel):
@@ -184,18 +185,27 @@ def install(app, access, service):
         if previous and previous.action != payload.action:
             raise HTTPException(409, "Conflicting review")
         if not previous:
-            db.add(
-                m.QueueReview(
-                    tenant_id=tenant,
-                    snapshot_id=row.id,
-                    queue_id=key,
-                    action=payload.action,
-                    actor=actor.id,
-                )
+            request = m.QueueReview(
+                tenant_id=tenant,
+                snapshot_id=row.id,
+                queue_id=key,
+                action=payload.action,
+                actor=actor.id,
+                created_at=db.scalar(select(func.now())),
             )
-            audit(*scope, "queue.review." + payload.action, "queue", key)
+            db.add(request)
+            # Bind both rows to one database instant, even across a clock tick.
+            db.add(m.Audit(
+                tenant_id=tenant, actor=actor.id, resource=key,
+                action="queue.review." + payload.action, created_at=request.created_at,
+            ))
+            db.flush()
+            _, status = prior_decision(db, tenant, request)
+            if status != "pending":
+                raise HTTPException(409, "Existing decision without a request")
             db.commit()
-        status = prior_decision(db, tenant, previous)[1] if previous else "pending"
+        else:
+            _, status = prior_decision(db, tenant, previous)
         return dict(status=status, dispatched=False)
 
     @app.post(prefix + "/queue/reviews/request")
@@ -216,24 +226,8 @@ def install(app, access, service):
 
     def prior_decision(db, tenant, request):
         resource = f"{request.snapshot_id}/{request.queue_id}/{request.action}"
-        events = db.scalars(
-            select(m.Audit).where(
-                m.Audit.tenant_id == tenant,
-                m.Audit.resource.startswith(f"{request.snapshot_id}/{request.queue_id}/"),
-                m.Audit.action.in_(("queue.approved", "queue.rejected")),
-            ).limit(2)
-        ).all()
-        if not events:
-            return resource, "pending"
-        event = events[0]
-        if (
-            len(events) != 1
-            or event.resource != resource
-            or event.actor == request.actor
-            or event.created_at < request.created_at
-        ):
-            raise HTTPException(409, "Queue decision history requires reconciliation")
-        return resource, event.action.split(".")[1]
+        states = checked_states(db, tenant, request.snapshot_id, [request])
+        return resource, states[request.queue_id]
 
     @app.get(prefix + "/queue/reviews/{snapshot_id}/{queue_id}/{action}/status")
     def decision_status(
@@ -276,20 +270,12 @@ def install(app, access, service):
             )
             .order_by(m.QueueReview.queue_id)
         ).all()
-        completed = set(
-            db.scalars(
-                select(m.Audit.resource).where(
-                    m.Audit.tenant_id == tenant,
-                    m.Audit.action.in_(("queue.approved", "queue.rejected")),
-                    m.Audit.resource.like(f"{current.id}/%"),
-                )
-            )
-        )
+        visible = [row for row in rows if row.queue_id in keys]
+        states = checked_states(db, tenant, current.id, visible)
         return [
             dict(snapshot_id=current.id, queue_id=row.queue_id, action=row.action)
-            for row in rows
-            if row.queue_id in keys
-            and f"{current.id}/{row.queue_id}/{row.action}" not in completed
+            for row in visible
+            if states[row.queue_id] == "pending"
         ]
 
     @app.post(prefix + "/queue/reviews/decision")

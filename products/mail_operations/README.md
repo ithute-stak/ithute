@@ -17,3 +17,9 @@ Run python -m unittest discover -s products/mail_operations/backend/tests. Run s
 ## Checking a lost decision reply
 
 Use **Check saved decision** after an uncertain approval or rejection. The separate reviewer needs both `mail.queue.read` and `mail.queue.approve` for this lookup. The tenant route `GET /queue/reviews/{snapshot_id}/{queue_id}/{action}/status` accepts the original snapshot UUID, canonical queue ID and requested action. It returns the locally recorded state without operator identities. A pending result is an observation at read time. Check again or reload the pending reviews before considering a new decision. A conflict requires reconciliation. The saved decision does not prove delivery, deletion or retry.
+
+## Conflicting queue evidence
+
+A request audit identifies the tenant, queue ID and request time. It does not identify a snapshot. The pending list, exact status, decision and replay routes require one request and one matching audit for that instant. The creator and action must agree. Different snapshots can reuse a queue ID at different times.
+
+On HTTP 409, leave the queue disconnected. Check the affected request and the saved audit against the independently captured snapshot. Do not change an actor, remove a duplicate or resubmit a decision to make the review pass. A conflicting pending list returns no partial list. Use the exact status lookup for unaffected requests with known IDs. See the [isolated checks](../../docs/product-independence/ISOLATED_OPERATIONS.md#queue-request-evidence).

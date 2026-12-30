@@ -182,6 +182,203 @@ class OperationsTest(TestCase):
         )
         self.assertFalse(self.client.get(self.boxes).json())
 
+    def test_pending_batch_reconciles_reused_queue_ids_once(self):
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import event
+        from ithute_mail_operations.storage import Audit
+
+        path = self.prefix + "/queue/reviews"
+        keys = tuple(f"{i:05X}" for i in range(32))
+        self.queue = replace(self.queue, deferred=keys)
+        reviewer = {"Authorization": "Bearer reviewer"}
+        requested = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        actor = uuid4()
+        with self.sessions.begin() as db:
+            for key in keys:
+                db.add(
+                    QueueReview(
+                        tenant_id=self.tenant,
+                        actor=actor,
+                        snapshot_id=self.queue.id,
+                        queue_id=key,
+                        action="retry",
+                        created_at=requested,
+                    )
+                )
+                db.add(
+                    Audit(
+                        tenant_id=self.tenant,
+                        actor=actor,
+                        resource=key,
+                        action="queue.review.retry",
+                        created_at=requested,
+                    )
+                )
+            earlier = requested - timedelta(days=1)
+            db.add(
+                QueueReview(
+                    tenant_id=self.tenant,
+                    actor=actor,
+                    snapshot_id=uuid4(),
+                    queue_id=keys[0],
+                    action="delete",
+                    created_at=earlier,
+                )
+            )
+            db.add(
+                Audit(
+                    tenant_id=self.tenant,
+                    actor=actor,
+                    resource=keys[0],
+                    action="queue.review.delete",
+                    created_at=earlier,
+                )
+            )
+            db.add(
+                Audit(
+                    tenant_id=self.other,
+                    actor=actor,
+                    resource=keys[1],
+                    action="queue.review.retry",
+                    created_at=requested,
+                )
+            )
+        with self.sessions() as db:
+            engine = db.get_bind()
+        queries = []
+
+        def observe(conn, cursor, statement, params, context, many):
+            queries.append(statement)
+
+        event.listen(engine, "after_cursor_execute", observe)
+        try:
+            response = self.client.get(path, headers=reviewer)
+        finally:
+            event.remove(engine, "after_cursor_execute", observe)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row["queue_id"] for row in response.json()], list(keys))
+        # Account, pending rows, creation evidence and decision history.
+        self.assertLessEqual(len(queries), 4)
+        with self.sessions.begin() as db:
+            db.add(
+                Audit(
+                    tenant_id=self.tenant,
+                    actor=actor,
+                    resource=keys[-1],
+                    action="queue.review.retry",
+                    created_at=requested,
+                )
+            )
+        self.assertEqual(self.client.get(path, headers=reviewer).status_code, 409)
+        # An independent exact lookup must still work for the unaffected ID.
+        url = path + f"/{self.queue.id}/{keys[0]}/retry/status"
+        self.assertEqual(
+            self.client.get(url, headers=reviewer).json()["status"], "pending"
+        )
+
+    def test_queue_conflicting_request_history_blocks_review_and_replay(self):
+        from datetime import timedelta
+        from ithute_mail_operations.storage import Audit
+
+        path = self.prefix + "/queue/reviews"
+        data = dict(snapshot_id=str(self.queue.id), queue_id="AB123", action="retry")
+        reviewer = {"Authorization": "Bearer reviewer"}
+        url = path + f"/{self.queue.id}/AB123/retry/status"
+        self.assertEqual(
+            self.client.post(path + "/request", json=data).status_code, 200
+        )
+        with self.sessions() as db:
+            original = db.scalars(select(Audit)).one()
+            audit_id = original.id
+            fields = {
+                k: getattr(original, k)
+                for k in ("actor", "tenant_id", "resource", "created_at", "action")
+            }
+
+        def refuse():
+            for response in (
+                self.client.get(path, headers=reviewer),
+                self.client.get(url, headers=reviewer),
+                self.client.post(path, json=data),
+                self.client.post(path + "/request", json=data),
+                self.client.post(
+                    path + "/decision",
+                    json=dict(data, decision="approved"),
+                    headers=reviewer,
+                ),
+            ):
+                self.assertEqual(response.status_code, 409)
+                self.assertNotIn(str(original.actor), response.text)
+            with self.sessions() as db:
+                self.assertNotIn("queue.approved", db.scalars(select(Audit.action)))
+
+        for field, altered in (
+            ("actor", uuid4()),
+            ("tenant_id", self.other),
+            ("resource", "CD456"),
+            ("action", "queue.review.delete"),
+            ("created_at", original.created_at - timedelta(seconds=1)),
+        ):
+            with self.subTest(field=field):
+                with self.sessions.begin() as db:
+                    setattr(db.get(Audit, audit_id), field, altered)
+                refuse()
+                with self.sessions.begin() as db:
+                    setattr(db.get(Audit, audit_id), field, fields[field])
+        for duplicate in (
+            Audit(**fields),
+            QueueReview(
+                tenant_id=self.tenant,
+                queue_id="AB123",
+                snapshot_id=uuid4(),
+                actor=uuid4(),
+                action="delete",
+                created_at=original.created_at,
+            ),
+            Audit(
+                **{
+                    **fields,
+                    "action": "queue.unknown",
+                    "resource": f"{self.queue.id}/AB123/retry",
+                }
+            ),
+        ):
+            with self.sessions.begin() as db:
+                db.add(duplicate)
+                db.flush()
+                db.expunge(duplicate)
+            refuse()
+            with self.sessions.begin() as db:
+                db.delete(duplicate)
+        response = self.client.post(
+            path + "/decision", headers=reviewer, json=dict(data, decision="rejected")
+        )
+        self.assertEqual(response.json(), dict(status="rejected", dispatched=False))
+        with self.sessions.begin() as db:
+            db.get(Audit, audit_id).actor = uuid4()
+        refuse()
+
+    def test_orphan_decision_prevents_new_request_and_leaves_no_partial_audit(self):
+        from ithute_mail_operations.storage import Audit
+
+        path = self.prefix + "/queue/reviews"
+        data = dict(snapshot_id=str(self.queue.id), queue_id="AB123", action="retry")
+        with self.sessions.begin() as db:
+            db.add(
+                Audit(
+                    tenant_id=self.tenant,
+                    actor=uuid4(),
+                    action="queue.rejected",
+                    resource=f"{self.queue.id}/AB123/retry",
+                )
+            )
+        self.assertEqual(
+            self.client.post(path + "/request", json=data).status_code, 409
+        )
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(QueueReview)))
+            self.assertEqual(list(db.scalars(select(Audit.action))), ["queue.rejected"])
+
     def test_queue(self):
         path = self.prefix + "/queue/reviews"
         data = dict(snapshot_id=str(self.queue.id), queue_id="ab123", action="retry")
