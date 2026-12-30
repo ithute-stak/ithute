@@ -751,6 +751,12 @@ At [91914e8](https://github.com/ithute-stak/ithute/commit/91914e86af6e20e5409121
 
 Changing a synthetic directory name while keeping the tenant and server IDs fixed caused retirement review to return a conflict while collection and maintenance still succeeded. Now all three return conflict. The [Hardware repeat](ISOLATED_OPERATIONS.md#hardware-directory-changes) passed 15 backend tests, concurrent maintenance and acknowledgement, a mid-observation reassignment and authenticated outage checks. The separate retired Hardware and disabled Operations import exercise passed 18 dependency vetoes, tenant checks, concurrent replay, audit rollback and restored comparison. Check the exact draft head before continuing. Independent site authority and historical telemetry mapping remain open.
 
+## Phase 70 Billing and Operations sign-in timing
+
+At [090bca2](https://github.com/ithute-stak/ithute/commit/090bca28ecb07990f6e5e859bcca6d956426b0a4) 15 of 16 workflows and 19 of 20 architecture jobs passed. [Hardware](https://github.com/ithute-stak/ithute/actions/runs/52795016242/job/163418631483) passed 15 backend, 30 native and 30 Chrome tests. The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52795016242/job/163418630704) passed the authenticated Hardware outage exercise, then failed at an MFA login in the Billing draft test.
+
+The failure occurred at 16:52:00 UTC, immediately after a code interval changed. A controlled reproduction with the real local verifier rejected the preceding second's code and accepted the new interval's code. The job did not record the code generation time, so timing remains a possible cause. The [isolated repeat](ISOLATED_OPERATIONS.md#factor-timing-in-disposable-sessions) passed draft, trial and incident recovery with MFA disabled and enabled. The change is confined to tests. Repeat the full workflow on the corrected head.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

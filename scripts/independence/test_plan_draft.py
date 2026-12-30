@@ -25,6 +25,7 @@ def run(secured):
     from ithute_shared.login import ProductLogin, initialize as init_login
     from ithute_shared.licensing import ProductLicenses, Subscription
     from ithute_shared.security import ProductSecurity, initialize as init_security
+    from .fixture_login import fixture_login
     from .rehearse import disposable, snapshot
 
     tenant, other = uuid4(), uuid4()
@@ -83,11 +84,10 @@ def run(secured):
 
         def sign_in(c, role="manager", scope=tenant):
             data = dict(tenant=str(scope), username=role, password=password)
-            if secured:
-                assert c.post(root + "/auth/login", json=data).status_code == 401
-                data["code"] = pyotp.TOTP(factor).now()
-            result = c.post(root + "/auth/login", json=data)
-            assert result.status_code == 200
+            result = fixture_login(
+                c, root + "/auth/login", data,
+                seed=factor if secured else None,
+            )
             return {"Authorization": "Bearer " + result.json()["token"]}
 
         service = Billing(lambda *_: None)

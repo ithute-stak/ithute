@@ -567,3 +567,15 @@ Run the Hardware backend tests, `scripts/regression/hardware.py` against a newly
 Keep the tenant and server IDs unchanged and change the name returned by the synthetic directory. Confirm that collection, maintenance, acknowledgement and retirement refuse the change. Repeat with a wrong tenant, unavailable directory and changed binding during observation. A failed observation must leave readings, incident state, suppression and audit history unchanged. After the original binding returns, the valid unconsumed sample can be collected. A separately signed-in reader must still see the stored incident during an outage. Verify licence withdrawal, concurrent writes and sign-out independently.
 
 These checks use a bounded local lookup before and after collection. They cannot lock an external directory or attest to physical device ownership. Keep site evidence, agent authenticity and ordered historical snapshots separate from this exercise.
+
+## Factor timing in disposable sessions
+
+Run each module in its own process using the installed test packages, local PostgreSQL tools and synthetic accounts.
+
+```sh
+python -m scripts.independence.test_plan_draft
+python -m scripts.independence.test_trial_session
+python -m scripts.independence.test_operations_session
+```
+
+Each module runs with MFA off and on. For newly enrolled fixtures the helper chooses adjacent intervals with distinct synthetic codes. It holds the in-process security clock at the start of the second interval for four synchronous requests. Require 401 for a missing code, 401 for the preceding second, 200 for the current code and 401 for replay. This preserves password verification, the real factor checker, session expiry and the single-use rule. No code or token should appear in logs. Run the wider login and provider outage checks separately. These cases establish boundary behavior in isolation only.

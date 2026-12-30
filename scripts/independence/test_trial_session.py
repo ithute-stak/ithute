@@ -18,6 +18,7 @@ def exercise(secured):
     from ithute_shared.licensing import ProductLicenses, Subscription
     from ithute_shared.login import ProductLogin, initialize as init_login
     from ithute_shared.security import ProductSecurity, initialize as init_security
+    from .fixture_login import fixture_login
     from .rehearse import disposable, snapshot
 
     tenant, other, subject = [uuid4() for _ in range(3)]
@@ -81,11 +82,10 @@ def exercise(secured):
 
             with connect(source, login) as client:
                 assert client.get(path).status_code == 401
-                if secured:
-                    assert client.post(root + "/auth/login", json=data).status_code == 401
-                    data["code"] = pyotp.TOTP(seed).now()
-                result = client.post(root + "/auth/login", json=data)
-                assert result.status_code == 200
+                result = fixture_login(
+                    client, root + "/auth/login", data,
+                    seed=seed if secured else None,
+                )
                 headers = {"Authorization": "Bearer " + result.json()["token"]}
                 session = client.get(root + "/session", headers=headers).json()
                 assert session["tenant"] == str(tenant) and session["product"] == "billing"
