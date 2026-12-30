@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 
 from ..access.membership import Scope
-from .database import connect
+from .database import connect, revisions, verify
 from .repository import authorize
 
 
@@ -62,3 +62,58 @@ def verify_grants(url, approved):
             if allowed != (key in current) or rows != required:
                 raise ValueError("Restored Accounting access requires review")
     return dict(active=len(current), revoked=len(captured.keys() - current.keys()))
+
+
+def _compare_active(db, approved):
+    # A maintenance login is useful only if this is the original, unfiltered
+    # table. An empty result under a restrictive policy is not an inventory.
+    visible = db.execute("""
+        SELECT c.relkind='r' AND NOT c.relispartition AND NOT c.relhasrules
+           AND c.relrowsecurity AND c.relforcerowsecurity
+           AND pg_get_userbyid(c.relowner) = current_user
+           AND current_setting('transaction_read_only') = 'on'
+           AND current_setting('transaction_isolation') = 'repeatable read'
+           AND NOT EXISTS (SELECT FROM pg_inherits
+                           WHERE inhparent=c.oid OR inhrelid=c.oid)
+           AND EXISTS (
+               SELECT FROM pg_policy p WHERE p.polrelid=c.oid
+               AND p.polname='maintenance' AND p.polpermissive AND p.polcmd='*'
+               AND p.polroles=ARRAY[c.relowner]
+               AND pg_get_expr(p.polqual, p.polrelid)='true'
+           )
+           AND NOT EXISTS (
+               SELECT FROM pg_policy p WHERE p.polrelid=c.oid
+               AND NOT p.polpermissive AND p.polcmd IN ('r','*')
+           ) AS complete
+        FROM pg_class c WHERE c.oid='accounting.memberships'::regclass
+    """).fetchone()
+    if not visible or visible["complete"] is not True:
+        raise ValueError("Incomplete Accounting membership visibility")
+    # Reject extra subjects even if they belong to an entirely unlisted company.
+    pending = dict(approved)
+    for row in db.execute(
+        """SELECT company_id, subject, role FROM accounting.memberships
+           WHERE active LIMIT %s""",
+        (len(pending) + 1,),
+    ):
+        grant = pending.pop((row["company_id"], row["subject"]), None)
+        if grant is None or grant.grant.role != row["role"]:
+            raise ValueError("Unexpected active Accounting grant")
+    if pending:
+        raise ValueError("Missing active Accounting grant")
+    return {"active": len(approved)}
+
+
+def verify_grant_inventory(maintenance_url, approved):
+    """Compare the entire frozen restore with a separately approved active set.
+
+    Offline only. Use the existing unprivileged database owner in a read-only
+    snapshot. Run verify_grants separately with the restricted runtime login.
+    """
+    if type(approved) is not GrantReviewV1:
+        raise ValueError("Reviewed Accounting grants required")
+    _, current = approved.index()
+    with connect(maintenance_url, maintenance=True, read_snapshot=True) as db:
+        if verify(db) != len(revisions()):
+            raise ValueError("Accounting migrations required")
+        return _compare_active(db, current)

@@ -16,6 +16,72 @@ from ..persistence import models as m
 from .content import ContentV1, measure_content, require_content
 
 
+def _require_queue_schema(db):
+    """An empty inventory is meaningful only with visible rows and intact links."""
+    db.execute(text("""
+        LOCK TABLE ONLY public.mailboxes, ONLY public.connected_mail_accounts,
+                   ONLY public.scheduled_mail IN ACCESS SHARE MODE NOWAIT
+    """))
+    tables = {
+        m.Mailbox.__table__,
+        m.ConnectedMailAccount.__table__,
+        m.ScheduledMail.__table__,
+    }
+    names = {table.name for table in tables}
+    params = {"names": sorted(names)}
+    actual = db.scalars(
+        text("""
+        SELECT c.relname FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_index i ON i.indrelid=c.oid
+        JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=i.indkey[0]
+        WHERE c.relnamespace='public'::regnamespace
+          AND c.relname=ANY(CAST(:names AS text[]))
+          AND c.relkind='r' AND NOT c.relispartition AND NOT c.relrowsecurity
+          AND NOT c.relhasrules AND pg_catalog.pg_table_is_visible(c.oid)
+          AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
+          AND i.indnkeyatts=1 AND a.attname='id'
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits
+                          WHERE inhparent=c.oid OR inhrelid=c.oid)
+    """),
+        params,
+    )
+    if set(actual) != names:
+        raise ValueError("Filtered or unexpected queue schema")
+    links = db.execute(
+        text("""
+        SELECT child.relname, parent.relname,
+               ARRAY(SELECT a.attname::text FROM unnest(f.conkey) WITH ORDINALITY k(num,pos)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid=child.oid AND a.attnum=k.num
+                     ORDER BY k.pos),
+               ARRAY(SELECT a.attname::text FROM unnest(f.confkey) WITH ORDINALITY k(num,pos)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid=parent.oid AND a.attnum=k.num
+                     ORDER BY k.pos)
+        FROM pg_catalog.pg_constraint f
+        JOIN pg_catalog.pg_class child ON child.oid=f.conrelid
+        JOIN pg_catalog.pg_class parent ON parent.oid=f.confrelid
+        WHERE f.contype='f' AND f.convalidated AND NOT f.condeferrable
+          AND child.relnamespace='public'::regnamespace
+          AND parent.relnamespace=child.relnamespace
+          AND child.relname=ANY(CAST(:names AS text[]))
+    """),
+        params,
+    )
+    expected = {
+        (
+            table.name,
+            fk.referred_table.name,
+            tuple(fk.columns.keys()),
+            tuple(element.column.name for element in fk.elements),
+        )
+        for table in tables
+        for fk in table.foreign_key_constraints
+    }
+    if not expected <= {
+        (child, parent, tuple(keys), tuple(refs)) for child, parent, keys, refs in links
+    }:
+        raise ValueError("Missing queue ownership constraints")
+
+
 @dataclass(frozen=True, repr=False)
 class MailScopeV1:
     """Independently approved UUID relationships for one frozen tenant."""
@@ -59,6 +125,7 @@ class MailScopeV1:
             raise ValueError("Incomplete scope relationships")
 
     def verify(self, db):
+        _require_queue_schema(db)
         box, account, job = m.Mailbox, m.ConnectedMailAccount, m.ScheduledMail
 
         def compare(statement, expected):

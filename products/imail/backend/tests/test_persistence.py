@@ -558,6 +558,40 @@ class Persistence(unittest.TestCase):
 
         self.assertEqual(compare(), {})
         self.assertNotIn(str(owner), repr(scope))
+        from sqlalchemy import MetaData, Table, text
+        from sqlalchemy.schema import DropConstraint
+
+        # Even a privileged test reader can see rows behind a filter. Prove
+        # that the evidence check refuses the schema before relying on rows.
+        for engine in (self.db.engine, self.origin):
+            for table in (boxes, links, m.ScheduledMail.__table__):
+                with engine.begin() as db:
+                    db.execute(
+                        text(
+                            f"ALTER TABLE public.{table.name} ENABLE ROW LEVEL SECURITY"
+                        )
+                    )
+                    with self.assertRaisesRegex(ValueError, "queue schema"):
+                        scope.verify(db)
+                    db.rollback()
+            for table in (links, m.ScheduledMail.__table__):
+                with engine.begin() as db:
+                    (constraint,) = [
+                        fk
+                        for fk in m.metadata.tables[table.name].foreign_key_constraints
+                        if len(fk.elements) == 2
+                    ]
+                    actual = Table(table.name, MetaData(), autoload_with=db)
+                    (link,) = [
+                        fk
+                        for fk in actual.foreign_key_constraints
+                        if list(fk.columns.keys()) == list(constraint.columns.keys())
+                    ]
+                    db.execute(DropConstraint(link))
+                    with self.assertRaisesRegex(ValueError, "queue ownership"):
+                        scope.verify(db)
+                    db.rollback()
+        self.assertEqual(compare(), {})
         for changed in (
             None,
             replace(scope, tenant=uuid4()),

@@ -65,3 +65,53 @@ class RecoveryTests(TestCase):
             self.assertEqual(
                 recovery.verify_grants(None, review), dict(active=1, revoked=0)
             )
+
+    def test_inventory_refuses_unlisted_or_missing_grants(self):
+        active = recovery.GrantReviewV1((), (self.scope,))
+        empty = recovery.GrantReviewV1((self.scope,), ())
+        row = dict(
+            company_id=self.scope.company.id, subject=self.scope.subject, role="viewer"
+        )
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "verify", return_value=len(recovery.revisions())
+        ):
+            db = connect.return_value.__enter__.return_value
+            db.execute.return_value.fetchone.return_value = {"complete": True}
+            for rows, approval in (
+                ([row, row], active),
+                ([dict(row, role="owner")], active),
+                ([dict(row, company_id=uuid4())], active),
+                ([dict(row, subject="unlisted")], active),
+                ([row], empty),
+                ([], active),
+            ):
+                db.execute.return_value.__iter__.return_value = rows
+                with self.assertRaises(ValueError) as rejected:
+                    recovery.verify_grant_inventory(None, approval)
+                self.assertNotIn("fixture", str(rejected.exception))
+            for rows, approval in (([row], active), ([], empty)):
+                db.execute.return_value.__iter__.return_value = rows
+                self.assertEqual(
+                    recovery.verify_grant_inventory(None, approval),
+                    {"active": len(rows)},
+                )
+            connect.assert_called_with(None, maintenance=True, read_snapshot=True)
+
+    def test_inventory_requires_visibility_and_complete_migrations(self):
+        review = recovery.GrantReviewV1((self.scope,), ())
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "verify"
+        ) as verify:
+            with self.assertRaises(ValueError):
+                recovery.verify_grant_inventory(None, recovery.GrantReviewV1((), ()))
+            connect.assert_not_called()
+            db = connect.return_value.__enter__.return_value
+            verify.return_value = 0
+            with self.assertRaisesRegex(ValueError, "migrations"):
+                recovery.verify_grant_inventory(None, review)
+            db.execute.assert_not_called()
+            verify.return_value = len(recovery.revisions())
+            db.execute.return_value.fetchone.return_value = {"complete": False}
+            with self.assertRaisesRegex(ValueError, "visibility"):
+                recovery.verify_grant_inventory(None, review)
+            self.assertEqual(db.execute.call_count, 1)

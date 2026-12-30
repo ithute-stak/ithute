@@ -382,6 +382,14 @@ Reproduced acceptance of a Hosting receipt after changed placement, a Domains re
 
 Local checks covered 14 common restores and 13 product restores, eight business import modules, both 196-pair login runs, 14 MFA flows, ten API scope checks and the offline queue exercise. Local unit results across shared and product backends were 309 passed and 71 skipped. The 69 Accounting database cases require PostgreSQL with btree_gist and two iMail cases require Dovecot. The local FastAPI TestClient deprecation warning remains. Check the new head separately. No external registration, live placement, delivery, migration or activation.
 
+## Phase 70 · Restored grants, journal history and queue visibility
+
+At 9c711f6 all 16 workflows and 20 architecture jobs passed. The backend ran 1,168 tests with three warnings. Flutter passed 18 native and 117 browser tests. The login job passed 196 audience pairs in each mode and 14 protected SSO flows.
+
+The next [recovery checks](ISOLATED_OPERATIONS.md#review-restored-grants-journals-and-queue-visibility) add full active grant comparison and company journal evidence. Eight Accounting recovery unit tests passed locally. A small separate PostgreSQL fixture rejected missing, unexpected and policy-hidden memberships, an account substitution with unchanged totals, an unbalanced entry and an orphan line. Verify the full ledger restore on the new head in CI. The iMail empty queue test first accepted a filtered schema. Both stores now have visibility and ownership checks and all ten persistence cases passed locally.
+
+Across local shared and product backends 314 tests passed on rerun. The 69 Accounting PostgreSQL tests need btree_gist and two iMail tests need Dovecot here. A WebSocket test raised CancelledError during cross-origin denial once, then passed the full iMail rerun and twelve isolated repetitions. Monitor for recurrence. TestClient and Redis deprecation warnings remain. Common restores passed for 14 products and native restores for 13, with iMail repeated after the schema change. Accounting uses its own PostgreSQL script. No live service, migration or restart.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

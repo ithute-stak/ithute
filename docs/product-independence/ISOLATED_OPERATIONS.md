@@ -327,3 +327,13 @@ Use only a disposable product session with synthetic incidents or equipment. Run
 2. Verify that Cancel receives focus first. Escape must return focus to the lookup field and leave history unchanged. Repeat the lookup and review. Tab to Confirm and activate it once. Check the returned audit reference and the exact reviewed identity. Acknowledgement leaves the incident unresolved.
 3. Delay the directory reply and move to another editor before it arrives. Verify focus remains in that editor. Check that a grant for a different product does not expose the action. A rejected session must clear the editor and token.
 4. Repeat manually in a signed-in standalone build with a screen reader, keyboard-only navigation, zoom and high contrast. Record focus visibility, reading order, notices and any clipped controls separately. Widget tests cannot replace this step.
+
+## Review restored grants, journals and queue visibility
+
+Use frozen, disposable stores and the same PostgreSQL and schema versions. Keep evidence private and separate from the restore. Do not log subjects, account data, digests or URLs.
+
+1. Run `tests/postgres.sh` from the installed Accounting backend in a clean local environment with PostgreSQL and btree_gist. Its synthetic source stands in for an independently reviewed list. Supply every active company, subject and role in the current set of `GrantReviewV1`. Compare with `verify_grant_inventory` using the restored database's unprivileged owner in a read-only snapshot. An incomplete list, restrictive policy or different owner blocks verification.
+2. Separately run `verify_grants` as the restricted runtime to check known active and revoked grants. Never give the runtime the owner connection. Compare `review_journals` evidence retained at capture with `verify_journals` on the restored copy under an authorised scope for each company. The script exercises one posted company through viewer and clerk access, then revokes the restored clerk. Ordered header and line contents must agree even when totals match.
+3. For iMail run the disposable imail-persistence job's `test_persistence.py` suite. A checked empty queue requires visible ordinary tables, primary keys and validated ownership links on both sides. Investigate any filtered schema or missing dependency before comparing messages. Never disable row security to obtain a pass.
+
+These comparisons cannot establish source authority, prove delivery, or reconcile activity after capture. Keep workers offline until separate reconciliation and approval.

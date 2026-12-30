@@ -189,6 +189,65 @@ for name in ("books_tmp", "recovery_tmp"):
     denied(name, fixture("clerk", "owner"))
     denied(name, fixture("clerk", "clerk", Company(**other)))
 
+# Build the expected active set from the separate synthetic source. No
+# membership data is logged or exported. Only the restored owner can enumerate.
+from ithute_accounting.persistence.recovery import (
+    GrantReviewV1, verify_grant_inventory, verify_grants,
+)
+
+with psycopg.connect(dbname="books_tmp", row_factory=dict_row) as admin:
+    admin.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    active = tuple(
+        Scope(
+            company=Company(id=r["company_id"], slug=r["slug"], name=r["name"],
+                            currency=r["currency"], timezone=r["timezone"]),
+            subject=r["subject"],
+            grant=Grant(company_id=r["company_id"], role=r["role"]),
+        )
+        for r in admin.execute("""
+            SELECT c.company_id,c.slug,c.name,c.currency,c.timezone,m.subject,m.role
+            FROM accounting.memberships m
+            JOIN accounting.companies c USING(company_id) WHERE m.active
+        """)
+    )
+assert clerk in active and revoked not in active
+remaining = tuple(item for item in active if item != clerk)
+restored_owner = database({"ACCOUNTING_DATABASE_URL":
+    f"postgresql://books_owner@127.0.0.1:{os.environ['PGPORT']}/recovery_tmp"})
+restored_api = database({"ACCOUNTING_DATABASE_URL":
+    f"postgresql://books_api@127.0.0.1:{os.environ['PGPORT']}/recovery_tmp"})
+from dataclasses import replace
+from ithute_accounting.persistence.journal_recovery import review_journals, verify_journals
+
+source_api = database({"ACCOUNTING_DATABASE_URL":
+    f"postgresql://books_api@127.0.0.1:{os.environ['PGPORT']}/books_tmp"})
+baseline = review_journals(source_api, scope)
+assert baseline.journals > 0 and baseline.lines >= 2 * baseline.journals
+counts = verify_journals(restored_api, scope, baseline)
+assert counts == verify_journals(restored_api, clerk, baseline)
+try:
+    verify_journals(restored_api, scope, replace(baseline, digest="0"*64))
+except ValueError as exc:
+    assert str(exc) == "Restored journal history differs"
+else:
+    raise AssertionError("Unmatched journal digest accepted")
+approved = GrantReviewV1(active, active)
+assert verify_grant_inventory(restored_owner, approved) == {"active": len(active)}
+try:
+    verify_grant_inventory(restored_api, approved)
+except PermissionError:
+    pass
+else:
+    raise AssertionError("Runtime allowed to inventory all companies")
+omitted = GrantReviewV1(remaining, remaining)
+assert verify_grants(restored_api, omitted)["active"] == len(remaining)
+try:
+    verify_grant_inventory(restored_owner, omitted)
+except ValueError as exc:
+    assert str(exc) == "Unexpected active Accounting grant"
+else:
+    raise AssertionError("Unlisted active grant accepted")
+
 with psycopg.connect(dbname="recovery_tmp") as admin:
     changed = admin.execute("""
         UPDATE accounting.memberships SET active=false
@@ -196,6 +255,18 @@ with psycopg.connect(dbname="recovery_tmp") as admin:
     """, (company.id, clerk.subject))
     assert changed.rowcount == 1
 denied("recovery_tmp", clerk)
+try:
+    verify_journals(restored_api, clerk, baseline)
+except PermissionError:
+    pass
+else:
+    raise AssertionError("Revoked grant retained journal access")
+assert counts == verify_journals(restored_api, scope, baseline)
+print("Restored Accounting journal evidence and revoked clerk checks passed")
+updated = GrantReviewV1(active, remaining)
+assert verify_grant_inventory(restored_owner, updated) == {"active": len(remaining)}
+assert verify_grants(restored_api, updated) == {"active": len(remaining), "revoked": 1}
+print("Accounting inventory rejected an unlisted grant and reconciled revocation")
 assert read("recovery_tmp") == expected == read("books_tmp", clerk)
 print("Clerk statements, role and company isolation and both revocation boundaries passed")
 PY
