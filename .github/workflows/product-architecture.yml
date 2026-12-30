@@ -343,6 +343,13 @@ jobs:
           python -m scripts.independence.test_mail_receipts
           python -m scripts.independence.rehearse --native identity security
 
+      - name: Verify local Billing drafts, trial expiry and recovery with synthetic meters
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_trial_session
+          python -m scripts.independence.test_plan_draft
+
       - name: Compare reviewed role definitions and restored decisions in all product stores
         timeout-minutes: 12
         run: |

@@ -11,10 +11,12 @@ from .service import Billing
 from .usage import Usage
 
 
-def create_app(*, verify: Verifier | None = None, sessions=None, meter=None) -> FastAPI:
+def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, plan_drafts: bool = False) -> FastAPI:
     app = FastAPI(title="Billing", openapi_url=None)
     access = ProductAccess("billing", verify)
     access.install(app)
+    if type(plan_drafts) is not bool or (plan_drafts and sessions is None):
+        raise ValueError("Plan drafts require explicit Billing storage")
     if sessions is None and meter is None:
         return app
     if sessions is None or meter is None:
@@ -36,6 +38,11 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None) -> 
 
     service = Billing(usage)
     prefix = "/api/v1/billing/tenants/{tenant_id}"
+
+    if plan_drafts:
+        from .plan_drafts import install
+
+        install(app, prefix, access, sessions, service, usage)
 
     def authorize(
         response: Response,

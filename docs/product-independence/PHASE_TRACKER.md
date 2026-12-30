@@ -695,6 +695,12 @@ At [a84bbdd](https://github.com/ithute-stak/ithute/commit/a84bbdd346bee98fe204aa
 
 The [policy recovery rehearsal](ISOLATED_OPERATIONS.md#verify-the-restored-role-catalog) checked all 14 product adapters locally against separate pending, granted and withdrawn snapshots. Both copies must match an independent revision and role catalog even when an added role was never assigned. A configuration change during review failed. This covers one synthetic policy version. Historical authority, policy transitions and independent operator acceptance remain open. No criterion changed. Verify the new policy checks on all 14 adapters in the persistence job, then check every workflow and architecture job against the new head.
 
+## Phase 70 Billing plan drafts
+
+At [9e3058c](https://github.com/ithute-stak/ithute/commit/9e3058cbcf8d056298f0cb4230454041e039e506) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52770676559) passed. The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52770676559/job/163335361926) confirmed role recovery and catalog drift checks for all 14 adapters.
+
+The [Billing draft rehearsal](ISOLATED_OPERATIONS.md#review-a-billing-plan-draft) passed locally with MFA disabled and enabled. Two concurrent choices created one revision. A stale price, changed usage, mismatched operator, different tenant and missing entitlement each blocked a save. An injected write failure left the first revision intact. A Billing-only restore preserved the second revision and allowed withdrawal with the meter offline. The draft API left subscriptions, plans, usage snapshots, invoices and payment events untouched. Billing stays at 123/160 pending independent review. Verify the Billing draft, trial, Flutter and Chrome cases on the new SHA and confirm 16 workflows and 20 architecture jobs.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
