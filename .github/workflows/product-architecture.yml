@@ -388,6 +388,7 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.test_asset_seed
+          python -m scripts.independence.rehearse --native hardware
 
       - name: Check session expiry during tenant contention in isolated PostgreSQL
         timeout-minutes: 8

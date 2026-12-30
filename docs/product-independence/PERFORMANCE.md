@@ -513,3 +513,30 @@ After the other local regressions finished, `python -m scripts.independence.meas
 | developer | 1239.38 | 1293.86 |
 | imail | 708.9 | 824.99 |
 | mail_operations | 1340.12 | 1508.3 |
+
+## Expired session backlog
+
+The two workflow runs used [17411c4](https://github.com/ithute-stak/ithute/commit/17411c4a44780c1cfa4c3a7a26be1a4b66b13b79). Run `python -m scripts.independence.measure_workflows --sustained` then repeat with `--sustained --reverse`. Each product completed 30 serial and 400 four-client reads per direction, including the tenant denial and logout checks outside the timed samples. The two runs totalled 12,040 timed reads. The highest concurrent p95 was 447.38 ms in Developer going forward and 257.30 ms in Hardware going backward.
+
+For the subsequent sign-in comparison run `python -m scripts.independence.measure_tenant_sessions --backlog` then `python -m scripts.independence.measure_tenant_sessions` in separate disposable clusters. The first command inserts 8,192 expired entries for a third inactive account per product. Each pair signs into two distinct tenants using the same synthetic username. Check the expired and live counts after each pair and again after scoped deactivation and logout. All stores retained exactly 7,424 expired rows and zero live sessions after the final check. The default exercise creates no backlog.
+
+All times below are milliseconds. The login columns give the maximum of six requests and the count exceeding two seconds. Workflow columns give the p95 for concurrent reads only.
+
+| Product | Backlog max | Over 2 s | Default max | Over 2 s | Forward p95 | Reverse p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| hosting | 1739.39 | 0 | 1041.37 | 0 | 208.72 | 244.58 |
+| hardware | 813.27 | 0 | 847.3 | 0 | 326.21 | 257.3 |
+| domains | 1347.79 | 0 | 986.36 | 0 | 188.04 | 241.2 |
+| office | 1253.35 | 0 | 1118.75 | 0 | 217.95 | 186.64 |
+| security | 659.27 | 0 | 881.61 | 0 | 64.46 | 122.2 |
+| operations | 869.39 | 0 | 727.35 | 0 | 145.83 | 222.46 |
+| billing | 1208.04 | 0 | 909 | 0 | 220.89 | 166.73 |
+| identity | 1466.72 | 0 | 614.93 | 0 | 274.41 | 179.86 |
+| customer_operations | 663.32 | 0 | 873.37 | 0 | 189.91 | 146.75 |
+| business_documents | 1295.08 | 0 | 980.55 | 0 | 234.35 | 220.56 |
+| accounting | 827.88 | 0 | 955.96 | 0 | 227.7 | 122.93 |
+| developer | 1440.72 | 0 | 1426.93 | 0 | 447.38 | 241.34 |
+| imail | 1058.17 | 0 | 1078.42 | 0 | 106.13 | 51.81 |
+| mail_operations | 1185.54 | 0 | 605.71 | 0 | 184.39 | 190.68 |
+
+There were 0 of 84 requests over two seconds with a backlog and 0 of 84 in the default repeat. These were sequential runs on a shared development executor with synthetic fixtures. Contention, order and small sample sizes limit comparisons. Keep historical exceptions and require sustained representative load and independent measurement before raising any performance rating.

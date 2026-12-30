@@ -1592,6 +1592,12 @@ def reviewed_retirement(original):
             client.headers["Authorization"] = "Bearer reader"
             history = client.get(item).json()
             assert history["retired"] and history["server_id"] == reviewed["server_id"]
+            retirement_state = client.get(item + "/retirement/status")
+            assert retirement_state.status_code == 200
+            assert "no-store" in retirement_state.headers["cache-control"]
+            assert retirement_state.json() == dict(
+                reviewed, retired=True, revision=len(events), audit_id=str(event.id)
+            )
             assert len(history["readings"]) == 2
             incident, = history["incidents"]
             assert incident["resolved"] is not None

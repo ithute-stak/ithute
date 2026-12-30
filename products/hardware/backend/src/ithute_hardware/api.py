@@ -410,6 +410,50 @@ def install(app, access, service):
         audit_id = save(scope, row, "retire", row.id)
         return dict(**current.model_dump(), retired=True, audit_id=audit_id)
 
+    @app.get(item + "/retirement/status")
+    def retirement_status(equipment_id: UUID, scope=read):
+        """Read the stored outcome without reissuing a command or querying a provider."""
+        db, tenant, _ = scope
+        unresolved = (
+            select(m.Incident.id)
+            .where(m.Incident.equipment_id == m.Equipment.id, m.Incident.resolved.is_(None))
+            .correlate(m.Equipment)
+            .exists()
+        )
+        # Observe the flag, revision and both receipts in one statement. A
+        # concurrent commit must not mix the old inventory with the new audit.
+        entries = db.execute(
+            select(m.Equipment, equipment_revision(), unresolved, m.Audit)
+            .outerjoin(
+                m.Audit,
+                (m.Audit.equipment_id == m.Equipment.id)
+                & m.Audit.action.in_(("register", "retire")),
+            )
+            .where(m.Equipment.tenant_id == tenant, m.Equipment.id == equipment_id)
+            .limit(3)
+        ).all()
+        if not entries:
+            raise HTTPException(404, "Unknown equipment", headers={"Cache-Control": "no-store"})
+        row, version, has_incident, _ = entries[0]
+        events = [event for _, _, _, event in entries if event is not None]
+        registered = [event for event in events if event.action == "register"]
+        retired = [event for event in events if event.action == "retire"]
+        if (
+            len(registered) != 1
+            or len(retired) != int(row.retired)
+            or any(event.reference != row.id or not event.actor.int or not event.id.int
+                   for event in events)
+            or (row.retired and (has_incident or retired[0].created_at < registered[0].created_at))
+        ):
+            raise HTTPException(
+                409, "Retirement history requires review", headers={"Cache-Control": "no-store"}
+            )
+        return dict(
+            tenant_id=tenant, equipment_id=row.id, server_id=row.server_id,
+            tag=row.tag, name=row.name, revision=version, retired=row.retired,
+            audit_id=retired[0].id if retired else None,
+        )
+
     @app.post(item + "/retire")
     def retire(equipment_id: UUID, scope=manage):
         row = equipment(scope, equipment_id, True)

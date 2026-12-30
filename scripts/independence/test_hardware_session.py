@@ -109,6 +109,13 @@ def run():
                 assert registered.status_code == 201
                 item = prefix + "/equipment/" + registered.json()["id"]
                 proposal = client.get(retirement, params=tag, headers=owner).json()
+                retirement_state = item + "/retirement/status"
+                assert (
+                    restricted.get(retirement_state, headers=owner).status_code == 403
+                )
+                assert client.get(retirement_state, headers=viewer).json() == dict(
+                    proposal, retired=False, audit_id=None
+                )
                 assert (
                     restricted.post(
                         retirement, json=proposal, headers=owner
@@ -171,12 +178,20 @@ def run():
                     client.post(root + "/auth/logout", headers=owner).status_code == 200
                 )
                 assert client.get(status, headers=owner).status_code == 401
+                assert client.get(retirement_state, headers=owner).status_code == 401
+                assert client.get(retirement_state, headers=viewer).json() == dict(
+                    proposal,
+                    retired=False,
+                    audit_id=None,
+                    revision=observed["revision"],
+                )
                 assert client.get(status, headers=viewer).json() == observed
                 assert (
                     client.post(root + "/auth/logout", headers=viewer).status_code
                     == 200
                 )
                 assert client.get(status, headers=viewer).status_code == 401
+                assert client.get(retirement_state, headers=viewer).status_code == 401
             with sessions() as session:
                 ack = session.scalars(
                     select(storage.Audit).filter_by(action="acknowledge")

@@ -769,6 +769,14 @@ The [inactive owner rehearsal](PHASE_71_SEEDS.md#inactive-member-mappings-v1) ch
 
 At that head, synthetic retries using another operator returned matches for disabled servers, retired equipment, suspended projects, closed registrations, customer profiles, pending and rejected applications and support threads. They inserted no duplicate rows. All seven local [operator retry checks](PHASE_71_SEEDS.md#operator-checks-on-retry) now reject that retry before and after restore. Original-operator replay, audit rollback, the competing inventory retries and a single changed actor among two profile receipts passed. No existing audit row is repaired. Verify the full new head, including the additional inventory step.
 
+## Phase 70 lost retirement confirmation and session cleanup
+
+[17411c4](https://github.com/ithute-stak/ithute/commit/17411c4a44780c1cfa4c3a7a26be1a4b66b13b79) passed 16 workflows and all [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52803229697). The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52803229697/job/163446631978) passed all seven operator replay exercises.
+
+The [Hardware retirement status](ISOLATED_OPERATIONS.md#hardware-retirement-after-a-lost-reply) read checks registration and retirement receipts against a single snapshot. It never repeats a write. Local verification passed 17 backend tests, separate signed-in reader and manager sessions, licence withdrawal, concurrent confirmation and a five-table PostgreSQL restore with 12 rows. Recheck the restored audit ID, status and keyboard flow in CI. Historical equipment custody and physical site evidence remain separate.
+
+The [session exercise](PERFORMANCE.md#expired-session-backlog) now has an optional synthetic backlog. Six successful sign-ins in each of 14 product stores removed 768 expired entries per store while preserving unrelated session boundaries. No cleanup runs outside the disposable exercise.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

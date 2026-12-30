@@ -20,7 +20,11 @@ class _RetirementPanelState extends State<_RetirementPanel> {
   static const keys = {'tenant_id', 'equipment_id', 'server_id', 'name', 'tag', 'revision'};
   final tag = TextEditingController();
   Map<String, dynamic>? pending;
+  Map<String, dynamic>? tracked;
+  int revision = 0;
+  String? audit;
   String? notice;
+  final statusFocus = FocusNode();
   final lookupFocus = FocusNode();
   final cancelFocus = FocusNode();
   bool busy = false;
@@ -30,6 +34,7 @@ class _RetirementPanelState extends State<_RetirementPanel> {
     tag.dispose();
     lookupFocus.dispose();
     cancelFocus.dispose();
+    statusFocus.dispose();
     super.dispose();
   }
 
@@ -56,6 +61,9 @@ class _RetirementPanelState extends State<_RetirementPanel> {
 
   void clear() {
     pending = null;
+    tracked = null;
+    audit = null;
+    revision = 0;
     notice = null;
   }
 
@@ -101,9 +109,11 @@ class _RetirementPanelState extends State<_RetirementPanel> {
     if (change == null || busy) return;
     setState(() {
       clear();
+      tracked = change;
+      revision = change['revision'] as int;
       busy = true;
     });
-    const uncertain = 'Retirement unconfirmed. Check the inventory before retrying.';
+    const uncertain = 'Retirement unconfirmed. Check the stored status before retrying.';
     try {
       final receipt = await widget.save(change);
       if (!mounted) return;
@@ -111,6 +121,8 @@ class _RetirementPanelState extends State<_RetirementPanel> {
           !keys.every((key) => receipt[key] == change[key])) {
         throw const FormatException();
       }
+      audit = receipt['audit_id'] as String;
+      revision++;
       notice = 'Retired ${change['tag']}. Audit reference ${receipt['audit_id']}';
     } on ProductRejected catch (error) {
       notice = switch (error.status) {
@@ -121,7 +133,57 @@ class _RetirementPanelState extends State<_RetirementPanel> {
     } catch (_) {
       notice = uncertain;
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(statusFocus);
+      }
+    }
+  }
+
+  Future<void> checkStatus() async {
+    final row = tracked;
+    if (busy || row == null) return;
+    setState(() {
+      notice = null;
+      busy = true;
+    });
+    try {
+      final state = await widget.read([
+        'equipment', row['equipment_id'] as String, 'retirement', 'status',
+      ], const {});
+      if (!mounted || !identical(row, tracked)) return;
+      final version = state['revision'];
+      final retired = state['retired'];
+      final reference = state['audit_id'];
+      if (state.length != keys.length + 2 ||
+          !state.containsKey('audit_id') ||
+          keys.any((field) => field != 'revision' && state[field] != row[field]) ||
+          version is! int || version < revision || retired is! bool ||
+          (retired
+              ? reference is! String || !uuid.hasMatch(reference)
+              : reference != null) ||
+          (audit == null && retired && version == revision) ||
+          (audit != null && (reference != audit || version != revision))) {
+        throw const FormatException();
+      }
+      revision = version;
+      audit = reference as String?;
+      notice = retired
+          ? 'Stored status for ${row['tag']} is retired. Audit reference $reference'
+          : 'No retirement recorded for ${row['tag']}. Review again before making a change.';
+    } on ProductRejected catch (error) {
+      notice = switch (error.status) {
+        403 => 'Equipment read access and owner permission required.',
+        409 => 'Retirement history needs review. Check the audit before retrying.',
+        _ => 'Status unavailable. Check the equipment history before retrying.',
+      };
+    } catch (_) {
+      notice = 'Status unavailable. Check the equipment history before retrying.';
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(statusFocus);
+      }
     }
   }
 
@@ -169,6 +231,12 @@ class _RetirementPanelState extends State<_RetirementPanel> {
               ]),
             ),
           ],
+          if (!busy && tracked != null)
+            OutlinedButton(
+              focusNode: statusFocus,
+              onPressed: checkStatus,
+              child: const Text('Check retirement status'),
+            ),
           if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
         ]),
       ),

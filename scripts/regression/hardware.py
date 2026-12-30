@@ -267,6 +267,17 @@ def run():
         assert receipt == proposed | dict(retired=True, audit_id=str(event.id))
         assert db.scalars(select(Equipment)).one().retired
         assert db.scalars(select(Incident)).one().resolved == observation.issued
+    source = TimeoutError("directory unavailable after commit")
+    with TestClient(app) as client:
+        client.headers.update(headers)
+        # Simulate a lost response after four competing confirmations. Status
+        # must return the single committed audit without a second write.
+        for _ in range(2):
+            state = client.get(item + "/retirement/status")
+            assert state.status_code == 200 and "no-store" in state.headers["cache-control"]
+            assert state.json() == receipt | dict(revision=proposed["revision"] + 1)
+    with sessions() as db:
+        assert list(db.scalars(select(Audit.action))).count("retire") == 1
     print("Hardware retirement outage, review race and audit passed")
     engine.dispose()
     print("Hardware inventory, reading races and schema preservation passed")

@@ -579,3 +579,11 @@ python -m scripts.independence.test_operations_session
 ```
 
 Each module runs with MFA off and on. For newly enrolled fixtures the helper chooses adjacent intervals with distinct synthetic codes. It holds the in-process security clock at the start of the second interval for four synchronous requests. Require 401 for a missing code, 401 for the preceding second, 200 for the current code and 401 for replay. This preserves password verification, the real factor checker, session expiry and the single-use rule. No code or token should appear in logs. Run the wider login and provider outage checks separately. These cases establish boundary behavior in isolation only.
+
+## Hardware retirement after a lost reply
+
+1. Run `python -m unittest discover -s products/hardware/backend/tests` and `python -m scripts.independence.test_hardware_session`. Test a separate read-only owner, a withdrawn read licence, another tenant and a signed-out user. The status route must refuse ambiguous or missing receipts. Keep the directory unavailable while reading stored history.
+2. Run `python -m scripts.independence.rehearse --native hardware` with the shared and Hardware packages installed and local PostgreSQL tools. The disposable fixture races four confirmations. One succeeds and three conflict. With the directory offline, compare two status reads with the single audit ID. Restore into a separate database and repeat as a reader. Verify all five tables are unchanged after the checks. Never contact an actual agent.
+3. Run `flutter test test/retirement_test.dart` and repeat with `--platform chrome` in products/hardware/frontend. In a 320-pixel viewport, review a synthetic tag, confirm once and simulate a timeout. Check keyboard focus on **Check retirement status** and use Enter. Require a live announcement, one write and a read of the original equipment ID. A changed tag or new review must clear the lookup. A conflicting audit reference, older revision or mismatched identity must never display a verified result.
+
+This check compares local records. It cannot attribute a lost request to an individual, attest to a physical site or prove that the server stopped. Preserve original records for separate review on any discrepancy.

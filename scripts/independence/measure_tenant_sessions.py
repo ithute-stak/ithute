@@ -1,5 +1,6 @@
 """Synthetic overlap test for same-name accounts. No supplied database or network."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
@@ -12,13 +13,48 @@ import tomllib
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from ithute_shared.login import ProductLogin, initialize
+from ithute_shared.login.storage import accounts
 from .measure import summarize
 from .rehearse import disposable, elapsed
 
 
-def exercise(product, engine):
+def _backlog(engine):
+    """Give a separate disabled tenant expired rows without creating credentials."""
+    with engine.begin() as db:
+        db.execute(
+            accounts.insert().values(
+                id="synthetic",
+                tenant="prior",
+                subject="disabled",
+                username="disabled",
+                permissions=[],
+                active=False,
+            )
+        )
+        db.execute(
+            text("""INSERT INTO product_login.sessions(fingerprint,account,expires)
+            SELECT 'expired-'||n, 'synthetic', 1 FROM generate_series(1,8192) AS n""")
+        )
+        db.execute(text("ANALYZE product_login.sessions"))
+
+
+def _check_backlog(engine, sign_ins, live):
+    with engine.connect() as db:
+        expired, total = db.execute(text("""SELECT
+            count(*) FILTER (WHERE expires=1 AND account='synthetic'), count(*)
+            FROM product_login.sessions""")).one()
+        assert expired == 8192 - sign_ins * 128
+        assert total == expired + live
+        return expired
+
+
+def exercise(product, engine, *, backlog=False):
     initialize(engine, product)
+    if backlog:
+        _backlog(engine)
+        _check_backlog(engine, 0, 0)
     login = ProductLogin(product, engine)
     app = FastAPI()
     login.install(app, product)
@@ -71,6 +107,8 @@ def exercise(product, engine):
                     read(lane, token, tenants[1 - lane], 403)
                     timings.append(duration)
                 pairs.append(pair)
+                if backlog:
+                    _check_backlog(engine, len(timings), len(timings))
         assert len({token for pair in pairs for token, _ in pair}) == 6
         # Revoking one tenant must not affect the same username and subject in the other.
         login.change(tenants[0], "viewer", active=False)
@@ -80,16 +118,26 @@ def exercise(product, engine):
         for pair in pairs:
             login.logout(pair[1][0])
             read(1, pair[1][0], tenants[1], 401)
-        return dict(
+        result = dict(
             product=product,
             login=summarize(timings),
             over_two_seconds=sum(value > 2000 for value in timings),
         )
+        if backlog:
+            result["remaining"] = _check_backlog(engine, len(timings), 0)
+        return result
 
 
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--backlog",
+        action="store_true",
+        help="Check cleanup with 8,192 expired synthetic sessions per product",
+    )
+    options = parser.parse_args()
     catalog = Path(__file__).resolve().parents[2] / "products/catalog.toml"
     products = sorted(tomllib.loads(catalog.read_text())["products"])
     assert len(products) == 14
@@ -99,7 +147,10 @@ def run():
         for product in products:
             engine = fresh("overlap_" + product)
             try:
-                print(json.dumps(exercise(product, engine)), flush=True)
+                print(
+                    json.dumps(exercise(product, engine, backlog=options.backlog)),
+                    flush=True,
+                )
             finally:
                 engine.dispose()
 

@@ -39,9 +39,15 @@ Reviewed incident and retirement confirmations recheck hardware.read against the
 
 ## Review an equipment retirement
 
-In the independent client, enter the tag and select **Review retirement**. Check the equipment and server IDs, then cancel or confirm. The server keeps running. Retirement stops new readings and changes to this asset. It preserves existing readings and incident history. If no matching audit receipt arrives, inspect inventory before retrying.
+In the independent client, enter the tag and select **Review retirement**. Check the equipment and server IDs, then cancel or confirm. The server keeps running. Retirement stops new readings and changes to this asset. It preserves existing readings and incident history. If the response is lost, choose **Check retirement status** before considering another review.
 
 The sibling resource `/api/v1/hardware/tenants/{tenant_id}/retirement` accepts GET with a canonical uppercase tag and POST with the unchanged preview. Use platform.owner with hardware.read for preview and both hardware.read and hardware.manage for confirmation. Both steps verify the current directory binding. Active maintenance and unresolved incidents block this workflow. A new audit event invalidates review even after maintenance is cleared. The existing equipment retire endpoint remains compatible and does not enforce the new preview protocol.
+
+### Check an interrupted retirement
+
+The check reads the exact reviewed equipment ID even if the directory is offline. A retired result includes the stored audit reference. Compare that reference with any receipt you received. This shows the recorded state only. Another manager may have completed the retirement. A negative result can precede a delayed commit. Check again and obtain a fresh review before deciding whether to act. If the history is inconsistent, stop and reconcile the audit. Changing the tag, signing out or starting another review clears the lookup.
+
+The equipment-relative GET route `{equipment_id}/retirement/status` requires the current tenant's Hardware account, platform.owner, hardware.read and any configured read licence. It requires one local registration event and, for a retired asset, exactly one consistent retirement event with no remaining open incidents. Imported inventory without that local history requires separate reconciliation. The check returns no actor identity or telemetry and never writes. See the [restore exercise](../../docs/product-independence/ISOLATED_OPERATIONS.md#hardware-retirement-after-a-lost-reply).
 
 ## Directory changes during collection
 

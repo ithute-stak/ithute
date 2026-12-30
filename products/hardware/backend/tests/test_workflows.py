@@ -529,3 +529,67 @@ class Workflows(unittest.TestCase):
             self.client.post(path, json=current | {"revision": 4}).status_code, 409
         )
         self.assertFalse(self.client.get(self.item).json()["retired"])
+
+    def test_retirement_status_without_directory_is_private_and_read_only(self):
+        review = self.base.removesuffix("/equipment") + "/retirement"
+        proposal = self.client.get(review, params={"tag": "ABC"}).json()
+        path = self.item + "/retirement/status"
+        self.assertEqual(self.client.get(path).json(), proposal | dict(retired=False, audit_id=None))
+        receipt = self.client.post(review, json=proposal).json()
+        self.binding = None
+        self.rights.remove("hardware.manage")
+        for _ in range(2):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(response.json(), receipt | dict(revision=2))
+        with self.sessions() as db:
+            self.assertEqual(sorted(db.scalars(select(Audit.action))), ["register", "retire"])
+        for right in ("hardware.read", "platform.owner"):
+            self.rights.remove(right)
+            self.assertEqual(self.client.get(path).status_code, 403)
+            self.rights.add(right)
+        other = path.replace(str(self.tenant), str(self.other))
+        self.assertEqual(self.client.get(other).status_code, 403)
+        self.assertEqual(self.client.get(other, headers={"Authorization": f"Bearer {self.other}"}).status_code, 404)
+        self.assertEqual(self.client.get(path.replace(proposal["equipment_id"], str(uuid4()))).status_code, 404)
+
+    def test_retirement_status_rejects_inconsistent_receipts(self):
+        from uuid import UUID
+        from datetime import timedelta
+        from ithute_hardware.storage import Equipment, Incident
+
+        path = self.item + "/retirement/status"
+        self.assertEqual(self.client.post(self.item + "/retire").status_code, 200)
+        with self.sessions() as db:
+            register = db.scalars(select(Audit).filter_by(action="register")).one()
+            retire = db.scalars(select(Audit).filter_by(action="retire")).one()
+            key = register.equipment_id
+            extra = dict(equipment_id=key, reference=key, actor=self.actor)
+            changes = [
+                Audit.__table__.delete().where(Audit.id == register.id),
+                Audit.__table__.delete().where(Audit.id == retire.id),
+                Audit.__table__.insert().values(**extra, action="register"),
+                Audit.__table__.insert().values(**extra, action="retire"),
+                Audit.__table__.update().where(Audit.id == retire.id).values(reference=uuid4()),
+                Audit.__table__.update().where(Audit.id == register.id).values(reference=uuid4()),
+                Audit.__table__.update().where(Audit.id == retire.id).values(actor=UUID(int=0)),
+                Audit.__table__.update().where(Audit.id == retire.id).values(
+                    created_at=register.created_at - timedelta(seconds=1)
+                ),
+                Equipment.__table__.update().values(retired=False),
+                Incident.__table__.insert().values(
+                    equipment_id=key, opened=1, severity="critical", summary="fixture", suppressed=False
+                ),
+            ]
+        # StaticPool shares the fixture connection with the client. Roll back
+        # each mutation and verify that the original history is readable again.
+        for change in changes:
+            with self.subTest(change=str(change)):
+                with self.sessions() as db:
+                    db.execute(change)
+                    db.flush()
+                    result = self.client.get(path)
+                    self.assertEqual(result.status_code, 409)
+                    self.assertIn("no-store", result.headers["cache-control"])
+                self.assertEqual(self.client.get(path).status_code, 200)
