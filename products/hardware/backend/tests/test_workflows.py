@@ -206,17 +206,18 @@ class Workflows(unittest.TestCase):
             self.assertIsNone(db.scalar(select(Audit).filter_by(action="acknowledge")))
 
     def test_review_needs_current_read_entitlement(self):
-        from ithute_shared.licensing import ProductLicenses, Subscription
+        from unittest.mock import Mock
 
         retirement = self.base.removesuffix("/equipment") + "/retirement"
         incident = self.base.removesuffix("/equipment") + "/incident-review"
         previous = self.client.get(retirement, params={"tag": "ABC"}).json()
-        policy = ProductLicenses(
-            "hardware", {"limited": {"hardware": ["manage"]}},
-            [Subscription(str(self.tenant), "limited", "active", 0, int(time()) + 600)],
-            required={"hardware.manage":"manage", "hardware.read":"view"},
+        # Exercise the public access boundary. The PostgreSQL regression runs
+        # the same two denials against the installed product licence policy.
+        policy = Mock()
+        policy.permits.side_effect = lambda tenant, right: (
+            tenant == str(self.tenant) and right != "hardware.read"
         )
-        policy.install(self.client.app)
+        self.client.app.state.access.licenses = policy
         self.assertEqual(self.client.get(retirement, params={"tag":"ABC"}).status_code, 403)
         self.assertEqual(self.client.post(retirement, json=previous).status_code, 403)
         self.assertEqual(self.client.post(self.collect).status_code, 200)

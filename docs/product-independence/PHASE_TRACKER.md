@@ -591,6 +591,10 @@ All 13 Hardware backend cases passed locally. The separate [two-account session 
 
 Business Documents now focuses Edit details before the first save and returns to review on Escape without clearing the draft. A malformed revision or lost receipt keeps the original request and focuses the warning. A retry remains explicit. The local 12 backend cases, four-writer creation check, seven-table restore with 35 rows and separate delivery import replay and rollback passed. Verify the new keyboard tests in CI. No live deliveries, financial activity or score changes.
 
+## Hardware regression correction
+
+The architecture boundary job on 914f981 rejected a direct import of shared licensing internals from a product test. Dependent jobs were skipped. The unchanged Python import checker reproduced the error locally and then passed across 377 available sources. The product test now supplies the public permission check while the PostgreSQL integration runs both denials against ProductLicenses, followed by concurrent confirmation with valid permissions. The local 13 Hardware cases, two-user session test and native five-table restore passed again. Require fresh workflow results on the corrected head.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

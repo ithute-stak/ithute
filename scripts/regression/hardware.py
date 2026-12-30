@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import sessionmaker
 from ithute_shared import ProductSession
+from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_hardware import create_app
 from ithute_hardware.service import Hardware, Binding, VerifiedReading
 from ithute_hardware.storage import (
@@ -75,6 +76,23 @@ def run():
         sessions, lambda *_: provide(source), lambda *_: provide(observation)
     )
     app = create_app(verify=verify, service=service)
+
+    # Same owner, same database, same reviewed payload. Only the licence
+    # differs. Rejected confirmations must not consume either review.
+    restricted = create_app(verify=verify, service=service)
+    policy = ProductLicenses(
+        "hardware", {"limited": {"hardware": ["manage"]}},
+        [Subscription(str(tenant), "limited", "active", 0, int(time()) + 600)],
+        required={"hardware.manage": "manage", "hardware.read": "view"},
+    )
+    policy.install(restricted)
+    assert policy.permits(str(tenant), "hardware.manage")
+    assert not policy.permits(str(tenant), "hardware.read")
+
+    def require_read_licence(path, preview):
+        with TestClient(restricted, headers=headers) as denied:
+            assert denied.get(path, params={"tag": "TEST"}).status_code == 403
+            assert denied.post(path, json=preview).status_code == 403
 
     def race(path, expected, **kwargs):
         gate = Barrier(4, timeout=15)
@@ -170,6 +188,7 @@ def run():
             and "private directory" not in unavailable.text
         )
     source = Binding(tenant, server, "Synthetic")
+    require_read_licence(incident_path, alert)
     confirmed = race(incident_path, 200, json=alert)
     with sessions() as db:
         record = db.scalars(select(Audit).filter_by(action="acknowledge")).one()
@@ -209,6 +228,8 @@ def run():
         failure = client.post(review, json=proposed)
         assert failure.status_code == 503 and "fixture directory" not in failure.text
         source = Binding(tenant, server, "Synthetic")
+    require_read_licence(review, proposed)
+    print("Hardware read licence enforced for both reviewed writes")
     receipt = race(review, 200, json=proposed)
     with sessions() as db:
         event = db.scalars(select(Audit).filter_by(action="retire")).one()
