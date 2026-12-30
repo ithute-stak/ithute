@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+At 7477091 the Customer Operations number-edit case failed in Flutter. Eight other widget tests passed. Keep the score unchanged pending the corrected test and valid-number switch case.
+
 All 16 workflows and 20 architecture jobs passed at [fdef6e7](https://github.com/ithute-stak/ithute/commit/fdef6e7d72c40d4774ae7a3b4b180c413987b8a0). The corrected import passed the dependency rules. The host backend reported 1,168 passes and three warnings. Both Dovecot cases ran, including the Maildir reopen. The separate persistence and identity groups ran 10 and 20 tests respectively. Accounting ran 106 PostgreSQL tests. Its restricted-role check reconciled 205 of 208 companies, identified one with no memberships and two with inactive memberships only, and rejected the injected revoked-reader leak.
 
 The [Customer Operations assignment rehearsal](ISOLATED_OPERATIONS.md) used local sign-in and a simulated directory. One audit receipt survived restore, three competing requests were rejected and a deferred database failure rolled back the claim. Browser coverage and authoritative historical staff links are pending. The [paired timings](PERFORMANCE.md) cover synthetic reads only. All 224 component scores remain unchanged.

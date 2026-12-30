@@ -65,11 +65,40 @@ void main() {
     await tester.enterText(find.byType(TextField), number);
     await press(tester, 'Check ticket');
     expect(find.text('Assign to me'), findsOneWidget);
+    // onChanged schedules the removal for the next frame.
     await tester.enterText(find.byType(TextField), 'short');
+    await tester.pump();
+    expect(find.textContaining('is open and unassigned'), findsNothing);
     expect(find.text('Assign to me'), findsNothing);
     await press(tester, 'Check ticket');
     expect(calls, 1);
     expect(find.textContaining('Use the ticket number'), findsOneWidget);
+  });
+
+  testWidgets('changing to another valid number discards the first receipt preview', (tester) async {
+    const next = 'MD-20261230-A1B2C3D5';
+    final reads = <String>[];
+    final writes = <String>[];
+    await tester.pumpWidget(panel((_, query) async {
+      reads.add(query['number']!);
+      return {...review, 'ticket_number': reads.last};
+    }, (fields) async {
+      writes.add(fields['ticket_number'] as String);
+      return {...receipt, 'ticket_number': writes.last};
+    }));
+    await tester.enterText(find.byType(TextField), number);
+    await press(tester, 'Check ticket');
+    expect(find.text('Assign to me'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), next);
+    await tester.pump();
+    expect(find.text('Assign to me'), findsNothing);
+    expect(reads, [number]);
+    expect(writes, isEmpty);
+    await press(tester, 'Check ticket');
+    await press(tester, 'Assign to me');
+    expect(reads, [number, next]);
+    expect(writes, [next]);
+    expect(find.text('Ticket $next assigned to you.'), findsOneWidget);
   });
 
   testWidgets('stale or foreign details and missing receipts never show success', (tester) async {

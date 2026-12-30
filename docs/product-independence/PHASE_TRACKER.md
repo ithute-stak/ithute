@@ -465,6 +465,10 @@ Customer Operations now offers an explicit review and claim for verified staff o
 
 All 14 Customer Operations backend cases passed locally. Across shared and product suites, 328 cases passed with 69 Accounting database skips and two Dovecot skips. The local image lacks btree_gist, Dovecot and the Flutter SDK. Starlette warned about TestClient's httpx dependency. Both 196-pair audience matrices, all 14 MFA flows with simulated SSO, 13 native and 14 common recovery checks, ten provider isolation fixtures, 14 architecture unit tests and three packaging tests passed. Both orders of the [workflow timings](PERFORMANCE.md) completed. The four new widget cases and full branch CI still require verification at the new commit. No scores changed.
 
+### Customer Operations editing regression
+
+At 7477091, 15 of 16 workflows and 19 of 20 architecture jobs passed. The Customer Operations Flutter test checked the old widget tree after editing the number. Advance one frame before the unchanged absence check and also require the priority preview to disappear. A second case switches between two valid numbers and requires a fresh review before saving only the second. Verify both in CI because Flutter is unavailable locally.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
