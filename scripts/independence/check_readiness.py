@@ -7,7 +7,7 @@ import re
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGET = 152
+TARGET = 159  # Smallest whole score satisfying points / 160 >= 99%.
 
 
 def check(text, products):
@@ -69,7 +69,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--require-target",
         action="store_true",
-        help="Fail if any product is below 95 percent",
+        help="Fail if any product is below 99 percent (159/160)",
     )
     args = parser.parse_args()
     catalog = tomllib.loads((ROOT / "products/catalog.toml").read_text())["products"]

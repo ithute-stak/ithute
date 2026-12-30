@@ -35,7 +35,7 @@ See [the tracker](PHASE_TRACKER.md) for executed evidence and [next actions](NEX
 
 ## Final scoring
 
-Score each category out of ten for each product. The threshold is 152 out of 160 (95%) for each individual product. Report the supporting tests, limitations and unmet conditions for each score. Keep the full evidence matrix even when an aggregate threshold is met.
+Score each category out of ten for each product. The original milestone is 152/160 (95%). Completion requires at least 99% for each individual product. With whole points this requires 159/160, since 158/160 is 98.75%. Compare raw points before rounding. A high score on another product cannot offset a shortfall. Report the supporting tests, limitations and unmet conditions for each score. Keep the full evidence matrix even when an aggregate threshold is met.
 
 1. Independent architecture
 2. Authentication

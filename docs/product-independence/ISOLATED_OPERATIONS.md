@@ -93,7 +93,7 @@ Use `python -I scripts/independence/rehearse.py --native business_documents` in 
 
 Run `python -I scripts/regression/business_documents.py` only in the repository's disposable PostgreSQL regression harness. The dedicated backend tests also check unreadable totals responses and both delivery routes. A failed preview or update must return 503 without disclosing provider content or advancing the revision. Reopen after ambiguous responses. Never infer acceptance from an HTTP timeout.
 
-Run `python -I scripts/independence/check_readiness.py` to check catalog coverage, score ranges, sums, rounding and gaps. Add `--require-target` to return a nonzero status while any product is below 152 points. This command checks the review's arithmetic. Human judgement is still required to assess the evidence.
+Run `python -I scripts/independence/check_readiness.py` to check catalog coverage, score ranges, sums, rounding and gaps. Add `--require-target` to return a nonzero status while any product is below 159 points (the minimum for 99%). The original 152-point milestone remains in the historical record. Run `python -m unittest discover -s scripts/independence -p test_readiness.py` to check the boundary and matrix integrity separately. This command checks the review's arithmetic. Human judgement is still required to assess the evidence.
 
 ## Identity and Security recovery
 

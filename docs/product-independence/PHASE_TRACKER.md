@@ -535,6 +535,12 @@ The explicit role recovery test now accepts `--catalog`. All 14 adapters passed 
 
 The [grouped Maildir rehearsal](PHASE_71_SEEDS.md#one-tenant-with-multiple-approved-maildirs) checked two homes, four messages and eight files locally. It verified owner dependencies, concurrent replay, rejection of one incomplete mailbox, suspension during staging and a same-size attachment change with the original timestamp. Both single-owner iMail and encrypted Office exercises passed after sharing the mailbox authority checks. The group exercise also passed with neither the Office nor the Identity package importable, using single-creator approvals. The local run passed 15 business seed modules, 13 native and 14 common restores, 334 shared and product test cases, 14 architecture cases, three packaging tests and two session cases. The 71 Accounting integration and two Dovecot cases skipped locally require separate CI confirmation on the new SHA. The two slower [overlapping sign-ins](PERFORMANCE.md) remain flagged. No readiness increase or production action.
 
+## Per-product 99% requirement
+
+The [extension baseline](https://github.com/ithute-stak/ithute/commit/d5c7b5fefecc383e3ea16bb944a66670859d5f0d) passed all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52708776630). The original 152-point milestone remains in the earlier evidence. Completion now requires at least 159 of 160 whole points for each product. The 224 individual scores remain unchanged.
+
+Local unittest discovery passed 14 architecture, three packaging and three readiness tests. The readiness cases cover 152, 158, 159 and 160 with all other products at full marks, plus inconsistent summaries and missing or duplicate matrix entries. The current matrix passed the arithmetic check. The separate `python -I scripts/independence/check_readiness.py --require-target` returned 1 with 14 products below 159. The boundaries job discovers the new tests. Review the evidence for each criterion before awarding any points.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
