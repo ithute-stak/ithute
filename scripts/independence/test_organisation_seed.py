@@ -17,6 +17,24 @@ def reject(fn):
     raise AssertionError("Unsafe seed accepted")
 
 
+def check_product_pin(target):
+    """Run while the original transaction is still open, before rollback."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    with target.begin() as other:
+        other.execute(text("SET LOCAL lock_timeout = '150ms'"))
+        try:
+            other.execute(
+                text("INSERT INTO product_login.deployment (product) VALUES ('other')")
+            )
+        except OperationalError as error:
+            assert error.orig.sqlstate == "55P03"
+            other.rollback()
+        else:
+            raise AssertionError("Concurrent product insertion was possible")
+
+
 def run():
     # Packaging discovery runs before the database dependencies are installed.
     from sqlalchemy import text, select
@@ -81,12 +99,25 @@ def run():
                     reject(
                         lambda: stage(db, replace(batch, product="wrong"), apply=True)
                     )
+                    for change in (
+                        "ALTER TABLE product_login.deployment ENABLE ROW LEVEL SECURITY",
+                        "ALTER TABLE product_login.organisations DROP CONSTRAINT organisations_pkey",
+                        "INSERT INTO product_login.deployment VALUES ('extra')",
+                    ):
+                        with db.begin_nested() as fault:
+                            db.execute(text(change))
+                            reject(lambda: stage(db, batch))
+                            reject(lambda: stage(db, batch, apply=True))
+                            assert not db.execute(select(organisations)).all()
+                            assert not db.execute(select(events)).all()
+                            fault.rollback()
                     plan = stage(db, batch)
                     assert plan["states"] == dict(
                         active=1, suspended=1, pending=1, rejected=1
                     )
                     assert plan["missing"] == 4 and not plan["inserted"]
                     assert stage(db, batch, apply=True)["inserted"] == 4
+                    check_product_pin(target)
                     tx.rollback()
                     assert not db.execute(select(events)).all()
                     assert not db.execute(select(organisations)).all()

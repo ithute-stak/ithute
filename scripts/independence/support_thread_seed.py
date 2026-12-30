@@ -8,7 +8,7 @@ from sqlalchemy import or_, select, text
 from .source_contract import freeze_source, require_current_target
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import deployment
+from .target_contract import require_history_store, require_owner_store
 
 from .customer_history import require_events, require_inactive
 from .customer_source import THREAD, require_source
@@ -295,8 +295,15 @@ def stage(db, batch, scope, *, apply=False, operator=None):
     def read(query):
         return db.execute(query.with_for_update() if apply else query)
 
-    if read(select(deployment.c.product)).scalar_one() != "customer_operations":
-        raise ValueError("Wrong product database")
+    require_owner_store(db, "customer_operations", m.Account.__table__, apply=apply)
+    require_history_store(
+        db,
+        m.SupportTicket.__table__,
+        m.SupportTicketMessage.__table__,
+        m.TicketContext.__table__,
+        m.AuditLog.__table__,
+        apply=apply,
+    )
     if (
         read(
             select(organisations.c.active).where(
@@ -316,6 +323,12 @@ def stage(db, batch, scope, *, apply=False, operator=None):
     messages = m.SupportTicketMessage.__table__
 
     def compare():
+        if read(
+            select(m.TicketContext.ticket_id).where(
+                m.TicketContext.ticket_id == scope.ticket
+            )
+        ).first():
+            raise ValueError("Linked ticket requires separate review")
         stored = read(
             select(*(tickets.c[f.name] for f in fields(Ticket))).where(
                 or_(

@@ -6,6 +6,8 @@ from uuid import uuid4
 
 
 def run():
+    from .test_organisation_seed import check_product_pin
+
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import func, inspect, select, text
@@ -163,6 +165,7 @@ def run():
                 }
                 assert db.scalar(select(func.count()).select_from(TARGET)) == 0
                 assert stage(db, batch, approval, apply=True)["inserted"] == 2
+                check_product_pin(target)
                 db.rollback()
         expected = dict(zip(FIELDS, batch.rows[0], strict=True))
         stale = target.execution_options(isolation_level="REPEATABLE READ")

@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 
 
 def run():
+    from .test_organisation_seed import check_product_pin
+
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import select, text
@@ -391,6 +393,7 @@ def run():
                 )
                 reject(lambda: stage(db, replace(batch, messages=changed), scope))
             assert stage(db, batch, scope, apply=True, operator=operator)["inserted"]
+            check_product_pin(target)
             tx.rollback()
             for table in [audit, m.SupportTicket, m.SupportTicketMessage]:
                 assert not db.execute(select(table)).all()
@@ -460,6 +463,20 @@ def run():
                 assert stage(db, bound, approval, apply=True, operator=operator)[
                     "matching"
                 ]
+                with db.begin_nested() as simulated:
+                    db.execute(
+                        m.TicketContext.__table__.insert().values(
+                            ticket_id=scope.ticket,
+                            product="hosting",
+                            reference=uuid4(),
+                            linked_by=staff,
+                        )
+                    )
+                    reject(lambda: stage(db, batch, scope))
+                    reject(
+                        lambda: stage(db, batch, scope, apply=True, operator=operator)
+                    )
+                    simulated.rollback()
                 check_provenance(
                     db,
                     audit,

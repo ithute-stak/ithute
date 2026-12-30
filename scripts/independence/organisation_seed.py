@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import inspect, select, text
 from .source_contract import freeze_source, require_current_target
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import deployment
+from .target_contract import require_product_store
 from ithute_shared.security import record
 from ithute_shared.security.storage import events, schema
 
@@ -63,11 +63,7 @@ def stage(db, batch, *, apply=False):
         or not batch.rows
     ):
         raise ValueError("Expected explicit transaction and nonempty v1 batch")
-    owner = select(deployment.c.product)
-    if apply:
-        owner = owner.with_for_update()
-    if db.execute(owner).scalar_one() != batch.product:
-        raise ValueError("Wrong target product")
+    require_product_store(db, batch.product, organisations, apply=apply)
     expected = {}
     states = {}
     for item in batch.rows:

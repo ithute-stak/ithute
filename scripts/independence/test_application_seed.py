@@ -8,6 +8,8 @@ from uuid import UUID, uuid4
 
 
 def run():
+    from .test_organisation_seed import check_product_pin
+
     if not __debug__:
         raise RuntimeError("Assertions required")
     from fastapi import HTTPException
@@ -244,6 +246,7 @@ def run():
             assert (
                 stage(db, batch, scope, apply=True, operator=operator)["inserted"] == 1
             )
+            check_product_pin(target)
             tx.rollback()
             assert (
                 not db.execute(select(table)).all()

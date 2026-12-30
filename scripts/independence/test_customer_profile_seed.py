@@ -66,6 +66,8 @@ def check_provenance(db, audit, preview, apply, *, blocked_actor=None):
 
 
 def run():
+    from .test_organisation_seed import check_product_pin
+
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import select, text
@@ -190,6 +192,22 @@ def run():
                     lambda: stage(db, batch, selected, apply=True, operator=operator)
                 )
                 orphan.rollback()
+            for change in (
+                "ALTER TABLE customer_operations.audit ENABLE ROW LEVEL SECURITY",
+                "CREATE TABLE public.unmapped (profile uuid REFERENCES customer_operations.customer_profiles(id))",
+                "ALTER TABLE product_login.accounts DROP CONSTRAINT accounts_tenant_subject_key",
+            ):
+                with db.begin_nested() as fault:
+                    db.execute(text(change))
+                    reject(lambda: stage(db, batch, selected))
+                    reject(
+                        lambda: stage(
+                            db, batch, selected, apply=True, operator=operator
+                        )
+                    )
+                    assert not db.execute(select(profiles)).all()
+                    assert not db.execute(select(audit)).all()
+                    fault.rollback()
             reject(lambda: stage(db, batch, selected, apply=True))
             reject(lambda: stage(db, batch, selected[::-1][:1]))
             reject(lambda: stage(db, batch, selected, apply="yes", operator=operator))
@@ -201,6 +219,7 @@ def run():
                 stage(db, batch, selected, apply=True, operator=operator)["inserted"]
                 == 2
             )
+            check_product_pin(target)
             tx.rollback()
             assert not db.execute(select(profiles)).all()
             assert not db.execute(select(audit)).all()

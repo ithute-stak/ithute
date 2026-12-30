@@ -10,7 +10,7 @@ from sqlalchemy import MetaData, func, inspect, or_, select, text
 
 from ithute_billing.catalog import LEGACY_PLAN_CODES
 from ithute_billing.models import BillingPlan
-from ithute_shared.login.storage import deployment
+from .target_contract import require_product_store
 from .source_contract import freeze_source, require_current_target
 
 FIELDS = tuple("""
@@ -200,10 +200,7 @@ def stage(db, batch, approved_digest, *, apply=False):
     require_current_target(db)
     pairs = tuple(row[:2] for row in batch.rows)
     with db.begin_nested():
-        if list(db.scalars(select(deployment.c.product).with_for_update())) != [
-            "billing"
-        ]:
-            raise ValueError("Expected the dedicated Billing deployment")
+        require_product_store(db, "billing", apply=apply)
         if apply:
             db.execute(
                 text("LOCK TABLE billing.billing_plans IN SHARE ROW EXCLUSIVE MODE")

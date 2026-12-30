@@ -12,7 +12,8 @@ from sqlalchemy import inspect, select, text
 from ithute_business_documents.storage import Base, Owner, tables
 from ithute_document_engine.documents import Document, KINDS
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import accounts, deployment
+from ithute_shared.login.storage import accounts
+from .target_contract import require_product_store
 
 from .source_contract import freeze_source, require_current_target
 
@@ -254,9 +255,11 @@ def stage(db, source, approved, decrypt, *, apply=False):
 
     with db.begin_nested():
         timeout = db.scalar(text("SHOW lock_timeout"))
+        require_product_store(
+            db, "business_documents", organisations, accounts, apply=apply
+        )
         _check_store(db, approved, "inactive", writing=apply)
         tenant = str(approved.tenant)
-        check(select(deployment.c.product), ("business_documents",))
         check(
             select(organisations.c.name, organisations.c.active).where(
                 organisations.c.tenant == tenant

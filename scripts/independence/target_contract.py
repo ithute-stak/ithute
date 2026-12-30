@@ -1,4 +1,4 @@
-"""Offline target checks for closed orders and suspended project history."""
+"""Offline checks for product identity, ownership and historical dependencies."""
 
 from sqlalchemy import UniqueConstraint, select, text
 
@@ -70,10 +70,9 @@ def _require_tables(db, tables, *, apply):
         raise ValueError("Missing target uniqueness guarantee")
 
 
-def require_owner_store(db, product, account, *, apply):
-    """Pin product identity and the complete ownership mapping until caller commit."""
-    from ithute_shared.login.organisations import organisations
-    from ithute_shared.login.storage import accounts, deployment
+def require_product_store(db, product, *parents, apply):
+    """Pin the deployment before inspecting any product-specific tables."""
+    from ithute_shared.login.storage import deployment
 
     # A row lock on the existing deployment cannot prevent another product
     # being inserted. Take the offline table locks before reading any owners.
@@ -81,7 +80,16 @@ def require_owner_store(db, product, account, *, apply):
     query = select(deployment.c.product)
     if db.execute(query.with_for_update() if apply else query).all() != [(product,)]:
         raise ValueError("Wrong product")
-    _require_tables(db, (organisations, accounts, account), apply=apply)
+    if parents:
+        _require_tables(db, parents, apply=apply)
+
+
+def require_owner_store(db, product, account, *, apply):
+    """Check the inactive mapping tables before looking up individual owners."""
+    from ithute_shared.login.organisations import organisations
+    from ithute_shared.login.storage import accounts
+
+    require_product_store(db, product, organisations, accounts, account, apply=apply)
 
 
 def require_history_store(db, *tables, apply):

@@ -499,6 +499,14 @@ A competing product insert succeeded in both original disposable order and proje
 
 Local synthetic measurements at 32c9dbd covered 84 overlapping tenant logins (maximum 1079.96 ms) and 1,960 workflow reads across 14 products. Maximum per-product p95 was 44.81 ms serial and 325.09 ms in parallel in forward order, 52.11 ms and 135.70 ms in reverse. Reproduce with scripts.independence.measure_tenant_sessions and scripts.independence.measure_workflows with and without --reverse. Other local rehearsals overlapped. These small fixtures do not establish service targets.
 
+## Phase 71 product ownership during offline imports
+
+All 16 workflows and 20 architecture jobs passed at 02df523. That includes the six Billing widgets, both 196-pair audiences, 14 MFA flows, 1,168 backend tests with three warnings, 18 native and 117 Chrome tests. The database-backed Accounting run executed 108 tests. Its restored scope checks covered 205 of 208 companies with 287 active grants. Three companies had no active reader.
+
+A second disposable connection could insert another deployment during six more import paths. The new checks pin the deployment before checking downstream tables. Run the explicit organisation, billing_plan, delivery, customer_profile, application and support_thread seed tests. The original code accepted all six competing inserts. The changed paths rejected them, including the organisation check on all 14 targets. Linked tickets now stop replay. Customer checks also reject unexpected incoming references, filtered audit history and missing subject uniqueness. No data or rights were changed outside disposable fixtures.
+
+Local verification passed all twelve business-data rehearsals, 13 native restores, 14 common restores, both authentication modes, 14 MFA flows and provider isolation. The shared and product suites passed 330 tests with 69 Accounting database cases and two Dovecot cases skipped locally. The PostgreSQL extension and Dovecot checks require CI. Starlette and Redis deprecations remain.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

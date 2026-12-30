@@ -109,6 +109,12 @@ The v1 reader pins each ordinary PostgreSQL table inside the transaction. It req
 
 The disposable test removes the source primary key and substitutes a partial target index in separate negative cases. It also exercises a padded uppercase code, row filtering, an insert rule and a trigger. The target remains unchanged on rejection. These checks supplement the 52-field comparison. They do not certify a source or approve tenant relationships.
 
+## Keeping the product fixed through commit
+
+An existing deployment row can be locked while another transaction adds a second product. Before looking up any owners, the organisation, hidden plan, delivery and three Customer Operations importers now validate the deployment table and require the single expected product. Apply takes SHARE ROW EXCLUSIVE until the caller finishes. Preview checks the schema but does not reserve it for a later write. Keep the target offline and finish each transaction promptly.
+
+The customer importers also check keys, audit visibility, declared dependencies and incoming references under lock. A ticket with an existing product context cannot be matched by the unlinked thread format. Reconcile those links separately. Run the six modules with `python -m scripts.independence.test_NAME_seed` replacing NAME with organisation, billing_plan, delivery, customer_profile, application and support_thread. The producer never runs on startup.
+
 ## Transaction requirements for every v1 import
 
 Use a separate, frozen source for each rehearsal, including the directory and Office owner projections. The source connection must enter a read-only REPEATABLE READ transaction and verify both settings before reading evidence. Disable driver autocommit on both sides. Use a caller-managed READ COMMITTED transaction on the disposable target. A transaction holding an earlier snapshot could report that an organisation remains inactive even after a second writer activated it. The rehearsals reject that configuration during preview and apply. The target rule applies to previews too. Recheck activation, account roles and approved identifiers in the transaction that performs the insert. Discard the preview if another writer changes ownership or a normalized code. Pause application writers throughout. These guards do not prove that separate databases share a coordinated snapshot.

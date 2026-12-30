@@ -8,6 +8,8 @@ from uuid import uuid4
 
 
 def run():
+    from .test_organisation_seed import check_product_pin
+
     if not __debug__:
         raise RuntimeError("Assertions required")
     from time import time
@@ -171,6 +173,7 @@ def run():
             reject(lambda: stage(db, source, approval, decrypt, apply=1))
             db.execute(text("SET LOCAL lock_timeout = '2s'"))
             assert apply(db)["inserted"] == 2
+            check_product_pin(target)
             assert db.scalar(text("SHOW lock_timeout")) == "2s"
             assert _read(db, 2) == rows
             db.rollback()
