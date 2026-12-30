@@ -11,10 +11,10 @@ from sqlalchemy import func, or_, select, text
 from ithute_hosting import storage as m
 from ithute_hosting.projects import HostingProjectCreate
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import accounts, deployment
+from ithute_shared.login.storage import accounts
 
 from .source_contract import freeze_source, require_current_target, require_keys
-from .target_contract import require_history_store
+from .target_contract import require_history_store, require_owner_store
 
 ACTION = "seed.hosting.suspended.v1"
 # Each of these host relations can still own state even after a node is detached.
@@ -208,8 +208,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
     def rows(stmt):
         return db.execute(stmt.with_for_update() if apply else stmt).all()
 
-    if rows(select(deployment.c.product)) != [("hosting",)]:
-        raise ValueError("Wrong product")
+    require_owner_store(db, "hosting", m.Account.__table__, apply=apply)
     tenant = str(batch.tenant)
     if rows(
         select(organisations.c.name, organisations.c.active).where(

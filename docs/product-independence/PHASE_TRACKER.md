@@ -491,6 +491,14 @@ Billing now compares one meter reading against public plan allowances. Synthetic
 
 Local rerun for the combined changes passed 330 shared and product tests with 69 Accounting database skips and two Dovecot skips, 13 native and 14 common restores, 14 architecture and three packaging tests, two session tests, ten provider checks, both 196-pair audience matrices, 14 MFA flows and isolated security regressions. Flutter, btree_gist and Dovecot still require exact-head CI. Starlette and Redis deprecation warnings remain.
 
+## Phase 71 ownership checks and discovery correction
+
+At 32c9dbd the architecture boundary job failed when discovery imported optional iMail dependencies. The shared, persistence and standalone jobs were skipped. Load the dependencies only when running the receipt rehearsal. Local discovery with `python -S -m unittest discover -s scripts/independence` passed three tests, architecture discovery passed 14 and the explicit hosted and relay restore passed again. Run the explicit rehearsal separately because discovery alone does not exercise PostgreSQL.
+
+A competing product insert succeeded in both original disposable order and project transactions. Both now reject it while the caller decides whether to commit. Explicit Domains and Hosting tests passed ownership schema faults, wrong product, caller rollback, concurrent replay and restored replay. No activation, registrar requests or infrastructure work occurred.
+
+Local synthetic measurements at 32c9dbd covered 84 overlapping tenant logins (maximum 1079.96 ms) and 1,960 workflow reads across 14 products. Maximum per-product p95 was 44.81 ms serial and 325.09 ms in parallel in forward order, 52.11 ms and 135.70 ms in reverse. Reproduce with scripts.independence.measure_tenant_sessions and scripts.independence.measure_workflows with and without --reverse. Other local rehearsals overlapped. These small fixtures do not establish service targets.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

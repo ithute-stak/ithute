@@ -1,10 +1,9 @@
 """Offline target checks for closed orders and suspended project history."""
 
-from sqlalchemy import UniqueConstraint, text
+from sqlalchemy import UniqueConstraint, select, text
 
 
-def require_history_store(db, *tables, apply):
-    """Check the declared tables and both directions of their links under lock."""
+def _require_tables(db, tables, *, apply):
     # Only product metadata enters identifiers, never operator or source values.
     names = sorted(table.fullname for table in tables)
     relations = ", ".join(
@@ -23,10 +22,10 @@ def require_history_store(db, *tables, apply):
     db.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": original}
     )
-    # Each historical row needs a stable ID and an unfiltered reconciliation view.
+    # Compare the declared single-column primary keys as well as row visibility.
     actual = db.execute(
         text("""
-        SELECT n.nspname || '.' || c.relname
+        SELECT n.nspname || '.' || c.relname, a.attname
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_catalog.pg_index i ON i.indrelid=c.oid
@@ -34,16 +33,17 @@ def require_history_store(db, *tables, apply):
         WHERE c.oid=ANY(CAST(:names AS regclass[]))
           AND c.relkind='r' AND NOT c.relispartition AND NOT c.relrowsecurity
           AND NOT c.relhasrules AND i.indisprimary AND i.indisvalid
-          AND i.indisready AND i.indimmediate AND i.indnkeyatts=1 AND a.attname='id'
+          AND i.indisready AND i.indimmediate AND i.indnkeyatts=1
           AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits
                           WHERE inhparent=c.oid OR inhrelid=c.oid)
           AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger
                           WHERE tgrelid=c.oid AND NOT tgisinternal)
     """),
         {"names": names},
-    ).scalars()
-    if sorted(actual) != names:
-        raise ValueError("Filtered, unkeyed or extended target history")
+    )
+    keys = [(t.fullname, tuple(t.primary_key.columns.keys())) for t in tables]
+    if sorted((name, (column,)) for name, column in actual) != sorted(keys):
+        raise ValueError("Filtered, unkeyed or extended target table")
 
     unique = db.execute(
         text("""
@@ -69,6 +69,25 @@ def require_history_store(db, *tables, apply):
     if not required <= {(name, tuple(columns)) for name, columns in unique}:
         raise ValueError("Missing target uniqueness guarantee")
 
+
+def require_owner_store(db, product, account, *, apply):
+    """Pin product identity and the complete ownership mapping until caller commit."""
+    from ithute_shared.login.organisations import organisations
+    from ithute_shared.login.storage import accounts, deployment
+
+    # A row lock on the existing deployment cannot prevent another product
+    # being inserted. Take the offline table locks before reading any owners.
+    _require_tables(db, (deployment,), apply=apply)
+    query = select(deployment.c.product)
+    if db.execute(query.with_for_update() if apply else query).all() != [(product,)]:
+        raise ValueError("Wrong product")
+    _require_tables(db, (organisations, accounts, account), apply=apply)
+
+
+def require_history_store(db, *tables, apply):
+    """Check the declared tables and both directions of their links under lock."""
+    _require_tables(db, tables, apply=apply)
+    names = sorted(table.fullname for table in tables)
     # Include references from other schemas. Match the complete ordered keys,
     # including the tenant part of Hosting's database-to-project relationship.
     links = db.execute(

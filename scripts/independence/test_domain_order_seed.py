@@ -232,6 +232,11 @@ def run():
             db.rollback()
         # A matching row count alone cannot prove a safe destination.
         for change in (
+            "ALTER TABLE product_login.deployment ENABLE ROW LEVEL SECURITY",
+            "ALTER TABLE product_login.organisations DROP CONSTRAINT organisations_pkey",
+            "ALTER TABLE product_login.accounts DROP CONSTRAINT accounts_tenant_subject_key",
+            "CREATE TABLE public.other_users () INHERITS (product_login.accounts)",
+            "ALTER TABLE domains.accounts ENABLE ROW LEVEL SECURITY",
             "ALTER TABLE domains.audit ENABLE ROW LEVEL SECURITY",
             "CREATE TABLE public.unmapped (parent uuid REFERENCES domains.orders(id))",
             "CREATE TABLE public.inherited () INHERITS (domains.orders)",
@@ -250,6 +255,17 @@ def run():
             db.execute(text("SET LOCAL lock_timeout = '8s'"))
             assert apply(db)["inserted"] == 1
             assert db.scalar(text("SHOW lock_timeout")) == "8s"
+            with target.begin() as competitor:
+                competitor.execute(text("SET LOCAL lock_timeout = '250ms'"))
+                try:
+                    competitor.execute(
+                        text("INSERT INTO product_login.deployment VALUES ('other')")
+                    )
+                except OperationalError as error:
+                    assert error.orig.sqlstate == "55P03"
+                    competitor.rollback()
+                else:
+                    raise AssertionError("Product identity could change during import")
             # A competing writer must not be able to attach new state after
             # reconciliation and before the caller decides whether to commit.
             with target.begin() as competitor:

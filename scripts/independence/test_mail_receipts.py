@@ -7,13 +7,6 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from ithute_imail.persistence.models import ScheduledMail
-from sqlalchemy.orm import sessionmaker
-
-from . import mail_receipts as signed
-from .rehearse import disposable, seed_mail, snapshot
-
 
 def denied(callback):
     try:
@@ -24,6 +17,10 @@ def denied(callback):
 
 
 def exercise(sessions, newer, delivery, authority):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from ithute_imail.persistence.models import ScheduledMail
+    from . import mail_receipts as signed
+
     secret = Ed25519PrivateKey.generate()
     now = datetime.now(timezone.utc)
     end = now + timedelta(minutes=5)
@@ -136,6 +133,11 @@ def exercise(sessions, newer, delivery, authority):
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
+    from ithute_imail.persistence.models import ScheduledMail
+    from sqlalchemy.orm import sessionmaker
+    from . import mail_receipts as signed
+    from .rehearse import disposable, seed_mail, snapshot
+
     checked = []
 
     def check(sessions, newer, delivery, authority):
