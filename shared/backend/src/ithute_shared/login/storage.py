@@ -59,6 +59,24 @@ flows = Table(
 )
 
 
+def expire_batch(db, key, now):
+    """Prune unrelated expired rows without blocking a new operation.
+
+    Callers must still enforce expiry during reads and claims. Replacement,
+    consumption and revocation of specific records always use ordinary locks.
+    """
+    table = key.table
+    expired = (
+        select(key)
+        .where(table.c.expires <= now)
+        .order_by(table.c.expires)
+        .limit(128)
+        .with_for_update(skip_locked=True)
+        .cte("expired_batch")
+    )
+    db.execute(table.delete().where(key.in_(select(expired.c[key.name]))))
+
+
 def initialize(engine, product):
     if engine.dialect.name != "postgresql":
         raise ValueError("PostgreSQL required")

@@ -567,3 +567,38 @@ The [draft revision](https://github.com/ithute-stak/ithute/commit/be915557413bfc
 | security | 611.17 | 820.48 | 52.35 | 251.48 | 427.28 |
 
 The largest local sign-in time was 1,029.02 ms for Domains in reverse order. The maximum with a backlog on CI was 458.04 ms for Office. No sample exceeded two seconds. Different machines and concurrency make direct speed comparisons unreliable. Retain the historical flags. These small synthetic tests do not establish sustained latency under representative workloads.
+
+## Sustained paired sign-ins
+
+Run the following from the repository root with the shared package and psycopg installed, PostgreSQL tools on PATH and no existing database. Each command creates a new disposable cluster.
+
+```sh
+python -m scripts.independence.measure_tenant_sessions --backlog --sustained
+python -m scripts.independence.measure_tenant_sessions --backlog --sustained --reverse
+python -m scripts.independence.measure_tenant_sessions --backlog
+```
+
+Two tenants use the same name and subject with different synthetic passwords. Each pair starts at a barrier. Check every token against both tenants, then revoke one account and sign the other out session by session. Require distinct sessions, the intended tenant and product, denial across tenant boundaries and rejection after revocation. Keep the password policy fixed. Measure only the in-process login request.
+
+Each long run covers 50 pairs per product. The first 64 successful sign-ins remove 8,192 expired records in batches of 128. Verify the count after every pair and measure the next 36 sign-ins separately. Keep the original three-pair sample with 7,424 expired rows still pending. Preserve two-second exceedances as observations.
+
+Local observations in milliseconds. A preliminary forward run used the 2153d91 runtime and the long loop before adding split metrics. The reverse run started on the same runtime and overlapped other disposable regression work. The short run used the revised shared cleanup. These orders and different workloads cannot establish a speedup.
+
+| Product | Forward p95 | Reverse p95 | Reverse draining p95 | Reverse drained p95 | Reverse max | Revised short max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| accounting | 785.24 | 847.61 | 886.22 | 759.19 | 1041.33 | 621.85 |
+| billing | 757.86 | 784.44 | 869.16 | 784.44 | 1103.53 | 783.14 |
+| business_documents | 692.18 | 846.57 | 846.57 | 888.41 | 1015.07 | 883.74 |
+| customer_operations | 733.13 | 1229.65 | 1229.65 | 1416.22 | 1508.30 | 802.06 |
+| developer | 770.21 | 760.23 | 776.36 | 716.78 | 870.52 | 1170.86 |
+| domains | 873.01 | 1058.34 | 1058.34 | 1148.94 | 1367.98 | 848.57 |
+| hardware | 798.32 | 1368.19 | 1457.81 | 967.88 | 1585.44 | 827.42 |
+| hosting | 824.18 | 1197.68 | 1197.68 | 1198.30 | 2322.70 | 1265.16 |
+| identity | 700.74 | 1055.57 | 1021.08 | 1262.15 | 1678.86 | 712.92 |
+| imail | 807.14 | 799.32 | 777.50 | 972.52 | 1019.62 | 759.80 |
+| mail_operations | 700.87 | 756.98 | 766.59 | 725.80 | 1024.78 | 796.57 |
+| office | 845.65 | 1046.87 | 1046.87 | 1096.45 | 1165.29 | 1130.47 |
+| operations | 750.79 | 902.59 | 1012.27 | 803.35 | 1348.22 | 1176.31 |
+| security | 742.83 | 826.91 | 833.83 | 693.79 | 966.57 | 712.24 |
+
+Above two seconds in forward, reverse and short order respectively were 0/1,400, 2/1,400 and 0/84. Peaks were 1290.41, 2322.70, 1265.16 ms respectively. Both reverse-order exceptions occurred in Hosting while draining the backlog (peak 2,322.70 ms). The following 36 requests there peaked at 1,323.95 ms. Other regression work overlapped this run. The samples do not isolate the cause of the delay. Both long runs drained every backlog. Retain earlier exceptions for Domains, Hardware, Hosting and Mail Operations. Two in-process clients cannot establish capacity under representative traffic, network delays, independent devices or Identity service latency. Review the new sustained step on the exact draft commit separately.

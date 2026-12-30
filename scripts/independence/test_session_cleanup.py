@@ -95,12 +95,191 @@ def exercise(engine, product, secured, password):
         return duration
 
 
+def check_identity_cleanup(engine, product, secured):
+    """An unrelated expired invitation and SSO flow cannot delay another tenant."""
+    from time import time
+    from types import SimpleNamespace
+    from urllib.parse import parse_qs, urlsplit
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import func, select
+    from ithute_shared.login import ProductLogin, fingerprint
+    from ithute_shared.login.lifecycle import Lifecycle, tickets
+    from ithute_shared.login.storage import flows
+    from ithute_shared.security import ProductSecurity
+
+    mode = "secure" if secured else "basic"
+    exchanges = []
+
+    def exchange(code, redirect, flow):
+        assert code == "fixture" and flow.tenant == "second"
+        exchanges.append(flow.state)
+        return mode, int(time()) + 300
+
+    provider = SimpleNamespace(
+        origin="https://product.invalid",
+        issuer="https://identity.invalid",
+        client_id=product,
+        exchange=exchange,
+    )
+    login = ProductLogin(
+        product,
+        engine,
+        identity=provider,
+        security=ProductSecurity(product, engine) if secured else None,
+    )
+    login.provision("second", mode, mode, [product + ".read"], external_id=mode)
+    lifecycle = Lifecycle(login)
+    app = FastAPI()
+    login.install(app, product)
+    root = "/api/v1/" + product + "/auth/sso"
+
+    def browser():
+        return TestClient(app, base_url=provider.origin, follow_redirects=False)
+
+    def start(client, tenant):
+        result = client.get(root + "/start", params={"tenant": tenant})
+        assert (
+            result.status_code == 303 and "no-store" in result.headers["Cache-Control"]
+        )
+        return parse_qs(urlsplit(result.headers["location"]).query)["state"][0]
+
+    def callback(client, state):
+        return client.get(
+            root + "/callback", params={"state": state, "code": "fixture"}
+        )
+
+    def refuse(token, tenant, purpose):
+        try:
+            lifecycle.redeem(tenant, purpose, token, token_urlsafe(24))
+        except ValueError:
+            return
+        raise AssertionError("Expired or superseded grant was accepted")
+
+    with browser() as old, browser() as current:
+        ticket = lifecycle.invite("first", "expired")
+        state = start(old, "first")
+        keys = (
+            (tickets, tickets.c.digest, fingerprint(ticket)),
+            (flows, flows.c.state, fingerprint(state)),
+        )
+        with engine.begin() as db:
+            for table, key, value in keys:
+                assert (
+                    db.execute(
+                        table.update().where(key == value).values(expires=1)
+                    ).rowcount
+                    == 1
+                )
+            db.execute(
+                tickets.insert(),
+                [
+                    dict(
+                        digest=fingerprint(token_urlsafe(32)),
+                        tenant="first",
+                        subject=mode,
+                        name=f"prior-{i}",
+                        purpose="register",
+                        expires=2,
+                    )
+                    for i in range(129)
+                ],
+            )
+            db.execute(
+                flows.insert(),
+                [
+                    dict(
+                        state=fingerprint(token_urlsafe(32)),
+                        tenant="first",
+                        binding="unused",
+                        nonce="unused",
+                        verifier="unused",
+                        issuer=provider.issuer,
+                        client=product,
+                        expires=2,
+                    )
+                    for _ in range(129)
+                ],
+            )
+
+        def remaining(db, table):
+            return db.scalar(
+                select(func.count()).select_from(table).where(table.c.expires <= 2)
+            )
+
+        with engine.begin() as blocker:
+            for table, key, value in keys:
+                assert (
+                    blocker.scalar(
+                        select(table.c.expires).where(key == value).with_for_update()
+                    )
+                    == 1
+                )
+            recovery = lifecycle.recover("second", "member")
+            active = start(current, "second")
+            for table, key, value in keys:
+                assert remaining(blocker, table) == 2
+                assert blocker.scalar(select(table.c.expires).where(key == value)) == 1
+            refuse(ticket, "first", "register")
+            assert callback(old, state).status_code == 401 and not exchanges
+
+        # Sweep deferred rows. Do not consume a live item from a different tenant.
+        lifecycle.invite("first", "later-" + mode)
+        start(old, "first")
+        with engine.connect() as db:
+            for table, _, _ in keys:
+                assert remaining(db, table) == 0
+            assert (
+                db.scalar(
+                    select(tickets.c.tenant).where(
+                        tickets.c.digest == fingerprint(recovery)
+                    )
+                )
+                == "second"
+            )
+            assert (
+                db.scalar(
+                    select(flows.c.tenant).where(flows.c.state == fingerprint(active))
+                )
+                == "second"
+            )
+        lifecycle.recover("second", "member")
+        refuse(recovery, "second", "recover")
+        cookie = "__Host-" + product + "-login"
+        binding = current.cookies[cookie]
+        assert callback(current, active).status_code == 303
+        assert cookie not in current.cookies
+        result = current.post(root + "/finish", headers={"Origin": provider.origin})
+        assert result.status_code == 200
+        token = result.json()["token"]
+        user = login.resolve(token)
+        assert (
+            user.tenant == "second" and user.subject == mode and user.product == product
+        )
+        assert user.permissions == {product + ".read"}
+        login.logout(token)
+        assert login.resolve(token) is None
+        # Replay with the original browser binding as well as the consumed state.
+        current.cookies.set(cookie, binding)
+        assert callback(current, active).status_code == 401
+        with engine.connect() as db:
+            assert (
+                db.scalar(
+                    select(flows.c.state).where(flows.c.state == fingerprint(active))
+                )
+                is None
+            )
+        assert exchanges == [fingerprint(active)]
+
+
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import create_engine
     from ithute_shared.login import ProductLogin, initialize
     from ithute_shared.security import initialize as enable_security
+    from ithute_shared.login.lifecycle import initialize as enable_tickets
     from .rehearse import disposable
 
     catalog = Path(__file__).resolve().parents[2] / "products/catalog.toml"
@@ -128,8 +307,15 @@ def run():
                         password=password,
                     )
                 basic = exercise(engine, product, False, password)
+                enable_tickets(engine, product)
+                check_identity_cleanup(engine, product, False)
                 enable_security(engine, product)
                 secured = exercise(engine, product, True, password)
+                check_identity_cleanup(engine, product, True)
+                print(
+                    product,
+                    "locked invitation, reset and simulated SSO passed in both modes",
+                )
                 print(product, "locked-row login ms", basic, secured, flush=True)
             finally:
                 engine.dispose()

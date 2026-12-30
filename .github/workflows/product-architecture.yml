@@ -46,7 +46,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: shared
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /shared/
+            /products/catalog.toml
+            /scripts/independence/
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -64,6 +68,13 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
           flutter test --no-pub --platform chrome test/login_keyboard_test.dart
+
+      - name: Measure sustained paired tenant sign-ins in disposable stores
+        timeout-minutes: 15
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "psycopg[binary]==3.3.6"
+          python -m scripts.independence.measure_tenant_sessions --backlog --sustained --reverse
 
   standalone:
     needs: boundaries

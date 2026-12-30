@@ -20,7 +20,7 @@ from sqlalchemy import (
 )
 
 from . import ProductSession, fingerprint, password_fields, username
-from .storage import accounts, sessions, check
+from .storage import accounts, sessions, check, expire_batch
 from ..security.storage import schema
 
 metadata = MetaData(schema="product_login")
@@ -68,7 +68,7 @@ class Lifecycle:
     def _issue(self, db, tenant, subject, name, purpose, account=None):
         now = int(time())
         token = secrets.token_urlsafe(32)
-        db.execute(tickets.delete().where(tickets.c.expires <= now))
+        expire_batch(db, tickets.c.digest, now)
         db.execute(
             tickets.insert().values(
                 digest=fingerprint(token),

@@ -45,12 +45,13 @@ def _check_backlog(engine, sign_ins, live):
         expired, total = db.execute(text("""SELECT
             count(*) FILTER (WHERE expires=1 AND account='synthetic'), count(*)
             FROM product_login.sessions""")).one()
-        assert expired == 8192 - sign_ins * 128
+        assert expired == max(0, 8192 - sign_ins * 128)
         assert total == expired + live
         return expired
 
 
-def exercise(product, engine, *, backlog=False):
+def exercise(product, engine, *, backlog=False, sustained=False):
+    rounds = 50 if sustained else 3
     initialize(engine, product)
     if backlog:
         _backlog(engine)
@@ -100,7 +101,7 @@ def exercise(product, engine, *, backlog=False):
         pairs = []
         timings = []
         with ThreadPoolExecutor(max_workers=2) as workers:
-            for _ in range(3):
+            for _ in range(rounds):
                 pair = list(workers.map(sign_in, range(2)))
                 for lane, (token, duration) in enumerate(pair):
                     read(lane, token, tenants[lane], 200)
@@ -109,7 +110,7 @@ def exercise(product, engine, *, backlog=False):
                 pairs.append(pair)
                 if backlog:
                     _check_backlog(engine, len(timings), len(timings))
-        assert len({token for pair in pairs for token, _ in pair}) == 6
+        assert len({token for pair in pairs for token, _ in pair}) == 2 * rounds
         # Revoking one tenant must not affect the same username and subject in the other.
         login.change(tenants[0], "viewer", active=False)
         for pair in pairs:
@@ -123,6 +124,11 @@ def exercise(product, engine, *, backlog=False):
             login=summarize(timings),
             over_two_seconds=sum(value > 2000 for value in timings),
         )
+        if sustained and backlog:
+            # Pairs 1-32 drain 8,192 expired rows in batches of 128 per login.
+            # Keep the drain and subsequent steady sample separately observable.
+            result["draining"] = summarize(timings[:64])
+            result["drained"] = summarize(timings[64:])
         if backlog:
             result["remaining"] = _check_backlog(engine, len(timings), 0)
         return result
@@ -137,18 +143,35 @@ def run():
         action="store_true",
         help="Check cleanup with 8,192 expired synthetic sessions per product",
     )
+    parser.add_argument(
+        "--sustained",
+        action="store_true",
+        help="Run 50 paired sign-ins per product, checking isolation and revocation for all 100 sessions",
+    )
+    parser.add_argument(
+        "--reverse", action="store_true", help="Reverse the seeded product order"
+    )
     options = parser.parse_args()
     catalog = Path(__file__).resolve().parents[2] / "products/catalog.toml"
     products = sorted(tomllib.loads(catalog.read_text())["products"])
     assert len(products) == 14
     # Fixed shuffled order for reproduction. Never seed credentials from this generator.
     Random(609).shuffle(products)
+    if options.reverse:
+        products.reverse()
     with disposable() as (fresh, _):
         for product in products:
             engine = fresh("overlap_" + product)
             try:
                 print(
-                    json.dumps(exercise(product, engine, backlog=options.backlog)),
+                    json.dumps(
+                        exercise(
+                            product,
+                            engine,
+                            backlog=options.backlog,
+                            sustained=options.sustained,
+                        )
+                    ),
                     flush=True,
                 )
             finally:

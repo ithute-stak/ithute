@@ -668,3 +668,14 @@ Each module runs with MFA off and on. For newly enrolled fixtures the helper cho
 3. Run `flutter test test/retirement_test.dart` and repeat with `--platform chrome` in products/hardware/frontend. In a 320-pixel viewport, review a synthetic tag, confirm once and simulate a timeout. Check keyboard focus on **Check retirement status** and use Enter. Require a live announcement, one write and a read of the original equipment ID. A changed tag or new review must clear the lookup. A conflicting audit reference, older revision or mismatched identity must never display a verified result.
 
 This check compares local records. It cannot attribute a lost request to an individual, attest to a physical site or prove that the server stopped. Preserve original records for separate review on any discrepancy.
+
+## Expired invitations and sign-in state
+
+Run `python -m scripts.independence.test_session_cleanup` with the installed shared package, PostgreSQL tools and psycopg, as an unprivileged test user. The harness creates a fresh store per product and simulates Identity in process. Keep assertions enabled. Credentials, bindings and codes must stay in memory.
+
+1. Repeat with product security off and on. Hold a lock on the oldest expired row and leave 129 more expired rows unlocked in each tested table. Require the other tenant's sign-in, reset issue and SSO start to succeed with a 350 ms database lock timeout. This timeout limits lock waits, not total sign-in time.
+2. Require exactly two expired rows to remain per table after the first pass. The locked row must be one of them. An expired session, invitation and callback must remain unusable. A rejected callback must never reach the simulated exchange.
+3. Release the locks and repeat issuance. Require the deferred rows to disappear without disturbing live records. Check reset replacement, the active tenant and permission set, logout and rejection of the consumed SSO state even with the original browser binding. Require exactly one exchange.
+4. Run the [paired sign-in drill](PERFORMANCE.md#sustained-paired-sign-ins) separately. It measures password requests. The locked-row exercise covers ticket and callback correctness.
+
+Each issuance sweeps at most 128 unlocked expired rows in the relevant table, oldest first. Expiry is checked separately on use. Direct replacement and revocation still wait for their intended records. An idle product or a long transaction can leave expired records on disk. If counts grow, compare issue rates and lock duration in a disposable copy. Do not shorten password verification, change session lifetimes or purge records to make this drill pass.

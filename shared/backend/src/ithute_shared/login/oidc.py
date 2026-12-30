@@ -12,7 +12,7 @@ import jwt
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
 from . import fingerprint
-from .storage import flows, sessions, accounts
+from .storage import flows, sessions, accounts, expire_batch
 from sqlalchemy import select
 from ..security import device_type
 
@@ -89,7 +89,7 @@ def install(app, login, prefix):
             denied()
         state, nonce, binding, verifier = [token_urlsafe(32) for _ in range(4)]
         with login.engine.begin() as db:
-            db.execute(flows.delete().where(flows.c.expires <= int(time())))
+            expire_batch(db, flows.c.state, int(time()))
             db.execute(
                 flows.insert().values(
                     state=fingerprint(state),
