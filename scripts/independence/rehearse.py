@@ -1465,8 +1465,22 @@ def seed_other(product, engine):
                     assert recovered.resolve(targets[kept]).tenant == "synthetic"
                     assert recovered.resolve(ordinary).tenant == "synthetic"
                     assert recovered.resolve(second).tenant == "second"
+                    current_id = next(row["id"] for row in rows if row["current"])
+                    for _ in range(2):
+                        status = client.get(endpoint + "session-status", headers=active)
+                        assert status.status_code == 200 and "no-store" in status.headers["cache-control"]
+                        assert status.json() == dict(
+                            product="identity", tenant="synthetic", current=current_id, others=[kept]
+                        )
+                    assert client.get(
+                        endpoint + "session-status", headers=headers(targets[revoked])
+                    ).status_code == 401
+                    assert client.get(
+                        endpoint + "session-status", headers=headers(second)
+                    ).status_code == 403
                     recovered.logout(second)
                     assert revoked_ids() == sorted([*reviewed, revoked])
+                    print("Identity restored session status matched a selective revocation without retry")
                     recovered.logout(targets[kept])
                 recovered.logout(ordinary)
 

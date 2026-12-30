@@ -18,6 +18,9 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
   String? message;
   Map<String, String>? review;
   final selected = <String>{};
+  String? currentSession;
+  Map<String, String>? unresolved;
+  static final deviceId = RegExp(r'^[a-f0-9]{32}$');
 
   String describe(Map<String, dynamic> row) {
     final device = const {
@@ -43,6 +46,8 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
     setState(() {
       busy = true;
       review = null;
+      currentSession = null;
+      unresolved = null;
       selected.clear();
       message = null;
     });
@@ -54,11 +59,12 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
       var current = 0;
       for (final row in rows) {
         final id = row['id'] as String;
-        if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id) || !ids.add(id)) {
+        if (!deviceId.hasMatch(id) || !ids.add(id)) {
           throw const FormatException();
         }
         if (row['current'] as bool) {
           current++;
+          currentSession = id;
         } else {
           others[id] = describe(row);
         }
@@ -80,6 +86,36 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
     }
   }
 
+  Future<void> checkStatus() async {
+    final requested = unresolved;
+    if (busy || requested == null) return;
+    setState(() {
+      busy = true;
+      message = 'Checking selected sessions…';
+    });
+    try {
+      final data = await widget.read(['security', 'session-status'], {});
+      final others = (data['others'] as List).cast<String>();
+      final active = others.toSet();
+      if (data['product'] != 'identity' || (data['tenant'] as String).trim().isEmpty ||
+          currentSession == null || data['current'] != currentSession ||
+          others.length > 256 || active.length != others.length ||
+          active.contains(currentSession) || !active.every(deviceId.hasMatch)) {
+        throw const FormatException();
+      }
+      final remaining = requested.keys.where(active.contains).toList();
+      final labels = remaining.map((key) => requested[key]!).toSet();
+      final details = labels.isEmpty ? '' : '\nStill active\n${labels.join('\n')}';
+      message = '${remaining.length} of ${requested.length} selected sessions still active. '
+          'Sessions can also expire or end elsewhere.$details';
+      unresolved = null;
+    } catch (_) {
+      message = 'Session status unavailable. Check again or start a new review.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> confirm() async {
     final pending = review;
     if (busy || pending == null || selected.isEmpty) return;
@@ -89,7 +125,10 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
       busy = true;
       review = null;
     });
-    const uncertain = 'Sign-out unconfirmed. Review active sessions again.';
+    void uncertain() {
+      unresolved = {for (final id in ids) id: pending[id]!};
+      message = 'Sign-out unconfirmed. Check the selected sessions before trying again.';
+    }
     try {
       final receipt = await widget.save({
         'sessions': reviewed,
@@ -105,9 +144,13 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
           : 'Signed out ${ids.length} of ${reviewed.length} other sessions. '
               'This session stays active.';
     } on ProductRejected catch (e) {
-      message = e.status == 409 ? 'Sessions changed. Review the new list.' : uncertain;
+      if (e.status == 409) {
+        message = 'Sessions changed. Review the new list.';
+      } else {
+        uncertain();
+      }
     } catch (_) {
-      message = uncertain;
+      uncertain();
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -176,8 +219,11 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
             child: const Text('Confirm sign-out'),
           ),
           TextButton(onPressed: () => setState(() => review = null), child: const Text('Cancel')),
-        ] else
+        ] else ...[
+          if (unresolved != null)
+            FilledButton(onPressed: checkStatus, child: const Text('Check sign-out status')),
           OutlinedButton(onPressed: inspect, child: const Text('Review other sessions')),
+        ],
         if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       ]),
     ),

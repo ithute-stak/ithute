@@ -112,6 +112,77 @@ void main() {
     expect(find.textContaining('This session stays active'), findsOneWidget);
   });
 
+  testWidgets('a lost reply can be checked without retrying sign-out', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var writes = 0;
+    final reads = <List<String>>[];
+    final answers = <Map<String, dynamic>>[
+      {'items': [current, other, second]},
+      {'product': 'identity', 'tenant': 'a', 'current': current['id'], 'others': [second['id']]},
+    ];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(
+        child: otherSessionsPanel((path, query) async {
+          reads.add(path);
+          return answers.removeAt(0);
+        }, (_) async {
+          writes++;
+          throw StateError('lost reply');
+        }),
+      )),
+    ));
+    await press(tester, 'Review other sessions');
+    await press(tester, 'Select all');
+    await press(tester, 'Confirm sign-out');
+    await press(tester, 'Check sign-out status');
+    expect(reads, [['security', 'sessions'], ['security', 'session-status']]);
+    expect(find.textContaining('1 of 2 selected sessions still active'), findsOneWidget);
+    expect(find.textContaining('Android · Password'), findsOneWidget);
+    expect(find.textContaining('Linux · Single sign-on'), findsNothing);
+    expect(find.textContaining(second['id'] as String), findsNothing);
+    expect(find.text('Confirm sign-out'), findsNothing);
+    expect(find.text('Check sign-out status'), findsNothing);
+    expect(writes, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a status retry verifies the same device and complete response', (tester) async {
+    var writes = 0;
+    final valid = <String, dynamic>{
+      'product': 'identity', 'tenant': 'a', 'current': current['id'], 'others': <String>[],
+    };
+    final answers = <Map<String, dynamic>>[
+      {'items': [current, other]},
+      {...valid, 'product': 'security'},
+      {...valid, 'current': second['id']},
+      {...valid, 'others': [current['id']]},
+      {...valid, 'others': [other['id'], other['id']]},
+      {...valid, 'others': ['bad']},
+      valid,
+    ];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(
+        child: otherSessionsPanel((path, query) async => answers.removeAt(0), (_) async {
+          writes++;
+          return {'product': 'identity', 'revoked': []};
+        }),
+      )),
+    ));
+    await press(tester, 'Review other sessions');
+    await press(tester, 'Confirm sign-out');
+    for (var i = 0; i < 5; i++) {
+      await press(tester, 'Check sign-out status');
+      expect(find.textContaining('status unavailable'), findsOneWidget);
+      expect(find.text('Confirm sign-out'), findsNothing);
+    }
+    await press(tester, 'Check sign-out status');
+    expect(find.textContaining('0 of 1 selected sessions still active'), findsOneWidget);
+    expect(find.textContaining('expire or end elsewhere'), findsOneWidget);
+    expect(writes, 1);
+    expect(answers, isEmpty);
+  });
+
   testWidgets('a receipt that includes an unselected session is uncertain', (tester) async {
     await review(tester, [current, other, second], (payload) async {
       return {'product': 'identity', 'revoked': [other['id'], second['id']]};

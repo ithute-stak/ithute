@@ -49,6 +49,118 @@ class OtherSessionsTests(TestCase):
                 404,
             )
 
+            self.assertEqual(
+                self.client.get(self.path + "session-status").status_code, 404
+            )
+
+    def test_status_after_lost_reply_is_read_only_and_account_scoped(self):
+        self.login()
+        self.issue("blue")
+        for _ in range(2):
+            self.issue("red")
+        path = self.path + "session-status"
+        denied = self.client.get(path.replace("/red/", "/blue/"))
+        self.assertEqual(denied.status_code, 403)
+        listing = self.client.get(self.path + "sessions").json()
+        current = next(row["id"] for row in listing if row["current"])
+        reviewed = sorted(row["id"] for row in listing if not row["current"])
+        self.assertEqual(len(reviewed), 2)
+        self.assertEqual(
+            self.client.get(path).json(),
+            {
+                "product": "identity",
+                "tenant": "red",
+                "current": current,
+                "others": reviewed,
+            },
+        )
+        self.assertEqual(
+            self.client.post(
+                self.path + "sign-out-others",
+                json={"sessions": reviewed, "selected": reviewed[:1]},
+            ).status_code,
+            200,
+        )
+        for _ in range(2):
+            response = self.client.get(path)
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(
+                response.json(),
+                {
+                    "product": "identity",
+                    "tenant": "red",
+                    "current": current,
+                    "others": reviewed[1:],
+                },
+            )
+        with self.store.engine.connect() as db:
+            self.assertEqual(
+                list(
+                    db.scalars(
+                        select(events.c.reference).where(
+                            events.c.action == "session.revoked"
+                        )
+                    )
+                ),
+                reviewed[:1],
+            )
+
+    def test_status_refuses_untracked_device_and_oversized_inventory(self):
+        from ithute_shared.login.storage import sessions
+        from ithute_shared.security.storage import devices
+        from time import time
+
+        self.login()
+        self.issue("red")
+        path = self.path + "session-status"
+        key = self.client.get(path).json()["others"][0]
+        with self.store.engine.begin() as db:
+            account = db.scalar(select(devices.c.account).where(devices.c.id == key))
+            db.execute(devices.delete().where(devices.c.id == key))
+        self.assertEqual(self.client.get(path).status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                self.path + "sign-out-others", json={"sessions": [key]}
+            ).status_code,
+            409,
+        )
+        with self.store.engine.begin() as db:
+            now = int(time())
+            db.execute(
+                sessions.delete().where(
+                    sessions.c.account == account,
+                    ~sessions.c.fingerprint.in_(select(devices.c.fingerprint)),
+                )
+            )
+            db.execute(
+                sessions.insert(),
+                [
+                    dict(account=account, fingerprint=str(i), expires=now + 120)
+                    for i in range(257)
+                ],
+            )
+            db.execute(
+                devices.insert(),
+                [
+                    dict(
+                        id=f"{i:032x}",
+                        account=account,
+                        fingerprint=str(i),
+                        issued=now,
+                        device="other",
+                        method="password",
+                        verified=0,
+                    )
+                    for i in range(257)
+                ],
+            )
+        self.assertEqual(self.client.get(path).status_code, 409)
+        with self.store.engine.begin() as db:
+            db.execute(
+                sessions.update().where(sessions.c.fingerprint == "0").values(expires=1)
+            )
+        self.assertEqual(len(self.client.get(path).json()["others"]), 256)
+
     def test_only_the_reviewed_active_set_can_be_signed_out(self):
         self.login()
         other = self.issue("blue")

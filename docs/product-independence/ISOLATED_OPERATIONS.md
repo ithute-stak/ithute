@@ -222,6 +222,14 @@ For `POST sign-out-others` always supply the complete reviewed list of other ses
 
 Run `python -m unittest discover -s shared/backend/tests -p test_other_sessions.py` with the shared test dependencies. Check rollback when the second audit write fails, duplicate and foreign IDs, stale reviews, and security disabled. In the restored Identity database check that competing choices leave one selected device signed out, the other device signed in and exactly one new audit reference. Use the Identity Flutter tests for small screens, indistinguishable devices and an unexpected sign-out receipt.
 
+### Check Identity sign-out after an interrupted reply
+
+Use **Check sign-out status** after an uncertain response. The panel retains selected device IDs and display labels only in memory for that review. The read-only `GET security/session-status` on the current tenant checks the authenticated account under lock. It returns the reviewing device and at most 256 other active local session IDs. It fails closed on missing device mappings or an oversized list. The reviewing ID must still match. Duplicate IDs, a changed product or tenant, or the current ID listed as another session invalidate the result.
+
+Check the count and device descriptions of the selected sessions still active. An absent session could have expired or ended elsewhere. Only the original confirmed receipt and an independent audit can attribute the action. Rechecking never sends another sign-out. Starting a new review discards the comparison. Use individual session controls for larger inventories. Pending exchanges and other products remain separate.
+
+Exercise a dropped response with two devices in a narrow viewport. Keep one selected session active. Navigate by keyboard to the status control and check the announced count and UTC details. Repeat after switching accounts and confirm no old selection carries over. Automated coverage uses `flutter test test/app_test.dart` and `flutter test --platform chrome test/app_test.dart` in products/identity/frontend. Recheck assistive technology and physical devices separately.
+
 ## Reopen placed reservations and domain orders
 
 The Hosting race now adds a reservation and two audit rows to the original 13-row sample. Check the restored five tables and 16 rows. During the [usage review](PERFORMANCE.md#hosting-usage-during-reservation-cancellation), a cancellation commits after the first read starts. Require a consistent count and storage pair on both reads, with the cancelled reservation excluded on the second. The default adapter retains its existing counting policy.

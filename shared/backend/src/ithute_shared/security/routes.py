@@ -75,6 +75,46 @@ def install(app, access, login):
 
     if access.review_other_sessions:
 
+        def other_devices(db, actor, digest):
+            # An untracked session must not be mistaken for a successful logout.
+            rows = db.execute(
+                select(d.c.id, s.c.fingerprint)
+                .select_from(
+                    s.outerjoin(
+                        d,
+                        (d.c.fingerprint == s.c.fingerprint)
+                        & (d.c.account == s.c.account),
+                    )
+                )
+                .where(
+                    s.c.account == actor.id,
+                    s.c.expires > int(time()),
+                    s.c.pending_until.is_(None),
+                )
+                .limit(258)
+            ).all()
+            if (
+                len(rows) > 257
+                or not any(row.fingerprint == digest for row in rows)
+                or any(not row.id for row in rows)
+            ):
+                raise HTTPException(409, "Reload active sessions")
+            current = next(row.id for row in rows if row.fingerprint == digest)
+            return current, [row for row in rows if row.fingerprint != digest]
+
+        @app.get(base + "/session-status")
+        def session_status(ctx=Depends(scope)):
+            """Compare locally after a lost reply. Never infer the cause of absence."""
+            with policy.engine.begin() as db:
+                actor = authorize(db, ctx)
+                current, others = other_devices(db, actor, ctx[1])
+                return {
+                    "product": login.product,
+                    "tenant": actor.tenant,
+                    "current": current,
+                    "others": sorted(row.id for row in others),
+                }
+
         @app.post(base + "/sign-out-others")
         def end_others(payload: dict, ctx=Depends(scope)):
             # Only opaque device IDs from the self-service listing are accepted.
@@ -100,28 +140,8 @@ def install(app, access, login):
                 raise HTTPException(422, "Select distinct active sessions")
             with policy.engine.begin() as db:
                 actor = authorize(db, ctx)
-                rows = db.execute(
-                    select(d.c.id, s.c.fingerprint)
-                    .select_from(
-                        s.outerjoin(
-                            d,
-                            (d.c.fingerprint == s.c.fingerprint)
-                            & (d.c.account == s.c.account),
-                        )
-                    )
-                    .where(
-                        s.c.account == actor.id,
-                        s.c.expires > int(time()),
-                        s.c.pending_until.is_(None),
-                    )
-                ).all()
-                current = [row for row in rows if row.fingerprint == ctx[1]]
-                others = [row for row in rows if row.fingerprint != ctx[1]]
-                if (
-                    len(current) != 1
-                    or not current[0].id
-                    or {row.id for row in others} != set(reviewed)
-                ):
+                _, others = other_devices(db, actor, ctx[1])
+                if {row.id for row in others} != set(reviewed):
                     raise HTTPException(409, "Reload active sessions")
                 chosen = set(ids)
                 targets = [row.fingerprint for row in others if row.id in chosen]
