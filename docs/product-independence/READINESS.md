@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+- [eee7a61](https://github.com/ithute-stak/ithute/commit/eee7a6153d2df339a6a372417feb077a0dd029df) passed all 16 workflows and 20 architecture jobs. Local [Office checks](ISOLATED_OPERATIONS.md#check-encrypted-history-against-a-retained-digest) rejected matching substitutions using pre-incident evidence. Accounting adds a read-only check of known membership changes. Independent custody, complete grant history and post-snapshot ledger reconciliation remain open. Scores are unchanged.
+
 - [623b89b](https://github.com/ithute-stak/ithute/commit/623b89b2fab265a99662277bc155ab6faff0ba1e) passed all 16 workflows and 20 architecture jobs, including the corrected denied-review regression with 17 Business Documents widget cases. The subsequent local [independent content comparison](ISOLATED_OPERATIONS.md#independently-check-scheduled-message-bytes) and [delivery-only seed](PHASE_71_SEEDS.md#business-documents-delivery-notes-v1) passed with synthetic records. No independently authenticated source or operational sign-off is available. Recheck the new commit in CI.
 
 - [3683b5f](https://github.com/ithute-stak/ithute/commit/3683b5f4d19f7d037bcd576bdc6efd4b830cde9f) failed one denied-review widget assertion in [Business Documents](https://github.com/ithute-stak/ithute/actions/runs/52650402837/job/162934704506). The remaining 19 architecture jobs passed, including 1,168 hosted backend tests with three warnings and 18 native and 117 Chrome frontend tests. Recheck the input-specific assertion on the next commit. No score changes.

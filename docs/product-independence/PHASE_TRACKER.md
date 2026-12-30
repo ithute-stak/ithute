@@ -344,6 +344,16 @@ At 623b89b all 16 workflows and 20 architecture jobs passed, including 18 native
 - Local regression results on this change included 304 passing shared and product tests from 374 discovered. The local PostgreSQL package lacks btree_gist for 68 Accounting cases and two cases need Dovecot. Fourteen architecture tests, three packaging tests, ten API scope checks, both 196-pair login matrices, 14 MFA flows, 14 common restores, 13 product-native restores, the queue decision rehearsal and all eight manual business seed modules passed. Starlette TestClient deprecation warnings remain. Run the hosted checks against the new SHA separately.
 - Use the [isolated operations guide](ISOLATED_OPERATIONS.md#independently-check-scheduled-message-bytes) for reproduction. All authority and content evidence here is synthetic. No score change or approval for release, worker restart, live delivery or migration follows.
 
+## Phase 70 Accounting access and Phase 71 Office history evidence
+
+At eee7a61 all 16 workflows and 20 architecture jobs passed. Hosted checks included 1,168 backend tests with three warnings, 18 native and 117 Chrome frontend cases, both login matrices, 14 MFA flows, ten persistence and 20 identity cases. Accounting ran 92 database cases. The additional local recovery work below requires a fresh run.
+
+Office now accepts a separately reviewed digest of every retained ciphertext, creation time and owner relationship. Twelve local backend tests passed, including the fixed v1 vector and a last-row change among 1,000 synthetic revisions. The two-owner seed rehearsal rejected identical cross-owner substitutions in both copies before the first decoder call. It also verified that a concurrent edit could not change the verified read snapshot. The native restore compared nine rows before unwrapping the fixture key.
+
+Accounting checks the union of active grants from two approved points in time using the restricted runtime and a read-only repeatable-read transaction. Three additional local cases passed. A new PostgreSQL case checks stale access, a reassigned role and a confirmed revocation with two other companies preserved. Run it in the full standalone Accounting job. The input lists cannot establish their own completeness or reconcile journal changes.
+
+Local runs passed 309 shared and product backend cases, 14 architecture checks, three packaging checks, ten API scope checks, both 196-pair matrices, all eight manual business seed drills, 14 common restores and 13 native restores. Local discovery skipped 69 Accounting PostgreSQL cases without btree_gist and two Dovecot cases. Starlette TestClient warnings remain. Recheck CI on the new head before continuing.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

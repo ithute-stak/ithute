@@ -75,3 +75,83 @@ class OfficeRecovery(unittest.TestCase):
                 compare_versions(self.approved.retained(), self.rows, changed)
             self.assertNotIn("private", str(error.exception))
             self.assertNotIn(self.owner, str(error.exception))
+
+    def test_reviewed_history_rejects_substitution_in_both_copies(self):
+        from datetime import timedelta
+        from ithute_office.cloud.recovery import SealedLibraryV1, history_digest
+
+        digest = history_digest(self.approved, iter(self.rows))
+        seal = SealedLibraryV1(self.approved, digest)
+        seal.validate()
+        self.assertNotIn(digest, repr(seal))
+        shifted = [
+            (*r[:4], r[4].astimezone(timezone(timedelta(hours=2))), *r[5:])
+            for r in self.rows
+        ]
+        self.assertEqual(history_digest(self.approved, shifted), digest)
+        for column, replacement in (
+            (4, self.rows[0][4] + timedelta(microseconds=1)),
+            (5, self.rows[-1][5]),
+            (6, self.rows[-1][6]),
+        ):
+            row = list(self.rows[0])
+            row[column] = replacement
+            changed = [tuple(row), *self.rows[1:]]
+            self.assertEqual(
+                compare_versions(self.approved.retained(), changed, changed), 6
+            )
+            self.assertNotEqual(history_digest(self.approved, changed), digest)
+        for rows in (
+            self.rows[1:],
+            self.rows[::-1],
+            self.rows + self.rows[:1],
+            [(*self.rows[0][:4], datetime.now(), *self.rows[0][5:]), *self.rows[1:]],
+        ):
+            with self.assertRaises(ValueError):
+                history_digest(self.approved, rows)
+        for invalid in (None, "f" * 63, "A" * 64, "private"):
+            with self.assertRaises(ValueError):
+                SealedLibraryV1(self.approved, invalid).validate()
+
+    def test_ciphertext_history_v1_format_and_quota(self):
+        from ithute_office.cloud.recovery import history_digest
+        from ithute_office.cloud.store import MAX_DOCUMENTS, KEEP
+
+        stamp = datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+        library = LibraryV1(((self.owner, self.document, "docx", 1),))
+        row = (
+            self.owner,
+            self.document,
+            1,
+            "docx",
+            stamp,
+            "opaque title",
+            "opaque payload",
+        )
+        self.assertEqual(
+            history_digest(library, (row,)),
+            "1a2e917e7cfeeca2051717fa63e9f14399f508c84a04d897fa93cce6369c0127",
+        )
+        with self.assertRaises(ValueError):
+            history_digest(library, ((*row[:2], True, *row[3:]),))
+
+        full = LibraryV1(
+            tuple(
+                (owner, f"{index:032x}", "pptx", KEEP + 1)
+                for owner in (self.owner, self.second[0])
+                for index in range(MAX_DOCUMENTS)
+            )
+        )
+
+        def rows(last):
+            for i, key in enumerate(full.retained(), 1):
+                yield (
+                    *key,
+                    stamp,
+                    "opaque title",
+                    last if i == 2 * MAX_DOCUMENTS * KEEP else "opaque payload",
+                )
+
+        self.assertNotEqual(
+            history_digest(full, rows("final")), history_digest(full, rows("different"))
+        )

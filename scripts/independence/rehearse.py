@@ -455,7 +455,9 @@ def seed_office(engine):
     from sqlalchemy.orm import Session
     from ithute_office.cloud.models import Document, Library, Revision, Snapshot
     from ithute_office.cloud.store import VersionStore, register_versions
-    from ithute_office.cloud.recovery import LibraryV1, verify_restore
+    from ithute_office.cloud.recovery import (
+        LibraryV1, SealedLibraryV1, frozen_library, history_digest, verify_restore,
+    )
 
     versions = register_versions(MetaData())
     versions.create(engine)
@@ -517,10 +519,13 @@ def seed_office(engine):
 
     del store, key
     manifest = LibraryV1(tuple(approved_heads))
+    with frozen_library(engine) as (_, rows):
+        seal = SealedLibraryV1(manifest, history_digest(manifest, rows))
 
     def reopen(target):
         counts = dict(owners=2, documents=6, revisions=9)
         assert verify_restore(engine, target, manifest) == counts
+        assert verify_restore(engine, target, seal) == counts
 
         def refuse(approval):
             try:
@@ -578,6 +583,7 @@ def seed_office(engine):
         verify_office_save_race(target, restored, stale, page)
         # The original manifest cannot certify a library after a new save.
         refuse(manifest)
+        refuse(seal)
 
     return reopen
 

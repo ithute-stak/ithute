@@ -8,6 +8,7 @@ from sqlalchemy import func, select, text
 from ithute_office.cloud.models import Snapshot
 from ithute_office.cloud.recovery import (
     LibraryV1,
+    SealedLibraryV1,
     checked_versions,
     frozen_library,
 )
@@ -47,6 +48,10 @@ def _validate(row, address, decrypt):
 
 def stage(db, source, approved, bindings, decrypt, *, apply=False):
     """Insert a complete library or verify exact replay. Caller owns the transaction."""
+    seal = approved if type(approved) is SealedLibraryV1 else None
+    if seal is not None:
+        seal.validate()
+        approved = seal.library
     if (
         not db.in_transaction()
         or db.dialect.name != "postgresql"
@@ -74,7 +79,7 @@ def stage(db, source, approved, bindings, decrypt, *, apply=False):
         owners[binding[0]] = binding[2]
     if len(owners) != count or set(owners) != {head[0] for head in approved.heads}:
         raise ValueError("Unexpected Office ownership")
-    with frozen_library(source) as (origin, rows), db.begin_nested():
+    with frozen_library(source, seal=seal) as (origin, rows), db.begin_nested():
         if db.scalar(text("SELECT current_database()")) == origin:
             raise ValueError("Use a separately named target")
         db.execute(text("SET LOCAL lock_timeout = '5s'"))

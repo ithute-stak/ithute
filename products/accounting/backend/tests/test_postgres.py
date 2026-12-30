@@ -105,6 +105,52 @@ class PostgresCase(unittest.TestCase):
 
 
 class DatabaseTests(PostgresCase):
+    def test_recovery_detects_stale_and_reassigned_grants(self):
+        from ithute_accounting.persistence.recovery import GrantReviewV1, verify_grants
+
+        captured = (self.a, self.b, self.viewer)
+        current = (self.b, self.viewer)
+        review = GrantReviewV1(captured, current)
+        self.assertEqual(
+            verify_grants(self.api, GrantReviewV1(captured, captured)),
+            dict(active=3, revoked=0),
+        )
+        with self.assertRaises(PermissionError):
+            verify_grants(self.owner, review)
+        with self.assertRaisesRegex(ValueError, "requires review"):
+            verify_grants(self.api, review)
+        # The same subject retains two independent companies. A role change
+        # in the third company must not be mistaken for a revocation.
+        import psycopg
+
+        with psycopg.connect(
+            host="127.0.0.1", port=55457, dbname="books_tmp", user="regression"
+        ) as admin:
+            self.assertEqual(
+                admin.execute(
+                    """UPDATE accounting.memberships SET role='viewer'
+                   WHERE company_id=%s AND subject=%s""",
+                    (self.a.company.id, self.a.subject),
+                ).rowcount,
+                1,
+            )
+        with self.assertRaisesRegex(ValueError, "requires review"):
+            verify_grants(self.api, review)
+        with psycopg.connect(
+            host="127.0.0.1", port=55457, dbname="books_tmp", user="regression"
+        ) as admin:
+            self.assertEqual(
+                admin.execute(
+                    """UPDATE accounting.memberships SET active=false
+                   WHERE company_id=%s AND subject=%s""",
+                    (self.a.company.id, self.a.subject),
+                ).rowcount,
+                1,
+            )
+        self.assertEqual(verify_grants(self.api, review), dict(active=2, revoked=1))
+        with self.assertRaisesRegex(ValueError, "requires review"):
+            verify_grants(self.api, GrantReviewV1(current, captured))
+
     def test_migration_and_first_company(self):
         migrate(self.base, "books_api")
         bootstrap(self.base)

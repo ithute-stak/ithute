@@ -28,7 +28,7 @@ def verify(conn):
 
 
 @contextmanager
-def connect(url, *, maintenance=False):
+def connect(url, *, maintenance=False, read_snapshot=False):
     raw = url.get_secret_value()
     database({"ACCOUNTING_DATABASE_URL": raw})
     with psycopg.connect(
@@ -36,6 +36,8 @@ def connect(url, *, maintenance=False):
         connect_timeout=5,
         row_factory=dict_row,
     ) as conn:
+        if read_snapshot:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         conn.execute("SET LOCAL search_path = pg_catalog")
         role = conn.execute("""
             SELECT current_user = pg_get_userbyid(datdba) AS owner,

@@ -134,6 +134,12 @@ Run `python -m scripts.independence.test_office_seed` with Office, the shared ba
 4. Rehearse only on a fresh dedicated target or an exact existing copy. Apply requires explicit `apply=True` and takes a table lock for the transaction. Reconcile source, matched and inserted counts. An existing partial or conflicting library stops the operation without replacing rows. On failure roll back the whole caller transaction. After a disposable commit, compare the frozen stores and reopen every expected version using the independent Office check. For reversal discard the staging database or restore its verified pre-import backup.
 5. The fixture creates seven Word revisions and one spreadsheet revision with a reused document ID under a second owner. Only six revisions are retained. It checks a late mismatch, rollback, a two-writer replay, content conflict, ownership and schema refusals, backup restore and exact second replay. No authority to migrate follows from a successful rehearsal.
 
+### Office history evidence for staging
+
+For strict staging, pass `SealedLibraryV1(library, digest)` in place of the heads-only approval. Obtain the digest at the trusted backup boundary using `history_digest(library, rows)`. Record it outside the extract, Git and routine logs. The original LibraryV1 interface remains available for compatibility. It cannot detect identical ciphertext substitutions in both stores.
+
+The versioned SHA-256 input begins with the ASCII line `ithute.office.history.v1` terminated by LF. Append one LF-terminated compact ASCII-escaped JSON array per retained revision in ascending C order of owner and document, then numeric revision. Fields are owner, document, revision, kind, creation time in UTC with six fractional digits and +00:00, encrypted title and encrypted payload. Exact retention, row order and aware timestamps are required. Staging verifies the entire stream before decryption or a target insert, then rereads the same snapshot. No decoder runs if the digest is wrong. Test the documented format using the fixed vector in test_recovery.py.
+
 ## Business Documents delivery notes v1
 
 Run `python -m scripts.independence.test_delivery_seed` with the shared and Business Documents packages, document engine, cryptography, httpx, psycopg and PostgreSQL tools. The fixture generates its own keys and data. No provider, startup hook, export utility or external database configuration is involved.
@@ -146,7 +152,7 @@ Run `python -m scripts.independence.test_delivery_seed` with the shared and Busi
 
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing has a separate hidden legacy catalog rehearsal. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing has a separate hidden legacy catalog rehearsal. Domains rehearses closed manual registration history only. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |

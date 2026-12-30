@@ -13,7 +13,13 @@ def run():
     from sqlalchemy import MetaData, func, select, text
     from sqlalchemy.orm import Session
     from ithute_office.cloud.models import Revision, Snapshot
-    from ithute_office.cloud.recovery import LibraryV1, verify_restore
+    from ithute_office.cloud.recovery import (
+        LibraryV1,
+        SealedLibraryV1,
+        frozen_library,
+        history_digest,
+        verify_restore,
+    )
     from ithute_office.cloud.store import VersionStore, register_versions
     from .office_seed import stage
     from .rehearse import disposable
@@ -60,6 +66,10 @@ def run():
                     )
                     assert store.write(db, scope, request)["revision"] == previous + 1
 
+        # Model a separately retained digest captured before the incident.
+        with frozen_library(source) as (_, rows):
+            seal = SealedLibraryV1(approval, history_digest(approval, rows))
+
         def apply(db, manifest=approval, reviewed=bindings, reader=decrypt):
             return stage(db, source, manifest, reviewed, reader, apply=True)
 
@@ -103,12 +113,17 @@ def run():
             assert db.scalar(total) == 0
             assert apply(db) == dict(source=6, matched=0, inserted=6)
             db.rollback()
+        with target.begin() as db:
+            assert stage(db, source, seal, bindings, decrypt) == dict(
+                source=6, matched=0, inserted=0
+            )
+            assert db.scalar(total) == 0
         gate = Barrier(2)
 
         def concurrent(_):
             with target.begin() as db:
                 gate.wait(timeout=10)
-                return apply(db)["inserted"]
+                return apply(db, seal)["inserted"]
 
         with ThreadPoolExecutor(2) as workers:
             assert sorted(workers.map(concurrent, range(2))) == [0, 6]
@@ -126,8 +141,12 @@ def run():
             assert verify_restore(source, engine, approval) == dict(
                 owners=2, documents=2, revisions=6
             )
+            assert verify_restore(source, engine, seal) == dict(
+                owners=2, documents=2, revisions=6
+            )
             with engine.begin() as db:
                 assert apply(db) == dict(source=6, matched=6, inserted=0)
+                assert apply(db, seal) == dict(source=6, matched=6, inserted=0)
             with Session(engine) as db:
                 for scope, key, rev, kind in approval.retained():
                     address = next(entry[2] for entry in bindings if entry[0] == scope)
@@ -147,6 +166,37 @@ def run():
                         assert page["cells"] == {"A1": "Private"}
                     else:
                         assert page["text"] == str(rev - 1)
+        # Replace one revision with valid ciphertext from the other owner
+        # in both disposable snapshots. Identity and shape still match.
+        with source.begin() as db:
+            foreign = db.execute(
+                select(table.c.title, table.c.payload).where(table.c.owner == other)
+            ).one()
+        altered = (
+            table.update()
+            .where(table.c.owner == owner, table.c.revision == 7)
+            .values(title=foreign.title, payload=foreign.payload)
+        )
+        # A concurrent change after validation must not enter the second pass.
+        with frozen_library(source, seal=seal) as (_, checked):
+            with source.begin() as db:
+                assert db.execute(altered).rowcount == 1
+            assert history_digest(approval, checked) == seal.digest
+        with restored.begin() as db:
+            assert db.execute(altered).rowcount == 1
+        assert verify_restore(source, restored, approval)["revisions"] == 6
+        reject(lambda: verify_restore(source, restored, seal))
+        reject(lambda: verify_restore(source, target, seal))
+        with restored.begin() as db:
+            calls = []
+
+            def observe(value):
+                calls.append(True)
+                return decrypt(value)
+
+            reject(lambda: apply(db, seal, reader=observe))
+            assert not calls and db.scalar(total) == 6
+        reject(lambda: verify_restore(target, restored, seal))
         for engine in (source, target, restored):
             engine.dispose()
     print(

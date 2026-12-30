@@ -2,6 +2,9 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
 from itertools import zip_longest
 import re
 
@@ -48,6 +51,50 @@ class LibraryV1:
                 yield owner, document, revision, kind
 
 
+@dataclass(frozen=True, repr=False)
+class SealedLibraryV1:
+    """Externally reviewed heads and a digest of the original encrypted history."""
+
+    library: LibraryV1
+    digest: str
+
+    def validate(self):
+        if (
+            type(self.library) is not LibraryV1
+            or type(self.digest) is not str
+            or not re.fullmatch("[0-9a-f]{64}", self.digest)
+        ):
+            raise ValueError("Expected a reviewed Office history digest")
+        self.library.expected()
+
+
+def history_digest(library, rows):
+    """Stream retained rows in C order. Never use a suspect copy as its own proof."""
+    if type(library) is not LibraryV1:
+        raise ValueError("Expected a version 1 library")
+    library.expected()
+    digest = sha256(b"ithute.office.history.v1\n")
+    for key, row in zip_longest(library.retained(), rows):
+        if (
+            key is None
+            or row is None
+            or len(row) != 7
+            or tuple(row[:4]) != key
+            or type(row[2]) is not int
+            or type(row[4]) is not datetime
+            or row[4].utcoffset() is None
+            or not all(type(value) is str and value.strip() for value in row[5:])
+        ):
+            raise ValueError("Incomplete Office evidence")
+        created = row[4].astimezone(timezone.utc).isoformat(timespec="microseconds")
+        record = [*key, created, row[5], row[6]]
+        digest.update(
+            json.dumps(record, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        )
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
 def checked_versions(db):
     """Check a locked Office-only relation before any recovery operations."""
     catalog = inspect(db)
@@ -90,7 +137,7 @@ def version_rows(db, table):
 
 
 @contextmanager
-def frozen_library(engine):
+def frozen_library(engine, *, seal=None):
     if engine.dialect.name != "postgresql":
         raise ValueError("Dedicated PostgreSQL snapshots required")
     with engine.connect() as db, db.begin():
@@ -101,6 +148,15 @@ def frozen_library(engine):
         )
         table = checked_versions(db)
         name = db.scalar(text("SELECT current_database()"))
+        if seal is not None:
+            if type(seal) is not SealedLibraryV1:
+                raise ValueError("Invalid Office evidence")
+            seal.validate()
+            # Check the entire snapshot before making any row available to a
+            # destination decoder. The second cursor sees the same MVCC snapshot.
+            with version_rows(db, table) as evidence:
+                if history_digest(seal.library, evidence) != seal.digest:
+                    raise ValueError("Office history differs from reviewed evidence")
         with version_rows(db, table) as rows:
             yield name, rows
 
@@ -122,14 +178,18 @@ def compare_versions(expected, before, after):
     return count
 
 
-def verify_restore(source, restored, approved: LibraryV1):
+def verify_restore(source, restored, approved: LibraryV1 | SealedLibraryV1):
     """Compare retained ciphertext before providing keys or opening the library."""
+    seal = approved if type(approved) is SealedLibraryV1 else None
+    if seal is not None:
+        seal.validate()
+        approved = seal.library
     if type(approved) is not LibraryV1 or source is restored:
         raise ValueError("Distinct snapshots and a v1 manifest required")
     owners = approved.expected()
-    with frozen_library(source) as (origin, before), frozen_library(restored) as (
-        target,
-        after,
+    with (
+        frozen_library(source, seal=seal) as (origin, before),
+        frozen_library(restored) as (target, after),
     ):
         if origin == target:
             raise ValueError("Use separately named disposable databases")
