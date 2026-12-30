@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def run():
@@ -20,7 +20,7 @@ def run():
     from ithute_customer_operations.desk import CustomerDesk
     from .rehearse import disposable
     from .support_thread_seed import ScopeV1, snapshot, stage
-    from .test_customer_profile_seed import reject
+    from .test_customer_profile_seed import check_provenance, reject
 
     tenant, other, ticket, user, staff, public, internal, operator = [
         uuid4() for _ in range(8)
@@ -145,6 +145,21 @@ def run():
         audit = m.AuditLog.__table__
         with target.connect() as db:
             tx = db.begin()
+            reject(lambda: stage(db, batch, scope, apply=True, operator=UUID(int=0)))
+            reject(lambda: stage(db, batch, scope, apply=True, operator=staff))
+            with db.begin_nested() as orphan:
+                db.execute(
+                    audit.insert().values(
+                        tenant_id=tenant,
+                        actor_user_id=operator,
+                        action="support.thread.seed.v1",
+                        resource_type="support_ticket",
+                        resource_id=str(ticket),
+                    )
+                )
+                reject(lambda: stage(db, batch, scope))
+                reject(lambda: stage(db, batch, scope, apply=True, operator=operator))
+                orphan.rollback()
             reject(lambda: stage(db, batch, scope, apply=True))
             plan = stage(db, batch, scope)
             assert plan == dict(
@@ -236,6 +251,19 @@ def run():
 
         def verify(engine):
             with engine.begin() as db:
+                check_provenance(
+                    db,
+                    audit,
+                    lambda: stage(db, batch, scope),
+                    lambda: stage(db, batch, scope, apply=True, operator=operator),
+                    blocked_actor=staff,
+                )
+                with db.begin_nested() as simulated:
+                    db.execute(accounts.update().values(permissions=["support.manage"]))
+                    reject(
+                        lambda: stage(db, batch, scope, apply=True, operator=operator)
+                    )
+                    simulated.rollback()
                 assert stage(db, batch, scope, apply=True, operator=operator)[
                     "matching"
                 ]

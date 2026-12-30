@@ -9,6 +9,7 @@ from ithute_customer_operations.storage import Account, CustomerProfile, AuditLo
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import deployment
 
+from .customer_history import require_events
 from .customer_source import PROFILE, require_source
 
 
@@ -38,7 +39,7 @@ def allowlist(pairs):
     if not pairs or any(
         not isinstance(p, tuple)
         or len(p) != 2
-        or not all(isinstance(v, UUID) for v in p)
+        or not all(isinstance(v, UUID) and v.int for v in p)
         for p in pairs
     ):
         raise ValueError("Expected explicit tenant and profile UUID pairs")
@@ -83,7 +84,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         or not isinstance(batch, BatchV1)
         or not isinstance(batch.rows, tuple)
         or not all(isinstance(p, ProfileV1) for p in batch.rows)
-        or (apply and not isinstance(operator, UUID))
+        or (apply and (not isinstance(operator, UUID) or not operator.int))
     ):
         raise ValueError(
             "Explicit transaction, v1 profiles and apply operator required"
@@ -148,6 +149,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
             ):
                 raise ValueError("Existing profile or owner differs")
             seen.add(found.tenant_id)
+        require_events(read, "profile.seed.v1", "customer_profile", scope, seen)
         return seen
 
     present = compare()

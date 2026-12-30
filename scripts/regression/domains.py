@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from ithute_shared import ProductSession
 from ithute_domains import create_app
 from ithute_domains.service import Domains, Package, RegistrarReceipt, reconcile_order
-from ithute_domains.storage import initialize, Account, Domain, Audit
+from ithute_domains.storage import initialize, Account, Domain, Audit, DomainOrder
 
 
 def run():
@@ -137,7 +137,27 @@ def run():
             else:
                 raise AssertionError("Accepted mismatched or stale receipt")
 
+        def altered(change):
+            with sessions() as db:
+                order = db.get(DomainOrder, receipt.order_id)
+                events = db.scalars(select(Audit).filter_by(resource=order.id)).all()
+                change(db, order, events)
+                db.flush()
+                try:
+                    reconcile_order(db, tenant, operator, receipt)
+                except HTTPException as exc:
+                    assert exc.status_code == 409
+                else:
+                    raise AssertionError("Incomplete registrar history accepted")
+                db.rollback()
+
+        altered(lambda db, row, events: setattr(events[0], "actor", uuid4()))
+        altered(lambda db, row, events: setattr(events[0], "details", {}))
+        altered(
+            lambda db, row, events: setattr(row, "provider_order_id", receipt.reference)
+        )
         refuse(404, tenant_id=tenants[2])
+        refuse(422, years=True)
         refuse(409, domain_name="other.invalid")
         refuse(409, operation="renew")
         refuse(422, reference="bad reference")
@@ -147,11 +167,69 @@ def run():
             )
             db.rollback()
         assert client.get(orders).json()[0]["status"] == "pending"
-        assert apply(receipt) == "processing"
+        with sessions() as db:
+            terminal_receipt = replace(receipt, status="failed")
+            for _ in range(2):
+                assert (
+                    reconcile_order(db, tenant, operator, terminal_receipt)["status"]
+                    == "failed"
+                )
+            db.rollback()
+        for _ in range(2):
+            assert apply(receipt) == "processing"
+        altered(lambda db, row, events: setattr(row, "provider_order_id", None))
+        altered(lambda db, row, events: setattr(row, "response_json", "{}"))
         refuse(409, reference="sample-2")
         receipt = replace(receipt, status="completed")
         with ThreadPoolExecutor(2) as pool:
             assert list(pool.map(apply, [receipt] * 2)) == ["completed"] * 2
+
+        def terminal(events):
+            return next(e for e in events if e.details.get("status") == "completed")
+
+        def duplicate(db, row, events):
+            event = terminal(events)
+            db.add(
+                Audit(
+                    tenant_id=tenant,
+                    resource=row.id,
+                    actor=event.actor,
+                    action=event.action,
+                    details=event.details,
+                )
+            )
+
+        altered(lambda db, row, events: db.delete(terminal(events)))
+        altered(
+            lambda db, row, events: setattr(terminal(events), "tenant_id", tenants[2])
+        )
+        altered(
+            lambda db, row, events: setattr(
+                terminal(events), "details", {"status": "completed"}
+            )
+        )
+        altered(duplicate)
+        altered(
+            lambda db, row, events: db.delete(
+                next(e for e in events if e.details.get("status") == "processing")
+            )
+        )
+        # Legacy receipts remain readable and do not acquire new audit events.
+        with sessions() as db:
+            events = db.scalars(
+                select(Audit).filter_by(resource=receipt.order_id)
+            ).all()
+            for event in events:
+                if event.action == "domain.order.status":
+                    event.details = {
+                        k: v for k, v in event.details.items() if k != "previous_status"
+                    }
+            db.flush()
+            assert (
+                reconcile_order(db, tenant, operator, receipt)["status"] == "completed"
+            )
+            assert not db.new
+            db.rollback()
         refuse(409, status="failed")
         assert client.get(orders).json()[0]["status"] == "completed"
         assert client.get(prefix + "/claims").json() == []

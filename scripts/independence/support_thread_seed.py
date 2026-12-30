@@ -7,8 +7,9 @@ from uuid import UUID
 from sqlalchemy import or_, select, text
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import accounts, deployment
+from ithute_shared.login.storage import deployment
 
+from .customer_history import require_events, require_inactive
 from .customer_source import THREAD, require_source
 
 
@@ -21,12 +22,12 @@ class ScopeV1:
     internal: tuple[UUID, ...]
 
     def validate(self):
-        if not isinstance(self.tenant, UUID) or not isinstance(self.ticket, UUID):
+        if not all(isinstance(k, UUID) and k.int for k in (self.tenant, self.ticket)):
             raise ValueError("Expected tenant and ticket UUIDs")
         for values in (self.actors, self.messages, self.internal):
             if (
                 not isinstance(values, tuple)
-                or not all(isinstance(key, UUID) for key in values)
+                or not all(isinstance(key, UUID) and key.int for key in values)
                 or len(values) != len(set(values))
             ):
                 raise ValueError("Duplicate or invalid dependency")
@@ -161,10 +162,12 @@ def stage(db, batch, scope, *, apply=False, operator=None):
     if (
         not db.in_transaction()
         or type(apply) is not bool
-        or (apply and not isinstance(operator, UUID))
+        or (apply and (not isinstance(operator, UUID) or not operator.int))
     ):
         raise ValueError("Explicit target transaction and apply operator required")
     validate(scope, batch)
+    if apply and operator in scope.actors:
+        raise ValueError("Separate import operator required")
 
     def read(query):
         return db.execute(query.with_for_update() if apply else query)
@@ -184,18 +187,7 @@ def stage(db, batch, scope, *, apply=False, operator=None):
         select(m.Account.tenant_id).where(m.Account.tenant_id == scope.tenant)
     ).scalar_one_or_none():
         raise ValueError("Missing local product account")
-    users = set(map(str, scope.actors))
-    found = read(
-        select(accounts.c.subject)
-        .where(
-            accounts.c.tenant == str(scope.tenant),
-            accounts.c.subject.in_(users),
-            accounts.c.active.is_(False),
-        )
-        .order_by(accounts.c.subject)
-    )
-    if set(found.scalars()) != users:
-        raise ValueError("Missing inactive local actor")
+    require_inactive(read, scope.tenant, scope.actors)
 
     tickets = m.SupportTicket.__table__
     messages = m.SupportTicketMessage.__table__
@@ -219,6 +211,14 @@ def stage(db, batch, scope, *, apply=False, operator=None):
             )
             .order_by(messages.c.id)
         ).all()
+        require_events(
+            read,
+            "support.thread.seed.v1",
+            "support_ticket",
+            {scope.tenant: scope.ticket},
+            {scope.tenant} if stored else set(),
+            participants=scope.actors,
+        )
         if not stored and not children:
             return False
         if (

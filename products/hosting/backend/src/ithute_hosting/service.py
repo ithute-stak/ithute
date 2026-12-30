@@ -15,6 +15,7 @@ from .metering import database_decision, hosting_usage, plan_meter, project_usag
 from .projects import Projects
 from .storage import (
     HOSTING_RULES_VERSION,
+    Account,
     Audit,
     HostingDatabase,
     HostingProject,
@@ -268,9 +269,90 @@ class ProvisionReceipt:
     hostname: str | None = None
 
 
+def _check_provision_history(db, row, outcome):
+    """Bind an initial result to its original reservation and current placement."""
+    conflict = HTTPException(409, "Reservation history requires reconciliation")
+    events = db.scalars(
+        select(Audit)
+        .where(
+            Audit.tenant_id == row.tenant_id,
+            Audit.resource == "hosting_database",
+            Audit.resource_id == row.id,
+        )
+        .limit(3)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    created = [event for event in events if event.action == "hosting.database.create"]
+    if len(created) != 1 or created[0].actor != row.created_by_user_id:
+        raise conflict
+    try:
+        details = json.loads(created[0].details)
+    except (ValueError, TypeError):
+        raise conflict from None
+    if not isinstance(details, dict) or any(
+        field not in details or details[field] != value
+        for field, value in {
+            "node_id": str(row.node_id),
+            "project_id": str(row.project_id) if row.project_id else None,
+            "engine": row.engine,
+            "database_name": row.database_name,
+            "storage_mb": row.storage_mb,
+        }.items()
+    ):
+        raise conflict
+    if row.project_id is not None:
+        placement = db.execute(
+            select(HostingProject.node_id)
+            .where(
+                HostingProject.id == row.project_id,
+                HostingProject.tenant_id == row.tenant_id,
+            )
+            .with_for_update()
+        ).one_or_none()
+        # Automatic placement may originally have had no project node.
+        if placement is None or (
+            placement.node_id != row.node_id
+            and (
+                placement.node_id is not None
+                or details.get("placement_mode") != "automatic"
+            )
+        ):
+            raise HTTPException(409, "Project placement changed")
+    if row.pending_encrypted_password is not None:
+        raise conflict
+    if row.status == "queued":
+        if len(events) != 1 or any(
+            value is not None
+            for value in (row.completed_at, row.internal_host, row.failure_message)
+        ):
+            raise conflict
+        return
+    results = [
+        event for event in events if event.action == "hosting.database." + outcome
+    ]
+    failure = "Provisioning failed" if outcome == "failed" else None
+    if (
+        len(events) != 2
+        or len(results) != 1
+        or results[0].details != json.dumps({"node_id": str(row.node_id)})
+        or row.completed_at is None
+        or row.failure_message != failure
+    ):
+        raise conflict
+
+
 def reconcile_provision(db, tenant, actor, receipt: ProvisionReceipt):
     """Record a verified initial provision receipt in the caller's transaction."""
-    if receipt.tenant_id != tenant:
+    if (
+        receipt.tenant_id != tenant
+        or db.scalar(
+            select(Account.tenant_id)
+            .where(Account.tenant_id == tenant)
+            .with_for_update()
+        )
+        != tenant
+    ):
         raise HTTPException(404, "Unknown hosting database")
     row = db.scalar(
         select(HostingDatabase)
@@ -310,10 +392,11 @@ def reconcile_provision(db, tenant, actor, receipt: ProvisionReceipt):
     ):
         raise HTTPException(422, "Invalid provision receipt")
     outcome = "ready" if receipt.ready else "failed"
-    if row.status == outcome and row.internal_host == host:
-        return outcome
-    if row.status != "queued":
+    if row.status != "queued" and (row.status != outcome or row.internal_host != host):
         raise HTTPException(409, "Provision outcome already recorded")
+    _check_provision_history(db, row, outcome)
+    if row.status == outcome:
+        return outcome
     row.status = outcome
     row.internal_host = host
     row.completed_at = datetime.now(timezone.utc)

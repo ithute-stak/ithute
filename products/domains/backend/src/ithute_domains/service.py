@@ -148,6 +148,71 @@ class RegistrarReceipt:
     status: str
 
 
+def _check_order_history(db, row):
+    """Validate the local request and receipt trail before advancing or replaying."""
+    conflict = HTTPException(409, "Order history requires reconciliation")
+    events = db.scalars(
+        select(m.Audit)
+        .where(m.Audit.tenant_id == row.tenant_id, m.Audit.resource == row.id)
+        .limit(4)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    created = [event for event in events if event.action == "domain.order.create"]
+    states = [event for event in events if event.action == "domain.order.status"]
+    if (
+        len(created) != 1
+        or len(states) + 1 != len(events)
+        or created[0].actor != row.created_by_user_id
+        or created[0].details
+        != {"operation": row.operation, "domain": row.domain_name, "years": row.years}
+        or type(created[0].details["years"]) is not int
+    ):
+        raise conflict
+    if row.status == "pending":
+        if states or row.provider != "manual" or row.provider_order_id is not None:
+            raise conflict
+        return
+
+    # Direct terminal receipts are legal. Older events predate the predecessor
+    # field, so verify their visible transitions without rewriting them.
+    if not row.provider_order_id or len(states) not in (1, 2):
+        raise conflict
+    try:
+        recorded = json.loads(row.response_json)
+    except (TypeError, ValueError):
+        raise conflict from None
+    if (
+        not isinstance(recorded, dict)
+        or recorded.get("receipt_recorded") is not True
+        or recorded.get("registrar_automation") is not False
+    ):
+        raise conflict
+
+    def matches(event, status, previous):
+        data = event.details
+        return (
+            isinstance(data, dict)
+            and data.get("status") == status
+            and data.get("provider") == row.provider
+            and data.get("previous_status", previous) == previous
+        )
+
+    if len(states) == 1:
+        if not matches(states[0], row.status, "pending"):
+            raise conflict
+    else:
+        processing = [e for e in states if matches(e, "processing", "pending")]
+        terminal = [e for e in states if matches(e, row.status, "processing")]
+        if (
+            row.status == "processing"
+            or len(processing) != 1
+            or len(terminal) != 1
+            or processing[0].created_at > terminal[0].created_at
+        ):
+            raise conflict
+
+
 def reconcile_order(db, tenant, operator, receipt: RegistrarReceipt):
     """Accept a verified adapter receipt only. Never submit an order or alter DNS."""
     if receipt.tenant_id != tenant:
@@ -170,6 +235,8 @@ def reconcile_order(db, tenant, operator, receipt: RegistrarReceipt):
     )
     if not row:
         raise HTTPException(404, "Unknown domain order")
+    if type(receipt.years) is not int:
+        raise HTTPException(422, "Invalid registrar duration")
     if (row.domain_name, row.operation, row.years) != (
         receipt.domain_name,
         receipt.operation,
@@ -194,6 +261,7 @@ def reconcile_order(db, tenant, operator, receipt: RegistrarReceipt):
     )
     if reused:
         raise HTTPException(409, "Registrar reference already recorded")
+    _check_order_history(db, row)
     if row.provider_order_id:
         if (row.provider, row.provider_order_id) != (
             receipt.provider,
@@ -204,6 +272,7 @@ def reconcile_order(db, tenant, operator, receipt: RegistrarReceipt):
             return _out(row)
     if row.status not in ("pending", "processing"):
         raise HTTPException(409, "Final order cannot be changed")
+    previous = row.status
     row.status = receipt.status
     row.provider = receipt.provider
     row.provider_order_id = receipt.reference
@@ -216,7 +285,7 @@ def reconcile_order(db, tenant, operator, receipt: RegistrarReceipt):
         operator,
         "domain.order.status",
         row,
-        {"status": row.status, "provider": row.provider},
+        {"status": row.status, "provider": row.provider, "previous_status": previous},
     )
     db.flush()
     return _out(row)

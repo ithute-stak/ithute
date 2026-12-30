@@ -1466,6 +1466,205 @@ def reviewed_retirement(original):
     return reopen
 
 
+def reviewed_domains(original):
+    """Reopen the local draft and registrar history without DNS or registration."""
+    from dataclasses import replace
+    from time import time
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from ithute_shared import ProductSession
+    from ithute_domains import create_app
+    from ithute_domains.service import Domains, RegistrarReceipt, reconcile_order
+    from ithute_domains.storage import Account, Audit, Domain, DomainOrder
+
+    with sessionmaker(original)() as db:
+        row = db.scalars(select(DomainOrder)).one()
+        tenant, subject = row.tenant_id, row.created_by_user_id
+        other = db.scalar(select(Account.tenant_id).where(Account.tenant_id != tenant))
+        domain_id = db.scalars(select(Domain.id).filter_by(tenant_id=tenant)).one()
+        receipt = RegistrarReceipt(
+            tenant,
+            row.id,
+            "disposable.invalid",
+            "register",
+            1,
+            "fixture",
+            "sample-1",
+            "completed",
+        )
+        events = db.scalars(
+            select(Audit).filter_by(
+                tenant_id=tenant,
+                resource=row.id,
+                action="domain.order.status",
+            )
+        ).all()
+        (event,) = [e for e in events if e.details["status"] == "completed"]
+        operator, audit_id = SimpleNamespace(id=event.actor), event.id
+
+    def offline(*_):
+        raise AssertionError("No provider or DNS requests during offline review")
+
+    async def verify(token):
+        rights = frozenset() if token == "denied" else frozenset({"dns.read"})
+        org = other if token == "other" else tenant
+        return ProductSession(
+            "domains", str(subject), str(org), rights, int(time()) + 120
+        )
+
+    def read(engine):
+        service = Domains(sessionmaker(engine), offline, offline, "mail.invalid")
+        prefix = "/api/v1/domains/tenants/"
+        path = f"/claims/{domain_id}/zone"
+        with TestClient(create_app(verify=verify, service=service)) as client:
+            client.headers["Authorization"] = "Bearer denied"
+            assert client.get(prefix + str(tenant) + path).status_code == 403
+            client.headers["Authorization"] = "Bearer other"
+            assert client.get(prefix + str(other) + path).status_code == 404
+            assert client.get(prefix + str(other) + "/orders").json() == []
+            client.headers["Authorization"] = "Bearer reader"
+            response = client.get(prefix + str(tenant) + path)
+            assert response.status_code == 200
+            zone = response.json()
+            assert zone["published"] is False and zone["revision"] == 2
+            assert zone["rrsets"][0]["ttl"] in (600, 900)
+            (order,) = client.get(prefix + str(tenant) + "/orders").json()
+            assert order["status"] == "completed" and order["id"] == str(
+                receipt.order_id
+            )
+            return zone, order
+
+    expected = read(original)
+
+    def reopen(restored):
+        before = snapshot(restored)
+        sessions = sessionmaker(restored)
+        with sessions.begin() as db:
+            assert (
+                reconcile_order(db, tenant, operator, receipt)["status"] == "completed"
+            )
+        for damaged in (False, True):
+            with sessions() as db:
+                if damaged:
+                    db.delete(db.get(Audit, audit_id))
+                    db.flush()
+                item = receipt if damaged else replace(receipt, reference="different")
+                try:
+                    reconcile_order(db, tenant, operator, item)
+                except HTTPException as exc:
+                    assert exc.status_code == 409
+                else:
+                    raise AssertionError("Conflicting order replay accepted")
+                db.rollback()
+        assert read(restored) == expected
+        assert snapshot(restored) == before
+
+    return reopen
+
+
+def reviewed_hosting(original):
+    """Replay synthetic placement evidence against a separate restored store."""
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from threading import Barrier
+    from fastapi import HTTPException
+    from sqlalchemy.orm import sessionmaker
+    from ithute_hosting.service import Actor, ProvisionReceipt, reconcile_provision
+    from ithute_hosting.storage import Audit, HostingDatabase, HostingProject
+
+    with sessionmaker(original)() as db:
+        row = db.scalars(
+            select(HostingDatabase).where(
+                HostingDatabase.database_name.in_(("test1", "test2")),
+            )
+        ).one()
+        assert row.status == "ready" and row.internal_host == "db.fixture.invalid"
+        operator = Actor(
+            db.scalars(
+                select(Audit.actor).filter_by(
+                    tenant_id=row.tenant_id,
+                    resource_id=row.id,
+                    action="hosting.database.ready",
+                )
+            ).one()
+        )
+        receipt = ProvisionReceipt(
+            row.tenant_id,
+            row.id,
+            row.project_id,
+            row.node_id,
+            row.engine,
+            row.database_name,
+            True,
+            "db.fixture.invalid",
+        )
+        cancelled = db.scalars(
+            select(HostingDatabase).filter_by(
+                tenant_id=row.tenant_id,
+                database_name="cancelme",
+                status="cancelled",
+            )
+        ).one()
+        late = replace(receipt, database_id=cancelled.id, name=cancelled.database_name)
+
+    def reopen(restored):
+        sessions = sessionmaker(restored)
+        before = snapshot(restored)
+        ready = Barrier(2)
+
+        def replay(_):
+            with sessions.begin() as db:
+                ready.wait(timeout=10)
+                return reconcile_provision(db, receipt.tenant_id, operator, receipt)
+
+        with ThreadPoolExecutor(2) as pool:
+            assert list(pool.map(replay, range(2))) == ["ready", "ready"]
+        assert snapshot(restored) == before
+
+        def refuse(db, evidence, code):
+            try:
+                reconcile_provision(db, receipt.tenant_id, operator, evidence)
+            except HTTPException as exc:
+                assert exc.status_code == code
+            else:
+                raise AssertionError("Restored receipt should have been refused")
+
+        with sessions.begin() as db:
+            refuse(db, late, 409)
+            refuse(db, replace(receipt, tenant_id=uuid4()), 404)
+            refuse(db, replace(receipt, hostname="other.invalid"), 409)
+        with sessions() as db:
+            # Prime the identity map before moving the synthetic project.
+            stale = db.get(HostingProject, receipt.project_id)
+            db.execute(
+                HostingProject.__table__.update()
+                .where(
+                    HostingProject.id == receipt.project_id,
+                    HostingProject.tenant_id == receipt.tenant_id,
+                )
+                .values(node_id=uuid4())
+            )
+            assert stale.node_id == receipt.node_id
+            refuse(db, receipt, 409)
+            db.rollback()
+        with sessions() as db:
+            result = db.scalars(
+                select(Audit).filter_by(
+                    resource_id=receipt.database_id,
+                    action="hosting.database.ready",
+                )
+            ).one()
+            result.details = "{}"
+            db.flush()
+            refuse(db, receipt, 409)
+            db.rollback()
+        assert snapshot(restored) == before
+
+    return reopen
+
+
 def native(product, fresh, run):
     """Run the existing synthetic regression in a separate product process."""
     root = Path(__file__).resolve().parents[2]
@@ -1502,6 +1701,8 @@ def native(product, fresh, run):
             "business_documents": seed_delivery,
             "operations": reviewed_incident,
             "hardware": reviewed_retirement,
+            "hosting": reviewed_hosting,
+            "domains": reviewed_domains,
         }
         if product in reopen_checks:
             previous = sys.path[:]

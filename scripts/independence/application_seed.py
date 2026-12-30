@@ -8,8 +8,9 @@ from sqlalchemy import select, text
 
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import accounts, deployment
+from ithute_shared.login.storage import deployment
 
+from .customer_history import require_events, require_inactive
 from .customer_source import APPLICATION, require_source
 
 
@@ -115,14 +116,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         != tenant
     ):
         raise ValueError("Missing customer account")
-    if read(
-        select(accounts.c.subject).where(
-            accounts.c.tenant == str(tenant),
-            accounts.c.subject == str(batch.applicant),
-            accounts.c.active.is_(False),
-        )
-    ).scalars().all() != [str(batch.applicant)]:
-        raise ValueError("Expected an inactive local applicant")
+    require_inactive(read, tenant, (batch.applicant,))
     if (
         read(
             select(m.CustomerProfile.id).where(m.CustomerProfile.tenant_id == tenant)
@@ -156,6 +150,14 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         )
         if row is not None and dict(row) != values:
             raise ValueError("Existing application conflict")
+        require_events(
+            read,
+            "seed.application.pending.v1",
+            "application",
+            {tenant: tenant},
+            {tenant} if row is not None else set(),
+            participants=(batch.applicant,),
+        )
         return row is not None
 
     existing = matches()

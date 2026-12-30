@@ -374,6 +374,14 @@ At af68bee GitHub verified 16 workflows and 20 architecture jobs including 15 Ha
 
 At b876d51 an extra request in the restored database with another snapshot but the same tenant, queue ID and time could reuse a legacy request event. In the disposable regression, reconciliation now requires a single request matching that event in each database and verifies the approved snapshot, requester and action. An ambiguous restored request and a separately mutated copy of the frozen source were rejected. A second tenant or another time did not interfere. Local Mail Operations unit tests and the offline decision rehearsal passed, including rollback, competing restorers and replay while the provider was unavailable. No delivery or deletion was attempted. Independent approval provenance, historic authority and actual transport outcomes remain unresolved.
 
+## Phases 70 and 71 · Verify restored receipts and customer import evidence
+
+At 0ae5a28 GitHub passed 16 workflows and 20 architecture jobs. Both authentication modes checked 196 audience pairs and the protected run checked 14 MFA flows. The local offline Mail Operations fixture separately verified that a legacy request cannot justify decisions for two simultaneous snapshots.
+
+Reproduced acceptance of a Hosting receipt after changed placement, a Domains receipt with a different creator in the audit, and three Customer Operations retries without their seed evidence. The corrected [receipt drills](ISOLATED_OPERATIONS.md#reopen-placed-reservations-and-domain-orders) passed on synthetic PostgreSQL, including concurrent replay, quota and cancellation races, draft review with a read-only grant, missing history and tenant denial. The [three customer imports](PHASE_71_SEEDS.md#customer-operations-destination-evidence) passed the audit challenges before and after restore.
+
+Local checks covered 14 common restores and 13 product restores, eight business import modules, both 196-pair login runs, 14 MFA flows, ten API scope checks and the offline queue exercise. Local unit results across shared and product backends were 309 passed and 71 skipped. The 69 Accounting database cases require PostgreSQL with btree_gist and two iMail cases require Dovecot. The local FastAPI TestClient deprecation warning remains. Check the new head separately. No external registration, live placement, delivery, migration or activation.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

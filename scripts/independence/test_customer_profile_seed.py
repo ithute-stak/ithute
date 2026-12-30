@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import tomllib
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def reject(call):
@@ -13,6 +13,32 @@ def reject(call):
     except ValueError:
         return
     raise AssertionError("Expected rejection")
+
+
+def check_provenance(db, audit, preview, apply, *, blocked_actor=None):
+    """Neither a dry run nor a retry may silently accept missing evidence."""
+    from sqlalchemy import select
+
+    row = dict(db.execute(select(audit).limit(1)).mappings().one())
+    duplicate = dict(row, id=uuid4())
+    for drift in (
+        audit.delete().where(audit.c.id == row["id"]),
+        audit.insert().values(**duplicate),
+        audit.update().values(actor_user_id=UUID(int=0)),
+        audit.update().values(resource_type="different"),
+        audit.update().values(action="different"),
+    ):
+        with db.begin_nested() as simulated:
+            db.execute(drift)
+            reject(preview)
+            reject(apply)
+            simulated.rollback()
+    if blocked_actor:
+        with db.begin_nested() as simulated:
+            db.execute(audit.update().values(actor_user_id=blocked_actor))
+            reject(preview)
+            reject(apply)
+            simulated.rollback()
 
 
 def run():
@@ -117,6 +143,22 @@ def run():
             )
         with target.connect() as db:
             tx = db.begin()
+            reject(lambda: stage(db, batch, selected, apply=True, operator=UUID(int=0)))
+            with db.begin_nested() as orphan:
+                db.execute(
+                    audit.insert().values(
+                        tenant_id=selected[0][0],
+                        actor_user_id=operator,
+                        action="profile.seed.v1",
+                        resource_type="customer_profile",
+                        resource_id=str(selected[0][1]),
+                    )
+                )
+                reject(lambda: stage(db, batch, selected))
+                reject(
+                    lambda: stage(db, batch, selected, apply=True, operator=operator)
+                )
+                orphan.rollback()
             reject(lambda: stage(db, batch, selected, apply=True))
             reject(lambda: stage(db, batch, selected[::-1][:1]))
             reject(lambda: stage(db, batch, selected, apply="yes", operator=operator))
@@ -169,6 +211,12 @@ def run():
 
         def verify(engine):
             with engine.begin() as db:
+                check_provenance(
+                    db,
+                    audit,
+                    lambda: stage(db, batch, selected),
+                    lambda: stage(db, batch, selected, apply=True, operator=operator),
+                )
                 assert (
                     stage(db, batch, selected, apply=True, operator=operator)[
                         "matching"

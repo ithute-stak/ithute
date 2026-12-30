@@ -48,6 +48,12 @@ All three v1 readers acquire access-share locks in their read-only snapshot tran
 
 Run the three commands below separately. Each disposable fixture rejects row security and a missing uniqueness guarantee. Support also rejects an unvalidated parent relationship. Pending applications require an active original user and membership created at the same transaction timestamp as the tenant in the host signup flow. Additional administrators still block import even when inactive. Historical records with different timestamps need independent evidence. User status and creation time are checked in place without copying credentials, identifiers from other identity systems or account data to the target.
 
+## Customer Operations destination evidence
+
+Run each of the three explicit Customer Operations tests below. On the initial target and on the restored copy, require one matching seed event per staged resource and none for resources still absent. Check the recorded tenant, action, resource type, resource ID and nonzero operator. An orphan event, duplicate or matching row with no import evidence requires manual review. Do not create a replacement event or modify existing data to pass a retry.
+
+For pending applications and support threads, all mapped subjects must be inactive with empty permissions. Reject a participating actor as the import operator. These checks establish local consistency only. An operator UUID cannot prove authority. Keep independent operator approval and original staff and applicant mappings outside the repository.
+
 ## Customer Operations profiles v1
 
 Run `python -m scripts.independence.test_customer_profile_seed` from the repository root with the shared and Customer Operations backends installed and PostgreSQL tools on PATH. Run this separately from unittest discovery. It creates a disposable cluster and never takes a source URL. Local checks used two selected synthetic profiles out of three. The test exercises dry-run, missing dependencies, scope and owner mismatch, conflicts, identical replay, concurrent insert, explicit rollback and restoration of a committed database into a separate target. It rechecks every profile column, inactive status and two audit records after restore.

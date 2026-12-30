@@ -172,6 +172,37 @@ def run():
         with sessions.begin() as db:
             return reconcile_provision(db, tenant, operator, outcome)
 
+    def refuse_change(change):
+        with sessions() as db:
+            change(db)
+            db.flush()
+            try:
+                reconcile_provision(db, tenant, operator, receipt)
+            except HTTPException as exc:
+                assert exc.status_code == 409
+            else:
+                raise AssertionError("Unreconciled provision history was accepted")
+            db.rollback()
+
+    def event(db, action):
+        return db.scalars(
+            select(Audit).where(
+                Audit.resource_id == receipt.database_id,
+                Audit.action == "hosting.database." + action,
+            )
+        ).one()
+
+    refuse_change(lambda db: setattr(db.get(HostingProject, key), "node_id", uuid4()))
+    refuse_change(
+        lambda db: setattr(
+            db.get(HostingDatabase, receipt.database_id),
+            "internal_host",
+            "prior.invalid",
+        )
+    )
+    refuse_change(lambda db: setattr(event(db, "create"), "details", "{}"))
+    refuse_change(lambda db: setattr(event(db, "create"), "actor", uuid4()))
+    refuse_change(lambda db: setattr(event(db, "create"), "tenant_id", second))
     for code, change in [
         (404, dict(tenant_id=second)),
         (409, dict(node_id=uuid4())),
@@ -192,8 +223,37 @@ def run():
             )
             == "failed"
         )
+        assert (
+            reconcile_provision(
+                db, tenant, operator, replace(receipt, ready=False, hostname=None)
+            )
+            == "failed"
+        )
         db.rollback()
     assert race(lambda _: record(receipt)) == ["ready", "ready"]
+    refuse_change(lambda db: db.delete(event(db, "ready")))
+    refuse_change(lambda db: setattr(event(db, "ready"), "details", "{}"))
+    refuse_change(lambda db: setattr(db.get(HostingProject, key), "node_id", uuid4()))
+    refuse_change(
+        lambda db: setattr(
+            db.get(HostingDatabase, receipt.database_id), "completed_at", None
+        )
+    )
+
+    def duplicate(db):
+        existing = event(db, "ready")
+        db.add(
+            Audit(
+                tenant_id=tenant,
+                actor=operator.id,
+                action=existing.action,
+                resource=existing.resource,
+                resource_id=existing.resource_id,
+                details=existing.details,
+            )
+        )
+
+    refuse_change(duplicate)
     try:
         record(replace(receipt, ready=False, hostname=None))
     except HTTPException as exc:
