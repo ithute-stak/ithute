@@ -507,6 +507,14 @@ A second disposable connection could insert another deployment during six more i
 
 Local verification passed all twelve business-data rehearsals, 13 native restores, 14 common restores, both authentication modes, 14 MFA flows and provider isolation. The shared and product suites passed 330 tests with 69 Accounting database cases and two Dovecot cases skipped locally. The PostgreSQL extension and Dovecot checks require CI. Starlette and Redis deprecations remain.
 
+## Phase 71 corporate chart projection and restricted recovery
+
+The complete legacy account code is the original key. No tenant or account UUID exists on gl_accounts. The adapter now checks the reviewed company and code-to-UUID mapping against a frozen, unused corporate chart. Its synthetic PostgreSQL projection passed unchanged replay, foreign ownership, conflicting code, extra or inactive account, history, foreign key and row visibility cases. It preserved the original account classifications and matched the audit entries after a dump and restore. Independent evidence of company ownership is still required. See PHASE_71_SEEDS.md.
+
+The restricted Accounting comparison can now validate each reader's accounts against separate company digests. Unit tests reject missing parents, cycles, cross-company parents, stale classifications and incomplete company evidence. The full PostgreSQL job must separately confirm the owner-only stage, rollback and concurrent import, restored audit replay and rejection of a hidden clerk chart. Its btree_gist extension is unavailable in the local fixture.
+
+At 6c9e61e all 16 workflows and 20 architecture jobs passed, including the 1,168 backend regressions, 18 native Flutter and 117 Chrome tests. The local Accounting revision passed 334 shared and product cases with 70 full Accounting cases and two Dovecot cases requiring CI. Thirteen explicit business seed modules, 13 native restores, 14 common restores, both 196-pair authentication modes and isolated security checks passed locally. Deprecation warnings remain.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

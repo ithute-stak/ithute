@@ -403,3 +403,11 @@ The test creates ephemeral keys, rejects substituted identities, routes and cont
 ## Billing plan comparison
 
 With `billing.read`, choose **Compare plans** in the standalone Billing screen. The tenant-scoped GET endpoint `plan-comparison` applies one usage reading to the public catalog, excluding retired, legacy, inactive, hidden and tenant-specific effective plans. The server uses the existing allowance and overage rules. An unpriced excess is reported as above the allowance. Inspect the named resources before making decisions. This comparison does not quote a price, establish eligibility, change a subscription or capture billable usage. A missing or malformed reading must clear prior results. Use the disposable Billing regression to compare two tenants, failed meters, concurrent reads and an invalid catalog entry.
+
+## Reconcile every Accounting chart after restore
+
+Use `ithute_accounting.persistence.chart_recovery.review_charts` on a frozen disposable source under its unprivileged maintenance login. Review the company metadata, number of accounts and versioned digests independently. Retain them privately alongside the journal and grant inventories for that same recovery point. Do not take the expectations from the restored database.
+
+Run `verify_charts` with the restored maintenance login. It compares all companies, including those without a reader, checks account ancestry and verifies that journal lines have a same-company account. Supply the same approved tuple as `charts=` to `verify_runtime_portfolio` with the restricted login and the approved journals and grants. This adds the chart comparison to each active reader's scoped journal checks. The existing call without that keyword checks journals and boundaries only. Keep companies without active readers separate from verified reader counts. Never create rights to fill a gap.
+
+Reproduce with `bash tests/postgres.sh` in the installed standalone Accounting backend with disposable PostgreSQL and btree_gist. The script uses synthetic accounts, restores a separate database and introduces a restrictive policy hiding one clerk's accounts. Owner reconciliation should still pass but the clerk's missing chart must stop verification. Treat any discrepancy as a reason to keep the restore offline. Comparisons do not prove that the original classifications were correct.

@@ -105,6 +105,74 @@ class PostgresCase(unittest.TestCase):
 
 
 class DatabaseTests(PostgresCase):
+    def test_offline_chart_only_before_grants_and_postings(self):
+        from ithute_accounting.persistence.chart_seed import ChartSeedV1, stage
+        from ithute_accounting.persistence.models import ChartEntry
+
+        company = self.a.company.model_copy(update={"id": uuid4(), "slug": uuid4().hex})
+        bootstrap(Settings(catalog=Catalog(companies=[company]), database_url=self.owner))
+
+        def chart(target):
+            keys = sorted((uuid4(), uuid4()))
+            return ChartSeedV1(target, (
+                ChartEntry(id=keys[0], company_id=target.id, code="100", name="Cash", kind="asset"),
+                ChartEntry(id=keys[1], company_id=target.id, code="200", name="Loans", kind="liability"),
+            ))
+
+        batch = chart(company)
+        approval = batch.review()
+        reference = uuid4()
+        with connect(self.api) as db, self.assertRaises(PermissionError):
+            stage(db, batch, approval, reference, apply=True)
+        with connect(self.owner, maintenance=True) as db:
+            assigned = chart(self.a.company)
+            with self.assertRaises(ValueError):
+                stage(db, assigned, assigned.review(), reference, apply=True)
+            self.assertEqual(stage(db, batch, approval, reference),
+                             dict(source=2, matching=0, inserted=0))
+            with self.assertRaisesRegex(RuntimeError, "caller rollback"):
+                with db.transaction():
+                    self.assertEqual(stage(db, batch, approval, reference, apply=True)["inserted"], 2)
+                    raise RuntimeError("caller rollback")
+            self.assertEqual(stage(db, batch, approval, reference)["matching"], 0)
+            with self.assertRaisesRegex(RuntimeError, "fault rollback"):
+                with db.transaction():
+                    db.execute("ALTER TABLE accounting.accounts DISABLE TRIGGER record_change")
+                    with self.assertRaisesRegex(ValueError, "audit conflicts"):
+                        stage(db, batch, approval, reference, apply=True)
+                    self.assertEqual(stage(db, batch, approval, reference)["matching"], 0)
+                    raise RuntimeError("fault rollback")
+
+        gate = Barrier(2)
+        def compete(_):
+            with connect(self.owner, maintenance=True) as db:
+                gate.wait(timeout=10)
+                return stage(db, batch, approval, reference, apply=True)["inserted"]
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(compete, range(2))), [0, 2])
+        other = company.model_copy(update={"id": uuid4(), "slug": uuid4().hex})
+        bootstrap(Settings(catalog=Catalog(companies=[other]), database_url=self.owner))
+        with connect(self.owner, maintenance=True) as db:
+            unrelated = chart(other)
+            with self.assertRaisesRegex(ValueError, "another company"):
+                stage(db, unrelated, unrelated.review(), reference, apply=True)
+            duplicate_ids = ChartSeedV1(other, tuple(
+                item.model_copy(update={"company_id": other.id}) for item in batch.entries
+            ))
+            with self.assertRaisesRegex(ValueError, "another company"):
+                stage(db, duplicate_ids, duplicate_ids.review(), uuid4(), apply=True)
+            self.assertEqual(stage(db, batch, approval, reference, apply=True),
+                             dict(source=2, matching=2, inserted=0))
+            with self.assertRaises(ValueError):
+                stage(db, batch, approval, uuid4())
+            edited = chart(company)
+            with self.assertRaises(ValueError):
+                stage(db, edited, edited.review(), reference, apply=True)
+            self.assertIsNone(db.execute(
+                "SELECT FROM accounting.memberships WHERE company_id=%s", (company.id,)
+            ).fetchone())
+
     def test_recovery_detects_stale_and_reassigned_grants(self):
         from ithute_accounting.persistence.recovery import GrantReviewV1, verify_grants
 

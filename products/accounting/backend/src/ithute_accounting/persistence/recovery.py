@@ -65,7 +65,7 @@ def verify_grants(url, approved):
 
 
 def require_owner_visibility(db, relation):
-    if relation not in ("memberships", "companies", "journals", "journal_lines"):
+    if relation not in ("memberships", "companies", "journals", "journal_lines", "accounts"):
         raise ValueError("Unexpected Accounting relation")
     # A maintenance login is useful only if this is the original, unfiltered
     # table. An empty result under a restrictive policy is not an inventory.

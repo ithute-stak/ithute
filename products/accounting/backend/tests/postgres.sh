@@ -238,6 +238,31 @@ from ithute_accounting.persistence.journal_recovery import (
 
 source_owner = database({"ACCOUNTING_DATABASE_URL":
     f"postgresql://books_owner@127.0.0.1:{os.environ['PGPORT']}/books_tmp"})
+# Rebuild the synthetic approval only from the original disposable books.
+# An actual import requires the independently retained approval.
+from uuid import UUID
+from ithute_accounting.persistence.database import connect
+from ithute_accounting.persistence.chart_seed import ChartSeedV1, stage
+from ithute_accounting.persistence.models import ChartEntry
+with connect(source_owner, maintenance=True, read_snapshot=True) as source:
+    samples = source.execute("""
+        SELECT DISTINCT company_id,actor FROM accounting.audit
+        WHERE entity='accounts' AND actor LIKE 'chart.v1.%'
+    """).fetchall()
+    assert len(samples) == 1
+    sample_id = samples[0]["company_id"]
+    review_id = UUID(hex=samples[0]["actor"].removeprefix("chart.v1."))
+    seeded_company = Company(**source.execute("""
+        SELECT company_id AS id,slug,name,currency,timezone
+        FROM accounting.companies WHERE company_id=%s
+    """, (sample_id,)).fetchone())
+    batch = ChartSeedV1(seeded_company, tuple(ChartEntry(**row) for row in source.execute(
+        "SELECT * FROM accounting.accounts WHERE company_id=%s ORDER BY id", (sample_id,)
+    )))
+with connect(restored_owner, maintenance=True) as destination:
+    assert stage(destination, batch, batch.review(), review_id, apply=True) == dict(
+        source=2, matching=2, inserted=0)
+print("Offline chart seed replay matched two restored accounts and audit entries")
 portfolio = review_journal_portfolio(source_owner)
 assert len(portfolio) >= 2
 totals = verify_journal_portfolio(restored_owner, portfolio)
@@ -253,13 +278,40 @@ from time import perf_counter
 gaps = classify_reader_gaps(source_owner, portfolio, approved)
 assert classify_reader_gaps(restored_owner, portfolio, approved) == gaps
 assert gaps["inactive_only"] > 0 and gaps["no_memberships"] > 0
+from ithute_accounting.persistence.chart_recovery import review_charts, verify_charts
+charts = review_charts(source_owner)
+chart_counts = verify_charts(restored_owner, charts)
+assert chart_counts["companies"] == len(portfolio) and chart_counts["accounts"] > 0
 started = perf_counter()
-coverage = verify_runtime_portfolio(restored_api, portfolio, approved)
+coverage = verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts)
 print("Accounting reader exclusions", gaps, "runtime ms", round((perf_counter()-started)*1000))
 assert sum(gaps.values()) == coverage["without_reader"]
 assert coverage["verified"] == len({s.company.id for s in active})
 assert coverage["verified"] + coverage["without_reader"] == len(portfolio)
 print("Accounting portfolio", totals, coverage)
+
+# The clerk can still read journal lines if an accounts policy silently
+# conceals their chart. The owner comparison alone would pass.
+from psycopg import sql
+with psycopg.connect(dbname="recovery_tmp") as admin:
+    admin.execute(sql.SQL("""
+        CREATE POLICY synthetic_missing_chart ON accounting.accounts
+        AS RESTRICTIVE FOR SELECT TO books_api
+        USING (current_setting('accounting.subject', true) IS DISTINCT FROM {})
+    """).format(sql.Literal(clerk.subject)))
+try:
+    assert verify_charts(restored_owner, charts) == chart_counts
+    try:
+        verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts)
+    except ValueError as exc:
+        assert str(exc) == "Journal line without a visible account"
+    else:
+        raise AssertionError("Hidden clerk chart was accepted")
+finally:
+    with psycopg.connect(dbname="recovery_tmp") as admin:
+        admin.execute("DROP POLICY synthetic_missing_chart ON accounting.accounts")
+assert verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts) == coverage
+print("Accounting restored charts and missing clerk account rejection", chart_counts)
 
 # A permissive policy can expose lines only after a reader selects a company.
 # Exercise that fault in the disposable restored copy and remove it afterwards.

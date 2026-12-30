@@ -9,6 +9,7 @@ from psycopg import sql
 
 from ..access.membership import Scope
 from ..companies.model import Company
+from .chart_recovery import chart_index, inventory as chart_inventory
 from .database import connect, revisions, verify
 from .recovery import GrantReviewV1, _compare_active, require_owner_visibility
 from .repository import authorize
@@ -273,7 +274,7 @@ def _require_scope(db, company=None, subject=None, role=None):
         raise PermissionError("Runtime reader exceeded approved scope")
 
 
-def verify_runtime_portfolio(runtime_url, approved, grants):
+def verify_runtime_portfolio(runtime_url, approved, grants, *, charts=None):
     """Check every approved reader, plus revoked subjects, under runtime row security.
 
     Return the number of companies lacking a current grant separately. Never
@@ -282,6 +283,12 @@ def verify_runtime_portfolio(runtime_url, approved, grants):
     expected = _index(approved)
     if type(grants) is not GrantReviewV1:
         raise ValueError("Reviewed Accounting grants required")
+    reviewed = chart_index(charts) if charts is not None else None
+    if reviewed is not None and (
+        reviewed.keys() != expected.keys()
+        or any(reviewed[cid].company != entry.company for cid, entry in expected.items())
+    ):
+        raise ValueError("Chart company coverage differs")
     captured, current = grants.index()
     covered = set()
     for scope in current.values():
@@ -307,4 +314,6 @@ def verify_runtime_portfolio(runtime_url, approved, grants):
             _require_scope(db, cid, scope.subject, scope.grant.role)
             if _inventory(db, cid) != expected[cid].history:
                 raise ValueError("Runtime journal visibility differs")
+            if reviewed is not None and chart_inventory(db, scope.company) != reviewed[cid]:
+                raise ValueError("Runtime chart visibility differs")
     return dict(verified=len(covered), without_reader=len(expected) - len(covered))
