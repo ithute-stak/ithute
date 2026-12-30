@@ -47,6 +47,28 @@ def _validate(row, address, decrypt):
         raise ValueError("Office revision requires independent review") from None
 
 
+def reviewed_owners(approved, bindings):
+    if type(bindings) is not tuple:
+        raise ValueError("Expected reviewed Office owners")
+    count = approved.expected()
+    # Each tuple is a separately attested source scope, target scope and
+    # private address. There is no inference from a matching address.
+    owners = {}
+    for binding in bindings:
+        if (
+            type(binding) is not tuple
+            or len(binding) != 3
+            or any(type(value) is not str or not value.strip() for value in binding)
+            or binding[0] != binding[1]
+            or binding[0] in owners
+        ):
+            raise ValueError("Missing or ambiguous Office mapping")
+        owners[binding[0]] = binding[2]
+    if len(owners) != count or set(owners) != {head[0] for head in approved.heads}:
+        raise ValueError("Unexpected Office ownership")
+    return owners
+
+
 def stage(db, source, approved, bindings, decrypt, *, apply=False):
     """Insert a complete library or verify exact replay. Caller owns the transaction."""
     require_current_target(db)
@@ -65,22 +87,7 @@ def stage(db, source, approved, bindings, decrypt, *, apply=False):
         or not callable(decrypt)
     ):
         raise ValueError("Expected transaction and reviewed v1 inputs")
-    count = approved.expected()
-    # Each tuple is a separately attested source scope, target scope and
-    # private address. There is no inference from a matching address.
-    owners = {}
-    for binding in bindings:
-        if (
-            type(binding) is not tuple
-            or len(binding) != 3
-            or any(type(value) is not str or not value.strip() for value in binding)
-            or binding[0] != binding[1]
-            or binding[0] in owners
-        ):
-            raise ValueError("Missing or ambiguous Office mapping")
-        owners[binding[0]] = binding[2]
-    if len(owners) != count or set(owners) != {head[0] for head in approved.heads}:
-        raise ValueError("Unexpected Office ownership")
+    owners = reviewed_owners(approved, bindings)
     with frozen_library(source, seal=seal) as (origin, rows), db.begin_nested():
         if db.scalar(text("SELECT current_database()")) == origin:
             raise ValueError("Use a separately named target")

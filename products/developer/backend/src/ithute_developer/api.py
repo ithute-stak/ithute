@@ -8,6 +8,7 @@ from ithute_shared import ProductSession
 from pydantic import BaseModel, Field, ConfigDict, HttpUrl, model_validator
 from sqlalchemy import select, update
 from . import storage as m
+from .client_review import DisableClient, disable_reviewed, preview
 from .service import (
     owned,
     save,
@@ -358,6 +359,14 @@ def install(app, access, service):
     @app.get(root + "/clients")
     def client_list(scope=read):
         return list(scope[0].scalars(owned(scope, m.Client)))
+
+    @app.get(root + "/clients/status")
+    def status(client_id: str, scope=scoped("developer.clients", admin=True)):
+        return preview(scope, client_id)
+
+    @app.post(root + "/clients/disable")
+    def disable_client(payload: DisableClient, scope=clients):
+        return disable_reviewed(scope, payload)
 
     @app.delete(root + "/clients/{key}", status_code=204)
     def disable(key: UUID, scope=clients):

@@ -187,6 +187,7 @@ def run():
                         assert page["cells"] == {"A1": "Private"}
                     else:
                         assert page["text"] == str(rev - 1)
+        rotation(source, fresh, pg, seal, bindings, codec, table)
         # Replace one revision with valid ciphertext from the other owner
         # in both disposable snapshots. Identity and shape still match.
         with source.begin() as db:
@@ -222,6 +223,182 @@ def run():
             engine.dispose()
     print(
         "Office v1 passed two owners, retained history, rollback, concurrency and restore"
+    )
+
+
+def rotation(extract, fresh, pg, seal, bindings, original, table):
+    from dataclasses import replace
+    from cryptography.fernet import Fernet
+    from sqlalchemy import select, text
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+    from ithute_office.cloud.models import Revision, Snapshot
+    from ithute_office.cloud.recovery import (
+        verify_restore,
+        LibraryV1,
+        SealedLibraryV1,
+        frozen_library,
+        history_digest,
+    )
+    from .office_seed import stage
+    from ithute_office.cloud.store import VersionStore
+    from .office_rotation import rehearse
+    from .rehearse import snapshot
+    from .test_customer_profile_seed import reject
+
+    target, restored = fresh("rotation_target"), fresh("rotation_copy")
+    table.create(target)
+    # Prepare an isolated pre-rotation library including the presentation format.
+    source = fresh("rotation_input")
+    table.create(source)
+
+    def decode(token):
+        return original.decrypt(token.encode()).decode()
+
+    with source.begin() as db:
+        assert stage(db, extract, seal, bindings, decode, apply=True)["inserted"] == 6
+    writer = VersionStore(
+        table, lambda s: original.encrypt(s.encode()).decode(), decode
+    )
+    scope, _, address = bindings[0]
+    presentation = uuid4().hex
+    with Session(source) as db:
+        request = Snapshot(
+            address=address,
+            scope=scope,
+            document=presentation,
+            kind="pptx",
+            title="Fixture",
+            previous=0,
+            pages=[dict(title="Page", text="Lesotho", cells={}, theme=2, layout=1)],
+        )
+        assert writer.write(db, scope, request)["revision"] == 1
+    library = LibraryV1((*seal.library.heads, (scope, presentation, "pptx", 1)))
+    with frozen_library(source) as (_, rows):
+        seal = SealedLibraryV1(library, history_digest(library, rows))
+    before = snapshot(source)
+    new = Fernet(Fernet.generate_key())
+
+    def rotate(db, approved=seal, links=bindings, old=original, codec=new, **kwargs):
+        return rehearse(db, source, approved, links, old, codec, **kwargs)
+
+    with target.begin() as db:
+        for change in (
+            dict(approved=seal.library),
+            dict(links=bindings[:1]),
+            dict(approved=replace(seal, digest="0" * 64)),
+            dict(links=((bindings[0][0], bindings[1][0], bindings[0][2]), bindings[1])),
+            dict(codec=original),
+            dict(old=Fernet(Fernet.generate_key())),
+            dict(replay=seal),
+            dict(apply=1),
+        ):
+            reject(lambda: rotate(db, **change))
+        preview = rotate(db)
+        assert (
+            preview.source,
+            preview.inserted,
+            preview.matched,
+            preview.candidate,
+        ) == (7, 0, 0, None)
+        assert not db.execute(select(table)).all()
+        # A later revision fails after earlier inserts.
+        db.execute(
+            text(
+                "ALTER TABLE imail_office_versions ADD CONSTRAINT fail_rotation CHECK(revision<>7)"
+            )
+        )
+        try:
+            rotate(db, apply=True)
+        except IntegrityError:
+            pass
+        else:
+            raise AssertionError("Expected synthetic rotation failure")
+        assert not db.execute(select(table)).all()
+        db.rollback()
+    with target.begin() as db:
+        assert rotate(db, apply=True).inserted == 7
+        db.rollback()
+    with target.begin() as db:
+        assert not db.execute(select(table)).all()
+    gate = Barrier(2)
+
+    def copy(_):
+        with target.begin() as db:
+            gate.wait(timeout=15)
+            try:
+                return rotate(db, apply=True)
+            except ValueError as exc:
+                assert "sealed existing copy" in str(exc)
+                return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        (result,) = tuple(out for out in pool.map(copy, range(2)) if out is not None)
+    assert result.inserted == 7 and result.matched == 0
+    retained = result.candidate
+    assert retained is not None and retained.digest != seal.digest
+    pg("pg_dump", "-Fc", "-f", "rotation.dump", "rotation_target")
+    pg("pg_restore", "-1", "-e", "-d", "rotation_copy", "rotation.dump")
+    assert verify_restore(target, restored, retained) == dict(
+        owners=2, documents=3, revisions=7
+    )
+    reader = VersionStore(
+        table, None, lambda token: new.decrypt(token.encode()).decode()
+    )
+    for engine in (target, restored):
+        with engine.begin() as db:
+            for options in (
+                dict(),
+                dict(replay=seal),
+                dict(replay=retained, codec=original),
+                dict(replay=retained, codec=Fernet(Fernet.generate_key())),
+            ):
+                reject(lambda: rotate(db, apply=True, **options))
+            verified = rotate(db, apply=True, replay=retained)
+            assert (
+                verified.source,
+                verified.matched,
+                verified.inserted,
+                verified.candidate,
+            ) == (7, 7, 0, retained)
+            db.execute(
+                table.update()
+                .where(table.c.revision == 7)
+                .values(payload=new.encrypt(b"[]").decode())
+            )
+            reject(lambda: rotate(db, apply=True, replay=retained))
+            db.rollback()
+        with Session(engine) as db:
+            for scope, doc, revision, kind in seal.library.retained():
+                address = next(b[2] for b in bindings if b[0] == scope)
+                data = reader.read(
+                    db,
+                    scope,
+                    Revision(
+                        address=address,
+                        scope=scope,
+                        document=doc,
+                        kind=kind,
+                        revision=revision,
+                    ),
+                )
+                (page,) = data["pages"]
+                assert data["title"] == "Fixture"
+                if kind == "pptx":
+                    assert (page["text"], page["theme"], page["layout"]) == (
+                        "Lesotho",
+                        2,
+                        1,
+                    )
+                elif kind == "xlsx":
+                    assert page["cells"] == {"A1": "Private"}
+                else:
+                    assert page["text"] == str(revision - 1)
+    assert snapshot(source) == before and snapshot(target) == snapshot(restored)
+    for engine in (source, target, restored):
+        engine.dispose()
+    print(
+        "Office key change passed two owners, three formats, seven rotations, stale seals, partial rollback, race and restored reads"
     )
 
 

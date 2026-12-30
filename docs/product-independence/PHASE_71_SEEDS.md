@@ -242,6 +242,18 @@ Run `python -m scripts.independence.test_office_seed` with Office, the shared ba
 4. Rehearse only on a fresh dedicated target or an exact existing copy. Apply requires explicit `apply=True` and takes a table lock for the transaction. Reconcile source, matched and inserted counts. An existing partial or conflicting library stops the operation without replacing rows. On failure roll back the whole caller transaction. After a disposable commit, compare the frozen stores and reopen every expected version using the independent Office check. For reversal discard the staging database or restore its verified pre-import backup.
 5. The fixture creates seven Word revisions and one spreadsheet revision with a reused document ID under a second owner. Only six revisions are retained. It checks a late mismatch, rollback, a two-writer replay, content conflict, ownership and schema refusals, backup restore and exact second replay. No authority to migrate follows from a successful rehearsal.
 
+### Office key change rehearsal
+
+Run `python -m scripts.independence.test_office_seed` with disposable PostgreSQL and synthetic keys. The original unchanged-key rehearsal still runs. The added case covers two owners, a shared document ID in different scopes and seven retained DOCX, XLSX and PPTX revisions.
+
+1. Use an isolated, reviewed Office-only extract and a second empty Office database. Require a separately retained `SealedLibraryV1` and exact owner bindings. Only use ephemeral Fernet objects in this exercise. No application startup or service endpoint runs this operation.
+2. In a caller-owned read-committed transaction, call `office_rotation.rehearse(db, source, approved, bindings, old, new)`. The default dry run validates the frozen history, performs per-field checks with both codecs and writes nothing. Reject the same key, a wrong reader, an owner remap, a stale seal or partial target.
+3. With `apply=True`, the rehearsal locks the destination and inserts new ciphertext only into an empty store. It compares the restored title and page bytes with the source and verifies owner, ID, revision, document type and creation time. The old codec must reject the new fields and the new codec must reject the original fields. A failure rolls all inserts back to the savepoint. The caller must roll back the transaction if any check is in doubt.
+4. Keep the returned candidate seal private. It identifies the proposed ciphertext and cannot prove the origin of the source or the identity of a reviewer. Review the result separately before retaining that seal for replay. A populated target requires an exact `replay` seal and matching content. A second concurrent writer without that seal must stop.
+5. Restore the new copy into another disposable database and use `verify_restore` with the retained seal. Reopen every retained revision with the new codec and repeat the sealed comparison. Preserve the original backup and its separate key. A rollback uses the unchanged original in isolation. No real key has been replaced or retired.
+
+Keep external custody, delegated access, historic key versions and independent restore approval open. Never store keys, addresses, plaintext or a private manifest in the repository.
+
 ### Office history evidence for staging
 
 For strict staging, pass `SealedLibraryV1(library, digest)` in place of the heads-only approval. Obtain the digest at the trusted backup boundary using `history_digest(library, rows)`. Record it outside the extract, Git and routine logs. The original LibraryV1 interface remains available for compatibility. It cannot detect identical ciphertext substitutions in both stores.

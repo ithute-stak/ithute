@@ -160,6 +160,12 @@ Run iMail backend test discovery with the package installed. The local in-memory
 
 A failed or incomplete folder probe must leave the earlier fingerprint intact. An ambiguous stream append is accepted only if the exact event can be read back. If the tail has moved, treat a repeated change event as a prompt to refresh state. Never use that event as authority to deliver mail.
 
+## Check client status after a lost response
+
+Use a fresh disposable developer_tmp on loopback and the same isolated install as the Developer decisions rehearsal. Run `python -I scripts/regression/developer.py` from the repository root. Follow the [operator procedure](../../products/developer/README.md#review-and-disable-a-local-client) using synthetic accounts only. Use `flutter test --no-pub` and `flutter test --no-pub --platform chrome` in products/developer/frontend after installing dependencies.
+
+Verify that a second tenant with the same public client ID is unaffected. Reject a changed owner, scope, client ID, webhook or review. Simulate a late audit failure and require the original state to survive. Two operators submitting the same review under one identity must produce exactly one success and one conflict. Check the status again after a lost receipt. Keep all outbound hooks, providers and key issuance disconnected.
+
 ## Rehearse Developer decisions
 
 With the disposable PostgreSQL tools and product dependencies installed, run `python -I scripts/independence/rehearse.py --native developer`. The owner review requires developer.review, developer.step_up and platform.owner. The requesting account cannot decide. Approval checks the current product entitlement under the tenant lock. A policy outage leaves the request pending. Compare the one decision audit, reviewer and status before accepting a retry. The legacy request route remains available.

@@ -192,6 +192,132 @@ class DeveloperCases(TestCase):
             self.assertIsNone(db.scalar(select(ApiKey)))
             self.assertIsNone(db.scalar(select(Subscription)))
 
+    def prepare_impact(self):
+        self.login("owner")
+        with self.sessions.begin() as db:
+            for tenant in (self.tenant, self.other):
+                client = Client(
+                    tenant_id=tenant,
+                    owner_user_id=self.user,
+                    product="email",
+                    client_id="demo.app",
+                    name="Demo",
+                    scopes=["events:mail.received"],
+                )
+                db.add(client)
+                db.flush()
+                for enabled in (True, False):
+                    db.add(
+                        Subscription(
+                            tenant_id=tenant,
+                            owner_user_id=self.user,
+                            product="email",
+                            client=client.id,
+                            event="mail.received",
+                            target=f"https://private.invalid/{enabled}",
+                            reference_id=uuid4(),
+                            active=enabled,
+                        )
+                    )
+        path = self.root + "/clients/status?client_id=demo.app"
+        response = self.c.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertNotIn("private.invalid", response.text)
+        self.assertNotIn("reference_id", response.text)
+        data = response.json()
+        self.assertTrue(data["active"])
+        self.assertEqual((data["webhooks"], data["active_webhooks"]), (2, 1))
+        selection = {
+            k: data[k]
+            for k in (
+                "tenant_id",
+                "owner_user_id",
+                "id",
+                "requested_product",
+                "client_id",
+                "review",
+            )
+        }
+        return path, self.root + "/clients/disable", selection
+
+    def test_reviewed_disabling_requires_independent_scoped_access(self):
+        path, save, data = self.prepare_impact()
+        for actor in ("reader", "low", "self", "user", "other"):
+            self.login(actor)
+            self.assertEqual(self.c.get(path).status_code, 403)
+            self.assertEqual(self.c.post(save, json=data).status_code, 403)
+        self.login("owner")
+        self.assertEqual(
+            self.c.get(path.replace("demo.app", "unknown")).status_code, 404
+        )
+        for change in [
+            dict(owner_user_id=str(self.owner)),
+            dict(id=str(uuid4())),
+            dict(requested_product="billing"),
+            dict(tenant_id=str(self.other)),
+            dict(review="0" * 64),
+        ]:
+            self.assertEqual(self.c.post(save, json=data | change).status_code, 409)
+        self.assertEqual(
+            self.c.post(save, json=data | dict(active=True)).status_code, 422
+        )
+        self.assertTrue(self.c.get(path).json()["active"])
+
+    def test_review_rejects_same_count_webhook_replacement_and_stale_scope(self):
+        path, save, data = self.prepare_impact()
+        with self.sessions.begin() as db:
+            db.scalar(
+                select(Subscription).filter_by(tenant_id=self.tenant, active=True)
+            ).reference_id = uuid4()
+        self.assertEqual(self.c.post(save, json=data).status_code, 409)
+        data["review"] = self.c.get(path).json()["review"]
+        with self.sessions.begin() as db:
+            db.scalar(select(Client).filter_by(tenant_id=self.tenant)).scopes = [
+                "mail.read"
+            ]
+        self.assertEqual(self.c.post(save, json=data).status_code, 409)
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(AuditLog)))
+            self.assertTrue(all(c.active for c in db.scalars(select(Client))))
+
+    def test_disable_during_policy_outage_is_local_and_replay_safe(self):
+        path, save, data = self.prepare_impact()
+        self.grant = None
+        response = self.c.post(save, json=data)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), dict(data, disabled_webhooks=1, active=False))
+        self.assertEqual(self.c.post(save, json=data).status_code, 409)
+        status = self.c.get(path).json()
+        self.assertFalse(status["active"])
+        self.assertEqual(status["active_webhooks"], 0)
+        with self.sessions() as db:
+            events = db.scalars(select(AuditLog)).all()
+            self.assertCountEqual(
+                [e.action for e in events], ["client.disable", "webhook.disable"]
+            )
+            self.assertTrue(
+                all(
+                    e.tenant_id == self.tenant and e.actor_user_id == self.owner
+                    for e in events
+                )
+            )
+            self.assertTrue(
+                db.scalar(select(Client).filter_by(tenant_id=self.other)).active
+            )
+            self.assertEqual(
+                [
+                    h.tenant_id
+                    for h in db.scalars(select(Subscription).filter_by(active=True))
+                ],
+                [self.other],
+            )
+        with self.sessions.begin() as db:
+            db.scalar(select(Subscription).filter_by(tenant_id=self.tenant)).active = (
+                True
+            )
+        self.assertEqual(self.c.get(path).status_code, 409)
+
     def test_client_preview_rejects_contradictory_history(self):
         path = self.submit()
         request_id = path.split("/")[-2]

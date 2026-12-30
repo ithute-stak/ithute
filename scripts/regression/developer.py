@@ -5,7 +5,7 @@ from threading import Barrier
 import os, time
 from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import sessionmaker
 from ithute_shared import ProductSession
@@ -268,6 +268,91 @@ def run():
         assert db.scalar(select(Subscription)) is None
     print(
         "Developer scoped client race and entitlement outage passed without issuing credentials"
+    )
+    with TestClient(create_app(service=service, verify=verify)) as client:
+        client.headers["Authorization"] = "Bearer owner"
+        path = root + "/clients/status?client_id=local.app"
+        save = root + "/clients/disable"
+        offline = True
+        snapshot = client.get(path).json()
+        selection = {
+            k: snapshot[k]
+            for k in (
+                "tenant_id",
+                "owner_user_id",
+                "requested_product",
+                "id",
+                "client_id",
+                "review",
+            )
+        }
+        assert snapshot["active"] and snapshot["webhooks"] == 0
+        client.headers["Authorization"] = "Bearer other_owner"
+        assert client.get(path.replace(str(tenant), str(other))).status_code == 404
+        client.headers["Authorization"] = "Bearer owner"
+        # The disposable store forces a late audit failure. No client or hook
+        # may remain disabled until all event rows can be recorded together.
+        with sessions.begin() as db:
+            row = db.scalars(select(Client)).one()
+            db.add(
+                Subscription(
+                    tenant_id=tenant,
+                    owner_user_id=user,
+                    product=row.product,
+                    client=row.id,
+                    event="fixture",
+                    target="https://test.invalid/event",
+                    reference_id=uuid4(),
+                    active=True,
+                )
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE developer.audit ADD CONSTRAINT fail_disabled_fixture CHECK(action <> 'client.disable')"
+                )
+            )
+        assert client.post(save, json=selection).status_code == 409
+        current = client.get(path).json()
+        assert current["active_webhooks"] == 1 and current["webhooks"] == 1
+        selection["review"] = current["review"]
+        assert client.post(save, json=selection).status_code == 409
+        assert client.get(path).json() == current
+        with sessions.begin() as db:
+            assert (
+                db.scalar(select(AuditLog).where(AuditLog.action == "webhook.disable"))
+                is None
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE developer.audit DROP CONSTRAINT fail_disabled_fixture"
+                )
+            )
+        result = race(lambda: client.post(save, json=selection), [200, 409])
+        assert result.json() == dict(selection, active=False, disabled_webhooks=1)
+        assert client.post(save, json=selection).status_code == 409
+        assert client.get(path).json()["active"] is False
+        with sessions() as db:
+            assert not db.scalars(select(Subscription)).one().active
+            assert (
+                db.scalars(select(AuditLog).where(AuditLog.action == "webhook.disable"))
+                .one()
+                .actor_user_id
+                == owner
+            )
+            events = db.scalars(
+                select(AuditLog).where(AuditLog.action == "client.disable")
+            ).all()
+            assert (
+                len(events) == 1
+                and events[0].actor_user_id == owner
+                and events[0].resource_id == snapshot["id"]
+            )
+            assert (
+                not db.scalar(select(Client)).active
+                and db.scalars(select(ApiKey)).one().revoked_at is not None
+            )
+    print(
+        "Developer reviewed disable passed competing writes, policy outage and lost reply reconciliation"
     )
     print("Developer request, approval, quota, isolation and revocation races passed")
 

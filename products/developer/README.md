@@ -26,3 +26,13 @@ Copy the request ID after approval. Check the approval in the registration panel
 Under the tenant prefix, GET /clients/approval?request_id=UUID checks the request and decision audit pair and returns the current policy scopes. POST /clients/registration checks the same evidence and the explicit tenant, owner, requested product and selected scopes again under the tenant lock. It creates a local active client record with a request-bound audit, without creating a key, OAuth token or webhook. The existing POST /clients route is unchanged.
 
 If the response is lost, verify the client record. The same operator can repeat the exact approved submission to recover the receipt. A changed request, different operator, changed client fields, disabled client or inconsistent history cannot reuse that ID. Resolve conflicts before creating another client. Do not paste credentials into client fields.
+
+## Review and disable a local client
+
+Use the Developer client status panel with an elevated, independent platform owner who has `developer.clients` and `developer.step_up`. Enter the public client ID to check registration after a lost reply. Keep keys, tokens and webhook addresses out of the entry field. The review shows the organisation, owner, product, permissions and number of active webhooks.
+
+Under the tenant prefix, `GET /clients/status?client_id=ID` returns an operator-specific review. To disable the registration, review its impact and confirm once. The panel sends `POST /clients/disable` with the six reviewed fields `tenant_id`, `owner_user_id`, `requested_product`, `id`, `client_id` and `review`. The review detects changes in the client or webhook set. The server checks current elevated access and rejects self-review independently.
+
+The transaction deactivates the client and each active local webhook and records an audit entry for each change. Separate API keys, product approval, external integrations and provider state remain unchanged. The operation can restrict local access while the client entitlement provider is offline. It never calls a webhook. The existing DELETE route remains compatible.
+
+On a conflict or missing receipt, check the client again before taking any further action. A disabled registration should show zero active hooks. If the UI cannot verify that state, reconcile the application audit with the administrator. Do not recreate the client or infer that a separately issued key was revoked.

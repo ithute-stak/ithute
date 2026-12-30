@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/access_review.dart';
 import 'src/client_registration.dart';
+import 'src/client_review.dart';
 
 class DeveloperApp extends StatelessWidget {
   const DeveloperApp({super.key});
@@ -17,6 +18,8 @@ class DeveloperApp extends StatelessWidget {
       additionalEditors: [
         ProductEditor('clients', registrationPanel,
           path: ['registration'], permission: 'developer.clients'),
+        ProductEditor('clients', clientReviewPanel,
+          path: ['disable'], permission: 'developer.clients'),
       ],
       overview: ProductOverview('Access requests', 'requests', {
         'product': 'Product',
