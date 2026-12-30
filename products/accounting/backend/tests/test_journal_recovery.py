@@ -103,6 +103,7 @@ class JournalEvidenceTests(TestCase):
             connect.assert_not_called()
             db = connect.return_value.__enter__.return_value
             db.execute.return_value.__iter__.return_value = self._privileges()
+            db.execute.return_value.fetchall.return_value = self._routines()
             fetched = db.execute.return_value.fetchone
             fetched.return_value = {"escaped": False}
             self.assertEqual(
@@ -127,6 +128,7 @@ class JournalEvidenceTests(TestCase):
         ), patch.object(recovery, "_inventory") as measure:
             db = connect.return_value.__enter__.return_value
             db.execute.return_value.__iter__.return_value = self._privileges()
+            db.execute.return_value.fetchall.return_value = self._routines()
             for leaks in ([True], [False, True]):
                 db.execute.return_value.fetchone.side_effect = [
                     {"escaped": leak} for leak in leaks
@@ -146,6 +148,7 @@ class JournalEvidenceTests(TestCase):
         ) as auth, patch.object(recovery, "_inventory") as measure:
             db = connect.return_value.__enter__.return_value
             db.execute.return_value.__iter__.return_value = self._privileges()
+            db.execute.return_value.fetchall.return_value = self._routines()
             db.execute.return_value.fetchone.return_value = {"escaped": False}
             measure.side_effect = [
                 self.approved,
@@ -175,6 +178,7 @@ class JournalEvidenceTests(TestCase):
         ) as measure:
             db = connect.return_value.__enter__.return_value
             db.execute.return_value.__iter__.return_value = self._privileges()
+            db.execute.return_value.fetchall.return_value = self._routines()
             db.execute.return_value.fetchone.side_effect = [
                 {"escaped": False},
                 {"escaped": True},
@@ -194,6 +198,56 @@ class JournalEvidenceTests(TestCase):
             auth.return_value = True
             with self.assertRaises(PermissionError):
                 recovery.verify_runtime_portfolio(None, (item,), grants)
+
+    @staticmethod
+    def _routines():
+        return [
+            dict(
+                signature=signature,
+                result=result,
+                definer=definer,
+                executable=executable is not False,
+                restricted=True,
+            )
+            for signature, (result, definer, executable) in recovery._ROUTINES.items()
+        ]
+
+    def test_routine_drift_stops_before_selecting_any_company(self):
+        from ithute_accounting.persistence.recovery import GrantReviewV1
+
+        item = recovery.CompanyBooksV1(self.scope.company, self.approved)
+        grants = GrantReviewV1((), (self.scope,))
+        with patch.object(recovery, "connect") as connect, patch.object(
+            recovery, "authorize"
+        ) as auth, patch.object(recovery, "_inventory") as measure:
+            db = connect.return_value.__enter__.return_value
+            db.execute.return_value.__iter__.return_value = self._privileges()
+            self.assertEqual(len(self._routines()), 23)
+            for signature, change in (
+                ("submit(uuid, jsonb)", dict(restricted=False)),
+                ("request_cash(uuid, jsonb)", dict(restricted=None)),
+                ("open_period(uuid, date)", dict(executable=True)),
+                ("move_stock(uuid, jsonb)", dict(executable=False)),
+                ("permitted(uuid, text[])", dict(definer=True)),
+                ("permitted(uuid, text[])", dict(result="text")),
+                ("trade_stock()", dict(executable=True)),
+                ("protect_sale()", dict(signature="other()")),
+                ("record_change()", None),
+            ):
+                rows = self._routines()
+                row = next(r for r in rows if r["signature"] == signature)
+                if change is None:
+                    rows.remove(row)
+                else:
+                    row.update(change)
+                db.execute.return_value.fetchall.return_value = rows
+                with self.subTest(
+                    signature=signature, change=change
+                ), self.assertRaises(PermissionError):
+                    recovery.verify_runtime_portfolio(None, (item,), grants)
+            auth.assert_not_called()
+            measure.assert_not_called()
+            db.execute.return_value.fetchone.assert_not_called()
 
     @staticmethod
     def _privileges():

@@ -18,7 +18,7 @@ def run():
     from sqlalchemy.orm import Session
     from ithute_customer_operations import storage as m
     from ithute_customer_operations.service import application
-    from ithute_shared.login import initialize
+    from ithute_shared.login import initialize, lifecycle
     from ithute_shared.login.organisations import initialize as registry, organisations
     from ithute_shared.login.storage import accounts, sessions
     from ithute_shared.security import storage as security
@@ -171,6 +171,7 @@ def run():
                     db, source.execution_options(isolation_level="AUTOCOMMIT"), scope
                 )
             )
+        lifecycle.initialize(target, product)
         security.initialize(target, product)
         with target.begin() as db:
             key = db.scalar(
@@ -253,6 +254,15 @@ def run():
             accounts.update()
             .values(issuer="synthetic", external_id="linked")
             .where(accounts.c.id == key),
+            lifecycle.tickets.insert().values(
+                digest="fixture",
+                tenant=str(tenant),
+                account=key,
+                subject=str(other),
+                purpose="recover",
+                name="old-name",
+                expires=1,
+            ),
             sessions.insert().values(fingerprint="fixture", account=key, expires=1),
             security.members.insert().values(
                 account=key,

@@ -9,8 +9,6 @@ from sqlalchemy import func, or_, select, text
 
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
-from ithute_shared.login.storage import accounts, sessions
-from ithute_shared.security.storage import devices, factors, members, requests
 
 from .application_seed import PendingV1
 from .customer_history import require_events, require_inactive
@@ -19,7 +17,6 @@ from .source_contract import freeze_source, require_current_target, require_keys
 from .target_contract import (
     require_history_store,
     require_owner_store,
-    require_product_store,
 )
 
 CREATE = "customer.application.create"
@@ -171,55 +168,6 @@ def _verify_source(db, evidence):
         raise ValueError("Incomplete application audit trail")
 
 
-def _require_placeholders(db, tenant, participants, apply):
-    # A disabled account can still own a role or an unresolved request.
-    security = (devices, factors, members, requests)
-    present = db.scalar(text("""
-        SELECT count(*) FROM pg_catalog.pg_class
-        WHERE relnamespace='product_login'::regnamespace
-          AND relname IN ('security_devices','security_factors','security_members','security_requests','security_events')
-    """))
-    if present not in (0, 5):
-        raise ValueError("Incomplete security schema")
-    require_product_store(
-        db, "customer_operations", sessions, *(security if present else ()), apply=apply
-    )
-    subjects = [str(p) for p in participants]
-    scope = (accounts.c.tenant == str(tenant)) & accounts.c.subject.in_(subjects)
-    keys = select(accounts.c.id).where(scope)
-    if db.scalar(
-        select(
-            keys.where(
-                or_(
-                    accounts.c.issuer.is_not(None),
-                    accounts.c.external_id.is_not(None),
-                    accounts.c.salt.is_not(None),
-                    accounts.c.digest.is_not(None),
-                )
-            ).exists()
-        )
-    ):
-        raise ValueError("Unlinked local placeholders required")
-    for table in ((sessions, devices, factors, members) if present else (sessions,)):
-        if db.scalar(
-            select(select(table.c.account).where(table.c.account.in_(keys)).exists())
-        ):
-            raise ValueError("Existing session, device, factor or role requires review")
-    if present and db.scalar(
-        select(
-            select(requests.c.id)
-            .where(
-                requests.c.tenant == str(tenant),
-                or_(
-                    requests.c.target.in_(subjects), requests.c.requester.in_(subjects)
-                ),
-            )
-            .exists()
-        )
-    ):
-        raise ValueError("Historical role request requires review")
-
-
 def _stage(db, evidence, operator, apply):
     a = evidence.request
     tenant = a.tenant
@@ -258,8 +206,7 @@ def _stage(db, evidence, operator, apply):
         raise ValueError(
             "Inactive organisation, account and reviewed profile without a trial required"
         )
-    require_inactive(read, tenant, participants)
-    _require_placeholders(db, tenant, participants, apply)
+    require_inactive(db, tenant, participants, apply=apply)
     require_events(
         read,
         "profile.seed.v1",

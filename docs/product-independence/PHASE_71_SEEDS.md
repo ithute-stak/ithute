@@ -65,7 +65,9 @@ Run the three commands below separately. Each disposable fixture rejects row sec
 
 Run each of the three explicit Customer Operations tests below. On the initial target and on the restored copy, require one matching seed event per staged resource and none for resources still absent. Check the recorded tenant, action, resource type, resource ID and nonzero operator. An orphan event, duplicate or matching row with no import evidence requires manual review. Do not create a replacement event or modify existing data to pass a retry.
 
-For pending applications and support threads, all mapped subjects must be inactive with empty permissions. Reject a participating actor as the import operator. These checks establish local consistency only. An operator UUID cannot prove authority. Keep independent operator approval and original staff and applicant mappings outside the repository.
+For pending and rejected applications and both support thread versions, all participating subjects must be inactive with empty permissions. Check the applicant or authors and any required reviewer in the destination tenant during preview, apply and replay. Require no local credentials, linked identity, retained session, device, factor, role or request by or for a participant. When lifecycle tickets are installed, reject a recovery record linked by account ID even after a username change. Also reject a registration or recovery record for that tenant and subject or username. Another tenant's matching name alone does not count. Do not erase expired records to make a check pass.
+
+Rehearse on a frozen, isolated destination with no concurrent schema changes. Refuse partial security tables and filtered participant dependencies. Keep any affected history on hold for independent review. These checks do not reconstruct deleted grants or attest to the original decision. Reject a participating actor as the import operator. These checks establish local consistency only. An operator UUID cannot prove authority. Keep independent operator approval and original staff and applicant mappings outside the repository.
 
 ## Customer Operations profiles v1
 

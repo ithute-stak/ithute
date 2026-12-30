@@ -313,6 +313,15 @@ def run():
             )
             reject(lambda: stage(db, reviewed, team, apply=True, operator=operator))
             db.execute(accounts.update().where(reviewer_row).values(permissions=[]))
+            with db.begin_nested() as drift:
+                db.execute(
+                    accounts.update().where(reviewer_row).values(external_id="linked")
+                )
+                reject(lambda: stage(db, reviewed, team))
+                reject(lambda: stage(db, reviewed, team, apply=True, operator=operator))
+                # This reviewer is not a participant in the original unassigned thread.
+                stage(db, batch, scope)
+                drift.rollback()
             assert not db.execute(select(audit)).all()
             assert not db.execute(select(m.SupportTicket)).all()
         check_visibility(

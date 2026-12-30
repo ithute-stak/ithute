@@ -319,6 +319,39 @@ for change, undo in (
 assert verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts) == coverage
 print("Accounting restored runtime rejected five privilege changes and reverified coverage")
 
+# Mutate only the restored disposable database. The verifier must detect ACL
+# changes even when effective EXECUTE stays true through a direct grant.
+for change, undo in (
+    ("GRANT EXECUTE ON FUNCTION accounting.open_period(uuid,date) TO books_api",
+     "REVOKE EXECUTE ON FUNCTION accounting.open_period(uuid,date) FROM books_api"),
+    ("GRANT EXECUTE ON FUNCTION accounting.submit(uuid,jsonb) TO PUBLIC",
+     "REVOKE EXECUTE ON FUNCTION accounting.submit(uuid,jsonb) FROM PUBLIC"),
+    ("GRANT EXECUTE ON FUNCTION accounting.move_stock(uuid,jsonb) TO books_api WITH GRANT OPTION",
+     "REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION accounting.move_stock(uuid,jsonb) FROM books_api"),
+    ("REVOKE EXECUTE ON FUNCTION accounting.record_sale(uuid,jsonb) FROM books_api",
+     "GRANT EXECUTE ON FUNCTION accounting.record_sale(uuid,jsonb) TO books_api"),
+    ("ALTER FUNCTION accounting.decide(uuid,uuid,text) SECURITY INVOKER",
+     "ALTER FUNCTION accounting.decide(uuid,uuid,text) SECURITY DEFINER"),
+    ("ALTER FUNCTION accounting.request_cash(uuid,jsonb) RESET search_path",
+     "ALTER FUNCTION accounting.request_cash(uuid,jsonb) SET search_path=pg_catalog"),
+    ("CREATE FUNCTION accounting.submit(uuid) RETURNS uuid LANGUAGE sql AS 'SELECT $1'",
+     "DROP FUNCTION accounting.submit(uuid)"),
+):
+    with psycopg.connect(dbname="recovery_tmp") as admin:
+        admin.execute(change)
+    try:
+        try:
+            verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts)
+        except PermissionError as exc:
+            assert str(exc) == "Unexpected Accounting runtime routine privileges"
+        else:
+            raise AssertionError("Restored routine drift accepted")
+    finally:
+        with psycopg.connect(dbname="recovery_tmp") as admin:
+            admin.execute(undo)
+assert verify_runtime_portfolio(restored_api, portfolio, approved, charts=charts) == coverage
+print("Accounting rejected seven restored routine changes and reverified coverage")
+
 # The clerk can still read journal lines if an accounts policy silently
 # conceals their chart. The owner check also rejects any restrictive policy.
 from psycopg import sql

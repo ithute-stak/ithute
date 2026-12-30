@@ -317,7 +317,7 @@ def stage(db, batch, scope, *, apply=False, operator=None):
         select(m.Account.tenant_id).where(m.Account.tenant_id == scope.tenant)
     ).scalar_one_or_none():
         raise ValueError("Missing local product account")
-    require_inactive(read, scope.tenant, scope.actors)
+    require_inactive(db, scope.tenant, scope.actors, apply=apply)
 
     tickets = m.SupportTicket.__table__
     messages = m.SupportTicketMessage.__table__

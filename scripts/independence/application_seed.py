@@ -125,7 +125,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         != tenant
     ):
         raise ValueError("Missing customer account")
-    require_inactive(read, tenant, (batch.applicant,))
+    require_inactive(db, tenant, (batch.applicant,), apply=apply)
     if (
         read(
             select(m.CustomerProfile.id).where(m.CustomerProfile.tenant_id == tenant)

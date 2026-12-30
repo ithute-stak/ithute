@@ -20,7 +20,9 @@ def run():
     from ithute_customer_operations.service import application
     from ithute_shared.login import initialize
     from ithute_shared.login.organisations import initialize as registry, organisations
-    from ithute_shared.login.storage import accounts
+    from ithute_shared.login.storage import accounts, sessions
+    from ithute_shared.login import lifecycle
+    from ithute_shared.security import storage as security
     from .application_seed import PendingV1, snapshot, stage
     from .test_customer_profile_seed import check_visibility, check_provenance, reject
     from .rehearse import disposable
@@ -192,6 +194,70 @@ def run():
             ]:
                 reject(lambda: stage(db, batch, scope))
                 db.execute(insert)
+        with target.begin() as db:
+            assert stage(db, batch, scope)["inserted"] == 0
+        lifecycle.initialize(target, product)
+        security.initialize(target, product)
+
+        def check_placeholder(db):
+            key = db.scalar(
+                select(accounts.c.id).where(accounts.c.subject == str(applicant))
+            )
+            assert key
+            for drift in (
+                accounts.update().values(issuer="fixture", external_id="linked"),
+                accounts.update().values(salt="fixture"),
+                sessions.insert().values(fingerprint="fixture", account=key, expires=1),
+                security.members.insert().values(
+                    account=key, role="reader", permissions=[], version=1
+                ),
+                lifecycle.tickets.insert().values(
+                    digest="fixture",
+                    tenant=str(tenant),
+                    subject=str(other),
+                    purpose="register",
+                    name="sample-applicant",
+                    expires=1,
+                ),
+                lifecycle.tickets.insert().values(
+                    digest="fixture",
+                    tenant=str(tenant),
+                    subject=str(applicant),
+                    purpose="register",
+                    name="prior-applicant",
+                    expires=1,
+                ),
+                text(
+                    "ALTER TABLE product_login.account_tickets ENABLE ROW LEVEL SECURITY"
+                ),
+                text(
+                    "ALTER TABLE product_login.security_devices RENAME TO missing_devices"
+                ),
+            ):
+                with db.begin_nested() as simulated:
+                    db.execute(drift)
+                    reject(lambda: stage(db, batch, scope))
+                    reject(
+                        lambda: stage(db, batch, scope, apply=True, operator=operator)
+                    )
+                    simulated.rollback()
+            # A matching username and subject in another tenant are independent.
+            with db.begin_nested() as simulated:
+                db.execute(
+                    lifecycle.tickets.insert().values(
+                        digest="other",
+                        tenant=str(other),
+                        subject=str(applicant),
+                        purpose="register",
+                        name="sample-applicant",
+                        expires=1,
+                    )
+                )
+                assert stage(db, batch, scope)["inserted"] == 0
+                simulated.rollback()
+
+        with target.begin() as db:
+            check_placeholder(db)
         check_visibility(
             source,
             target,
@@ -264,6 +330,7 @@ def run():
 
         def verify(engine):
             with engine.begin() as db:
+                check_placeholder(db)
                 check_provenance(
                     db,
                     audit,

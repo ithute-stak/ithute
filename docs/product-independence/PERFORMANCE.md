@@ -602,3 +602,26 @@ Local observations in milliseconds. A preliminary forward run used the 2153d91 r
 | security | 742.83 | 826.91 | 833.83 | 693.79 | 966.57 | 712.24 |
 
 Above two seconds in forward, reverse and short order respectively were 0/1,400, 2/1,400 and 0/84. Peaks were 1290.41, 2322.70, 1265.16 ms respectively. Both reverse-order exceptions occurred in Hosting while draining the backlog (peak 2,322.70 ms). The following 36 requests there peaked at 1,323.95 ms. Other regression work overlapped this run. The samples do not isolate the cause of the delay. Both long runs drained every backlog. Retain earlier exceptions for Domains, Hardware, Hosting and Mail Operations. Two in-process clients cannot establish capacity under representative traffic, network delays, independent devices or Identity service latency. Review the new sustained step on the exact draft commit separately.
+
+## Bounded cleanup repeat at 41d42b6
+
+[41d42b6](https://github.com/ithute-stak/ithute/commit/41d42b655a018adb8dae81a7db0df3c20c984af1) passed all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52842867456). The [persistence job](https://github.com/ithute-stak/ithute/actions/runs/52842867456/job/163581517371) verified locked-row cleanup for all products with security off and on. The [shared job](https://github.com/ithute-stak/ithute/actions/runs/52842867456/job/163581517390) verified 1,400 sign-ins across 14 disposable stores. The [same commands](#sustained-paired-sign-ins) used forward order locally with no concurrent local regression suite, reverse order in the shared job, and the short forward check in persistence. Each long run checked all 1,400 sessions and reached zero expired records in every store. The short run stopped at 7,424 expired records per store as intended.
+
+| Product | Local p95 ms | Local max ms | CI draining p95 ms | CI drained p95 ms | CI p95 ms | CI max ms | CI above 2 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| accounting | 742.32 | 825.02 | 439.09 | 436.56 | 438.00 | 443.13 | 0 |
+| billing | 916.54 | 1073.48 | 437.38 | 436.26 | 437.32 | 495.33 | 0 |
+| business_documents | 802.45 | 1060.65 | 439.51 | 433.60 | 438.33 | 440.76 | 0 |
+| customer_operations | 843.07 | 889.91 | 436.26 | 437.80 | 436.26 | 464.55 | 0 |
+| developer | 749.72 | 821.51 | 444.70 | 444.69 | 444.69 | 492.92 | 0 |
+| domains | 760.83 | 829.84 | 437.81 | 437.96 | 437.81 | 440.01 | 0 |
+| hardware | 1153.33 | 1479.18 | 442.69 | 439.78 | 439.78 | 525.11 | 0 |
+| hosting | 1022.66 | 1240.64 | 437.28 | 436.17 | 436.63 | 439.05 | 0 |
+| identity | 1070.81 | 1393.60 | 441.19 | 435.75 | 437.49 | 530.60 | 0 |
+| imail | 801.11 | 899.13 | 444.57 | 439.63 | 441.50 | 456.07 | 0 |
+| mail_operations | 876.36 | 1029.58 | 444.77 | 454.92 | 445.27 | 461.59 | 0 |
+| office | 1073.96 | 1282.21 | 437.59 | 436.64 | 437.35 | 560.64 | 0 |
+| operations | 1250.03 | 1546.94 | 439.53 | 436.18 | 438.11 | 521.36 | 0 |
+| security | 1107.68 | 1163.64 | 437.27 | 440.69 | 437.36 | 446.90 | 0 |
+
+The local run recorded 0/1,400 requests above two seconds and a peak of 1546.94 ms. CI recorded 0/1,400 in the long run and 0/84 in the short run. CI maxima were 560.64 and 307.24 ms respectively. Keep the two earlier Hosting exceptions. These runs do not isolate the cause of prior delays or demonstrate full application capacity. Criterion 13 remains 5/10 for Hosting, Hardware, Domains and Mail Operations and 6/10 for the other ten products.

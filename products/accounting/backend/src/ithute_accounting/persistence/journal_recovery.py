@@ -354,6 +354,84 @@ def _require_runtime_privileges(db):
         raise PermissionError("Missing Accounting runtime tables")
 
 
+# Restore contract for migrations 001-006. Use the runtime connection's
+# pg_catalog-only search path so custom argument types stay schema qualified.
+# Signature -> (result type, security definer, runtime EXECUTE).
+# Trigger-only grants may be tightened where the migrations leave them public.
+_ROUTINES = {
+    "permitted(uuid, text[])": ("boolean", False, True),
+    "submit(uuid, jsonb)": ("uuid", True, True),
+    "decide(uuid, uuid, text)": ("void", True, True),
+    "record_sale(uuid, jsonb)": ("uuid", True, True),
+    "record_purchase(uuid, jsonb)": ("uuid", True, True),
+    "request_cash(uuid, jsonb)": ("uuid", True, True),
+    "import_statement(uuid, jsonb)": ("uuid", True, True),
+    "match_bank(uuid, uuid, uuid, integer)": ("uuid", True, True),
+    "unmatch_bank(uuid, uuid, text)": ("void", True, True),
+    "move_stock(uuid, jsonb)": ("uuid", True, True),
+    "open_period(uuid, date)": ("uuid", False, False),
+    "post_purchase(uuid, uuid, text, date, text, accounting.posting_rules, bigint, bigint)": (
+        "uuid",
+        False,
+        False,
+    ),
+    "receive_layer(uuid, uuid, uuid, text, bigint, bigint)": ("void", False, False),
+    "apply_stock(uuid, jsonb, uuid, uuid)": ("uuid", False, False),
+    "record_change()": ("trigger", True, False),
+    "parent_exists()": ("trigger", False, None),
+    "serialize_calendar()": ("trigger", False, None),
+    "protect_sale()": ("trigger", True, None),
+    "protect_purchase()": ("trigger", True, None),
+    "require_purchase()": ("trigger", True, None),
+    "check_physical_cash()": ("trigger", True, None),
+    "stock_control()": ("trigger", True, False),
+    "trade_stock()": ("trigger", True, False),
+}
+
+
+def _require_runtime_routines(db):
+    """Check restored routine metadata without calling any accounting code."""
+    rows = db.execute("""
+        SELECT p.proname || '(' || oidvectortypes(p.proargtypes) || ')' AS signature,
+            p.prorettype::regtype::text AS result, p.prosecdef AS definer,
+            has_function_privilege(p.oid, 'EXECUTE') AS executable,
+            p.prokind='f' AND NOT p.proretset AND p.pronargdefaults=0
+            AND p.provariadic=0 AND p.proowner=n.nspowner
+            AND p.proowner=(SELECT datdba FROM pg_database WHERE datname=current_database())
+            AND NOT pg_has_role(p.proowner, 'USAGE')
+            AND p.proconfig = ARRAY['search_path=pg_catalog']
+            AND NOT has_function_privilege(p.oid, 'EXECUTE WITH GRANT OPTION')
+            AND (p.prorettype='trigger'::regtype OR p.proname='permitted'
+                 OR NOT EXISTS (
+                    SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f',p.proowner)))
+                    WHERE grantee=0 AND privilege_type='EXECUTE'
+                 )) AS restricted
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='accounting'
+          -- Migration 001 installs btree_gist in this same schema. Exclude
+          -- only actual extension members, never by a function name prefix.
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_depend d JOIN pg_extension e ON d.refobjid=e.oid
+              WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid
+                AND d.refclassid='pg_extension'::regclass AND d.deptype='e'
+                AND e.extname='btree_gist' AND e.extnamespace=n.oid
+          )
+        """).fetchall()
+    pending = _ROUTINES.copy()
+    for row in rows:
+        expected = pending.pop(row["signature"], None)
+        if (
+            expected is None
+            or row["restricted"] is not True
+            or row["result"] != expected[0]
+            or row["definer"] is not expected[1]
+            or (expected[2] is not None and row["executable"] is not expected[2])
+        ):
+            raise PermissionError("Unexpected Accounting runtime routine privileges")
+    if pending:
+        raise PermissionError("Missing Accounting runtime routines")
+
+
 def verify_runtime_portfolio(runtime_url, approved, grants, *, charts=None):
     """Check every approved reader, plus revoked subjects, under runtime row security.
 
@@ -380,6 +458,7 @@ def verify_runtime_portfolio(runtime_url, approved, grants, *, charts=None):
         raise ValueError("No approved runtime reader")
     with connect(runtime_url, read_snapshot=True) as db:
         _require_runtime_privileges(db)
+        _require_runtime_routines(db)
         _require_scope(db)
         for key in sorted(captured.keys() - current.keys()):
             # authorize sets both transaction-local selectors even on denial.
