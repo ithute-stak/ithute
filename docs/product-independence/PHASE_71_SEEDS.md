@@ -137,6 +137,20 @@ Run `python -m scripts.independence.test_canceled_subscription_seed` with the sh
 3. Use `scripts.independence.canceled_subscription_seed.stage(db, source, approved)` inside the caller's target transaction. Review source, matched and inserted counts. Only explicit `apply=True` can insert. Both paths take locks on the offline target until transaction end. Roll back previews promptly. Conflict or failed reconciliation aborts the savepoint. Roll back the outer transaction or discard the disposable database and restore its verified backup after commit.
 4. Verify the same IDs, all 17 fields, inactive organisation, denial of new resources and exact replay after restore. This narrow case does not establish source authority or history completeness. Do not use it for active subscriptions, commercial plan changes, billing operations or customer activation.
 
+## Billing closed subscription and usage v2
+
+Run `python -m scripts.independence.test_canceled_subscription_seed` for both the subscription-only v1 and paired v2 rehearsals. Run `python -m scripts.independence.test_usage_history_seed` to check standalone usage v1. The modules use synthetic records in disposable PostgreSQL databases. No service startup imports data.
+
+The original usage table has no subscription reference. Require an independent reviewer to explicitly associate both original IDs and approve the meter readings. Matching dates alone cannot establish authority. Keep that evidence outside source control.
+
+1. Use the directory and hidden plan rehearsals first. Require one suspended source organisation with unchanged approval, its matching inactive Billing target and the approved plan digest. Keep the source offline and frozen. Take and test a separate target backup before the rehearsal.
+2. Construct `closed_usage_seed.ClosedUsageV2` from the reviewed `ClosedV1` and `HistoryV1` records. Require equal organisation IDs, names and cutoffs. The only reading must span the entire final period of the cancelled manual subscription. Its cancellation record must have been updated at or after period end.
+3. Call `closed_usage_seed.stage(db, source, approval)` in a caller-owned read-committed transaction. Check for two source rows, zero or two matches and zero inserts. Both v1 operations still reject mixed histories. Stop for partial copies, extra readings, local plan draft history, invoices linked by either ID even under another tenant, payment events or provider references.
+4. Only in an isolated rehearsal, repeat with `apply=True`. The operation checks the frozen source again and locks the target dependencies. Expect two new rows or two matches on identical replay. Compare all values including IDs, times and counters. Confirm the directory remains inactive and mailbox access stays denied. Roll back the outer transaction on any mismatch.
+5. A failed second insert or failed reconciliation rolls back both inserts to the savepoint. For post-commit recovery, restore the prior backup to another isolated database and reconcile it before retrying. Restore the completed rehearsal separately and require two matches and zero writes on replay. Never delete or overwrite existing rows to make an import pass.
+
+Multi-period subscription pairings, partial periods, invoices, live meter provenance and all active entitlements still require separate mappings and review.
+
 ## Offline source checks for customer, order and project rehearsals
 
 Check the database catalog in the same read-only, repeatable-read transaction as the source rows. The three Customer Operations fixtures and the Domains and Hosting rehearsals use `source_contract.require_keys` after taking access-share locks on their declared tables. Each requires a valid immediate primary key on id and its declared unique indexes and ownership links. Inheritance, partitions, rewrite rules, row security, missing keys and ambiguous parent relationships require separate review. A catalog check cannot establish that an export includes all historical records.
@@ -329,7 +343,7 @@ The same disposable test also covers two independently reviewed single-product c
 
 ## Repeatable offline evidence in the architecture job
 
-Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following eight checks after the independent adapters are installed.
+Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following ten checks after the independent adapters are installed.
 
 - `python -m scripts.independence.test_accounting_chart_seed`
 - `python -m scripts.independence.test_office_seed`
@@ -339,6 +353,8 @@ Run each module from the repository root with the product backends installed and
 - `python -m scripts.independence.test_domain_order_seed`
 - `python -m scripts.independence.test_domain_review`
 - `python -m scripts.independence.test_hosting_project_seed`
+- `python -m scripts.independence.test_canceled_subscription_seed`
+- `python -m scripts.independence.test_usage_history_seed`
 
 At 89a0dad the local repeats covered the unused chart projection, encrypted two-owner histories, split authority across two tenants, four multipart messages in two Maildirs, and offline queue decisions. The projection is separate from the restricted Accounting runtime restore in the standalone job. No rehearsal authorizes a real account, proves independent source provenance, sends mail or applies a production migration.
 
@@ -361,13 +377,13 @@ python -m scripts.independence.test_usage_history_seed
 
 ## Remaining mappings
 
-The directory rehearsal applies to 14 products. Hosting covers a single suspended project and a complete suspended inventory for one creator and one unchanged manual plan. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or a complete eligible tenant inventory with one creator (v1) or multiple creators (v2). Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
+The directory rehearsal applies to 14 products. Hosting covers a single suspended project and a complete suspended inventory for one creator and one unchanged manual plan. Billing covers a hidden legacy catalog, a closed manual subscription, separate unbilled period history and an explicitly paired subscription with one final unbilled reading. Domains rehearses a single closed manual registration or a complete eligible tenant inventory with one creator (v1) or multiple creators (v2). Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
 
 | Product | Outstanding source relationships |
 | --- | --- |
 | Customer Operations | Decided and ambiguous applications, terms history, historical identity and role changes, attachments and changes after the snapshot |
 | Accounting | Corporate ownership approval, already used charts, inactive or non-flat accounts, posting periods and policies, journal and source IDs, reversals and reconciled balances |
-| Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines, billed or partial usage, open periods and historical meter authority |
+| Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines, billed or partial usage, multi-period subscription pairings, open periods and historical meter authority |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |
 | iMail | Independent mailbox and capture provenance, cross-tenant moves, shared mailboxes, non-hosted or changed owners, provider-specific folders and metadata, externally referenced attachments and queue decisions |
 | Office | Independent provenance, historical and delegated creator permissions, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |

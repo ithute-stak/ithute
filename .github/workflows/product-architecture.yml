@@ -349,6 +349,8 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.test_trial_session
           python -m scripts.independence.test_plan_draft
+          python -m scripts.independence.test_canceled_subscription_seed
+          python -m scripts.independence.test_usage_history_seed
 
       - name: Compare reviewed role definitions and restored decisions in all product stores
         timeout-minutes: 12

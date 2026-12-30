@@ -93,7 +93,7 @@ class HistoryV1:
         return result
 
 
-def _check_store(db, batch, source):
+def _check_dependencies(db, batch, source):
     schema = "public" if source else "billing"
     tables = {
         "usage_snapshots",
@@ -210,9 +210,21 @@ def _check_store(db, batch, source):
         SELECT EXISTS(SELECT FROM {schema}.billing_invoices WHERE tenant_id=:tenant OR tenant_id IS NULL
                       OR usage_snapshot_id=ANY(CAST(:ids AS uuid[])))
         OR EXISTS(SELECT FROM {schema}.billing_payment_events WHERE tenant_id=:tenant OR tenant_id IS NULL)
-        OR EXISTS(SELECT FROM {schema}.tenant_subscriptions WHERE tenant_id=:tenant OR tenant_id IS NULL)
+        OR EXISTS(SELECT FROM {schema}.tenant_subscriptions WHERE tenant_id IS NULL)
     """),
         dict(tenant=batch.tenant, ids=[part.id for part in batch.periods]),
+    ):
+        raise ValueError("Financial history requires separate review")
+
+
+def _check_store(db, batch, source):
+    _check_dependencies(db, batch, source)
+    schema = "public" if source else "billing"
+    if db.scalar(
+        text(
+            f"SELECT EXISTS(SELECT FROM {schema}.tenant_subscriptions WHERE tenant_id=:tenant)"
+        ),
+        dict(tenant=batch.tenant),
     ):
         raise ValueError("Financial history requires separate review")
 

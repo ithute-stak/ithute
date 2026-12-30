@@ -7,7 +7,7 @@ from threading import Barrier
 from uuid import uuid4
 
 
-def run():
+def exercise(*, paired):
     if not __debug__:
         raise RuntimeError("Assertions required")
     from sqlalchemy import func, select, text
@@ -87,11 +87,24 @@ def run():
                 subscription_id uuid REFERENCES tenant_subscriptions ON DELETE SET NULL)"""
                 )
             )
-            db.execute(
-                text(
-                    "CREATE TABLE public.usage_snapshots(id uuid PRIMARY KEY, tenant_id uuid REFERENCES tenants)"
+            if paired:
+                db.execute(text("""
+                    CREATE TABLE public.usage_snapshots(
+                        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants ON DELETE CASCADE,
+                        mailboxes int NOT NULL,domains int NOT NULL,storage_bytes bigint NOT NULL,
+                        api_keys int NOT NULL,hosted_projects int NOT NULL,hosting_storage_bytes bigint NOT NULL,
+                        hosting_database_count int NOT NULL,hosting_database_storage_bytes bigint NOT NULL,
+                        hosting_source_storage_bytes bigint NOT NULL,period_start timestamptz,
+                        period_end timestamptz,captured_at timestamptz NOT NULL);
+                    ALTER TABLE public.billing_invoices ADD COLUMN usage_snapshot_id uuid
+                        REFERENCES public.usage_snapshots ON DELETE SET NULL;
+                """))
+            else:
+                db.execute(
+                    text(
+                        "CREATE TABLE public.usage_snapshots(id uuid PRIMARY KEY, tenant_id uuid REFERENCES tenants)"
+                    )
                 )
-            )
             db.execute(
                 text(
                     "CREATE TABLE public.billing_payment_events(id uuid PRIMARY KEY, tenant_id uuid REFERENCES tenants)"
@@ -129,6 +142,14 @@ def run():
             challenge(db)
             plans.stage(db, catalog, catalog.approval(), apply=True)
             assert db.scalar(count) == 0
+        if paired:
+            try:
+                verify_pair(source, target, restored, approved, pg)
+            finally:
+                for engine in (source, target, restored):
+                    engine.dispose()
+            return
+
         # A frozen target must never mask another writer activating the organisation.
         stale = target.execution_options(isolation_level="REPEATABLE READ")
         with stale.begin() as db:
@@ -302,6 +323,225 @@ def run():
     print(
         "Closed subscription v1 passed dependency checks, rollback, concurrency, replay, restore and entitlement denial"
     )
+
+
+def verify_pair(source, target, restored, approved, pg):
+    from unittest.mock import patch
+    from sqlalchemy import select, text
+    from sqlalchemy.orm import Session
+    from ithute_billing.usage import Usage
+    from ithute_billing.service import Billing
+    from ithute_billing.database import provision_drafts, draft_history
+    from ithute_shared.login.organisations import organisations
+    from . import closed_usage_seed as combined, canceled_subscription_seed as sub
+    from . import usage_history_seed as usage
+    from .test_customer_profile_seed import reject
+    from .rehearse import snapshot
+
+    tenant = approved.tenant
+    final = usage.PeriodV1(
+        uuid4(),
+        Usage(tenant, 7, 2, 2**35 + 3, 2, 3, 11, 4, 5, 9),
+        approved.start,
+        approved.end,
+        approved.end + timedelta(minutes=5),
+    )
+    history = usage.HistoryV1(
+        tenant, approved.organisation, approved.captured, (final,)
+    )
+    pair = combined.ClosedUsageV2(approved, history)
+    assert approved.organisation not in repr(pair)
+
+    def challenge(db, evidence=pair):
+        for apply in (False, True):
+            reject(lambda: combined.stage(db, source, evidence, apply=apply))
+
+    with target.begin() as db:
+        challenge(db)
+    with source.begin() as db:
+        db.execute(
+            text("""INSERT INTO public.usage_snapshots VALUES
+            (:id,:tenant,7,2,:allocated,2,3,11,4,5,9,:start,:end,:captured)"""),
+            dict(
+                id=final.id,
+                tenant=tenant,
+                allocated=2**35 + 3,
+                start=final.start,
+                end=final.end,
+                captured=final.captured,
+            ),
+        )
+
+    with source.begin() as db:
+        db.execute(
+            text(
+                "INSERT INTO tenants VALUES(gen_random_uuid(),'unrelated','suspended',now(),NULL)"
+            )
+        )
+    with target.begin() as db:
+        assert combined.stage(db, source, pair) == dict(source=2, matched=0, inserted=0)
+    provision_drafts(target)
+    initial = snapshot(target)
+    with target.begin() as db:
+        # Neither v1 operation can independently approve a mixed history.
+        for apply in (False, True):
+            reject(lambda: sub.stage(db, source, approved, apply=apply))
+            reject(lambda: usage.stage(db, source, history, apply=apply))
+        assert combined.stage(db, source, pair) == dict(source=2, matched=0, inserted=0)
+        for changed in (
+            replace(history, tenant=uuid4()),
+            replace(history, name="Another"),
+            replace(history, cutoff=history.cutoff + timedelta(seconds=1)),
+            replace(history, periods=(replace(final, id=uuid4()),)),
+            replace(
+                history,
+                periods=(replace(final, start=final.start + timedelta(days=1)),),
+            ),
+            replace(
+                history,
+                periods=(replace(final, usage=replace(final.usage, mailboxes=8)),),
+            ),
+            replace(history, periods=(final, final)),
+        ):
+            challenge(db, replace(pair, history=changed))
+        challenge(
+            db, replace(pair, subscription=replace(approved, plan_digest="0" * 64))
+        )
+        reject(lambda: combined.stage(db, source, pair, apply=1))
+        reject(lambda: combined.stage(db, target, pair, apply=True))
+        assert combined.stage(db, source, pair, apply=True)["inserted"] == 2
+        db.rollback()
+    assert snapshot(target) == initial
+
+    for partial in (
+        sub.TARGET.insert().values(**approved.values()),
+        usage.TABLE.insert().values(**history.rows()[final.id]),
+        draft_history.insert().values(
+            tenant_id=tenant, revision=1, actor="fixture", review="a" * 64
+        ),
+        text("ALTER TABLE billing.usage_snapshots ENABLE ROW LEVEL SECURITY"),
+        text("ALTER TABLE billing.plan_draft_history_v1 ENABLE ROW LEVEL SECURITY"),
+        organisations.update().values(active=True),
+    ):
+        with target.begin() as db:
+            db.execute(partial)
+            challenge(db)
+            db.rollback()
+
+    for sql in (
+        "INSERT INTO billing_invoices(id,tenant_id,subscription_id) SELECT gen_random_uuid(),tenant_id,id FROM tenant_subscriptions",
+        "INSERT INTO billing_invoices(id,tenant_id,usage_snapshot_id) SELECT gen_random_uuid(),tenant_id,id FROM usage_snapshots",
+        "INSERT INTO billing_invoices(id,tenant_id,subscription_id) SELECT gen_random_uuid(),t.id,s.id FROM tenants t CROSS JOIN tenant_subscriptions s WHERE t.id<>s.tenant_id",
+        "INSERT INTO billing_invoices(id,tenant_id,usage_snapshot_id) SELECT gen_random_uuid(),t.id,u.id FROM tenants t CROSS JOIN usage_snapshots u WHERE t.id<>u.tenant_id",
+        "INSERT INTO billing_payment_events SELECT gen_random_uuid(),id FROM tenants",
+        "INSERT INTO usage_snapshots SELECT gen_random_uuid(),tenant_id,mailboxes,domains,storage_bytes,api_keys,hosted_projects,hosting_storage_bytes,hosting_database_count,hosting_database_storage_bytes,hosting_source_storage_bytes,period_start,period_end,captured_at FROM usage_snapshots",
+    ):
+        with source.begin() as db:
+            db.execute(text(sql))
+        with target.begin() as db:
+            challenge(db)
+        with source.begin() as db:
+            db.execute(
+                text("DELETE FROM billing_invoices; DELETE FROM billing_payment_events")
+            )
+            db.execute(
+                text("DELETE FROM usage_snapshots WHERE id<>:keep"), dict(keep=final.id)
+            )
+
+    with target.execution_options(isolation_level="REPEATABLE READ").begin() as stale:
+        assert stale.scalar(select(organisations.c.active)) is False
+        with target.begin() as db:
+            db.execute(organisations.update().values(active=True))
+        challenge(stale)
+    with target.begin() as db:
+        db.execute(organisations.update().values(active=False))
+    with target.execution_options(isolation_level="AUTOCOMMIT").begin() as db:
+        challenge(db)
+    with target.begin() as db:
+        reject(
+            lambda: combined.stage(
+                db,
+                source.execution_options(isolation_level="AUTOCOMMIT"),
+                pair,
+                apply=True,
+            )
+        )
+
+    # Fail on the second insert and verify the first also rolls back.
+    from sqlalchemy.exc import IntegrityError
+
+    with target.begin() as db:
+        db.execute(
+            text(
+                "ALTER TABLE billing.usage_snapshots ADD CONSTRAINT fail_fixture CHECK(mailboxes=0)"
+            )
+        )
+        try:
+            combined.stage(db, source, pair, apply=True)
+        except IntegrityError:
+            pass
+        else:
+            raise AssertionError("Expected synthetic write failure")
+        assert db.scalar(select(sub.TARGET.c.id)) is None
+        assert db.scalar(select(usage.TABLE.c.id)) is None
+        db.rollback()
+    original = combined._present
+
+    def fail_reconciliation(*args, **kwargs):
+        ok = original(*args, **kwargs)
+        if ok and not kwargs["source"]:
+            raise ValueError("Synthetic second-read failure")
+        return ok
+
+    with target.begin() as db, patch.object(combined, "_present", fail_reconciliation):
+        reject(lambda: combined.stage(db, source, pair, apply=True))
+    assert snapshot(target) == initial
+
+    gate = Barrier(2)
+
+    def race(_):
+        with target.begin() as db:
+            gate.wait(timeout=15)
+            return combined.stage(db, source, pair, apply=True)["inserted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(race, range(2))) == [0, 2]
+    pg("pg_dump", "-Fc", "-f", "paired.dump", "closed_target")
+    pg("pg_restore", "-1", "-e", "-d", "closed_restore", "paired.dump")
+    assert snapshot(restored) == snapshot(target)
+    for engine in (target, restored):
+        with engine.begin() as db:
+            assert combined.stage(db, source, pair, apply=True) == dict(
+                source=2, matched=2, inserted=0
+            )
+            assert (
+                dict(db.execute(select(sub.TARGET)).mappings().one())
+                == approved.values()
+            )
+            assert (
+                dict(db.execute(select(usage.TABLE)).mappings().one())
+                == history.rows()[final.id]
+            )
+            assert db.scalar(select(organisations.c.active)) is False
+            db.execute(usage.TABLE.update().values(mailboxes=11))
+            challenge(db)
+            db.rollback()
+        with Session(engine) as db:
+            decision = Billing(lambda *_: {}).entitlement_decision(
+                db, tenant, "mailbox"
+            )
+            assert (
+                not decision["allowed"]
+                and decision["reason"] == "Subscription is canceled"
+            )
+    print(
+        "Closed usage v2 passed exact pairing, financial vetoes, atomic rollback, concurrency, restore and inactive access"
+    )
+
+
+def run():
+    exercise(paired=False)
+    exercise(paired=True)
 
 
 if __name__ == "__main__":

@@ -82,7 +82,7 @@ class ClosedV1:
         )
 
 
-def _check(db, approved, *, origin):
+def _check_dependencies(db, approved, *, origin):
     schema = "public" if origin else "billing"
     if origin:
         db.execute(
@@ -261,7 +261,7 @@ def _check(db, approved, *, origin):
         text(f"""
         SELECT EXISTS(SELECT FROM {schema}.billing_invoices WHERE tenant_id=:tenant OR tenant_id IS NULL OR subscription_id=:sub)
             OR EXISTS(SELECT FROM {schema}.billing_payment_events WHERE tenant_id=:tenant OR tenant_id IS NULL)
-            OR EXISTS(SELECT FROM {schema}.usage_snapshots WHERE tenant_id=:tenant OR tenant_id IS NULL)
+            OR EXISTS(SELECT FROM {schema}.usage_snapshots WHERE tenant_id IS NULL)
     """),
         ids,
     ):
@@ -277,6 +277,18 @@ def _check(db, approved, *, origin):
         or batch.approval() != approved.plan_digest
     ):
         raise ValueError("Plan differs from approval")
+
+
+def _check(db, approved, *, origin):
+    _check_dependencies(db, approved, origin=origin)
+    schema = "public" if origin else "billing"
+    if db.scalar(
+        text(
+            f"SELECT EXISTS(SELECT FROM {schema}.usage_snapshots WHERE tenant_id=:tenant)"
+        ),
+        dict(tenant=approved.tenant),
+    ):
+        raise ValueError("Dependent Billing history requires separate review")
 
 
 def _present(db, expected, *, origin):

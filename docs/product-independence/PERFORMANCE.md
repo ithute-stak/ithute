@@ -462,3 +462,33 @@ Run `python -m scripts.independence.measure_tenant_sessions` with the shared pac
 | mail_operations | 905.33 | 1278.17 |
 
 All 84 sign-ins finished within two seconds. The 1,687.23 ms maximum was in Hosting. Six observations per product do not resolve the earlier contention flags. Repeat on dedicated hardware with larger tenant histories, sustained traffic and independent review before reassessing performance.
+
+## Sustained workflow repeat at abbcb89
+
+The [Billing adapter correction](https://github.com/ithute-stak/ithute/commit/abbcb89493a036e2cc4b84152d2c6ded36998d42) was measured in both orders using separate disposable clusters. Run from the repository root with the product adapters installed.
+
+```sh
+python -m scripts.independence.measure_workflows --sustained
+python -m scripts.independence.measure_workflows --sustained --reverse
+```
+
+Each product completed 30 serial and 400 concurrent observations per order with four clients. The 12,040 observations exclude warmups. Thirteen workflows checked authenticated in-process responses, tenant isolation and rejection after revocation. iMail measured a mailbox-scoped repository read separately. Times are milliseconds. F and R denote forward and reverse order. The maximum covers both concurrent samples.
+
+| Product | Resource | Serial p95 F | Serial p95 R | Concurrent p95 F | Concurrent p95 R | Concurrent max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| customer_operations | application/review | 72.59 | 36.01 | 259.52 | 186.77 | 446.58 |
+| developer | reviews/pending | 38.61 | 60.01 | 268.85 | 152.98 | 554.11 |
+| hardware | equipment | 38.33 | 59.71 | 213.96 | 284.21 | 556.94 |
+| identity | security/sessions | 79.78 | 68.35 | 223.75 | 245.26 | 655.07 |
+| security | summary | 68.5 | 20.49 | 123.81 | 128.62 | 344.98 |
+| billing | summary | 43.06 | 43.11 | 258.78 | 167.65 | 739.19 |
+| operations | thresholds?hostname=test-0.example.invalid | 68.92 | 49.41 | 288.99 | 267.65 | 501.55 |
+| hosting | usage | 67.71 | 73.79 | 203.44 | 207.95 | 552.24 |
+| domains | draft-ttl | 25.58 | 32.68 | 204.45 | 227.34 | 625.1 |
+| business_documents | documents | 52.38 | 63.01 | 202.49 | 248.21 | 549.81 |
+| mail_operations | queue | 29.33 | 40.19 | 153.46 | 194.06 | 424.16 |
+| office | documents/open | 34.91 | 15.21 | 218.99 | 250.26 | 590.4 |
+| accounting | companies | 18.77 | 13.25 | 119.19 | 175.13 | 723.09 |
+| imail | repository.scheduled | 15.74 | 6.67 | 59.36 | 36.85 | 236.87 |
+
+Operations had the highest concurrent p95 in the forward run and Hardware in reverse. Billing had the longest single concurrent observation. This workspace also ran independent regressions during sampling. Different contention, small synthetic histories and in-process requests limit comparisons with earlier measurements. Keep the reviewed scores unchanged. Repeat on dedicated hardware with larger synthetic histories and sustained concurrent writes before drawing capacity conclusions.
