@@ -25,6 +25,11 @@ class _IncidentPanelState extends State<IncidentPanel> {
   final lookupFocus = FocusNode();
   final cancelFocus = FocusNode();
   final firstReview = FocusNode();
+  final checkFocus = FocusNode();
+  Map<String, dynamic>? tracked;
+  int lastRevision = 0;
+  String lastState = 'open';
+  String? observation;
   bool busy = false;
   String? notice;
   List<Map<String, dynamic>> items = [];
@@ -36,6 +41,7 @@ class _IncidentPanelState extends State<IncidentPanel> {
     lookupFocus.dispose();
     cancelFocus.dispose();
     firstReview.dispose();
+    checkFocus.dispose();
     super.dispose();
   }
 
@@ -64,6 +70,8 @@ class _IncidentPanelState extends State<IncidentPanel> {
     items = [];
     selection = null;
     notice = null;
+    tracked = null;
+    observation = null;
   }
 
   Future<void> load() async {
@@ -113,6 +121,9 @@ class _IncidentPanelState extends State<IncidentPanel> {
       clear();
     });
     try {
+      tracked = reviewed;
+      lastRevision = reviewed['revision'] as int;
+      lastState = 'open';
       final receipt = await widget.save(reviewed);
       if (!mounted) return;
       if (receipt['status'] != 'acknowledged' ||
@@ -120,14 +131,61 @@ class _IncidentPanelState extends State<IncidentPanel> {
           !_keys.every((key) => receipt[key] == reviewed[key])) {
         throw const FormatException();
       }
+      lastRevision++;
+      lastState = 'acknowledged';
       notice = 'Acknowledged ${reviewed['code']} on ${reviewed['hostname']}. '
-          'Audit reference ${receipt['audit_id']}. The incident remains unresolved.';
+          'Audit reference ${receipt['audit_id']}. The incident remains unresolved at acknowledgement.';
     } catch (error) {
       notice = error is ProductRejected && error.status == 409
           ? 'Incident changed. Reload before reviewing again.'
-          : 'Acknowledgement unconfirmed. Reload to check the current status.';
+          : 'Acknowledgement unconfirmed. Check status before taking further action.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(checkFocus);
+      }
+    }
+  }
+
+  Future<void> checkStatus() async {
+    final row = tracked;
+    if (busy || row == null) return;
+    setState(() {
+      busy = true;
+      observation = null;
+    });
+    try {
+      final reply = await widget.read([
+        'servers', row['server_id'] as String, 'incidents',
+        row['incident_id'] as String, 'status',
+      ], const {});
+      if (!mounted || !identical(tracked, row)) return;
+      const identity = ['tenant_id', 'server_id', 'incident_id', 'code', 'hostname'];
+      final revision = reply['revision'];
+      final state = reply['status'];
+      if (reply.length != identity.length + 2 ||
+          identity.any((key) => reply[key] != row[key]) ||
+          revision is! int || revision < lastRevision ||
+          state is! String || !const ['open', 'acknowledged', 'resolved'].contains(state) ||
+          (revision == lastRevision && state != lastState) ||
+          (lastState == 'resolved' && revision != lastRevision)) {
+        throw const FormatException();
+      }
+      lastRevision = revision;
+      lastState = state;
+      final result = switch (state) {
+        'open' => 'Open. Load incidents for a fresh review.',
+        'acknowledged' => 'Acknowledged and still unresolved.',
+        _ => 'Resolved.',
+      };
+      observation = 'Current status for ${row['code']} on ${row['hostname']}: $result';
+    } catch (_) {
+      observation = 'Status unavailable. Check again without repeating the acknowledgement.';
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(checkFocus);
+      }
     }
   }
 
@@ -192,6 +250,16 @@ class _IncidentPanelState extends State<IncidentPanel> {
           ),
         ],
         if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+        if (tracked != null && !busy) ...[
+          Text('Incident ${tracked!['incident_id']}'),
+          OutlinedButton(
+            focusNode: checkFocus,
+            onPressed: checkStatus,
+            child: const Text('Check incident status'),
+          ),
+          if (observation != null)
+            Semantics(liveRegion: true, child: Text(observation!)),
+        ],
       ]),
     ),
   );

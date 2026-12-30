@@ -1480,6 +1480,12 @@ def reviewed_incident(original):
             client.headers["Authorization"] = "Bearer reader"
             response = client.get(path, params={"hostname": reviewed["hostname"]})
             assert response.status_code == 200 and response.json() == []
+            status_path = prefix + "/servers/" + reviewed["server_id"] + "/incidents/" + reviewed["incident_id"] + "/status"
+            current = client.get(status_path)
+            expected = {k: reviewed[k] for k in ("tenant_id", "server_id", "incident_id", "code", "hostname")}
+            assert current.status_code == 200 and "no-store" in current.headers["cache-control"]
+            assert current.json() == dict(expected, status="acknowledged", revision=2)
+            assert client.get(status_path.replace(tenant, str(uuid4()))).status_code == 403
             assert client.post(path, json=reviewed).status_code == 403
             client.headers["Authorization"] = "Bearer manager"
             assert client.post(path, json=reviewed).status_code == 409

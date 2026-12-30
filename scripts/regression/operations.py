@@ -190,6 +190,8 @@ def run():
         assert client.post(url + "/refresh").status_code == 200
         alert, = client.get(review_path, params=query).json()
         assert alert["incident_id"] != problems[0]["id"]
+        status_path = url + "/incidents/" + alert["incident_id"] + "/status"
+        assert client.get(status_path).json()["status"] == "open"
         attempts = race(lambda: client.post(review_path, json=alert))
         assert sorted(r.status_code for r in attempts) == [200, 409]
         receipt = next(r.json() for r in attempts if r.status_code == 200)
@@ -204,6 +206,16 @@ def run():
             )).one()
             assert event.id == UUID(receipt["audit_id"])
             assert event.actor == user and event.server_id == key
+        sample = TimeoutError("synthetic provider outage")
+        assert client.post(url + "/refresh").status_code == 503
+        expected = {k: alert[k] for k in ("tenant_id", "server_id", "incident_id", "code", "hostname")}
+        for result in race(lambda: client.get(status_path)):
+            assert result.status_code == 200 and "no-store" in result.headers["cache-control"]
+            assert result.json() == dict(expected, status="acknowledged", revision=2)
+        with sessions() as db:
+            assert db.scalars(select(Audit).filter_by(
+                action="incident.acknowledge", reference=UUID(alert["incident_id"])
+            )).one().id == event.id
         print("Concurrent incident acknowledgement preserved one audited receipt")
     print(
         "Operations tenant isolation, concurrent refresh, incident recovery and schema retention passed"

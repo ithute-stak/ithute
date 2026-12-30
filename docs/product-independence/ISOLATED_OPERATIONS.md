@@ -281,6 +281,10 @@ Use the same disposable setup as above. Run `python -m scripts.independence.rehe
 
 ## Verify an Operations acknowledgement after restore
 
+Run `python -m scripts.independence.test_operations_session` from the repository root with the local Operations package, shared security dependencies and PostgreSQL tools available. This uses synthetic local accounts on a separate disposable database. Only the Operations schema enters the temporary restore. The same isolated login service remains available during that restore. Expect two passes, one with enrolled MFA and one without security enabled. The drill checks licence denial, a discarded reply, wrong-tenant access, replay, one audit event, restored status and sign-out. It makes one simulated observation and tests no external agent.
+
+In the standalone client select **Check incident status** after a lost confirmation. Use Enter to repeat a read. Expect the same incident ID through acknowledgement, escalation and resolution. A later incident on the same server must never substitute for the first. The screen must reject a different tenant, server, hostname, code, ID or stale revision. On unavailable status preserve the original receipt if present and reconcile local audit history. A status alone cannot attribute a write. The transition counts detect some inconsistent histories and do not establish historical completeness.
+
 Run `python -m unittest discover -s products/operations/backend/tests` and `python -m scripts.independence.rehearse --native operations` from the repository root with the installed shared package and local PostgreSQL tools. Use only the included synthetic observer and an empty disposable cluster. Run `flutter test` from products/operations/frontend for the narrow-screen checks.
 
 1. Confirm that the legacy concurrent acknowledgement remains idempotent. The second synthetic alert has a different incident ID. Two reviewed confirmations race for it. Expect one success, one conflict and one audit event for the authenticated actor.

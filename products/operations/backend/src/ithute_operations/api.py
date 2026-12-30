@@ -265,6 +265,47 @@ def install(app, access, service):
             )
         )
 
+    @app.get(item + "/incidents/{incident_id}/status")
+    def incident_status(server_id: UUID, incident_id: UUID, scope=read):
+        # One statement keeps the state and transition counts on the same
+        # snapshot during refresh. Never infer which operator won a race.
+        db, tenant, _ = scope
+        actions = ("incident.open", "incident.acknowledge", "incident.escalate", "incident.resolve")
+        counts = [
+            func.count(m.Audit.id).filter(m.Audit.action == action)
+            for action in actions
+        ]
+        found = db.execute(
+            select(m.Server.hostname, m.Incident.code, m.Incident.status,
+                   m.Incident.resolved_at, *counts)
+            .join_from(m.Server, m.Incident, m.Incident.server_id == m.Server.id)
+            .outerjoin(m.Audit, (m.Audit.server_id == m.Server.id)
+                       & (m.Audit.reference == m.Incident.id))
+            .where(m.Server.tenant_id == tenant, m.Server.id == server_id,
+                   m.Incident.id == incident_id)
+            .group_by(m.Server.hostname, m.Incident.code, m.Incident.status,
+                      m.Incident.resolved_at)
+        ).one_or_none()
+        if found is None:
+            raise HTTPException(404, "Unknown incident")
+        host, code, state, closed_at, opened, acknowledged, escalated, resolved = found
+        # Escalation can reopen an acknowledged incident, never the reverse.
+        if (
+            state not in {"open", "acknowledged", "resolved"}
+            or opened != 1
+            or resolved != int(state == "resolved")
+            or (closed_at is not None) != (state == "resolved")
+            or acknowledged > opened + escalated
+            or (state == "acknowledged" and not acknowledged)
+            or (state == "open" and acknowledged > escalated)
+        ):
+            raise HTTPException(409, "Incident history requires review")
+        return dict(
+            tenant_id=tenant, server_id=server_id, incident_id=incident_id,
+            hostname=host, code=code, status=state,
+            revision=opened + acknowledged + escalated + resolved,
+        )
+
     @app.post(item + "/incidents/{incident_id}/acknowledge")
     def acknowledge(server_id: UUID, incident_id: UUID, scope=manage):
         db = scope[0]

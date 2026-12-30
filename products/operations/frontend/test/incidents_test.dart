@@ -31,12 +31,13 @@ void main() {
   }
 
   Future<void> open(WidgetTester tester, ProductSave save,
-      {List<Map<String, dynamic>> rows = const [item]}) async {
+      {List<Map<String, dynamic>> rows = const [item], ProductRead? status}) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: SingleChildScrollView(
         child: incidentPanel((path, query) async {
+          if (path.first == 'servers' && status != null) return status(path, query);
           expect(path, ['incident-review']);
           expect(query, {'hostname': item['hostname']});
           return {'items': rows};
@@ -172,6 +173,90 @@ void main() {
       expect(find.text('Load incidents'), findsOneWidget);
     });
   }
+
+  Map<String, dynamic> snapshot(String state, int revision) => {
+    for (final key in ['tenant_id', 'server_id', 'incident_id', 'code', 'hostname'])
+      key: item[key],
+    'status': state, 'revision': revision,
+  };
+
+  testWidgets('lost reply can be checked by keyboard without another write', (tester) async {
+    var writes = 0;
+    final requests = <List<String>>[];
+    final states = [
+      snapshot('acknowledged', 2),
+      snapshot('open', 3),
+      snapshot('resolved', 4),
+    ];
+    await open(tester, (_) async {
+      writes++;
+      throw TimeoutException('lost reply');
+    }, status: (path, query) async {
+      requests.add(path);
+      expect(query, isEmpty);
+      return states.removeAt(0);
+    });
+    await press(tester, 'Review disk_pressure');
+    await press(tester, 'Confirm acknowledgement');
+    expect(find.textContaining('unconfirmed'), findsOneWidget);
+    for (final message in ['still unresolved', 'fresh review', 'Resolved.']) {
+      final button = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, 'Check incident status'));
+      expect(button.focusNode!.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final result = find.textContaining(message);
+      expect(result, findsOneWidget);
+      expect(tester.widgetList<Semantics>(
+        find.ancestor(of: result, matching: find.byType(Semantics)),
+      ).any((node) => node.properties.liveRegion == true), isTrue);
+      expect(find.text('Confirm acknowledgement'), findsNothing);
+      expect(requests.last, ['servers', item['server_id'], 'incidents', item['incident_id'], 'status']);
+    }
+    expect(requests, hasLength(3));
+    expect(writes, 1);
+    expect(find.textContaining('Audit reference'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'another.invalid');
+    await tester.pumpAndSettle();
+    expect(find.text('Check incident status'), findsNothing);
+    expect(find.textContaining('Resolved.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rejects stale, ambiguous or foreign status and preserves the receipt', (tester) async {
+    var writes = 0;
+    final replies = [
+      snapshot('acknowledged', 2),
+      snapshot('open', 1),
+      snapshot('resolved', 2),
+      snapshot('unexpected', 3),
+      for (final field in ['tenant_id', 'incident_id', 'server_id', 'hostname', 'code'])
+        {...snapshot('resolved', 3), field: 'other'},
+      snapshot('resolved', 3),
+      snapshot('open', 4),
+    ];
+    await open(tester, (_) async {
+      writes++;
+      return receipt;
+    }, status: (_, _) async => replies.removeAt(0));
+    await press(tester, 'Review disk_pressure');
+    await press(tester, 'Confirm acknowledgement');
+    await press(tester, 'Check incident status');
+    expect(find.textContaining('still unresolved'), findsOneWidget);
+    final invalidCount = replies.length - 2;
+    for (var i = 0; i < invalidCount; i++) {
+      await press(tester, 'Check incident status');
+      expect(find.textContaining('Status unavailable'), findsOneWidget);
+      expect(find.textContaining('Current status'), findsNothing);
+    }
+    await press(tester, 'Check incident status');
+    expect(find.textContaining('Resolved.'), findsOneWidget);
+    await press(tester, 'Check incident status');
+    expect(find.textContaining('Status unavailable'), findsOneWidget);
+    expect(find.textContaining(receipt['audit_id'] as String), findsOneWidget);
+    expect(writes, 1);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('duplicate IDs are never actionable', (tester) async {
     await open(tester, (_) async => receipt, rows: [item, item]);

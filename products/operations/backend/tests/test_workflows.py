@@ -134,6 +134,57 @@ class Cases(TestCase):
             self.assertEqual(str(event.server_id), review["server_id"])
             self.assertEqual(event.actor, self.user)
 
+    def test_status_reconciles_without_retry_or_actor_disclosure(self):
+        self.collect(applications={"imail": "degraded"})
+        path = self.prefix.removesuffix("/servers") + "/incident-review"
+        review, = self.client.get(path, params={"hostname": self.payload["hostname"]}).json()
+        link = self.url + "/incidents/" + review["incident_id"] + "/status"
+        reader = {"Authorization": "Bearer reader"}
+        expected = {k: review[k] for k in ("tenant_id", "server_id", "incident_id", "code", "hostname")}
+
+        def check(state, revision):
+            response = self.client.get(link, headers=reader)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(response.json(), dict(expected, status=state, revision=revision))
+
+        check("open", 1)
+        self.assertEqual(self.client.get(link, headers={"Authorization":"Bearer other"}).status_code, 403)
+        self.assertEqual(self.client.get(link.replace(str(self.tenant), str(self.other)),
+            headers={"Authorization":"Bearer other"}).status_code, 404)
+        for name in ("server_id", "incident_id"):
+            self.assertEqual(self.client.get(link.replace(review[name], str(uuid4()))).status_code, 404)
+        self.assertEqual(self.client.post(path, json=review).status_code, 200)
+        check("acknowledged", 2)
+        check("acknowledged", 2)
+        self.collect(observed_at=now(), applications={"imail": "down"})
+        check("open", 3)
+        self.collect(observed_at=now(), applications={"imail": "ok"})
+        check("resolved", 4)
+        # The same alert code can recur. The original must remain resolved.
+        self.collect(observed_at=now(), applications={"imail": "down"})
+        check("resolved", 4)
+        with self.sessions.begin() as db:
+            events = db.scalars(select(Audit).where(Audit.reference == UUID(review["incident_id"]))).all()
+            self.assertEqual(len(events), 4)
+            db.delete(next(row for row in events if row.action == "incident.resolve"))
+        self.assertEqual(self.client.get(link).status_code, 409)
+
+    def test_status_rejects_missing_or_duplicated_acknowledgement(self):
+        self.collect(disks=[99])
+        incident = self.incidents()[0]["id"]
+        link = self.url + "/incidents/" + incident
+        self.assertEqual(self.client.post(link + "/acknowledge").status_code, 200)
+        with self.sessions.begin() as db:
+            ack = db.scalars(select(Audit).filter_by(action="incident.acknowledge")).one()
+            db.add(Audit(server_id=ack.server_id, actor=self.user,
+                         action=ack.action, reference=ack.reference))
+        self.assertEqual(self.client.get(link + "/status").status_code, 409)
+        with self.sessions.begin() as db:
+            for row in db.scalars(select(Audit).filter_by(action="incident.acknowledge")):
+                db.delete(row)
+        self.assertEqual(self.client.get(link + "/status").status_code, 409)
+
     def test_review_expires_after_legacy_acknowledgement_or_resolution(self):
         path = self.prefix.removesuffix("/servers") + "/incident-review"
         params = {"hostname": self.payload["hostname"]}

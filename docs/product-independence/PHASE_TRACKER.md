@@ -577,6 +577,10 @@ The [offline Developer mapping](PHASE_71_SEEDS.md#disabled-developer-client-v1) 
 
 [The performance repeat](PERFORMANCE.md#paired-local-samples-through-9dfda9a) covers 14 workflows in both orders, four-client inbox reads and concurrent logins. These are synthetic measurements. No score or production state changed.
 
+## Phase 70 · Operations after an interrupted acknowledgement
+
+The starting draft at 52a7be510d6ffe4dcc9a014d8e3519971359603d passed all 16 workflows and 20 architecture jobs. Two new local tests initially returned 404. After adding the scoped status query all 15 Operations backend tests passed. The PostgreSQL [recovery exercise](ISOLATED_OPERATIONS.md#verify-an-operations-acknowledgement-after-restore) matched six tables and 20 rows. It checked a single acknowledgement under contention, read-only checks during an observation outage and the same stored status after restore. The new local login drill passed with and without MFA, including cancelled licensing and revocation. Starlette warned about the deprecated TestClient transport. The UI adds a keyboard status check after confirmation, conflict or a lost reply. Verify its narrow-screen tests on the exact draft revision. Human accessibility review and independent incident history remain open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
