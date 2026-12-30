@@ -50,6 +50,9 @@ class OverviewPanel extends StatefulWidget {
 }
 
 class _OverviewPanelState extends State<OverviewPanel> {
+  static const _pageSize = 20;
+  int offset = 0;
+  int revision = 0;
   bool loading = false;
   bool more = false;
   List<List<String>>? rows;
@@ -59,9 +62,29 @@ class _OverviewPanelState extends State<OverviewPanel> {
   String? selected;
   String? caption;
 
+  @override
+  void didUpdateWidget(OverviewPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.product != widget.product ||
+        oldWidget.tenant != widget.tenant ||
+        oldWidget.origin != widget.origin ||
+        oldWidget.token != widget.token ||
+        oldWidget.client != widget.client ||
+        oldWidget.config != widget.config) {
+      revision++;
+      offset = 0;
+      identifiers = [];
+      selected = caption = message = null;
+      rows = null;
+      loading = more = false;
+    }
+  }
+
   Future<void> load({String? parent, String? description}) async {
     if (loading) return;
+    final attempt = ++revision;
     setState(() {
+      offset = 0;
       selected = parent;
       caption = description;
       identifiers = [];
@@ -70,7 +93,8 @@ class _OverviewPanelState extends State<OverviewPanel> {
       rows = null;
       more = false;
     });
-    final client = widget.client ?? http.Client();
+    final supplied = widget.client;
+    final client = supplied ?? http.Client();
     try {
       final config = widget.config;
       final tenant = widget.tenant;
@@ -94,7 +118,7 @@ class _OverviewPanelState extends State<OverviewPanel> {
         ..headers['Authorization'] = 'Bearer ${widget.token}';
       final response = await client.send(request).then(http.Response.fromStream)
           .timeout(const Duration(seconds: 15));
-      if (!mounted) return;
+      if (!mounted || attempt != revision) return;
       if (response.statusCode == 401) {
         widget.onExpired();
         return;
@@ -123,7 +147,10 @@ class _OverviewPanelState extends State<OverviewPanel> {
       }
       final list = items is List ? items : [items];
       final result = <List<String>>[];
-      for (final row in list.take(20)) {
+      final ids = <String>{};
+      // Validate the whole response before rendering any page, including
+      // tenant ownership and detail routing for off-screen records.
+      for (final row in list) {
         if (row is! Map ||
             wrongScope(row) ||
             (parent != null && detail!.parentField != null && row[detail.parentField] != parent) ||
@@ -135,7 +162,7 @@ class _OverviewPanelState extends State<OverviewPanel> {
           if (id is! String || !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
             throw const FormatException();
           }
-          identifiers.add(id);
+          if (!ids.add(id)) throw const FormatException();
         }
         final lines = <String>[];
         for (final field in fields.entries) {
@@ -148,14 +175,37 @@ class _OverviewPanelState extends State<OverviewPanel> {
         if (lines.isEmpty) throw const FormatException();
         result.add(lines);
       }
+      identifiers = ids.toList(growable: false);
       rows = result;
-      more = list.length > 20 || (body is Map && body['more'] == true);
+      more = body is Map && body['more'] == true;
     } catch (_) {
-      if (mounted) message = 'Unable to load this view.';
+      if (mounted && attempt == revision) message = 'Unable to load this view.';
     } finally {
-      if (widget.client == null) client.close();
-      if (mounted) setState(() => loading = false);
+      if (supplied == null) client.close();
+      if (mounted && attempt == revision) setState(() => loading = false);
     }
+  }
+
+  Widget controls(int count) {
+    final end = (offset + _pageSize).clamp(0, count);
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        TextButton(
+          onPressed: offset == 0 ? null : () => setState(() => offset -= _pageSize),
+          child: const Text('Previous records'),
+        ),
+        Semantics(
+          liveRegion: true,
+          child: Text('Records ${offset + 1}–$end of $count loaded'),
+        ),
+        TextButton(
+          onPressed: end == count ? null : () => setState(() => offset += _pageSize),
+          child: const Text('Next records'),
+        ),
+      ],
+    );
   }
 
   @override
@@ -173,7 +223,8 @@ class _OverviewPanelState extends State<OverviewPanel> {
       if (loading) const LinearProgressIndicator(semanticsLabel: 'Loading records'),
       if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       if (rows?.isEmpty == true) const Text('No records to display.'),
-      for (final (index, lines) in (rows ?? const <List<String>>[]).indexed)
+      if ((rows?.length ?? 0) > _pageSize) controls(rows!.length),
+      for (final (index, lines) in (rows ?? const <List<String>>[]).indexed.skip(offset).take(_pageSize))
         Card(child: ListTile(
           title: Text(lines.first),
           trailing: identifiers.isEmpty ? null : const Icon(Icons.chevron_right),
@@ -183,7 +234,7 @@ class _OverviewPanelState extends State<OverviewPanel> {
           ),
           subtitle: lines.length > 1 ? Text(lines.skip(1).join('\n')) : null,
         )),
-      if (more) const Text('Showing the first 20 records.'),
+      if (more) const Text('The service has more records than it returned.'),
     ],
   );
 }

@@ -425,6 +425,14 @@ All 16 workflows and 20 architecture jobs passed at 53a3cae. The PostgreSQL rest
 
 The Billing manual rehearsal now rejects subscriptions predating tenant approval and usage or invoice rows with unknown owners. Each additional case reproduced unsafe acceptance before correction. The ten business seed rehearsals passed locally including concurrent replay, rollback and restore checks. Local backend totals were 319 passed and 71 skipped (69 Accounting cluster cases and two Dovecot cases). Eleven recovery unit tests passed. A supplementary three-company PostgreSQL fixture rejected scoped and unscoped line leakage and distinguished both unavailable reader cases. Confirm full-schema counts in the Accounting job.
 
+## Phases 70 and 71 · Reviewed mail queues, Office parents and standalone record paging
+
+All 16 workflows and 20 architecture jobs passed at e8fc844. The Accounting job distinguished one company with no memberships and two with only inactive memberships. The remaining 205 matched through restricted readers. The synthetic permissive-policy check passed. No new access was created.
+
+The separate Office authority rehearsal checks five parent projections and the capture window for every sealed revision. Both old and strict two-writer tests use separate targets. The iMail queue review now checks metadata and expected state for every job including unresolved jobs. The six-job restore caught a mirrored state change and retained four unresolved jobs after the two simulated acceptances. A separate four-mailbox exercise downloaded 64 distinct synthetic attachments. See PERFORMANCE.md for timings and limits.
+
+Standalone overviews can page through previously hidden rows in a response. Pending responses are discarded on session changes. Four new shared widget tests cover narrow keyboard navigation, off-page inconsistencies and delayed success or expiry after switching sessions. Flutter execution requires CI. The shared Dart files parsed locally. Across the changed tree 319 backend tests passed locally with 69 Accounting cluster and two iMail Dovecot skips. The 14 common and 13 non-Accounting native restore exercises passed, as did all ten business seed rehearsals. Both authentication modes passed 196 audience comparisons, including security-enabled MFA and revocation across 14 products. The new iMail tests initially lacked a time import and expected sender validation before the existing scope check. Both were corrected and the suite passed with two Dovecot skips.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

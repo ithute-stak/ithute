@@ -191,3 +191,16 @@ Run `python -m scripts.independence.measure_imail` three times with local Redis 
 | 3 | webmail/signature | 10.25 | 21.78 | 34.2 | 21.63 | 92.42 | 113.29 |
 
 Each route has 210 measured reads. Durations include in-process HTTP, Redis, and for inbox reads, simulated IMAP and MIME rendering. They exclude real server latency, Internet traffic, attachment download, browser painting and persistent mailbox storage. Repeat with a disposable mail server and a larger corpus before setting budgets.
+
+## Scoped attachment downloads and restored ledger visibility
+
+Run `python -m scripts.independence.measure_imail` in the same disposable environment. The four synthetic accounts now reuse UIDs 2–17 with different 64 KiB binary attachments. The drill compares every downloaded byte, verifies private response headers and filename handling, requires read-only IMAP fetches, and checks independent failure and recovery, session revocation and Redis loss. Timing starts after MIME creation. A complete untimed sweep covers all 64 files before the timed requests. This is simulated IMAP with actual HTTP application handlers and disposable Redis.
+
+| Sample | Requests | Median ms | p95 ms | Maximum ms |
+| --- | ---: | ---: | ---: | ---: |
+| Sequential attachment downloads | 30 | 10.18 | 16.44 | 24.71 |
+| Four concurrent readers | 40 | 42.30 | 91.27 | 120.49 |
+
+In the Accounting PostgreSQL job for e8fc844 the restricted runtime portfolio took 1,136 ms to compare 205 companies. Three others lacked an active reader. Reproduce with the isolated `tests/postgres.sh` procedure. This single aggregate sample includes connection, authorisation, row visibility and journal validation. Repeat across representative volumes before setting service targets. Neither measurement includes a live network or production workload.
+
+The supporting reverse-order checks on this working tree used `python -m scripts.independence.measure_workflows --reverse` followed by `python -m scripts.independence.measure --reverse`. Each included all 14 product IDs. Across products, the observed workflow p95 ranged from 4.63 to 77.97 ms sequentially and from 35.46 to 465.08 ms with four clients. Account reads ranged from 7.05 to 24.35 ms and 27.71 to 407.60 ms respectively. Each set used 420 sequential and 560 concurrent requests. The 70 login samples gave per-product p95 values between 639.32 and 1,061.45 ms with only five observations per product. Other local tests were running. Do not compare these numbers with isolated service-level targets.

@@ -185,9 +185,8 @@ class MailScopeV1:
         )
 
 
-def _jobs(db, tenant, scope, evidence):
+def _jobs(db, tenant, scope, evidence, check=None):
     job, box, account = m.ScheduledMail, m.Mailbox, m.ConnectedMailAccount
-    db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     if scope is not None:
         scope.verify(db)
     if db.scalar(select(box.id).where(box.tenant_id == tenant).limit(1)) is None:
@@ -248,6 +247,8 @@ def _jobs(db, tenant, scope, evidence):
                     raise ValueError("Unverified scheduled message content")
             elif scope is not None:
                 require_content(record)
+            if check is not None:
+                check(record, _state(record))
             yield record
 
 
@@ -390,16 +391,34 @@ def reviewed_queue_inventory(
     )
 
 
-def _compare(restored, newer, tenant, before, after, prior=None, later=None):
+def _compare(
+    restored,
+    newer,
+    tenant,
+    before,
+    after,
+    prior=None,
+    later=None,
+    prior_check=None,
+    later_check=None,
+):
     counts = Counter()
     with (
         restored.connect() as a,
         newer.connect() as b,
         a.begin(),
         b.begin(),
-        closing(_jobs(a, tenant, before, prior)) as old,
-        closing(_jobs(b, tenant, after, later)) as new,
+        closing(_jobs(a, tenant, before, prior, prior_check)) as old,
+        closing(_jobs(b, tenant, after, later, later_check)) as new,
     ):
+        for db in (a, b):
+            db.execute(
+                text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            )
+        if (prior_check or later_check) and a.scalar(
+            text("SELECT current_database()")
+        ) == b.scalar(text("SELECT current_database()")):
+            raise ValueError("Require separately named queue snapshots")
         left, right = next(old, None), next(new, None)
         while left is not None or right is not None:
             if right is None or (left is not None and left.id < right.id):

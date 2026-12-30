@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -25,6 +26,7 @@ def run():
     )
     from ithute_office.cloud.store import VersionStore, register_versions
     from .office_hosted_seed import HostedOwnerV1, stage_hosted
+    from .office_authority_seed import AuthorityV1, stage_authorized
     from .rehearse import disposable
     from .test_customer_profile_seed import reject
 
@@ -124,6 +126,127 @@ def run():
         with frozen_library(source) as (_, rows):
             seal = SealedLibraryV1(library, history_digest(library, rows))
 
+        authority = fresh("hosted_authority")
+        captured = datetime.now(timezone.utc)
+        start = captured - timedelta(days=10)
+        records = tuple(
+            AuthorityV1(item, uuid4(), *(start + timedelta(days=k) for k in range(6)))
+            for item in owners
+        )
+        with authority.begin() as db:
+            db.execute(text("""
+                CREATE TABLE tenants(id uuid PRIMARY KEY, status text NOT NULL,
+                    approved_at timestamptz, rejected_at timestamptz);
+                CREATE TABLE users(id uuid PRIMARY KEY, is_active boolean NOT NULL,
+                    created_at timestamptz NOT NULL);
+                CREATE TABLE tenant_memberships(id uuid PRIMARY KEY,
+                    tenant_id uuid NOT NULL REFERENCES tenants(id), user_id uuid NOT NULL REFERENCES users(id),
+                    role text NOT NULL, status text NOT NULL, created_at timestamptz NOT NULL,
+                    UNIQUE (tenant_id,user_id));
+                CREATE TABLE domains(id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+                    created_by_user_id uuid NOT NULL REFERENCES users(id), ascii_name text NOT NULL UNIQUE,
+                    status text NOT NULL, mail_enabled boolean NOT NULL, created_at timestamptz NOT NULL,
+                    ownership_verified_at timestamptz);
+                CREATE TABLE mailboxes(id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+                    domain_id uuid NOT NULL REFERENCES domains(id), created_by_user_id uuid NOT NULL REFERENCES users(id),
+                    address text NOT NULL UNIQUE, created_at timestamptz NOT NULL);
+            """))
+            for record in records:
+                item = record.owner
+                params = dict(
+                    tenant=item.tenant,
+                    user=item.creator,
+                    domain=item.domain,
+                    name=item.address.split("@")[1],
+                    box=item.mailbox,
+                    address=item.address,
+                    membership=record.membership,
+                    approved=record.approved,
+                    joined=record.joined,
+                    user_created=record.user_created,
+                    domain_created=record.domain_created,
+                    verified=record.verified,
+                    mailbox_created=record.mailbox_created,
+                )
+                for statement in (
+                    "INSERT INTO users VALUES (:user,true,:user_created)",
+                    "INSERT INTO tenants VALUES (:tenant,'active',:approved,NULL)",
+                    "INSERT INTO tenant_memberships VALUES (:membership,:tenant,:user,'tenant_admin','active',:joined)",
+                    "INSERT INTO domains VALUES (:domain,:tenant,:user,:name,'verified',true,:domain_created,:verified)",
+                    "INSERT INTO mailboxes VALUES (:box,:tenant,:domain,:user,:address,:mailbox_created)",
+                ):
+                    db.execute(text(statement), params)
+
+        def strict(db, evidence=records, cutoff=captured, apply=True):
+            return stage_authorized(
+                db,
+                source,
+                seal,
+                evidence,
+                before,
+                after,
+                decrypt,
+                authority=authority,
+                captured=cutoff,
+                apply=apply,
+            )
+
+        def challenge_authority(engine, existing):
+            calls.clear()
+            for mutation, undo in (
+                (
+                    "UPDATE tenants SET rejected_at=approved_at",
+                    "UPDATE tenants SET rejected_at=NULL",
+                ),
+                ("UPDATE users SET is_active=false", "UPDATE users SET is_active=true"),
+                (
+                    "UPDATE tenant_memberships SET role='member'",
+                    "UPDATE tenant_memberships SET role='tenant_admin'",
+                ),
+                (
+                    "UPDATE domains SET mail_enabled=false",
+                    "UPDATE domains SET mail_enabled=true",
+                ),
+                (
+                    "UPDATE domains SET ownership_verified_at=NULL",
+                    "UPDATE domains SET ownership_verified_at=created_at + interval '1 day'",
+                ),
+                (
+                    "UPDATE mailboxes SET tenant_id=:second WHERE id=:first",
+                    "UPDATE mailboxes SET tenant_id=:tenant WHERE id=:first",
+                ),
+                (
+                    "ALTER TABLE users ENABLE ROW LEVEL SECURITY",
+                    "ALTER TABLE users DISABLE ROW LEVEL SECURITY",
+                ),
+                (
+                    "ALTER TABLE users ADD COLUMN unrelated text",
+                    "ALTER TABLE users DROP COLUMN unrelated",
+                ),
+            ):
+                data = dict(
+                    first=first.mailbox, tenant=first.tenant, second=second.tenant
+                )
+                with authority.begin() as proof:
+                    proof.execute(text(mutation), data)
+                with engine.begin() as db:
+                    reject(lambda: strict(db, apply=False))
+                    reject(lambda: strict(db))
+                    assert db.scalar(total) == existing and not calls
+                with authority.begin() as proof:
+                    proof.execute(text(undo), data)
+            with engine.begin() as db:
+                reject(lambda: strict(db, cutoff=captured - timedelta(days=1)))
+                reject(
+                    lambda: strict(
+                        db, (replace(records[0], verified=captured), records[1])
+                    )
+                )
+                reject(lambda: strict(db, (records[0], records[0])))
+                assert db.scalar(total) == existing and not calls
+
+        challenge_authority(target, 0)
+
         def check(db, reviewed=owners, evidence=seal, destination=after, apply=True):
             return stage_hosted(
                 db,
@@ -155,6 +278,10 @@ def run():
             assert check(db, apply=False) == dict(source=2, matched=0, inserted=0)
             assert check(db) == dict(source=2, matched=0, inserted=2)
             db.rollback()
+        with target.begin() as db:
+            assert strict(db, apply=False) == dict(source=2, matched=0, inserted=0)
+            assert strict(db)["inserted"] == 2
+            db.rollback()
         gate = Barrier(2)
 
         def compete(_):
@@ -164,6 +291,23 @@ def run():
 
         with ThreadPoolExecutor(2) as workers:
             assert sorted(workers.map(compete, range(2))) == [0, 2]
+
+        # Preserve the original two-writer test and independently exercise
+        # both contenders through the full parent checks on an empty store.
+        alternate = fresh("hosted_strict")
+        table.create(alternate)
+
+        def authorized_write(_):
+            with alternate.begin() as db:
+                gate.wait(timeout=10)
+                return strict(db)["inserted"]
+
+        with ThreadPoolExecutor(2) as workers:
+            assert sorted(workers.map(authorized_write, range(2))) == [0, 2]
+        assert verify_restore(source, alternate, seal) == dict(
+            owners=2, documents=2, revisions=2
+        )
+        alternate.dispose()
         pg("pg_dump", "-Fc", "-f", "versions.dump", "hosted_staged")
         pg("pg_restore", "-e", "-1", "-d", "hosted_copy", "versions.dump")
         assert verify_restore(source, restored, seal) == dict(
@@ -183,6 +327,10 @@ def run():
                 assert store.read(db, item.scope(), request)["pages"][0]["text"] == str(
                     index
                 )
+        challenge_authority(restored, 2)
+        with restored.begin() as db:
+            assert strict(db) == dict(source=2, matched=2, inserted=0)
+        authority.dispose()
         for engine in (before, after):
             for drift, original in [
                 (dict(tenant_id=second.tenant), dict(tenant_id=first.tenant)),
@@ -231,7 +379,7 @@ def run():
         for engine in (before, after, source, target, restored):
             engine.dispose()
     print(
-        "Hosted Office ownership passed two tenants, replay, drift, rollback and restore"
+        "Hosted Office authority and ownership passed two tenants, replay, drift, rollback and restore"
     )
 
 

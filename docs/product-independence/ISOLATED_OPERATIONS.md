@@ -357,3 +357,13 @@ For iMail use `reconcile_approved_delivery` with independent `DeliveryReviewV1` 
 Use `classify_reader_gaps` with the separately approved portfolio and grants on both frozen stores. Compare both counts. No membership rows and exclusively inactive memberships are different conditions. Neither authorises provisioning. Compare individual grant and company evidence separately since matching aggregate counts can hide substitutions. Require the sum to equal `without_reader`. Review every unresolved company privately.
 
 The restricted portfolio check also looks for rows visible outside the selected company and membership, including before any company selection. An excess row is a failed recovery even when scoped totals match. The PostgreSQL fixture exercises a permissive policy only in the disposable recovery database, removes it and repeats the check. Its elapsed time includes reader selection and journal comparisons. It is a synthetic sample, not a service target.
+
+## Verify the entire iMail queue before reviewing individual receipts
+
+Run `python -m scripts.independence.rehearse --native imail` with synthetic fixtures. Keep all schedulers stopped. In `ithute_imail.workers.recovery`, supply `verify_queue_reviews` with two separately named, frozen stores, one tenant UUID and two private `QueueReviewV1` values in capture order. For each capture retain an independent MailScopeV1, an aware timestamp and one JobReviewV1 per approved job. Each job needs ContentV1, SenderV1, expected state and the exact acceptance time for sent items only. Never derive approvals by copying values from the restore.
+
+The check compares metadata, recipient and content evidence, decoded attachments, sender route, status and timing in read-only snapshots. It rejects incomplete coverage and identical state drift across copies. Keep all unresolved jobs quarantined, even if both stores agree. A matching envelope or encrypted credential field cannot prove current send authority. Verify individual provider acceptance separately. Never use this inventory to send or restart anything.
+
+## Inspect long standalone lists
+
+Use Previous records and Next records on an authenticated product overview. Each page contains at most 20 rows from the current validated response. Paging stays local and requires no new request. A service reporting more results than it returned still needs its product-specific continuation contract. A changed session, product configuration or tenant discards the old view. Test with `flutter test test/product_overview_test.dart` in shared/frontend including the 320-pixel keyboard and delayed-response cases.

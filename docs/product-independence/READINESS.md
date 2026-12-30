@@ -80,6 +80,9 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+[Accounting checks at e8fc844](https://github.com/ithute-stak/ithute/commit/e8fc844d469f1a27382950cfbf304c7546ef72f9) passed 104 PostgreSQL tests. The three companies without readers were accounted for by absent or inactive memberships. Backend regression passed 1,168 tests with three warnings. Flutter passed 18 native and 117 Chrome tests. The new local Office ownership, iMail queue and attachment exercises use synthetic records. They cannot establish live authority, provider acceptance, key custody or production performance. Paging is limited to returned records. No score increase.
+
+
 At [53a3cae](https://github.com/ithute-stak/ithute/commit/53a3cae0432e3daff6eaae9bf707946a87ca37e2) all 16 workflows and 20 architecture jobs passed. Accounting ran 103 PostgreSQL tests. The restore reconciled all 208 synthetic companies, with 205 verified through restricted readers and three without a reader. iMail passed ten persistence tests. Backend regression passed 1,168 with three warnings and Flutter passed 18 native and 117 browser tests. The stricter reader exclusions and offline Billing ownership checks require separate verification. No score increase.
 
 

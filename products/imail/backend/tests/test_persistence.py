@@ -2,7 +2,7 @@
 
 import os
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -334,6 +334,58 @@ class Persistence(unittest.TestCase):
         sender = SenderV1(
             domain, creator, f"{owner}@example.test", stamp, stamp, stamp, None
         )
+        from ithute_imail.workers.recovery import (
+            JobReviewV1,
+            QueueReviewV1,
+            verify_queue_reviews,
+        )
+
+        entry = JobReviewV1(evidence, sender, "queued")
+        old = QueueReviewV1(scope, stamp, (entry,))
+        newer = replace(old, jobs=(replace(entry, state="sent", sent_at=stamp),))
+
+        def audit(a=old, b=newer):
+            return verify_queue_reviews(self.db.engine, self.origin, tenant, a, b)
+
+        self.assertEqual(audit(), {"needs_receipt": 1})
+        self.assertNotIn(sender.address, repr(old))
+        for bad in (
+            replace(old, jobs=()),
+            replace(old, jobs=(entry, entry)),
+            replace(old, jobs=(replace(entry, state="sending"),)),
+            replace(old, jobs=(replace(entry, sent_at=stamp),)),
+            replace(
+                old,
+                jobs=(
+                    replace(
+                        entry, sender=replace(sender, address="other@example.invalid")
+                    ),
+                ),
+            ),
+            replace(old, captured=stamp.replace(tzinfo=None)),
+            replace(old, captured=stamp + timedelta(seconds=1)),
+        ):
+            with self.assertRaises(ValueError):
+                audit(a=bad)
+        with self.assertRaisesRegex(ValueError, "Sender differs"):
+            audit(
+                a=replace(
+                    old,
+                    jobs=(
+                        replace(
+                            entry,
+                            sender=replace(sender, address="alternate@example.invalid"),
+                        ),
+                    ),
+                )
+            )
+        with self.assertRaises(ValueError):
+            audit(b=old)
+        with self.assertRaises(ValueError):
+            verify_queue_reviews(
+                self.db.engine, self.db.engine.execution_options(), tenant, old, old
+            )
+
         approval = DeliveryReviewV1(receipt, sender, evidence)
         self.assertNotIn(sender.address, repr(approval))
         for engine in (self.origin, self.db.engine):
@@ -343,6 +395,8 @@ class Persistence(unittest.TestCase):
                     .where(boxes.c.id == owner)
                     .values(created_by_user_id=uuid4())
                 )
+            with self.assertRaisesRegex(ValueError, "Unexpected scope relationship"):
+                audit()
             with self.db.sessions() as db, db.begin():
                 with self.assertRaisesRegex(ValueError, "Sender differs"):
                     reconcile_approved_delivery(

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..persistence import models as m
 from .content import ContentV1, measure_content, require_content
-from .inventory import _require_queue_schema
+from .inventory import MailScopeV1, _compare, _require_queue_schema
 
 
 @dataclass(frozen=True, repr=False)
@@ -51,9 +51,12 @@ class SenderV1:
     relay: RelayV1 | None
 
     def check(self, receipt, fields):
+        self.check_metadata(receipt.account, receipt.sent_at, fields)
+
+    def check_metadata(self, account, as_of, fields):
         if any(
             type(key) is not UUID or not key.int for key in (self.domain, self.creator)
-        ) or (self.relay is None) != (receipt.account is None):
+        ) or (self.relay is None) != (account is None):
             raise ValueError("Incomplete sender evidence")
         relay = self.relay
         expected = dict(
@@ -95,13 +98,102 @@ class SenderV1:
             not self.mailbox_created
             <= self.password_changed
             <= self.job_created
-            <= receipt.sent_at
+            <= as_of
             or (
                 relay is not None
                 and not self.mailbox_created <= relay.created <= self.job_created
             )
         ):
             raise ValueError("Invalid sender chronology")
+
+
+@dataclass(frozen=True, repr=False)
+class JobReviewV1:
+    """Private evidence for a single job, including one without a receipt."""
+
+    content: ContentV1
+    sender: SenderV1
+    state: str
+    sent_at: datetime | None = None
+
+
+@dataclass(frozen=True, repr=False)
+class QueueReviewV1:
+    scope: MailScopeV1
+    captured: datetime
+    jobs: tuple[JobReviewV1, ...]
+
+    def prepare(self, tenant):
+        if (
+            type(self.captured) is not datetime
+            or self.captured.utcoffset() is None
+            or type(self.scope) is not MailScopeV1
+            or type(self.jobs) is not tuple
+        ):
+            raise ValueError("Immutable queue snapshot evidence required")
+        self.scope.validate(tenant)
+        index = {}
+        for item in self.jobs:
+            if (
+                type(item) is not JobReviewV1
+                or type(item.sender) is not SenderV1
+                or type(item.content) is not ContentV1
+                or type(item.state) is not str
+                or item.state not in ("sent", "sending", "queued")
+            ):
+                raise ValueError("Invalid job review")
+            item.content.validate()
+            if item.content.job in index:
+                raise ValueError("Duplicate queue evidence")
+            if item.state == "sent":
+                if (
+                    type(item.sent_at) is not datetime
+                    or item.sent_at.utcoffset() is None
+                    or item.sent_at > self.captured
+                ):
+                    raise ValueError("Unverified sent time")
+            elif item.sent_at is not None:
+                raise ValueError("Unexpected acceptance time")
+            index[item.content.job] = item
+        if index.keys() != {job for job, _, _ in self.scope.jobs}:
+            raise ValueError("Incomplete queue review")
+
+        def check(row, state):
+            entry = index[row.id]
+            if entry.state != state or entry.sent_at != row.sent_at:
+                raise ValueError("Queue state differs from review")
+            entry.sender.check_metadata(
+                row.connected_account_id, entry.sent_at or self.captured, row
+            )
+
+        return {key: entry.content for key, entry in index.items()}, check
+
+
+def verify_queue_reviews(restored, newer, tenant, before, after):
+    """Offline only. Agreement cannot authorise dispatch or establish delivery."""
+    if (
+        type(tenant) is not UUID
+        or not tenant.int
+        or restored is newer
+        or type(before) is not QueueReviewV1
+        or type(after) is not QueueReviewV1
+    ):
+        raise ValueError("Distinct snapshots and tenant reviews required")
+    prior, old_check = before.prepare(tenant)
+    later, new_check = after.prepare(tenant)
+    if before.captured > after.captured:
+        raise ValueError("Reversed queue timeline")
+    return _compare(
+        restored,
+        newer,
+        tenant,
+        before.scope,
+        after.scope,
+        prior,
+        later,
+        old_check,
+        new_check,
+    )
 
 
 @dataclass(frozen=True, repr=False)

@@ -98,6 +98,8 @@ def run():
     # The same folder and UID exist in each mailbox. Only the signed-in
     # address selects the private MIME fixture. No network transport is used.
     inbox = {}
+    files = {}
+    expected = {}
     offline = set()
     for lane, address in enumerate(addresses):
         message = EmailMessage()
@@ -112,6 +114,21 @@ def run():
             subtype="html",
         )
         inbox[address] = message.as_bytes()
+        for uid in range(2, 18):
+            document = EmailMessage()
+            document["From"] = "sender@example.invalid"
+            document["To"] = address
+            document["Subject"] = "Synthetic attachment"
+            document.set_content("Offline file sample")
+            payload = secrets.token_bytes(64 * 1024)
+            expected[lane, uid] = payload
+            document.add_attachment(
+                payload,
+                maintype="application",
+                subtype="octet-stream",
+                filename="../report.bin",
+            )
+            files[address, str(uid)] = document.as_bytes()
 
     def simulate(address, password, *_):
         if users.get(address) != password:
@@ -120,11 +137,16 @@ def run():
             raise imaplib.IMAP4.error("Simulated outage")
 
         def fetch(command, uid, fields):
+            if uid != "1":
+                assert (command, fields) == ("fetch", "(BODY.PEEK[] FLAGS)")
+                return "OK", [
+                    (f"{uid} (UID {uid} FLAGS ())".encode(), files[address, uid])
+                ]
             assert (command, uid, fields) == ("fetch", "1", "(RFC822 FLAGS)")
             return "OK", [(b"1 (UID 1 FLAGS ())", inbox[address])]
 
         client = MagicMock(spec=imaplib.IMAP4)
-        client.select.return_value = ("OK", [b"1"])
+        client.select.return_value = ("OK", [b"17"])
         client.uid.side_effect = fetch
         return client
 
@@ -144,6 +166,9 @@ def run():
         session = "/api/v1/webmail/session"
         reader = "/api/v1/webmail/messages/1?rich_mobile=true"
         assert clients[0].get(reader).status_code == 401
+        attachment = "/api/v1/webmail/messages/{}/attachments/0"
+        path = attachment.format(2)
+        assert clients[0].get(path).status_code == 401
         signature = "/api/v1/webmail/signature"
         assert clients[0].get(signature).status_code == 401
         assert (
@@ -224,11 +249,42 @@ def run():
             == 403
         )
         reads, concurrent = sample(render)
+        positions = [0] * len(clients)
+
+        def download(lane):
+            uid = 2 + positions[lane] % 16
+            positions[lane] += 1
+            start = perf_counter()
+            response = clients[lane].get(attachment.format(uid))
+            duration = elapsed(start)
+            assert response.status_code == 200
+            assert response.content == expected[lane, uid]
+            assert response.headers["content-type"] == "application/octet-stream"
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert "sandbox" in response.headers["content-security-policy"]
+            assert "no-store" in response.headers["cache-control"]
+            disposition = response.headers["content-disposition"]
+            assert disposition.startswith("attachment;") and "report.bin" in disposition
+            assert "/" not in disposition and "%2f" not in disposition.lower()
+            return duration
+
+        assert (
+            clients[0].get(path, headers={"x-imail-account-id": "other"}).status_code
+            == 403
+        )
+        # Cover every same-UID collision before the standard timed sample.
+        for lane in range(len(clients)):
+            for _ in range(16):
+                download(lane)
+        downloads, simultaneous = sample(download)
         offline.add(addresses[0])
+        assert clients[0].get(path).status_code == 503
+        download(1)
         unavailable = clients[0].get(reader)
         assert unavailable.status_code == 503 and "Mailbox 0" not in unavailable.text
         render(1)
         offline.clear()
+        download(0)
         render(0)
         old = clients[0].cookies["__Host-imail"]
         assert clients[0].delete(session).status_code == 204
@@ -244,14 +300,32 @@ def run():
             .status_code
             == 401
         )
+        assert (
+            clients[0].get(path, headers={"cookie": "__Host-imail=" + old}).status_code
+            == 401
+        )
+        download(1)
         read(1)
         render(1)
         process.terminate()
         process.wait(timeout=5)
+        assert clients[1].get(path).status_code == 503
         unavailable = clients[1].get(signature)
         assert unavailable.status_code == 503 and labels[1] not in unavailable.text
         unavailable = clients[1].get(reader)
         assert unavailable.status_code == 503 and "Mailbox 1" not in unavailable.text
+        print(
+            json.dumps(
+                dict(
+                    product="imail",
+                    resource="attachments",
+                    files=len(files),
+                    bytes_per_file=65536,
+                    serial=summarize(downloads),
+                    parallel=summarize(simultaneous),
+                )
+            )
+        )
         print(
             json.dumps(
                 dict(

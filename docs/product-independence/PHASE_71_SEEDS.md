@@ -172,6 +172,14 @@ Run `python -m scripts.independence.test_office_hosted_seed` with the local iMai
 3. In a caller-owned staging transaction use `scripts.independence.office_hosted_seed.stage_hosted(db, source, seal, approved, before, after, decrypt)`. Here source is the dedicated Office extract, approved is the immutable tuple of owners, and before and after are the mailbox projections. The scope must agree with the hosted mailbox UUID using iMail's existing derivation. Confirm both read-only inventories and all sealed history before decoding. Review preview counts, then supply `apply=True` explicitly. Use the same rollback and backup procedure as Office v1. Replay repeats all checks.
 4. The fixture tests the scope against the iMail repository, reuses one presentation ID across two tenants and reopens distinct content after restore. It checks rollback, concurrent import, replay, missing and extra rows, mismatched relationships, inactive or external mailboxes, row filtering, unexpected fields and missing uniqueness. This only compares supplied snapshots. It cannot establish their authority, detect later changes or support remapped scopes.
 
+### Hosted Office authority projection v1
+
+Run `python -m scripts.independence.test_office_hosted_seed`. This additional optional rehearsal tests an unchanged hosted mailbox whose domain and mailbox were created by the same active tenant administrator. It requires a third, independently supplied relationship snapshot alongside the two directory projections. Use only dedicated, frozen synthetic projections. No identity, credential, mail or access record is imported.
+
+1. Project the exact fields listed in `scripts/independence/office_authority_seed.py` from the model contracts in apps/backend/app/models/entities.py, domains.py and mail.py. Preserve tenant, user, membership, domain and mailbox UUIDs, unique keys and parent links. Provide no extra tables, columns or unapproved rows. Maintain an independently reviewed AuthorityV1 per hosted mailbox. The tenant must remain active and unrejected, the user active and the domain verified and mail-enabled.
+2. In the caller's private staging transaction use `stage_authorized(db, source, seal, records, before, after, decrypt, authority=projection, captured=cutoff)`. Supply an immutable tuple of approvals and an aware capture timestamp. Tenant approval and user creation must precede or coincide with membership. Domain creation, ownership verification and mailbox creation must follow in order. Every retained revision must fall between mailbox creation and capture.
+3. Review counts, then explicitly request `apply=True` on the disposable target. The complete sealed history and both directory checks still run before decoding. Repeat after rollback, competing import and restore. Hold on any mismatch. Never infer a missing membership or substitute a new owner. Same-tenant role history, later changes and independent source provenance still need external review.
+
 ## Business Documents delivery notes v1
 
 Run `python -m scripts.independence.test_delivery_seed` with the shared and Business Documents packages, document engine, cryptography, httpx, psycopg and PostgreSQL tools. The fixture generates its own keys and data. No provider, startup hook, export utility or external database configuration is involved.
@@ -193,11 +201,11 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | Billing | Current, customized and retired plan versions, active or provider-linked subscriptions, invoiced history, invoice lines and usage history |
 | Business Documents | Host issuer and membership proof, mixed owners and series, reserved and deleted history, non-delivery formats, later revisions, customers, approvals, accounting links, encrypted assets and key rotation |
 | iMail | Mailbox owners, messages, folders, attachment references and queue decisions |
-| Office | Independent authority for both hosted projections, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
+| Office | Independent provenance, creator roles outside the single tenant administrator rehearsal, former memberships, mailbox changes after capture, cross-scope remapping, external accounts, key custody or rotation, deleted or expired versions and access history |
 | Hosting | Placed, configured or linked projects, historical permissions, plan and quota approval, databases, sources and pending operations |
 | Domains | Verified claims, zone drafts, open, fulfilled, reseller, externally referenced or ambiguous orders, renewals, transfers and provider history |
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
-| Hardware | Devices, site ownership and ordered telemetry |
+| Hardware | Devices, site ownership and ordered telemetry. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |
 | Operations | The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
 | Developer | The host developer client uses owner_ref and a list of products. Resolve tenant, local subject, per-product scope approvals and revocation history independently before splitting any record. |
 | Security | Local role bindings, reviewer history and policy versions |

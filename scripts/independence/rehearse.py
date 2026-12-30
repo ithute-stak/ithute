@@ -600,6 +600,7 @@ def seed_mail(engine):
     from ithute_imail.workers.delivery import Authority
     from ithute_imail.workers.recovery import (
         AcceptanceV1, DeliveryReviewV1, RelayV1, SenderV1,
+        QueueReviewV1, JobReviewV1, verify_queue_reviews,
         reconcile_acceptance, reconcile_approved_delivery, reconcile_reviewed_acceptance,
     )
     from ithute_imail.workers.content import measure_content
@@ -674,7 +675,7 @@ def seed_mail(engine):
                 mailbox_id=other if name == "copy" else owner,
                 connected_account_id=account if name == "connected" else None,
                 scheduled_at=past,
-                updated_at=past,
+                updated_at=past, created_at=past,
                 status="sending" if name == "uncertain" else "queued",
                 **payload,
             )
@@ -775,6 +776,38 @@ def seed_mail(engine):
             restored, engine, tenant, before=scope, after=scope,
             prior_content=evidence, later_content=evidence,
         ) == dict(unresolved, needs_receipt=2)
+        def manifest(later):
+            entries = []
+            for ident, mailbox, link in scope.jobs:
+                proof = next(item for item in evidence if item.job == ident)
+                route = RelayV1("remote@example.invalid", "custom", past, "password",
+                                "smtp.example.invalid", 587, "starttls") if link else None
+                sender = SenderV1(*ownership[mailbox], address if mailbox == owner else "other@example.invalid",
+                                  past, past, past, route)
+                accepted = later and ident in accepted_ids.values()
+                sending = ident in (ids["uncertain"], accepted_ids[account])
+                state = "sent" if accepted else ("sending" if sending else "queued")
+                entries.append(JobReviewV1(proof, sender, state, sent_at if accepted else None))
+            return QueueReviewV1(scope, sent_at if later else past, tuple(entries))
+
+        prior, latest = manifest(False), manifest(True)
+        assert verify_queue_reviews(restored, engine, tenant, prior, latest) == dict(
+            unresolved, needs_receipt=2)
+        # An identical edit to both stores must not silently turn a sending job
+        # into a queued job. No receipt is available for this unresolved item.
+        for store in (engine, restored):
+            with sessionmaker(store).begin() as db:
+                db.get(m.ScheduledMail, ids["uncertain"]).status = "queued"
+        try:
+            verify_queue_reviews(restored, engine, tenant, prior, latest)
+        except ValueError as error:
+            assert str(error) == "Queue state differs from review"
+        else:
+            raise AssertionError("Mirrored queue drift accepted")
+        for store in (engine, restored):
+            with sessionmaker(store).begin() as db:
+                db.get(m.ScheduledMail, ids["uncertain"]).status = "sending"
+
         for jobs in (scope.jobs[:-1], scope.jobs + scope.jobs[:1]):
             try:
                 checked_queue_inventory(
@@ -849,6 +882,8 @@ def seed_mail(engine):
                 assert job.status == "sent" and job.sent_at == sent_at
                 assert job.auth_secret_encrypted is None
                 assert job.attachments_json == payload["attachments_json"]
+        assert verify_queue_reviews(restored, engine, tenant, latest, latest) == dict(
+            unresolved, matching_sent=2)
         assert queue_inventory(restored, engine, tenant) == dict(unresolved, matching_sent=2)
         assert checked_queue_inventory(
             restored, engine, tenant, before=scope, after=scope
