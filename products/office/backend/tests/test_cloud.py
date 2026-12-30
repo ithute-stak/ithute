@@ -60,6 +60,93 @@ class CloudTests(unittest.TestCase):
         )
         self.assertEqual(restored["pages"][0]["text"], "2")
 
+    def test_heads_ignore_clock_regression_and_isolate_owner_and_format(self):
+        from datetime import datetime, timezone
+
+        self.save(0, "original")
+        self.save(1, "current")
+        other = "c" * 64
+        sibling = "d" * 32
+        same = self.key["document"]
+        for scope, document, kind, count in (
+            (other, same, "docx", 3),
+            (self.owner, sibling, "docx", 2),
+            (self.owner, "e" * 32, "xlsx", 1),
+        ):
+            fields = dict(self.key, scope=scope, document=document, kind=kind)
+            for previous in range(count):
+                self.store.write(
+                    self.db,
+                    scope,
+                    Snapshot(
+                        **fields,
+                        previous=previous,
+                        title=f"Copy {previous}",
+                        pages=[dict(title="", text="", cells={})],
+                    ),
+                )
+        table = self.store.versions
+        # Identical head times require deterministic document order.
+        for revision, year in ((1, 2025), (2, 2024)):
+            self.db.execute(
+                table.update()
+                .where(table.c.revision == revision)
+                .values(created=datetime(year, 1, 1, tzinfo=timezone.utc))
+            )
+        query = Library(address=self.key["address"], kind="docx")
+        rows = self.store.listing(self.db, self.owner, query)["items"]
+        self.assertEqual(
+            [(r["document"], r["revision"], r["title"]) for r in rows],
+            [(same, 2, "Example"), (sibling, 2, "Copy 1")],
+        )
+        self.assertEqual(rows[0]["updated"], "2024-01-01T00:00:00+00:00")
+        history = self.store.history(self.db, self.owner, Document(**self.key))
+        self.assertEqual(rows[0], history["items"][0])
+        alternate = self.store.listing(self.db, other, query)["items"]
+        self.assertEqual([r["revision"] for r in alternate], [3])
+        self.assertEqual(alternate[0]["title"], "Copy 2")
+
+    def test_summary_converts_offset_across_midnight(self):
+        from datetime import datetime, timedelta, timezone
+        from types import SimpleNamespace
+
+        row = SimpleNamespace(
+            document=self.key["document"],
+            title="stored:Example",
+            revision=1,
+            created=datetime(2025, 1, 1, 1, tzinfo=timezone(timedelta(hours=2))),
+        )
+        self.assertEqual(
+            self.store.summary(row)["updated"], "2024-12-31T23:00:00+00:00"
+        )
+
+    def test_retention_does_not_free_document_identity_for_another_kind(self):
+        from ithute_office.cloud.store import KEEP
+
+        for previous in range(KEEP + 1):
+            self.save(previous, "original")
+        snapshot = Snapshot(
+            **dict(self.key, kind="xlsx"),
+            previous=0,
+            title="Sheet",
+            pages=[dict(title="", text="", cells={})],
+        )
+        with self.assertRaises(HTTPException) as conflict:
+            self.store.write(self.db, self.owner, snapshot)
+        self.assertEqual(conflict.exception.status_code, 409)
+        self.db.rollback()
+        history = self.store.history(self.db, self.owner, Document(**self.key))
+        self.assertEqual(
+            [item["revision"] for item in history["items"]],
+            list(range(KEEP + 1, 1, -1)),
+        )
+        other = "c" * 64
+        saved = self.store.write(
+            self.db, other, snapshot.model_copy(update={"scope": other})
+        )
+        self.assertEqual(saved["revision"], 1)
+        self.assertEqual(self.save(KEEP + 1, "new")["revision"], KEEP + 2)
+
     def test_another_owner_cannot_read_or_remove(self):
         self.save(0, "private")
         other = "c" * 64

@@ -188,6 +188,8 @@ def install(app, access, service):
             .where(
                 d.tenant_id == tenant,
                 d.status == m.DomainStatus.verified,
+                d.ownership_verified_at.is_not(None),
+                d.zone_revision >= 0,
                 d.dns_mode == m.DomainDnsMode.platform,
             )
             .order_by(d.ascii_name, r.name, r.rtype)

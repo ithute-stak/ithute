@@ -166,6 +166,53 @@ def run():
                 assert (
                     client.post(path, json={**winner, "revision": 1}).status_code == 409
                 )
+                # Simulate incomplete claim evidence on the disposable copy only.
+                # Preserve the original for readback and compare the audit trail.
+                with sessionmaker(restored)() as db:
+                    original_claim = db.scalars(select(storage.Domain)).one()
+                    stamp = original_claim.ownership_verified_at
+                    updated = original_claim.updated_at
+                assert stamp is not None
+                ttl = prefix + "/draft-ttl"
+                assert len(client.get(ttl).json()["items"]) == 1
+                for verification, revision in ((None, 1), (stamp, -1)):
+                    with sessionmaker(restored).begin() as db:
+                        claim = db.scalars(select(storage.Domain)).one()
+                        claim.ownership_verified_at = verification
+                        claim.zone_revision = revision
+                    damaged = snapshot(restored)
+                    assert client.get(path, params=query).status_code == 409
+                    assert client.get(url + "/zone").status_code == 409
+                    assert client.get(url + "/mail-preview").status_code == 409
+                    assert client.get(ttl).json() == {"items": [], "more": False}
+                    edit = dict(
+                        **query,
+                        domain_id=data["id"],
+                        revision=1,
+                        type="A",
+                        previous=600,
+                        ttl=900,
+                    )
+                    assert client.post(ttl, json=edit).status_code == 409
+                    replacement = dict(
+                        name=query["name"],
+                        type="A",
+                        contents=["192.0.2.99"],
+                        ttl=900,
+                        expected_revision=1,
+                    )
+                    assert (
+                        client.put(url + "/zone", json=replacement).status_code == 409
+                    )
+                    assert snapshot(restored) == damaged
+                with sessionmaker(restored).begin() as db:
+                    claim = db.scalars(select(storage.Domain)).one()
+                    claim.ownership_verified_at = stamp
+                    claim.zone_revision = 1
+                    # Fixture edits also advance the ORM's update timestamp.
+                    claim.updated_at = updated
+                assert client.get(path, params=query).json() == expected
+                assert len(client.get(ttl).json()["items"]) == 1
                 assert client.post(root + "/auth/logout").status_code == 200
                 assert client.get(path, params=query).status_code == 401
             with sessionmaker(restored)() as db:

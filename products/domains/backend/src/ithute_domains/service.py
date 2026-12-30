@@ -97,6 +97,8 @@ def domain(scope, key, *, verified=True, platform=False):
         raise HTTPException(404, "Unknown domain")
     if verified and row.status != m.DomainStatus.verified:
         raise HTTPException(409, "Verified domain required")
+    if verified and (row.ownership_verified_at is None or row.zone_revision < 0):
+        raise HTTPException(409, "Claim evidence requires reconciliation")
     if platform and row.dns_mode != m.DomainDnsMode.platform:
         raise HTTPException(409, "Managed DNS required")
     return row

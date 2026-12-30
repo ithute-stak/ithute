@@ -174,6 +174,22 @@ def install(app, prefix, access, sessions, service, usage):
         except database.DraftStorageError:
             raise _error(503) from None
 
+    def current_receipt(db, tenant, grant, prior):
+        """Confirm only a current public choice or this manager's withdrawal."""
+        if (
+            not prior
+            or prior.actor != grant.subject
+            or not re.fullmatch("[0-9a-f]{64}", prior.review)
+        ):
+            raise _error()
+        ident = None
+        if prior.plan_id is not None:
+            ident = str(prior.plan_id)
+            plan = _catalog(service, db).get(ident)
+            if plan is None or prior.terms != _terms(plan):
+                raise _error()
+        return _receipt(tenant, prior.revision, ident, prior.review)
+
     @app.get(path + "/status")
     def status(ctx=Depends(manager)):
         """Return only this manager's latest receipt. No usage or subscription reads."""
@@ -181,19 +197,7 @@ def install(app, prefix, access, sessions, service, usage):
         try:
             with database.draft_transaction(sessions) as db:
                 prior = database.latest_draft(db, tenant)
-                if (
-                    not prior
-                    or prior.actor != grant.subject
-                    or not re.fullmatch("[0-9a-f]{64}", prior.review)
-                ):
-                    raise _error()
-                ident = None
-                if prior.plan_id is not None:
-                    ident = str(prior.plan_id)
-                    plan = _catalog(service, db).get(ident)
-                    if plan is None or prior.terms != _terms(plan):
-                        raise _error()
-                return _receipt(tenant, prior.revision, ident, prior.review)
+                return current_receipt(db, tenant, grant, prior)
         except database.DraftStorageError:
             raise _error(503) from None
 
@@ -223,7 +227,7 @@ def install(app, prefix, access, sessions, service, usage):
                         and prior.review == review
                         and (str(prior.plan_id) if prior.plan_id else None) == ident
                     ):
-                        return _receipt(tenant, prior.revision, ident, review)
+                        return current_receipt(db, tenant, grant, prior)
                     raise _error()
                 if ident is None:
                     if (

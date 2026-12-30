@@ -58,27 +58,37 @@ class VersionStore:
         )
 
     def summary(self, row):
+        created = row.created
+        if created.tzinfo is None:
+            # SQLite drops the offset on our UTC writes.
+            created = created.replace(tzinfo=timezone.utc)
         return dict(
             document=row.document,
             revision=row.revision,
             title=self.decrypt_secret(row.title),
-            updated=row.created.replace(tzinfo=timezone.utc).isoformat(),
+            updated=created.astimezone(timezone.utc).isoformat(),
         )
 
     def listing(self, db, owner, request):
-        # Select only the encrypted captions for each latest revision.
+        # The clock may have moved backwards between saves. Use the same
+        # head as history and optimistic writes, then sort those heads by time.
+        heads = (
+            select(self.c.document, func.max(self.c.revision).label("revision"))
+            .where(self.c.owner == owner, self.c.kind == request.kind)
+            .group_by(self.c.document)
+            .subquery()
+        )
         query = (
             select(self.c.document, self.c.revision, self.c.created, self.c.title)
+            .join(
+                heads,
+                (self.c.document == heads.c.document)
+                & (self.c.revision == heads.c.revision),
+            )
             .where(self.c.owner == owner, self.c.kind == request.kind)
-            .order_by(self.c.created.desc(), self.c.revision.desc())
+            .order_by(self.c.created.desc(), self.c.revision.desc(), self.c.document)
         )
-        seen = set()
-        items = []
-        for row in db.execute(query):
-            if row.document not in seen:
-                seen.add(row.document)
-                items.append(self.summary(row))
-        return dict(scope=owner, items=items)
+        return dict(scope=owner, items=[self.summary(row) for row in db.execute(query)])
 
     def history(self, db, owner, request):
         rows = db.execute(
@@ -115,6 +125,24 @@ class VersionStore:
                 )
             )
 
+    def lock_format(self, db, owner, request):
+        self.lock_document(db, owner, request.document)
+        # The primary key excludes kind. Once revision one ages out, an
+        # insert alone cannot prevent reuse of an ID for a different format.
+        if (
+            db.scalar(
+                select(self.c.kind)
+                .where(
+                    self.c.owner == owner,
+                    self.c.document == request.document,
+                    self.c.kind != request.kind,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            raise HTTPException(409, "Version changed")
+
     def write(self, db, owner, request):
         target = self.where(owner, request)
         payload = json.dumps(
@@ -127,7 +155,7 @@ class VersionStore:
             raise HTTPException(413, "Office document too large")
         if not request.previous and db.get_bind().dialect.name == "postgresql":
             db.execute(select(func.pg_advisory_xact_lock(int(owner[:15], 16))))
-        self.lock_document(db, owner, request.document)
+        self.lock_format(db, owner, request)
         current = db.execute(
             select(self.versions)
             .where(target)
@@ -184,7 +212,7 @@ class VersionStore:
 
     def remove(self, db, owner, request):
         target = self.where(owner, request)
-        self.lock_document(db, owner, request.document)
+        self.lock_format(db, owner, request)
         rows = (
             db.execute(
                 select(self.c.revision)

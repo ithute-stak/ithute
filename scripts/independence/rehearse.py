@@ -516,7 +516,8 @@ def verify_office_save_race(engine, store, stale, page):
     from fastapi import HTTPException
     from sqlalchemy import text
     from sqlalchemy.orm import Session
-    from ithute_office.cloud.models import Snapshot
+    from ithute_office.cloud.models import Document, Snapshot
+    from ithute_office.cloud.store import KEEP
 
     owner = stale.scope
     update = Snapshot(
@@ -566,12 +567,53 @@ def verify_office_save_race(engine, store, stale, page):
         assert store.read(db, owner, stale)["pages"] == [page]
         assert store.write(db, owner, update)["revision"] == current.revision
 
+        # Force revision one out of the retained window. A new-format save
+        # must never reuse the same identity, even with the first slot vacant.
+        for previous in range(current.revision, KEEP + 1):
+            saved = store.write(db, owner, update.model_copy(update={"previous": previous}))
+            assert saved["revision"] == previous + 1
+        document = Document(**stale.model_dump(exclude={"revision"}))
+        head = stale.model_copy(update={"revision": KEEP + 1})
+        expected = store.history(db, owner, document)["items"]
+        assert [row["revision"] for row in expected] == list(range(KEEP + 1, 1, -1))
+        duplicate = Snapshot(
+            **dict(document.model_dump(), kind="xlsx"),
+            previous=0, title="Another format",
+            pages=[dict(title="", text="", cells={})],
+        )
+        try:
+            store.write(db, owner, duplicate)
+        except HTTPException as exc:
+            assert exc.status_code == 409
+            db.rollback()
+        else:
+            raise AssertionError("Retained Office identity was reused")
+        assert store.history(db, owner, document)["items"] == expected
+
+        # Rehearse a pre-existing mixed history inside a rollback-only fixture.
+        table = store.versions
+        db.execute(
+            table.update()
+            .where(table.c.owner == owner, table.c.document == document.document,
+                   table.c.revision == 2)
+            .values(kind="xlsx")
+        )
+        try:
+            store.remove(db, owner, head)
+        except HTTPException as exc:
+            assert exc.status_code == 409
+            db.rollback()
+        else:
+            raise AssertionError("Removal accepted a mixed Office history")
+        assert store.history(db, owner, document)["items"] == expected
+
 
 def seed_office(engine):
     """Check the restored native store with a synthetic key kept outside the dump."""
     from cryptography.fernet import Fernet, InvalidToken
+    from datetime import datetime, timezone
     from fastapi import HTTPException
-    from sqlalchemy import MetaData
+    from sqlalchemy import MetaData, text as sql_text
     from sqlalchemy.orm import Session
     from ithute_office.cloud.models import Document, Library, Revision, Snapshot
     from ithute_office.cloud.store import VersionStore, register_versions
@@ -634,6 +676,15 @@ def seed_office(engine):
             )
             assert store.write(db, second, private)["revision"] == 1
             other_copies.append(Revision(**alternate, revision=1))
+        # Synthetic historical timestamps simulate a clock correction before
+        # the second save. Seal the fixture only after setting these dates.
+        for revision, year in ((1, 2025), (2, 2024)):
+            db.execute(
+                versions.update()
+                .where(versions.c.owner == owner, versions.c.revision == revision)
+                .values(created=datetime(year, 12, 31, 23, tzinfo=timezone.utc))
+            )
+        db.commit()
         for row in db.execute(select(versions)):
             assert "sample " not in row.title and "sample " not in row.payload
 
@@ -668,6 +719,7 @@ def seed_office(engine):
             raise AssertionError("Unrelated recovery key accepted")
         restored = service(Fernet(recovery).decrypt(wrapped))
         with Session(target) as db:
+            db.execute(sql_text("SET LOCAL TIME ZONE 'Africa/Maseru'"))
             for request, title, page in documents_to_check:
                 value = restored.read(db, owner, request)
                 assert value["title"] == title and value["pages"] == [page]
@@ -685,6 +737,14 @@ def seed_office(engine):
                 assert len(listing["items"]) == 1
                 assert listing["items"][0]["revision"] == 2
                 assert listing["items"][0]["title"] != "sample other"
+                assert listing["items"][0]["title"] == f"sample {other.kind} revision 2"
+                assert listing["items"][0]["updated"] == "2024-12-31T23:00:00+00:00"
+                own = Document(
+                    address="fixture@example.invalid", scope=owner,
+                    kind=other.kind, document=other.document,
+                )
+                head = restored.history(db, owner, own)["items"][0]
+                assert head == listing["items"][0]
                 item = Document(**other.model_dump(exclude={"revision"}))
                 assert len(restored.history(db, second, item)["items"]) == 1
                 try:

@@ -281,6 +281,7 @@ def run(secured):
             calls = len(meter_calls)
             for _ in range(2):
                 assert c.get(status, headers=headers).json() == changed
+                assert post(c, replace).json() == changed
             assert len(meter_calls) == calls and snapshot(backup) == state
             with sessionmaker(backup).begin() as store:
                 row = store.scalar(
@@ -289,12 +290,31 @@ def run(secured):
                     )
                 )
                 row.monthly_price_minor += 1
+
+            def reject_outdated_replay():
+                before = snapshot(backup)
+                count = len(meter_calls)
+                denied = post(c, replace)
+                assert denied.status_code == 409, "Outdated replay returned a receipt"
+                assert "no-store" in denied.headers["cache-control"]
+                assert changed["plan_id"] not in denied.text
+                assert changed["review"] not in denied.text
+                assert len(meter_calls) == count and snapshot(backup) == before
+
+            reject_outdated_replay()
             altered = c.get(status, headers=headers)
             assert altered.status_code == 409 and changed["review"] not in altered.text
             with sessionmaker(backup).begin() as store:
                 row = store.get(BillingPlan, UUID(changed["plan_id"]))
                 row.monthly_price_minor -= 1
+                row.retired_at = datetime.now(timezone.utc)
+            reject_outdated_replay()
+            assert c.get(status, headers=headers).status_code == 409
+            with sessionmaker(backup).begin() as store:
+                row = store.get(BillingPlan, UUID(changed["plan_id"]))
+                row.retired_at = None
                 row.customer_visible = False
+            reject_outdated_replay()
             hidden = c.get(status, headers=headers)
             assert hidden.status_code == 409
             assert changed["review"] not in hidden.text and changed["plan_id"] not in hidden.text

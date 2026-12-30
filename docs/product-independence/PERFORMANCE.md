@@ -638,3 +638,14 @@ Run `python -m scripts.independence.measure_imail --pages` using the [isolated p
 | Signature | 4.11 | 10.61 | 10.62 | 29.53 | 61.94 | 64.94 |
 
 Each 257-message traversal used three page fetches and two individual fallbacks. A separate paired check of two archives used 514 FETCH commands on 6207099 and 10 with batching. Elapsed times overlapped (1.046 and 1.415 seconds before, 1.333 and 1.389 after). This demonstrates fewer requests in that fixture only. Keep criterion 13 at 6/10. Measure sustained use with concurrent writes, larger messages, server latency and memory pressure separately.
+
+## Office at the document limit
+
+Run `python -m scripts.independence.measure_office` with the [disposable Office drills](ISOLATED_OPERATIONS.md#restored-office-revision-and-format-checks). Two synthetic tenants share the same subject, address and 100 document identifiers. Each holds five encrypted revisions per document. Four authenticated clients alternate owners across lanes and verify the exact document set, latest title, revision, scope and cache policy for every response. The 30 serial requests use the first tenant. The four concurrent lanes issue 100 requests each.
+
+| Local run in milliseconds | Serial median | Serial p95 | Serial peak | Concurrent median | Concurrent p95 | Concurrent peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Revision selection fix | 10.65 | 15.14 | 18.63 | 55.17 | 190.78 | 331.82 |
+| Revision and format checks | 18.21 | 60.36 | 99.48 | 78.94 | 144.70 | 291.52 |
+
+The second sample overlapped local regressions. Neither sample isolates the cost of the write checks. These are list requests against 1,000 retained synthetic revisions using TestClient and loopback PostgreSQL. They exclude document rendering, large payload downloads, remote key services and production traffic. Performance remains 6/10.
