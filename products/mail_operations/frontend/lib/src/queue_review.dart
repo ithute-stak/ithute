@@ -33,6 +33,31 @@ class _Review {
 class _QueueReviewState extends State<QueueReviewPanel> {
   List<_Review> pending = const [];
   _Review? selected;
+  _Review? uncertain;
+  final checkButton = FocusNode();
+
+  @override
+  void dispose() {
+    checkButton.dispose();
+    super.dispose();
+  }
+
+  void finish() {
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (uncertain == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || uncertain == null || busy || checkButton.context == null) return;
+      final focused = FocusManager.instance.primaryFocus;
+      if (focused != null && focused is! FocusScopeNode &&
+          focused.context?.mounted == true &&
+          focused.context?.findAncestorStateOfType<_QueueReviewState>() != this) {
+        return;
+      }
+      checkButton.requestFocus();
+      Scrollable.ensureVisible(checkButton.context!, alignment: 0.5);
+    });
+  }
   bool busy = false;
   String? decision;
   String? feedback;
@@ -41,6 +66,7 @@ class _QueueReviewState extends State<QueueReviewPanel> {
 
   void reset() {
     selected = null;
+    uncertain = null;
     decision = null;
     feedback = null;
     page = 0;
@@ -90,15 +116,64 @@ class _QueueReviewState extends State<QueueReviewPanel> {
       }
       feedback = 'Request $outcome. No queue action was sent.';
     } on ProductRejected catch (error) {
-      feedback = switch (error.status) {
-        403 => 'A different authorised reviewer is required.',
-        404 || 409 => 'This request changed. Reload queue reviews.',
-        _ => 'Decision unconfirmed. Check the latest review before retrying.',
-      };
+      if (error.status == 403) {
+        feedback = 'A different authorised reviewer is required.';
+      } else if (error.status == 404 || error.status == 409) {
+        feedback = 'This request changed. Reload queue reviews.';
+      } else {
+        retain(entry);
+      }
     } catch (_) {
-      feedback = 'Decision unconfirmed. Check the latest review before retrying.';
+      retain(entry);
     } finally {
-      if (mounted) setState(() => busy = false);
+      finish();
+    }
+  }
+
+  void retain(_Review entry) {
+    uncertain = entry;
+    feedback = 'Decision unconfirmed for ${entry.key}. Check the saved review before retrying.';
+  }
+
+  Future<void> checkDecision() async {
+    final entry = uncertain;
+    if (busy || entry == null) return;
+    setState(() {
+      busy = true;
+      feedback = null;
+    });
+    try {
+      final reply = await widget.read([
+        'queue', 'reviews', entry.snapshot, entry.key, entry.action, 'status',
+      ], const {});
+      if (!mounted || uncertain != entry) return;
+      final tenant = reply['tenant_id'];
+      if (reply.length != 6 || tenant is! String ||
+          !RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$').hasMatch(tenant) ||
+          reply['snapshot_id'] != entry.snapshot || reply['queue_id'] != entry.key ||
+          reply['action'] != entry.action || reply['dispatched'] != false) {
+        throw const FormatException();
+      }
+      final status = reply['status'];
+      if (status == 'pending') {
+        feedback = 'No decision recorded yet for ${entry.key}. Check again or reload reviews.';
+      } else if (status == 'approved' || status == 'rejected') {
+        feedback = 'Saved review for ${entry.key}: $status. No queue action was sent.';
+        uncertain = null;
+      } else {
+        throw const FormatException();
+      }
+    } on ProductRejected catch (error) {
+      if (error.status == 403 || error.status == 404 || error.status == 409) {
+        uncertain = null;
+        feedback = 'Review unavailable. Check your access and reload reviews.';
+      } else {
+        retain(entry);
+      }
+    } catch (_) {
+      retain(entry);
+    } finally {
+      finish();
     }
   }
 
@@ -159,6 +234,12 @@ class _QueueReviewState extends State<QueueReviewPanel> {
               child: const Text('Load queue reviews'),
             ),
           if (feedback != null) Semantics(liveRegion: true, child: Text(feedback!)),
+          if (!busy && uncertain != null)
+            FilledButton(
+              focusNode: checkButton,
+              onPressed: checkDecision,
+              child: const Text('Check saved decision'),
+            ),
           if (selected != null)
             item(selected!)
           else ...[

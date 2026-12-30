@@ -230,9 +230,37 @@ def install(app, access, service):
             len(events) != 1
             or event.resource != resource
             or event.actor == request.actor
+            or event.created_at < request.created_at
         ):
             raise HTTPException(409, "Queue decision history requires reconciliation")
         return resource, event.action.split(".")[1]
+
+    @app.get(prefix + "/queue/reviews/{snapshot_id}/{queue_id}/{action}/status")
+    def decision_status(
+        snapshot_id: UUID,
+        queue_id: str,
+        action: Literal["retry", "delete"],
+        reader: ProductSession = Depends(access.require("mail.queue.read")),
+        scope=scoped("mail.queue.approve"),
+    ):
+        # Inspect only the reviewed snapshot. A queue ID can be reused later.
+        db, tenant, actor = scope
+        if reader.subject != str(actor.id) or reader.tenant != str(tenant):
+            raise HTTPException(403, "Queue session changed")
+        if _queue_id(queue_id) != queue_id:
+            raise HTTPException(422, "Canonical queue ID required")
+        request = db.get(m.QueueReview, (tenant, snapshot_id, queue_id))
+        if not request:
+            raise HTTPException(404, "Unknown queue review")
+        if request.actor == actor.id:
+            raise HTTPException(403, "Separate reviewer required")
+        if request.action != action:
+            raise HTTPException(409, "Conflicting review")
+        _, status = prior_decision(db, tenant, request)
+        return dict(
+            tenant_id=tenant, snapshot_id=snapshot_id, queue_id=queue_id,
+            action=action, status=status, dispatched=False,
+        )
 
     @app.get(prefix + "/queue/reviews")
     def pending(scope=scoped("mail.queue.approve")):

@@ -232,6 +232,16 @@ def run():
             assert snapshot(older) == snapshot(newer) == after
             with client(older, offline=True) as http:
                 for code, action, decision in pairs:
+                    reply = http.get(
+                        f"{path}/{key}/{code}/{action}/status",
+                        headers={"Authorization": "Bearer review"},
+                    )
+                    assert reply.status_code == 200
+                    assert reply.json() == dict(
+                        payload(code, action), tenant_id=str(tenant),
+                        status=decision, dispatched=False,
+                    )
+                    assert snapshot(older) == after
                     assert post(http, code, action, decision).json() == dict(
                         status=decision, dispatched=False,
                     )

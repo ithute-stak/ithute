@@ -167,6 +167,14 @@ def run():
         with ThreadPoolExecutor(2) as pool:
             assert list(pool.map(approve, ["first", "second"])) == [approved] * 2
         assert client.get(path, headers=reviewer).json() == []
+        status_url = path + f"/{original.id}/AB123/retry/status"
+        unavailable = True
+        with ThreadPoolExecutor(4) as pool:
+            receipts = list(pool.map(lambda _: client.get(status_url, headers=reviewer), range(4)))
+        assert all(r.status_code == 200 and r.json() == dict(
+            data, queue_id="AB123", tenant_id=str(tenant), **approved,
+        ) for r in receipts)
+        unavailable = False
         assert decide("first", "rejected").status_code == 409
         assert client.post(path, json=data).json() == approved
 
@@ -182,10 +190,21 @@ def run():
             db.flush()
             duplicate_id = duplicate.id
         assert decide("first").status_code == 409
+        assert client.get(status_url, headers=reviewer).status_code == 409
+        print("Concurrent offline decision reads and damaged history refusal passed")
         assert decide("second", "rejected").status_code == 409
         assert client.post(path, json=data).status_code == 409
         with sessions.begin() as db:
             db.delete(db.get(Audit, duplicate_id))
+        with sessions.begin() as db:
+            event = db.scalars(select(Audit).filter_by(action="queue.approved")).one()
+            request = db.get(QueueReview, (tenant, original.id, "AB123"))
+            event_id, recorded_at = event.id, event.created_at
+            event.created_at = request.created_at - timedelta(seconds=1)
+        assert client.get(status_url, headers=reviewer).status_code == 409
+        assert decide("first").status_code == 409
+        with sessions.begin() as db:
+            db.get(Audit, event_id).created_at = recorded_at
         assert decide("first").json() == approved
 
         # Deliberately separate from the approval API. No mail node is contacted.

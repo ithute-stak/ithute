@@ -58,15 +58,19 @@ class OperationsTest(TestCase):
 
         self.service = service
 
+        reviewer = uuid4()
+
         async def verify(token):
-            if token not in ("owner", "reader", "other"):
+            if token not in ("owner", "reader", "other", "reviewer", "approver", "self"):
                 return None
             rights = {"mail.read"}
-            if token != "reader":
+            if token in ("reviewer", "approver", "self"):
+                rights.add("mail.queue.approve")
+            if token not in ("reader", "approver"):
                 rights.update({"mail.manage", "mail.queue.read", "mail.queue.review"})
             return ProductSession(
                 "mail_operations",
-                str(user),
+                str(reviewer if token in ("approver", "reviewer") else user),
                 str(self.other if token == "other" else self.tenant),
                 frozenset(rights),
                 int(time()) + 120,
@@ -196,6 +200,36 @@ class OperationsTest(TestCase):
         self.assertEqual(self.client.post(path, json=data).status_code, 503)
         with self.sessions() as db:
             self.assertEqual(len(db.scalars(select(QueueReview)).all()), 1)
+
+    def test_decision_status_uses_stored_scope_and_never_dispatches(self):
+        path = self.prefix + "/queue/reviews"
+        data = dict(snapshot_id=str(self.queue.id), queue_id="AB123", action="retry")
+        self.assertEqual(self.client.post(path + "/request", json=data).status_code, 200)
+        url = path + f"/{self.queue.id}/AB123/retry/status"
+        reviewer = {"Authorization": "Bearer reviewer"}
+        for who in ("owner", "reader", "approver", "self"):
+            with self.subTest(who=who):
+                r = self.client.get(url, headers={"Authorization": "Bearer " + who})
+                self.assertEqual(r.status_code, 403)
+        for wrong, code in (
+            (url.replace(str(self.tenant), str(self.other)), 403),
+            (url.replace(str(self.queue.id), str(uuid4())), 404),
+            (url.replace("AB123", "AB124"), 404),
+            (url.replace("AB123", "ab123"), 422),
+            (url.replace("retry", "delete"), 409),
+        ):
+            self.assertEqual(self.client.get(wrong, headers=reviewer).status_code, code)
+        expected = dict(data, tenant_id=str(self.tenant), dispatched=False)
+        reply = self.client.get(url, headers=reviewer)
+        self.assertEqual(reply.json(), dict(expected, status="pending"))
+        self.assertIn("no-store", reply.headers["Cache-Control"])
+        self.assertEqual(self.client.post(
+            path + "/decision", headers=reviewer, json=dict(data, decision="rejected")
+        ).status_code, 200)
+        self.queue = None
+        for _ in range(2):
+            self.assertEqual(self.client.get(url, headers=reviewer).json(),
+                             dict(expected, status="rejected"))
 
     def test_review_request_confirmation(self):
         path = self.prefix + "/queue/reviews/request"

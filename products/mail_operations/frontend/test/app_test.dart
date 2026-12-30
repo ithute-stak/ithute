@@ -1,5 +1,6 @@
 import 'package:ithute_mail_operations/src/queue_request.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_mail_operations/src/queue_review.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,6 +102,76 @@ void main() {
       expect(find.text('Confirm approval'), findsNothing);
       expect(writes, i);
     }
+  });
+
+  const receipt = {
+    ...row,
+    'tenant_id': 'a003ac9a-304d-4622-9b1d-22eb7bf48b23',
+    'dispatched': false,
+    'status': 'rejected',
+  };
+
+  testWidgets('recover the recorded decision by keyboard without replay', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var writes = 0;
+    final reads = <List<String>>[];
+    await tester.pumpWidget(panel((path, query) async {
+      if (path.length == 2) return {'items': [row]};
+      reads.add(path);
+      if (reads.length == 1) return {...receipt, 'status': 'pending'};
+      return receipt;
+    }, (_) async {
+      writes++;
+      throw StateError('lost reply');
+    }));
+    await press(tester, 'Load queue reviews');
+    await press(tester, 'Approve');
+    await press(tester, 'Confirm approval');
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(reads[i], ['queue', 'reviews', row['snapshot_id'], 'AB123', 'retry', 'status']);
+      if (i == 0) expect(find.textContaining('No decision recorded yet'), findsOneWidget);
+    }
+    expect(find.textContaining('AB123: rejected'), findsOneWidget);
+    expect(find.text('Check saved decision'), findsNothing);
+    expect(find.text('Confirm approval'), findsNothing);
+    expect(writes, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('foreign or malformed decisions stay unconfirmed until access changes', (tester) async {
+    var writes = 0;
+    var count = 0;
+    final wrong = [
+      {...receipt, 'snapshot_id': receipt['tenant_id']},
+      {...receipt, 'queue_id': 'ABC99'},
+      {...receipt, 'action': 'delete'},
+      {...receipt, 'status': 'sent'},
+      {...receipt, 'dispatched': true},
+      {...receipt, 'actor': 'private identity'},
+    ];
+    await tester.pumpWidget(panel((path, query) async {
+      if (path.length == 2) return {'items': [row]};
+      if (count < wrong.length) return wrong[count++];
+      throw const ProductRejected(403);
+    }, (_) async {
+      writes++;
+      throw const ProductRejected(503);
+    }));
+    await press(tester, 'Load queue reviews');
+    await press(tester, 'Reject');
+    await press(tester, 'Confirm rejection');
+    for (var i = 0; i < wrong.length; i++) {
+      await press(tester, 'Check saved decision');
+      expect(find.textContaining('Decision unconfirmed'), findsOneWidget);
+      expect(find.textContaining('private identity'), findsNothing);
+    }
+    await press(tester, 'Check saved decision');
+    expect(find.textContaining('Review unavailable'), findsOneWidget);
+    expect(find.text('Check saved decision'), findsNothing);
+    expect(writes, 1);
   });
 
   testWidgets('a refresh removes stale rows and resets paging', (tester) async {
