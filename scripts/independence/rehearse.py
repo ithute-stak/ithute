@@ -588,7 +588,7 @@ def seed_office(engine):
     return reopen
 
 
-def seed_mail(engine, *, check_approval=None):
+def seed_mail(engine, *, check_approval=None, accepted_recipients=None):
     """Recover scheduled mail through scoped repositories and in-memory transports."""
     from base64 import b64encode
     from datetime import datetime, timedelta, timezone
@@ -635,8 +635,16 @@ def seed_mail(engine, *, check_approval=None):
             }
         ],
     }
+
     ids = {label: uuid4() for label in ("hosted", "connected", "uncertain", "copy")}
     accepted_ids = {None: uuid4(), account: uuid4()}
+
+    def recipients(job):
+        if accepted_recipients is not None and job in accepted_ids.values():
+            fields = ("to_json", "cc_json", "bcc_json")
+            return dict(zip(fields, accepted_recipients, strict=True))
+        return dict(to_json=payload["to_json"], cc_json=[], bcc_json=[])
+
     past = datetime.now(timezone.utc) - timedelta(hours=1)
     m.Base.metadata.create_all(engine)
     with sessionmaker(engine).begin() as db:
@@ -687,7 +695,8 @@ def seed_mail(engine, *, check_approval=None):
             item = m.ScheduledMail(
                 id=ident, mailbox_id=owner, connected_account_id=linked_id,
                 source_key=str(linked_id) if linked_id else "hosted",
-                created_at=past, scheduled_at=past, status="sending" if linked_id else "queued", **payload,
+                created_at=past, scheduled_at=past, status="sending" if linked_id else "queued",
+                **(payload | recipients(ident)),
             )
             original.seal(item, box, hosted_secret)
             db.add(item)
@@ -767,7 +776,7 @@ def seed_mail(engine, *, check_approval=None):
         evidence = tuple(
             measure_content(tenant, dict(
                 payload, id=job_id, mailbox_id=mailbox, connected_account_id=link,
-                scheduled_at=past, cc_json=[], bcc_json=[], request_read_receipt=False,
+                scheduled_at=past, request_read_receipt=False, **recipients(job_id),
             ))
             for job_id, mailbox, link in scope.jobs
         )

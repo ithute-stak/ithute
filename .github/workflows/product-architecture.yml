@@ -340,6 +340,7 @@ jobs:
           python -m scripts.independence.test_domain_order_seed
           python -m scripts.independence.test_domain_review
           python -m scripts.independence.test_hosting_project_seed
+          python -m scripts.independence.test_mail_receipts
 
       - name: Check session expiry during tenant contention in isolated PostgreSQL
         timeout-minutes: 8

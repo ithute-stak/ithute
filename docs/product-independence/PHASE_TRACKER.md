@@ -675,6 +675,12 @@ At [724c62e](https://github.com/ithute-stak/ithute/commit/724c62eef3df436eea5178
 
 The local [Hosting capacity rehearsal](PHASE_71_SEEDS.md#hosting-suspended-inventory-v2) staged two projects totalling 1,536 MB, rejected a 1,535 MB limit and rolled back both after a second audit failure. Competing imports inserted two rows in total. Restored replay inserted none. Independent historical authority and provider placement remain unverified. Hosting stays at 120/160. Confirm both Hosting rehearsals on the new SHA in the architecture persistence job.
 
+## Phase 70 iMail acceptance for every scheduled recipient
+
+At [6f7c189](https://github.com/ithute-stak/ithute/commit/6f7c18995b52d8ce2321a5cf3aacbdf0a40c9c51) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52764542217) passed. The [PostgreSQL job](https://github.com/ithute-stak/ithute/actions/runs/52764542217/job/163314732144) confirmed the two-project Hosting inventory, all 11 v1 dependency vetoes, rollback, concurrent import and restored replay.
+
+The local [iMail recipient rehearsal](ISOLATED_OPERATIONS.md#per-recipient-imail-acceptance-v2) checked two primary recipients, one copy and one blind copy for hosted and relay mail. Each route rejected 13 inconsistent or incomplete signed decisions before reconciliation and again on replay. Expiry rolled back the change. Two simultaneous approvals produced one reconciliation and one match. These synthetic results leave provider acceptance, mailbox provenance and delivery unverified. iMail stays at 131/160. Confirm the signed iMail v1 and v2 rehearsals in the persistence job and verify all 16 workflows and 20 architecture jobs on the new SHA.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

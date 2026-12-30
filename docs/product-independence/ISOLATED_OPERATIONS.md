@@ -428,6 +428,16 @@ Run `python -m scripts.independence.test_mail_receipts` using the existing dispo
 
 The test creates ephemeral keys, rejects substituted identities, routes and content, simulates expiry while waiting, and compares two disposable restores. Two concurrent requests on a separate copy must give one reconciliation and one exact match for each of the hosted and relay fixtures. This test does not enable transport.
 
+### Per-recipient iMail acceptance v2
+
+Use `python -m scripts.independence.test_mail_receipts` for the v1 and v2 disposable tests. Keep scheduling and outbound transport disabled. A v1 approval binds the message to a review but cannot attest individual recipient outcomes. Never substitute it for a missing v2 decision.
+
+1. Pin the reviewer and scope independently as above. In a private `EnvelopeV2`, pair the reviewed delivery with ordered To, Cc and Bcc tuples of `RecipientV2(address, outcome)`. Record each outcome as `accepted`, `refused` or `unknown`. Sign the exact `mail_receipts.envelope_bytes` input offline. Keep the packet, addresses and signing input out of logs and source control.
+2. Use `reconcile_envelope` in a clean, caller-owned restore transaction. Start with the default dry run. It checks the signature and window, verifies both stores and compares the ordered groups under the restore row lock. The rehearsal requires a primary recipient and supports up to 100 entries per group. It checks normalized mailbox syntax locally without DNS. Duplicate addresses across any groups, ambiguous casing, missing or extra recipients, moved or reordered entries and partial acceptance all require review.
+3. Only a complete, independently trusted acceptance can proceed to `apply=True`. Verify the result and commit the disposable transaction explicitly. Expiry during lock acquisition or reconciliation causes the savepoint to roll back. On rejection roll back the caller transaction, retain the hold and investigate privately. Never retry a delivery on the basis of missing evidence. An exact replay still requires a current approval.
+
+The fixture uses ephemeral keys and simulated acceptance. The rehearsal neither sends mail nor proves inbox delivery. Authoritative provider capture, trust distribution and reviewer revocation remain separate requirements.
+
 ## Billing plan comparison
 
 With `billing.read`, choose **Compare plans** in the standalone Billing screen. The tenant-scoped GET endpoint `plan-comparison` applies one usage reading to the public catalog, excluding retired, legacy, inactive, hidden and tenant-specific effective plans. The server uses the existing allowance and overage rules. An unpriced excess is reported as above the allowance. Inspect the named resources before making decisions. This comparison does not quote a price, establish eligibility, change a subscription or capture billable usage. A missing or malformed reading must clear prior results. Use the disposable Billing regression to compare two tenants, failed meters, concurrent reads and an invalid catalog entry.
