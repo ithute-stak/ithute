@@ -368,6 +368,12 @@ jobs:
           python -m pip install ./products/security/backend
           python -m scripts.independence.test_role_recovery --catalog
 
+      - name: Compare Identity links and withdrawal history across restored product stores
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_identity_recovery
+
       - name: Check session expiry during tenant contention in isolated PostgreSQL
         timeout-minutes: 8
         run: |

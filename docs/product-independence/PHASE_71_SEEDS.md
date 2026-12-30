@@ -424,6 +424,6 @@ The directory rehearsal applies to 14 products. Hosting covers a single suspende
 | Operations | Shared or enabled servers, active allocations, linked nodes, historical reviews and provider records. The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
 | Developer | Active or multi-product clients, non-UUID owners, multiple memberships, historical grants, revocations, key custody, linked webhooks and tenant or operator provenance remain outside the single-client and complete-owner rehearsals. Mixed or partially captured inventories remain blocked. |
 | Security | Independent source mapping for local role bindings and reviewer history, changes between policy versions and separately confirmed historical authority. The [single-version rehearsal](ISOLATED_OPERATIONS.md#verify-the-restored-role-catalog) only compares frozen copies. |
-| Identity | Account references, linkage consent and revocation history |
+| Identity | The [offline comparison](ISOLATED_OPERATIONS.md#identity-links-after-restore) checks reviewed link state and terminal withdrawals. Authoritative account mappings, original consent, former external subjects, authenticated issuer events, old stores without security history, relinking and changes since capture still need independent evidence. |
 
 No production export or production migration is authorised.
