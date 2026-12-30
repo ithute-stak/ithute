@@ -2,6 +2,7 @@ import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
 import 'src/maintenance.dart';
+import 'src/retirement.dart';
 
 class HardwareApp extends StatelessWidget {
   const HardwareApp({super.key});
@@ -13,6 +14,9 @@ class HardwareApp extends StatelessWidget {
       title: 'Hardware',
       editor: ProductEditor('equipment', maintenancePanel,
         path: ['maintenance'], permission: 'hardware.manage'),
+      additionalEditors: [
+        ProductEditor('retirement', retirementPanel, permission: 'hardware.manage'),
+      ],
       overview: ProductOverview('Equipment', 'equipment', {
         'name': 'Name',
         'tag': 'Tag',

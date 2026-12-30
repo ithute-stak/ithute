@@ -1320,6 +1320,63 @@ def reviewed_incident(original):
     return reopen
 
 
+def reviewed_retirement(original):
+    """Reopen a retired asset without contacting the equipment directory."""
+    from time import time
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from ithute_shared import ProductSession
+    from ithute_hardware import create_app
+    from ithute_hardware.service import Hardware
+    from ithute_hardware.storage import Audit, Equipment
+
+    with sessionmaker(original)() as db:
+        row = db.scalars(select(Equipment).filter_by(retired=True)).one()
+        events = db.scalars(select(Audit).filter_by(equipment_id=row.id)).all()
+        event, = [entry for entry in events if entry.action == "retire"]
+        assert event.reference == row.id
+        tenant, actor = str(row.tenant_id), str(event.actor)
+        reviewed = dict(
+            equipment_id=str(row.id), server_id=str(row.server_id), tenant_id=tenant,
+            name=row.name, tag=row.tag, revision=len(events) - 1,
+        )
+
+    def reopen(restored):
+        def unavailable(*_):
+            raise AssertionError("Retired assets must not call a provider")
+
+        async def verify(token):
+            rights = {"platform.owner", "hardware.read"}
+            if token == "manager":
+                rights.update({"hardware.manage", "hardware.collect"})
+            return ProductSession(
+                "hardware", actor, tenant, frozenset(rights), int(time()) + 120
+            )
+
+        before = snapshot(restored)
+        service = Hardware(sessionmaker(restored), unavailable, unavailable)
+        prefix = "/api/v1/hardware/tenants/" + tenant
+        path = prefix + "/retirement"
+        item = prefix + "/equipment/" + reviewed["equipment_id"]
+        with TestClient(create_app(verify=verify, service=service)) as client:
+            client.headers["Authorization"] = "Bearer reader"
+            history = client.get(item).json()
+            assert history["retired"] and history["server_id"] == reviewed["server_id"]
+            assert len(history["readings"]) == 2
+            incident, = history["incidents"]
+            assert incident["resolved"] is not None
+            assert client.post(path, json=reviewed).status_code == 403
+            client.headers["Authorization"] = "Bearer manager"
+            assert client.get(path, params={"tag": reviewed["tag"]}).status_code == 409
+            assert client.post(path, json=reviewed).status_code == 409
+            for operation in ("retire", "collect"):
+                assert client.post(item + "/" + operation).status_code == 409
+            assert client.post(path.replace(tenant, str(uuid4())), json=reviewed).status_code == 403
+        assert before == snapshot(restored)
+
+    return reopen
+
+
 def native(product, fresh, run):
     """Run the existing synthetic regression in a separate product process."""
     root = Path(__file__).resolve().parents[2]
@@ -1352,12 +1409,16 @@ def native(product, fresh, run):
                 str(script),
                 *paths,
             )
-        if product in ("business_documents", "operations"):
+        reopen_checks = {
+            "business_documents": seed_delivery,
+            "operations": reviewed_incident,
+            "hardware": reviewed_retirement,
+        }
+        if product in reopen_checks:
             previous = sys.path[:]
             try:
                 sys.path[:0] = paths
-                reopen = (seed_delivery(original) if product == "business_documents"
-                          else reviewed_incident(original))
+                reopen = reopen_checks[product](original)
             finally:
                 sys.path[:] = previous
         before = snapshot(original)

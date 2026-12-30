@@ -1,8 +1,8 @@
 from time import time
 from uuid import UUID
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from ithute_shared import ProductSession
 from . import storage as m
 from .service import open_incident
@@ -12,6 +12,16 @@ class Registration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     server_id: UUID
     tag: str = Field(pattern="^[a-zA-Z0-9._-]{1,80}$")
+
+
+class Retirement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    equipment_id: UUID
+    server_id: UUID
+    tag: str = Field(pattern="^[A-Z0-9._-]{1,80}$")
+    name: str = Field(min_length=1, max_length=255)
+    revision: int = Field(strict=True, ge=1)
 
 
 class Maintenance(BaseModel):
@@ -49,10 +59,14 @@ def report(sample):
 
 def save(scope, row, action, reference):
     db, _, actor = scope
-    db.add(
-        m.Audit(equipment_id=row.id, actor=actor, action=action, reference=reference)
+    event = m.Audit(
+        equipment_id=row.id, actor=actor, action=action, reference=reference
     )
+    db.add(event)
+    db.flush()
+    audit_id = event.id
     db.commit()
+    return audit_id
 
 
 def equipment(scope, key, write=False):
@@ -69,12 +83,14 @@ def install(app, access, service):
     prefix = "/api/v1/hardware/tenants/{tenant_id}/equipment"
     item = prefix + "/{equipment_id}"
 
-    def scoped(permission):
+    def scoped(permission, *, require_read=False):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
         ):
             response.headers["Cache-Control"] = "private, no-store"
+            if require_read and "hardware.read" not in grant.permissions:
+                raise HTTPException(403, "Equipment read access required")
             if "platform.owner" not in grant.permissions:
                 raise HTTPException(403, "Owner required")
             try:
@@ -213,6 +229,58 @@ def install(app, access, service):
             server_id=payload.server_id,
             tag=payload.tag,
         )
+
+    review_path = "/api/v1/hardware/tenants/{tenant_id}/retirement"
+
+    def candidate(scope, tag):
+        db, tenant, _ = scope
+        # Take the asset and its audit revision from a single snapshot. A
+        # maintenance start followed by a clear still invalidates prior review.
+        revision = (
+            select(func.count(m.Audit.id))
+            .where(m.Audit.equipment_id == m.Equipment.id)
+            .correlate(m.Equipment)
+            .scalar_subquery()
+        )
+        result = db.execute(
+            select(m.Equipment, revision).where(
+                m.Equipment.tenant_id == tenant, m.Equipment.tag == tag
+            )
+        ).one_or_none()
+        if result is None:
+            raise HTTPException(404, "Unknown equipment")
+        row, version = result
+        if row.retired or not version or (row.maintenance_until or 0) > int(time()):
+            raise HTTPException(409, "Equipment unavailable for retirement")
+        if open_incident(db, row):
+            raise HTTPException(409, "Open incident")
+        if service.binding(tenant, row.server_id).name != row.name:
+            raise HTTPException(409, "Equipment directory changed")
+        return row, Retirement(
+            tenant_id=tenant,
+            equipment_id=row.id,
+            server_id=row.server_id,
+            tag=row.tag,
+            name=row.name,
+            revision=version,
+        )
+
+    @app.get(review_path)
+    def preview_retirement(tag: str = Query(pattern="^[A-Z0-9._-]{1,80}$"), scope=read):
+        return candidate(scope, tag)[1]
+
+    @app.post(review_path)
+    def confirm_retirement(
+        payload: Retirement, scope=scoped("hardware.manage", require_read=True)
+    ):
+        if payload.tenant_id != scope[1]:
+            raise HTTPException(403, "Invalid tenant")
+        row, current = candidate(scope, payload.tag)
+        if current != payload:
+            raise HTTPException(409, "Equipment changed")
+        row.retired = True
+        audit_id = save(scope, row, "retire", row.id)
+        return dict(**current.model_dump(), retired=True, audit_id=audit_id)
 
     @app.post(item + "/retire")
     def retire(equipment_id: UUID, scope=manage):

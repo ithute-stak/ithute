@@ -28,3 +28,9 @@ Critical health or high predicted risk opens an incident. A later reading withou
 ## Regression
 
 Run `python -m unittest discover -s products/hardware/backend/tests` after installation. The PostgreSQL concurrency check in scripts/regression/hardware.py requires a fresh disposable hardware_tmp database on loopback and PGPORT. It uses synthetic readings only.
+
+## Review an equipment retirement
+
+In the independent client, enter the tag and select **Review retirement**. Check the equipment and server IDs, then cancel or confirm. The server keeps running. Retirement stops new readings and changes to this asset. It preserves existing readings and incident history. If no matching audit receipt arrives, inspect inventory before retrying.
+
+The sibling resource `/api/v1/hardware/tenants/{tenant_id}/retirement` accepts GET with a canonical uppercase tag and POST with the unchanged preview. Use platform.owner with hardware.read for preview and both hardware.read and hardware.manage for confirmation. Both steps verify the current directory binding. Active maintenance and unresolved incidents block this workflow. A new audit event invalidates review even after maintenance is cleared. The existing equipment retire endpoint remains compatible and does not enforce the new preview protocol.

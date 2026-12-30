@@ -40,7 +40,14 @@ def run():
             "hardware",
             str(actor),
             str(tenant),
-            frozenset({"platform.owner", "hardware.manage", "hardware.collect"}),
+            frozenset(
+                {
+                    "platform.owner",
+                    "hardware.read",
+                    "hardware.manage",
+                    "hardware.collect",
+                }
+            ),
             int(time()) + 120,
         )
 
@@ -150,6 +157,35 @@ def run():
         assert db.scalars(select(Equipment)).one().maintenance_until is None
         assert list(db.scalars(select(Audit.action))).count("maintenance") == 2
     print("Hardware maintenance start and clear races passed")
+    review = url.removesuffix("/equipment") + "/retirement"
+    source = Binding(tenant, server, "Synthetic")
+    observation = replace(
+        fresh,
+        payload={
+            "schema_version": 1,
+            "thermal": {"zones_seen": 0},
+            "memory": {"total_kb": 100, "available_kb": 40},
+        },
+    )
+    with TestClient(app) as client:
+        client.headers.update(headers)
+        assert client.get(review + "?tag=TEST").status_code == 409
+        assert client.post(collect).json()["health"]["status"] == "healthy"
+        proposed = client.get(review + "?tag=TEST").json()
+        assert proposed["revision"] == 5
+        source = TimeoutError("fixture directory")
+        failure = client.post(review, json=proposed)
+        assert failure.status_code == 503 and "fixture directory" not in failure.text
+        source = Binding(tenant, server, "Synthetic")
+    receipt = race(review, 200, json=proposed)
+    with sessions() as db:
+        event = db.scalars(select(Audit).filter_by(action="retire")).one()
+        assert event.actor == actor and event.reference == event.equipment_id
+        assert str(event.equipment_id) == row["id"]
+        assert receipt == proposed | dict(retired=True, audit_id=str(event.id))
+        assert db.scalars(select(Equipment)).one().retired
+        assert db.scalars(select(Incident)).one().resolved == observation.issued
+    print("Hardware retirement outage, review race and audit passed")
     engine.dispose()
     print("Hardware inventory, reading races and schema preservation passed")
 

@@ -1,0 +1,133 @@
+import 'package:flutter/material.dart';
+import 'package:ithute_shared/ithute_shared.dart';
+
+Widget retirementPanel(ProductRead read, ProductSave save) =>
+    _RetirementPanel(read, save);
+
+class _RetirementPanel extends StatefulWidget {
+  const _RetirementPanel(this.read, this.save);
+  final ProductRead read;
+  final ProductSave save;
+
+  @override
+  State<_RetirementPanel> createState() => _RetirementPanelState();
+}
+
+class _RetirementPanelState extends State<_RetirementPanel> {
+  static final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
+  static final tagPattern = RegExp(r'^[A-Z0-9._-]{1,80}$');
+  static const keys = {'tenant_id', 'equipment_id', 'server_id', 'name', 'tag', 'revision'};
+  final tag = TextEditingController();
+  Map<String, dynamic>? pending;
+  String? notice;
+  bool busy = false;
+
+  @override
+  void dispose() {
+    tag.dispose();
+    super.dispose();
+  }
+
+  void clear() {
+    pending = null;
+    notice = null;
+  }
+
+  Future<void> review() async {
+    if (busy) return;
+    final requested = tag.text.trim().toUpperCase();
+    setState(() {
+      clear();
+      busy = true;
+    });
+    try {
+      if (!tagPattern.hasMatch(requested)) {
+        notice = 'Enter a valid equipment tag.';
+        return;
+      }
+      final row = await widget.read(['retirement'], {'tag': requested});
+      if (!mounted) return;
+      if (row.length != keys.length || !keys.every(row.containsKey) ||
+          row['tag'] != requested || (row['name'] as String).trim().isEmpty ||
+          row['revision'] is! int || (row['revision'] as int) < 1 ||
+          !['tenant_id', 'server_id', 'equipment_id'].every(
+            (key) => uuid.hasMatch(row[key] as String))) {
+        throw const FormatException();
+      }
+      pending = Map<String, dynamic>.unmodifiable(row);
+    } on ProductRejected catch (error) {
+      notice = switch (error.status) {
+        403 => 'Equipment read access and owner permission required.',
+        404 => 'No matching equipment in the current directory.',
+        409 => 'Retirement unavailable. Check incidents, maintenance and asset status.',
+        _ => 'Equipment check unavailable. Try again later.',
+      };
+    } catch (_) {
+      notice = 'Unable to verify equipment. Check the tag and reload.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> confirm() async {
+    final change = pending;
+    if (change == null || busy) return;
+    setState(() {
+      clear();
+      busy = true;
+    });
+    const uncertain = 'Retirement unconfirmed. Check the inventory before retrying.';
+    try {
+      final receipt = await widget.save(change);
+      if (!mounted) return;
+      if (receipt['retired'] != true || !uuid.hasMatch(receipt['audit_id'] as String) ||
+          !keys.every((key) => receipt[key] == change[key])) {
+        throw const FormatException();
+      }
+      notice = 'Retired ${change['tag']}. Audit reference ${receipt['audit_id']}';
+    } on ProductRejected catch (error) {
+      notice = switch (error.status) {
+        403 => 'Equipment management and owner permission required.',
+        404 || 409 => 'Equipment changed. Review the inventory again.',
+        _ => uncertain,
+      };
+    } catch (_) {
+      notice = uncertain;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = pending;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Retire equipment', style: Theme.of(context).textTheme.titleLarge),
+          TextField(
+            controller: tag,
+            enabled: !busy,
+            onChanged: (_) => setState(clear),
+            decoration: const InputDecoration(labelText: 'Tag to retire'),
+          ),
+          if (busy)
+            const LinearProgressIndicator(semanticsLabel: 'Checking retirement')
+          else if (row == null)
+            OutlinedButton(onPressed: review, child: const Text('Review retirement'))
+          else ...[
+            Text('${row['name']} · ${row['tag']}'),
+            SelectableText('Equipment · ${row['equipment_id']}'),
+            SelectableText('Server · ${row['server_id']}'),
+            const Text('Retirement permanently stops new readings and maintenance changes. '
+                'History stays available. The server will keep running.'),
+            TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
+            FilledButton(onPressed: confirm, child: const Text('Confirm retirement')),
+          ],
+          if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+        ]),
+      ),
+    );
+  }
+}

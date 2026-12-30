@@ -264,3 +264,7 @@ Run `python -m unittest discover -s products/operations/backend/tests` and `pyth
 1. Confirm that the legacy concurrent acknowledgement remains idempotent. The second synthetic alert has a different incident ID. Two reviewed confirmations race for it. Expect one success, one conflict and one audit event for the authenticated actor.
 2. The restore compares all tables with the source. The active acknowledged alert stays in history. It is excluded from the open review list. A reader cannot acknowledge it. The old confirmation and wrong-tenant replay must fail without modifying the restored tables.
 3. Require a new authenticated review after an escalation. If a confirmation is interrupted, inspect history before retrying. No observation is sent to a server. Reconciliation of newer events outside the frozen snapshot remains a separate prerequisite.
+
+## Verify Hardware retirement after recovery
+
+Run `python -I scripts/independence/rehearse.py --native hardware` with the installed shared package and local PostgreSQL tools. The synthetic regression resolves a critical incident, refuses a directory outage, then races four copies of the same review. Require one receipt matching the recorded actor and asset, three conflicts and identical table contents after restore. Confirm a reader can still see both readings and the resolved incident. A reader cannot retire equipment. A manager cannot replay retirement, collect another reading or cross tenants. The restored adapters raise if contacted. Do not use a live server directory.

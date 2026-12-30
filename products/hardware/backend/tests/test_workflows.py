@@ -204,3 +204,84 @@ class Workflows(unittest.TestCase):
             self.assertEqual(
                 list(db.scalars(select(Audit.action))).count("maintenance"), 2
             )
+
+    def test_reviewed_retirement_is_scoped_and_audited(self):
+        path = self.base.removesuffix("/equipment") + "/retirement"
+        preview = self.client.get(path, params={"tag": "ABC"})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn("no-store", preview.headers["cache-control"])
+        change = preview.json()
+        self.assertEqual(change["revision"], 1)
+        other = path.replace(str(self.tenant), str(self.other))
+        headers = {"Authorization": f"Bearer {self.other}"}
+        self.assertEqual(
+            self.client.get(other + "?tag=ABC", headers=headers).status_code, 404
+        )
+        self.assertEqual(
+            self.client.post(other, json=change, headers=headers).status_code, 403
+        )
+        for permission in ("platform.owner", "hardware.manage"):
+            self.rights.remove(permission)
+            self.assertEqual(self.client.post(path, json=change).status_code, 403)
+            self.rights.add(permission)
+        self.rights.remove("hardware.read")
+        self.assertEqual(self.client.get(path + "?tag=ABC").status_code, 403)
+        self.assertEqual(self.client.post(path, json=change).status_code, 403)
+        self.rights.add("hardware.read")
+        for fields, expected in [
+            (dict(equipment_id=str(uuid4())), 409),
+            (dict(server_id=str(uuid4())), 409),
+            (dict(tenant_id=str(self.other)), 403),
+            (dict(tag="UNKNOWN"), 404),
+            (dict(name="Other"), 409),
+            (dict(revision=True), 422),
+            (dict(revision=0), 422),
+            (dict(revision=2), 409),
+            (dict(actor=str(uuid4())), 422),
+        ]:
+            self.assertEqual(
+                self.client.post(path, json=change | fields).status_code, expected
+            )
+        original = self.binding
+        for self.binding, status in [
+            (replace(original, tenant_id=self.other), 404),
+            (replace(original, server_id=uuid4()), 404),
+            (replace(original, name="Renamed"), 409),
+        ]:
+            self.assertEqual(self.client.post(path, json=change).status_code, status)
+        self.binding = original
+        self.assertFalse(self.client.get(self.item).json()["retired"])
+        receipt = self.client.post(path, json=change).json()
+        audit_id = receipt.pop("audit_id")
+        self.assertEqual(receipt, change | {"retired": True})
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
+        self.assertEqual(self.client.post(self.item + "/retire").status_code, 409)
+        self.assertEqual(self.client.post(self.collect).status_code, 409)
+        with self.sessions() as db:
+            event = db.scalars(select(Audit).filter_by(action="retire")).one()
+            self.assertEqual(str(event.id), audit_id)
+            self.assertEqual(event.actor, self.actor)
+            self.assertEqual(str(event.reference), change["equipment_id"])
+
+    def test_retirement_blocks_open_incidents_and_intervening_activity(self):
+        path = self.base.removesuffix("/equipment") + "/retirement"
+        lookup = path + "?tag=ABC"
+        before = self.client.get(lookup).json()
+        for until in [int(time()) + 600, None]:
+            self.assertEqual(
+                self.client.put(
+                    self.item + "/maintenance", json={"until": until}
+                ).status_code,
+                200,
+            )
+            self.assertEqual(self.client.post(path, json=before).status_code, 409)
+            if until:
+                self.assertEqual(self.client.get(lookup).status_code, 409)
+        current = self.client.get(lookup).json()
+        self.assertEqual(current["revision"], 3)
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        self.assertEqual(self.client.get(lookup).status_code, 409)
+        self.assertEqual(
+            self.client.post(path, json=current | {"revision": 4}).status_code, 409
+        )
+        self.assertFalse(self.client.get(self.item).json()["retired"])
