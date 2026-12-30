@@ -78,7 +78,30 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 15. **Automated testing** — 9 for native and service regressions plus product integration coverage. 8 when standalone tests and shared integration checks cover narrower workflows. Skipped cases stay separate.
 16. **Documentation** — 9 for extensive native setup, migration and workflow guidance. 8 for product-specific setup plus the common operations and evaluation guides. There is no signed operator acceptance.
 
+## What would change the current scores
+
+The checker verifies arithmetic, coverage and the raw 159-point gate. It does not award points for elapsed time, commits or a successful workflow. Reassess the affected criteria from the exact revision after each change. Record the old value, new value, test and remaining limitation. The 152-point milestone and all prior failures remain visible. Under the existing descriptions, even the highest currently described evidence level for each criterion totals less than 159. Higher ratings require additional independently reviewed evidence. Never treat undocumented increments as earned.
+
+The following tasks address identified gaps. Passing one task does not establish overall readiness. The first browser review should compare each product's own interaction with criterion 14. The existing automated tests use synthetic responses. They cannot establish device or human accessibility acceptance.
+
+- **iMail** — Recover a message, attachments and pending send after a lost response. Further evidence must cover independent mailbox provenance, recipient acceptance and queue reconciliation without resending.
+- **Office** — Reopen edited encrypted documents after recovery under the correct owner. Further evidence must cover historical delegation, key custody and rotation evidence.
+- **Accounting** — Reconcile a restored ledger using restricted roles and profile slow company reads. Further evidence must cover approved historical chart and journal ownership, drift and opening balances.
+- **Business Documents** — Correct a delivery and resolve an uncertain save without duplicate numbering. Further evidence must cover historical issuer, series and revision continuity.
+- **Billing** — Check trial dates, capacity and plan alternatives with a failed meter. Further evidence must cover plan administration, authoritative subscription history and reconciliation.
+- **Customer Operations** — Claim a ticket and resolve a conflicting application review. Further evidence must cover prior staff authority, decided applications and attachments.
+- **Developer** — Review access and register a scoped client with a failed dependency. Further evidence must cover independently complete owner inventory and grant policy history.
+- **Security** — Request and independently approve a role, then verify withdrawal after restore. Further evidence must cover policy history, complete decision authority and centrally revoked sessions.
+- **Operations** — Recheck an incident after losing the reply to an acknowledgement. Further evidence must cover server ownership and durable historical incident decisions.
+- **Hardware** — Verify maintenance, retirement and acknowledgement against the chosen device. Further evidence must cover site authority and historical telemetry attribution.
+- **Hosting** — Check and cancel a reservation while quotas change. Further evidence must cover independent node ownership, suspended placement and provider reconciliation.
+- **Domains** — Verify an order and change a draft zone lifetime without publishing. Further evidence must cover historical claims, multiple creators and renewal authority.
+- **Mail Operations** — Request and separately confirm a queue decision after a lost reply. Further evidence must cover trusted capture, unknown transport outcomes and historical routing authority.
+- **Identity** — Review sessions and revoke only the other sessions. Further evidence must cover link consent, revocation history and independently validated issuer events.
+
 ## Verification record
+
+- At `b6f3915` all 16 workflows and 20 architecture jobs passed. Only iMail, Office and Accounting had dedicated standalone Chrome test steps. The shared keyboard change and the other eleven products require new browser results before any score adjustment.
 
 - [752ebef](https://github.com/ithute-stak/ithute/commit/752ebef1c304c870f1bfd246f1ebd718b79ba3fd) passed 16 workflows and 20 architecture jobs. The [local two-order run](PERFORMANCE.md#workflow-repeat-at-752ebef) recorded 1,960 fixture reads and variable Accounting latency. The subsequent local Developer rehearsal checked two disabled clients, one operator, late audit rollback, concurrent import and restored replay. No active credentials, key material or grants were imported. Independent source completeness and owner authority are unresolved. All 224 criterion scores are unchanged.
 

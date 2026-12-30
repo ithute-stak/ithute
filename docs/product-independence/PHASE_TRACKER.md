@@ -627,6 +627,12 @@ One reviewed Developer client did not cover sibling records. The [owner inventor
 
 [Two workflow orders](PERFORMANCE.md#workflow-repeat-at-752ebef) covered all products. Keep the Accounting variance and earlier timing exceptions open. No ownership proof, grants or score increases follow from the synthetic evidence.
 
+## Phase 70 Operator browser verification and keyboard sign-in
+
+[The Developer inventory revision](https://github.com/ithute-stak/ithute/commit/b6f3915b9250e12974f9164c90e87ac0f3e02c96) passed 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52746086256). Previous native-only widget checks for eleven products left a gap against criterion 14. Run their complete standalone Flutter test directories in Chrome as well as on the native test runner. Retain the dedicated iMail, Office and Accounting browser suites.
+
+In the shared sign-in screen, submitting the password now moves focus to the optional authenticator field when security is enabled. Without that field it still submits immediately. A 320-pixel test exercises both paths, preserves a leading zero in the code and checks a single request, session verification and sign-out with simulated responses. Local Dart syntax, workflow selection, architecture and readiness checks passed. Record actual browser and native results only after checking the new SHA. No score change pending that review.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

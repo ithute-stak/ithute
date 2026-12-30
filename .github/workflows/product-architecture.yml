@@ -61,6 +61,7 @@ jobs:
           flutter pub get
           flutter analyze --no-pub
           flutter test --no-pub
+          flutter test --no-pub --platform chrome test/login_keyboard_test.dart
 
   standalone:
     needs: boundaries
@@ -109,6 +110,10 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
           flutter build web --no-pub --release
+      - name: Test standalone operator workflows in Chrome
+        if: matrix.product != 'imail' && matrix.product != 'accounting' && matrix.product != 'office'
+        working-directory: products/${{ matrix.product }}/frontend
+        run: flutter test --no-pub --platform chrome
       - name: Test iMail authentication, inbox, notifications, settings and business documents in Chrome
         if: matrix.product == 'imail'
         working-directory: products/imail/frontend

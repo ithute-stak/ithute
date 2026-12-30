@@ -427,9 +427,14 @@ class _ProductSessionState extends State<ProductSessionView> {
                     TextField(controller: username, textInputAction: TextInputAction.next, autocorrect: false, decoration: const InputDecoration(labelText: 'Username')),
                     TextField(controller: password, obscureText: true, enableSuggestions: false, autocorrect: false,
                       decoration: const InputDecoration(labelText: 'Password'),
-                      onSubmitted: (_) => inspect(action: 'login')),
+                      textInputAction: security ? TextInputAction.next : TextInputAction.done,
+                      // Let Flutter move focus to the optional code before submitting.
+                      onSubmitted: security ? null : (_) => inspect(action: 'login')),
                     if (security)
                       TextField(controller: otp, obscureText: true, keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.done,
+                        autofillHints: const [AutofillHints.oneTimeCode],
+                        enableSuggestions: false, autocorrect: false,
                         decoration: const InputDecoration(labelText: 'Authenticator code if enrolled'),
                         onSubmitted: (_) => inspect(action: 'login')),
                     const SizedBox(height: 16),

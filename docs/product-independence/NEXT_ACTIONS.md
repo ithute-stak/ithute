@@ -1,6 +1,8 @@
 # Next actions on draft PR #609
 
-1. Check all 16 workflows and 20 architecture jobs at the exact draft head. Reproduce the Developer multiple-client import and rollback separately. Verify source completeness and historical ownership independently. Keep the Billing trial operator review and plan administration open. Repeat `python -m scripts.independence.test_trial_session` with the meter offline. Retain the earlier Billing and Customer Operations timing flags and profile the variable Accounting directory latency in the [two-order repeat](PERFORMANCE.md#workflow-repeat-at-752ebef). Leave checkout and external actions disabled.
+1. Verify the current draft head against all 16 workflows and 20 architecture jobs. Read Chrome and native job logs for each product. Check shared password and code entry with security enabled and disabled. Reassess criterion 14 against the product-specific tests and [remaining tasks](READINESS.md#what-would-change-the-current-scores). Fix any failures before advancing. Preserve human accessibility, device and provider acceptance gaps.
+
+   Reproduce the Developer multiple-client import and rollback separately. Verify source completeness and historical ownership independently. Keep the Billing trial operator review and plan administration open. Repeat `python -m scripts.independence.test_trial_session` with the meter offline. Retain the earlier Billing and Customer Operations timing flags and profile the variable Accounting directory latency in the [two-order repeat](PERFORMANCE.md#workflow-repeat-at-752ebef). Leave checkout and external actions disabled.
 
    Repeat `python -m scripts.independence.test_domain_review` and `python -m scripts.independence.test_domain_order_seed` separately. Keep historical ownership and issuer evidence separate from synthetic records.
 
