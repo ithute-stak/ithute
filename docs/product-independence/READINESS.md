@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+- [3683b5f](https://github.com/ithute-stak/ithute/commit/3683b5f4d19f7d037bcd576bdc6efd4b830cde9f) failed one denied-review widget assertion in [Business Documents](https://github.com/ithute-stak/ithute/actions/runs/52650402837/job/162934704506). The remaining 19 architecture jobs passed, including 1,168 hosted backend tests with three warnings and 18 native and 117 Chrome frontend tests. Recheck the input-specific assertion on the next commit. No score changes.
+
 - [5fd97bb](https://github.com/ithute-stak/ithute/commit/5fd97bb06fec5266b6448816dbc87d551226d9bc) passed all 16 workflows and 20 architecture jobs, including ten Office backend tests. The subsequent standalone delivery note creation checks passed locally. The widget cases await CI. Scores remain unchanged.
 
 - [5d1059b](https://github.com/ithute-stak/ithute/commit/5d1059b95215d79a3583731c6040bbd12c619c32) passed 16 workflows and 20 architecture jobs. Ten iMail persistence cases, 20 identity cases, both 196-pair matrices, 14 MFA flows, the 92-case Accounting database run, restricted runtime after restore, 18 native and 117 Chrome frontend regressions passed. Hosted backend regression passed 1,168 tests with three warnings. The separate Office library and seed checks passed locally. Check the next head for ten Office backend tests. No scores changed.

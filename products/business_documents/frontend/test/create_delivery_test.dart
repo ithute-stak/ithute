@@ -89,7 +89,11 @@ void main() {
     await press(tester, 'Review delivery note');
     expect(find.textContaining('access required'), findsOneWidget);
     expect(find.text('Save delivery note'), findsNothing);
-    expect(find.text('Recipient'), findsOneWidget);
+    final fields = tester.widgetList<EditableText>(find.byType(EditableText));
+    expect(
+      fields.map((input) => input.controller.text),
+      orderedEquals(['Fixture', 'Recipient', 'Warehouse', '2026-12-30', 'Parcel', '3']),
+    );
   });
 
   for (final field in ['timeout', 'tenant_id', 'owner_id', 'request_id', 'reference', 'revision']) {
