@@ -56,25 +56,25 @@ def _visible(db, product):
         raise ValueError("Missing append-only history guard")
 
 
-def _check_role(product, row):
+def _check_role(product, role, rights):
     if (
-        type(row.role) is not str
-        or type(row.permissions) is not list
-        or bool(row.permissions) != bool(row.role)
-        or (row.role and not re.fullmatch("[a-z][a-z0-9_-]{0,63}", row.role))
+        type(role) is not str
+        or type(rights) is not list
+        or bool(rights) != bool(role)
+        or (role and not re.fullmatch("[a-z][a-z0-9_-]{0,63}", role))
         or any(
             type(p) is not str
             or not p.startswith(product + ".")
             or p.endswith(".step_up")
-            for p in row.permissions
+            for p in rights
         )
-        or row.permissions != sorted(set(row.permissions))
+        or rights != sorted(set(rights))
     ):
         raise ValueError("Invalid local role scope")
-    ProductSession(product, "role", "local", frozenset(row.permissions), 0)
+    ProductSession(product, "role", "local", frozenset(rights), 0)
 
 
-def _capture(engine, product):
+def _capture(engine, product, *, catalog=None):
     if type(product) is not str or not re.fullmatch("[a-z][a-z0-9_]*", product):
         raise ValueError("Expected a product identifier")
     digest = sha256(b"ithute.role-review.v1\0")
@@ -116,7 +116,13 @@ def _capture(engine, product):
             raise ValueError("Missing or duplicate owners")
         proposals = {}
         for row in db.execute(select(requests).order_by(requests.c.id)):
-            _check_role(product, row)
+            _check_role(product, row.role, row.permissions)
+            if (
+                catalog is not None
+                and row.role
+                and catalog.get(row.role) != row.permissions
+            ):
+                raise ValueError("Policy does not cover the complete role history")
             if (
                 row.id in proposals
                 or not re.fullmatch("[0-9a-f]{32}", row.id)
@@ -175,7 +181,7 @@ def _capture(engine, product):
                 raise ValueError("Broken role version chain")
             latest[account] = (row.version + 1, row.role, row.permissions)
         for member in db.execute(select(members).order_by(members.c.account)):
-            _check_role(product, member)
+            _check_role(product, member.role, member.permissions)
             if latest.pop(member.account, None) != (
                 member.version,
                 member.role,
@@ -195,11 +201,9 @@ def review(engine, product):
     return _capture(engine, product)[1]
 
 
-def reconcile(newer, restored, approved):
-    """Require the latest approved decisions on both sides. Never replay a grant."""
+def _validate_history(approved):
     if (
         type(approved) is not RoleReviewV1
-        or newer is restored
         or any(
             type(value) is not int or value < 0
             for value in (approved.accounts, approved.requests, approved.decisions)
@@ -210,6 +214,13 @@ def reconcile(newer, restored, approved):
         or not re.fullmatch(r"[0-9a-f]{64}", approved.digest)
     ):
         raise ValueError("Independent reviewed role stores required")
+
+
+def reconcile(newer, restored, approved):
+    """Require the latest approved decisions on both sides. Never replay a grant."""
+    _validate_history(approved)
+    if newer is restored:
+        raise ValueError("Independent reviewed role stores required")
     origin, current = _capture(newer, approved.product)
     copy, recovered = _capture(restored, approved.product)
     if origin == copy or current != approved or recovered != approved:
@@ -218,4 +229,78 @@ def reconcile(newer, restored, approved):
         accounts=current.accounts,
         requests=current.requests,
         decisions=current.decisions,
+    )
+
+
+@dataclass(frozen=True, repr=False)
+class PolicyReviewV2:
+    """Private evidence for one product under a single reviewed policy revision."""
+
+    history: RoleReviewV1
+    revision: str
+    catalog_digest: str
+
+
+def _policy_snapshot(policy, revision):
+    from ithute_shared.security import ProductSecurity
+
+    if (
+        type(policy) is not ProductSecurity
+        or type(revision) is not str
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", revision)
+        or type(policy.roles) is not dict
+    ):
+        raise ValueError("Expected a frozen product policy and reviewed revision")
+    catalog = {}
+    for name, rights in policy.roles.items():
+        _check_role(policy.product, name, rights)
+        if not name:
+            raise ValueError("Empty role is reserved for withdrawal")
+        catalog[name] = list(rights)
+    return catalog
+
+
+def _with_policy(policy, revision):
+    catalog = _policy_snapshot(policy, revision)
+    product = policy.product
+    engine = policy.engine
+    origin, history = _capture(engine, product, catalog=catalog)
+    if (
+        policy.engine is not engine
+        or policy.product != product
+        or _policy_snapshot(policy, revision) != catalog
+    ):
+        raise ValueError("Policy changed during review")
+    material = json.dumps(
+        ["ithute.role-policy.v2", product, revision, history.digest, catalog],
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("ascii")
+    return origin, PolicyReviewV2(history, revision, sha256(material).hexdigest())
+
+
+def review_policy(policy, revision):
+    """Review the complete configured catalog, including roles never requested."""
+    return _with_policy(policy, revision)[1]
+
+
+def reconcile_policy(source, restored, approved, *, source_revision, restored_revision):
+    """Check two independent frozen policies and stores. No grant is written."""
+    if type(approved) is not PolicyReviewV2 or source is restored:
+        raise ValueError("Independent policy review required")
+    _validate_history(approved.history)
+    if (
+        type(approved.revision) is not str
+        or type(approved.catalog_digest) is not str
+        or not re.fullmatch("[0-9a-f]{64}", approved.catalog_digest)
+    ):
+        raise ValueError("Invalid policy review")
+    origin, current = _with_policy(source, source_revision)
+    copy, recovered = _with_policy(restored, restored_revision)
+    if origin == copy or current != approved or recovered != approved:
+        raise ValueError("Policy or decision history differs from the approved review")
+    return dict(
+        accounts=current.history.accounts,
+        requests=current.history.requests,
+        decisions=current.history.decisions,
     )

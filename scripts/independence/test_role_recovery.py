@@ -18,7 +18,8 @@ def exercise(product):
     from ithute_shared.security import ProductSecurity, initialize as setup, record
     from ithute_shared.security.storage import requests, members
     from .rehearse import disposable
-    from .role_recovery import review, reconcile
+    from . import role_recovery
+    from .role_recovery import review, reconcile, review_policy, reconcile_policy
     from .test_customer_profile_seed import reject
 
     foreign = "security" if product != "security" else "hardware"
@@ -148,7 +149,26 @@ def exercise(product):
             key = propose("operator")
             obsolete = propose("operator")
             first = review(source, product)
+            revision = "fixture.1"
+            pending_policy = review_policy(policy, revision)
+            assert pending_policy.history == first
             copy("old")
+
+            def check_snapshot(engine, evidence):
+                frozen = ProductSecurity(product, engine, roles=policy.roles)
+                assert reconcile_policy(
+                    policy,
+                    frozen,
+                    evidence,
+                    source_revision=revision,
+                    restored_revision=revision,
+                ) == dict(
+                    accounts=4,
+                    requests=evidence.history.requests,
+                    decisions=evidence.history.decisions,
+                )
+
+            check_snapshot(old, pending_policy)
             assert reconcile(source, old, first) == dict(
                 accounts=4, requests=2, decisions=0
             )
@@ -168,7 +188,10 @@ def exercise(product):
                 )
             decide(propose(""), False)
             before_withdrawal = review(source, product)
+            granted_policy = review_policy(policy, revision)
+            assert granted_policy.history == before_withdrawal
             copy("granted")
+            check_snapshot(granted, granted_policy)
             assert reconcile(source, granted, before_withdrawal)["decisions"] == 2
             assert login.resolve(elevated) is not None
             decide(propose(""), True)
@@ -188,6 +211,77 @@ def exercise(product):
         assert reconcile(source, new, latest) == dict(
             accounts=4, requests=4, decisions=3
         )
+        approved = review_policy(policy, revision)
+        assert approved.history == latest
+        assert approved.catalog_digest not in repr(approved)
+        frozen = ProductSecurity(product, new, roles=policy.roles)
+
+        def check(
+            backup=frozen,
+            evidence=approved,
+            primary=policy,
+            left=revision,
+            right=revision,
+        ):
+            return reconcile_policy(
+                primary, backup, evidence, source_revision=left, restored_revision=right
+            )
+
+        assert check() == dict(accounts=4, requests=4, decisions=3)
+        check_snapshot(new, approved)
+        # Exercise a configuration reload between history scan and readback.
+        moving = ProductSecurity(product, new, roles=policy.roles)
+        capture = role_recovery._capture
+
+        def reload_policy(*args, **kwargs):
+            snapshot = capture(*args, **kwargs)
+            moving.roles["late"] = [product + ".read"]
+            return snapshot
+
+        with patch.object(role_recovery, "_capture", side_effect=reload_policy):
+            reject(lambda: review_policy(moving, revision))
+        reject(lambda: check(policy))
+        reject(
+            lambda: check(
+                ProductSecurity(product, source.execution_options(), roles=policy.roles)
+            )
+        )
+        reject(lambda: check(evidence=latest))
+        reject(lambda: check(evidence=granted_policy))
+        reject(lambda: check(evidence=pending_policy))
+        reject(lambda: check(evidence=replace(approved, catalog_digest="0" * 64)))
+        reject(
+            lambda: check(
+                evidence=replace(approved, history=replace(latest, decisions=True))
+            )
+        )
+        reject(lambda: check(left="fixture.2"))
+        reject(lambda: check(right="fixture.2"))
+        reject(lambda: check(right=""))
+        reject(lambda: check(right=" fixture.1"))
+        reject(lambda: check(ProductSecurity(product, granted, roles=policy.roles)))
+        # Even after withdrawal, the complete historical grant must be explained.
+        for roles in ({}, {"operator": [product + ".read"]}):
+            divergent = ProductSecurity(product, new, roles=roles)
+            reject(lambda: review_policy(divergent, revision))
+            reject(lambda: check(divergent))
+        # Both copies can agree with one another and still violate the approved policy.
+        expanded = dict(policy.roles, extra=[product + ".read"])
+        expanded_source = ProductSecurity(product, source, roles=expanded)
+        expanded_copy = ProductSecurity(product, new, roles=expanded)
+        reject(lambda: check(expanded_copy))
+        reject(lambda: check(expanded_copy, primary=expanded_source))
+        bad = ProductSecurity(product, new, roles=policy.roles)
+        for rights in (
+            [foreign + ".read"],
+            [product + ".step_up"],
+            [],
+            [product + ".read"] * 2,
+        ):
+            bad.roles["extra"] = rights
+            reject(lambda: check(bad))
+        assert review_policy(policy, revision) == approved
+        assert review_policy(frozen, revision) == approved
         for engine, expected in ((granted, {product + ".collect"}), (new, set())):
             restored = ProductSecurity(product, engine, roles=policy.roles)
             with engine.connect() as db:
@@ -238,6 +332,7 @@ def exercise(product):
             .values(permissions=[product + ".collect"])
         )
         reject(lambda: reconcile(source, new, latest))
+        reject(lambda: check())
         modify(
             accounts.update()
             .where(accounts.c.tenant == "b")
@@ -284,7 +379,7 @@ def exercise(product):
         for engine in (source, old, granted, new):
             engine.dispose()
     print(
-        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks",
+        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks, policy v2 and catalog drift",
         flush=True,
     )
 

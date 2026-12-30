@@ -439,3 +439,26 @@ For the timing comparison, call `measure("hosting", engine, sustained=True)` in 
 | f7ac53c | 52.27 | 111.00 | 276.13 | 396.87 |
 
 All 1,720 measured requests passed, along with the foreign tenant and revoked session checks. The previous design ran five aggregate queries per usage read. The new version ran one. The second comparison shows a smaller p95 difference and a higher maximum on the changed version. Repeat with a larger inventory on a dedicated runner before assigning a service target. These observations cannot resolve the password login flag or establish external billing correctness.
+
+## Concurrent tenant repeat at a84bbdd
+
+Run `python -m scripts.independence.measure_tenant_sessions` with the shared package and disposable PostgreSQL tools. The [tested revision](https://github.com/ithute-stak/ithute/commit/a84bbdd346bee98fe204aa55c62dbd4f436c5ad1) used the same username and subject in two different tenants with different passwords. Three simultaneous pairs per product yielded 84 distinct session checks. Each token worked for its own account and failed in the opposite tenant. Disabling one account preserved access in the second tenant. Sign-out then revoked each remaining token.
+
+| Product | Median login (ms) | Slowest login (ms) |
+| --- | ---: | ---: |
+| hosting | 1299.09 | 1687.23 |
+| hardware | 726.22 | 828.25 |
+| domains | 754.26 | 864.53 |
+| office | 628.13 | 752.78 |
+| security | 923.12 | 1409.46 |
+| operations | 795.94 | 1045.48 |
+| billing | 807.01 | 1184.65 |
+| identity | 633.07 | 857.84 |
+| customer_operations | 633.33 | 772.75 |
+| business_documents | 630.63 | 680.14 |
+| accounting | 876.15 | 912.89 |
+| developer | 647.94 | 675.79 |
+| imail | 979.85 | 1147.73 |
+| mail_operations | 905.33 | 1278.17 |
+
+All 84 sign-ins finished within two seconds. The 1,687.23 ms maximum was in Hosting. Six observations per product do not resolve the earlier contention flags. Repeat on dedicated hardware with larger tenant histories, sustained traffic and independent review before reassessing performance.

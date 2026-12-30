@@ -377,7 +377,7 @@ The directory rehearsal applies to 14 products. Hosting covers a single suspende
 | Hardware | Non-retired devices, independent site and retirement evidence, ordered telemetry and incident history. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |
 | Operations | Shared or enabled servers, active allocations, linked nodes, historical reviews and provider records. The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
 | Developer | Active or multi-product clients, non-UUID owners, multiple memberships, historical grants, revocations, key custody, linked webhooks and tenant or operator provenance remain outside the single-client and complete-owner rehearsals. Mixed or partially captured inventories remain blocked. |
-| Security | Local role bindings, reviewer history and policy versions |
+| Security | Independent source mapping for local role bindings and reviewer history, changes between policy versions and separately confirmed historical authority. The [single-version rehearsal](ISOLATED_OPERATIONS.md#verify-the-restored-role-catalog) only compares frozen copies. |
 | Identity | Account references, linkage consent and revocation history |
 
 No production export or production migration is authorised.
