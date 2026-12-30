@@ -345,6 +345,7 @@ jobs:
           python -m pip install ./products/identity/backend
           python -m scripts.independence.test_accounting_chart_seed
           python -m scripts.independence.test_accounting_visibility
+          python -m scripts.independence.test_accounting_access
           python -m scripts.independence.test_office_seed
           python -m scripts.independence.test_office_hosted_seed
           python -m scripts.independence.test_maildir_group_seed

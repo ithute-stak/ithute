@@ -749,7 +749,7 @@ Use the [company login drill](../../products/accounting/README.md#company-passwo
 
 Use the native and Chrome tests to check the form separately. Open **Sign in with password**, exercise the code field's keyboard submission, and repeat without an enrolled factor. Reject a wrong product, another company, invalid credentials, unavailable local login, an expired session or an insecure origin. On a server logout failure check that company details disappear and the user sees a warning. On expiry check the selector returns to sign-in. Verify the original directory token workflow, including its company switch and statement controls. These widget tests use simulated HTTP. No real account, tenant, SSO provider or ledger is involved.
 
-The on-screen form handles password sign-in and an existing authenticator enrolment. The product APIs for optional SSO and account lifecycle remain separate. A browser closing or losing connectivity cannot guarantee server-side logout. Use independent revocation if necessary.
+The on-screen form handles password sign-in and an existing authenticator enrolment. Optional Identity sign-in still requires separate integration. A browser closing or losing connectivity cannot guarantee server-side logout. Use independent revocation if necessary.
 
 ## Time checks after a Mail Operations or Hosting restore
 
@@ -759,3 +759,13 @@ Use disposable PostgreSQL with synthetic records and the transport and provision
 2. Run `python -m scripts.independence.test_queue_session`. Verify independent requester and reviewer sessions, feature withdrawal, expiry, concurrent reads, sign-out and the absence of dispatch. Reusing a queue ID in a newer snapshot must not change an earlier receipt.
 3. Run `python -m scripts.independence.test_hosting_cancellation` and `python -m scripts.independence.rehearse --native hosting mail_operations`. A creation audit before the reservation, a future reservation, a claim before creation, an early completion or an early result audit requires reconciliation. Confirm a refused cancellation preserves quota and both stores. Check that a new valid cancellation uses one database timestamp for the outcome and its audit. Older valid completion and audit instants can differ.
 4. If a check fails, isolate the copy and compare the reviewed source records, lock history and time settings. Never rewrite dates, dispatch a queue operation, create a database on an external host or release storage to clear an inconsistency.
+
+## Accounting invitation and recovery
+
+Run `python -m scripts.independence.test_accounting_access` with the same local tools as the [password check](#accounting-password-session-verification). This drill creates new disposable clusters. It rejects redemption before explicit lifecycle setup. In the test store only, initialise the Accounting ticket table once, bind `Lifecycle` to the same login instance and install its redemption route on the fixture app. Only the trusted fixture invokes invitation and recovery issuance. No browser issuance route, public registration, migration on startup or delivery provider is involved.
+
+1. Check `GET /api/v1/accounting/auth/methods` for both local and lifecycle support. Test the [user flow](../../products/accounting/README.md#accept-an-invitation-or-reset-a-password) separately on native Flutter and Chrome. Reject unsafe origins and discard pending credentials after a directory change. Simulate an outage, a redirect, a policy change and a response with an unexpected body. Require an empty HTTP 204 to confirm success. Never retry a submission automatically.
+2. In each security mode, reject the other company's ID, a mismatched purpose, a short password and extra privilege fields. Race two submissions for each purpose. Require one 204 and one 400, and reject a third use. The new account can authenticate but must receive 403 on the company directory.
+3. Give one synthetic viewer access to two companies. Reject an expired code, then issue two recovery codes in succession for one company. Reject the older code and keep the original session usable until redemption. Require a 401 on that session after reset. Check the other company's session still works, the new session sees only the original company and enrolled MFA is still required.
+
+The backend and Flutter exercises use separate test clients. They do not prove trusted issuance, delivery to a real recipient, optional Identity sign-in or human accessibility acceptance.

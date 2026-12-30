@@ -701,3 +701,26 @@ All values below are milliseconds. Each HTTP maximum covers six password sign-in
 | mail_operations | 1193.88 | 1218.25 | 789.11 | 622.89 |
 
 All 168 HTTP sign-ins passed. None exceeded two seconds. Concurrent local test work and different ordering limit comparison. Keep all previous exceptions. The row version check demonstrates fewer writes and makes no latency claim. These synthetic HTTP checks exclude TLS, mobile devices, production scale, optional providers and product-specific business activity. Keep the 1,400-request in-process regression separate.
+
+## Sustained local HTTP at 86118e5
+
+Run `python -m scripts.independence.measure_tenant_sessions --loopback --backlog --sustained` on [86118e5](https://github.com/ithute-stak/ithute/commit/86118e53142a5df0d6ff7e8645150e9739d46108) in the same isolated environment. Each product completed 50 paired rounds across two tenants. Each started with 8,192 expired rows and ended with zero. Each row below covers 100 sign-ins, 64 while draining the backlog and 36 after it cleared. No sign-in exceeded two seconds.
+
+| Product | Median ms | p95 ms | Maximum ms |
+| --- | ---: | ---: | ---: |
+| hosting | 558.37 | 697.70 | 1267.81 |
+| hardware | 565.19 | 862.52 | 961.11 |
+| domains | 542.62 | 735.55 | 833.53 |
+| office | 550.38 | 726.71 | 838.91 |
+| security | 549.47 | 687.19 | 766.52 |
+| operations | 608.93 | 800.21 | 1018.56 |
+| billing | 538.42 | 679.91 | 789.83 |
+| identity | 545.62 | 757.86 | 959.38 |
+| customer_operations | 587.08 | 854.54 | 917.18 |
+| business_documents | 564.20 | 838.40 | 946.98 |
+| accounting | 552.65 | 804.88 | 1027.51 |
+| developer | 696.63 | 1303.95 | 1714.08 |
+| imail | 568.64 | 1080.03 | 1230.72 |
+| mail_operations | 613.40 | 864.88 | 1354.87 |
+
+The separate [CI run](https://github.com/ithute-stak/ithute/actions/runs/52862860880) peaked at 541.26 ms over 1,400 in-process sign-ins, 331.35 ms for the short in-process run and 345.23 ms for the short reverse HTTP run. The short runs each covered 84 requests. These samples retain the earlier exceptions. The two-client HTTP test measures synthetic product login traffic on loopback. It excludes TLS, provider delays, browser rendering and business workflow load. A representative workload review is still required.

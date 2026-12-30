@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../api/directory.dart';
+import 'account_setup.dart';
 import 'company.dart';
 import 'statements.dart';
 
@@ -18,6 +19,8 @@ class _SelectorState extends State<CompanySelector> {
   final password = TextEditingController();
   final code = TextEditingController();
   bool local = false;
+  AccountAction? action;
+  String? notice;
   Timer? expiry;
   List<Company>? companies;
   Company? current;
@@ -52,6 +55,43 @@ class _SelectorState extends State<CompanySelector> {
     chart = null;
     unavailable = false;
     error = null;
+    action = null;
+    notice = null;
+  }
+
+  Future<void> openSetup(AccountAction choice) async {
+    if (busy || !local || companies != null || action != null) return;
+    setState(() {
+      reset();
+      busy = true;
+    });
+    var available = false;
+    try {
+      available = await widget.directory.supportsCodes();
+    } catch (_) {
+      // Leave the original sign-in options available on transport failure.
+    }
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      if (available) {
+        action = choice;
+      } else {
+        error = 'Account codes are unavailable. Contact your administrator.';
+      }
+    });
+  }
+
+  void closeSetup(bool completed) {
+    final invitation = action == AccountAction.register;
+    setState(() {
+      reset();
+      if (completed) {
+        notice = invitation
+            ? 'Invitation accepted. Ask your administrator to confirm company access before signing in.'
+            : 'Password reset. Sign in with your new password.';
+      }
+    });
   }
 
   Future<void> signOut() async {
@@ -174,9 +214,12 @@ class _SelectorState extends State<CompanySelector> {
   @override
   Widget build(BuildContext context) {
     final company = current;
-    final heading =
-        company?.name ??
-        (companies == null ? 'Company access' : 'Choose a company');
+    final setup = action;
+    final heading = switch (setup) {
+      AccountAction.register => 'Set up your account',
+      AccountAction.recover => 'Choose a new password',
+      null => company?.name ?? (companies == null ? 'Company access' : 'Choose a company'),
+    };
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -211,7 +254,15 @@ class _SelectorState extends State<CompanySelector> {
                         const SizedBox(height: 20),
                         if (busy)
                           const LinearProgressIndicator(semanticsLabel: 'Loading companies')
+                        else if (setup != null)
+                          AccountSetup(
+                            directory: widget.directory,
+                            action: setup,
+                            onClose: closeSetup,
+                          )
                         else if (companies == null) ...[
+                          if (notice != null)
+                            Semantics(liveRegion: true, child: Text(notice!)),
                           if (local) ...[
                             TextField(
                               controller: tenant,
@@ -293,6 +344,16 @@ class _SelectorState extends State<CompanySelector> {
                             }),
                             child: Text(local ? 'Use directory token' : 'Sign in with password'),
                           ),
+                          if (local) ...[
+                            TextButton(
+                              onPressed: () => openSetup(AccountAction.register),
+                              child: const Text('Use invitation'),
+                            ),
+                            TextButton(
+                              onPressed: () => openSetup(AccountAction.recover),
+                              child: const Text('Use recovery code'),
+                            ),
+                          ],
                         ] else ...[
                           if (company == null) ...[
                             if (companies!.isEmpty)

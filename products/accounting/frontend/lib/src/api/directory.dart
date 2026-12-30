@@ -16,6 +16,8 @@ class ChartAccount {
   }
 }
 
+enum AccountAction { register, recover }
+
 class CompanyDirectory {
   final http.Client client;
   final Uri origin;
@@ -34,7 +36,7 @@ class CompanyDirectory {
     }
   }
 
-  Future<Map<String, dynamic>> _auth(
+  Future<http.Response> _request(
     String action, {Map<String, String>? fields, String? token}
   ) async {
     _secureOrigin();
@@ -47,17 +49,65 @@ class CompanyDirectory {
       request.headers['Content-Type'] = 'application/json';
       request.bodyBytes = utf8.encode(jsonEncode(fields));
     }
-    final response = await client.send(request).then(http.Response.fromStream)
+    return client.send(request).then(http.Response.fromStream)
         .timeout(const Duration(seconds: 15));
+  }
+
+  Future<Map<String, dynamic>> _auth(
+    String action, {Map<String, String>? fields, String? token}
+  ) async {
+    final response = await _request(action, fields: fields, token: token);
     if (response.statusCode != 200) throw StateError('Accounting access unavailable');
     return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  static final _companyId = RegExp(r'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$');
+
+  Future<bool> supportsCodes() async {
+    final methods = await _auth('methods');
+    return methods['local'] == true && methods['lifecycle'] == true;
+  }
+
+  static String? codeError(String company, String ticket, String password) {
+    if (!_companyId.hasMatch(company)) {
+      return 'Enter the company ID from your administrator.';
+    }
+    if (!RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(ticket)) {
+      return 'Check the one-use code.';
+    }
+    final length = password.runes.length;
+    if (length < 12 || length > 256 || password.contains('\u0000')) {
+      return 'Use a password with 12 to 256 characters.';
+    }
+    return null;
+  }
+
+  Future<void> redeem(
+    AccountAction action, String company, String ticket, String password,
+    bool Function() active,
+  ) async {
+    final error = codeError(company, ticket, password);
+    if (error != null) throw FormatException(error);
+    // Recheck policy before transmitting credentials, even if the form was open.
+    if (!await supportsCodes() || !active()) {
+      throw StateError('Account setup unavailable');
+    }
+    final result = await _request('account/redeem', fields: {
+      'tenant': company,
+      'purpose': action.name,
+      'token': ticket,
+      'password': password,
+    });
+    if (result.statusCode != 204 || result.bodyBytes.isNotEmpty) {
+      throw StateError('Account update unconfirmed');
+    }
   }
 
   Future<({String token, DateTime expiry})> signIn(
     String company, String username, String password, String code,
     bool Function() active,
   ) async {
-    if (!RegExp(r'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$').hasMatch(company) ||
+    if (!_companyId.hasMatch(company) ||
         username.isEmpty || password.isEmpty ||
         (code.isNotEmpty && !RegExp(r'^[0-9]{6}$').hasMatch(code))) {
       throw const FormatException('Check sign-in fields');

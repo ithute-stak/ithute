@@ -64,6 +64,177 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  final ticket = List.filled(43, 'b').join();
+  const secret = ' new synthetic password ';
+  const enabled = '{"local":true,"lifecycle":true}';
+
+  Future<void> press(WidgetTester tester, String label) async {
+    final target = find.text(label);
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> startSetup(WidgetTester tester, http.Client client, String button) async {
+    await tester.pumpWidget(AccountingApp(
+      directory: CompanyDirectory(client, Uri.https('example.test')),
+    ));
+    await press(tester, 'Sign in with password');
+    await press(tester, button);
+  }
+
+  Future<void> fillSetup(WidgetTester tester, {String confirmation = secret}) async {
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(4));
+    final values = [first['id']!, ticket, secret, confirmation];
+    for (var i = 0; i < values.length; i++) {
+      expect(tester.widget<TextField>(fields.at(i)).obscureText, i > 0);
+      await tester.ensureVisible(fields.at(i));
+      await tester.enterText(fields.at(i), values[i]);
+    }
+  }
+
+  for (final invitation in [false, true]) {
+    testWidgets('narrow account code submission without auto-login (invite=$invitation)', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final calls = <String>[];
+      final client = MockClient((request) async {
+        calls.add(request.url.pathSegments.last);
+        expect(request.followRedirects, isFalse);
+        expect(request.url.origin, 'https://example.test');
+        expect(request.url.query, isEmpty);
+        expect(request.headers['Authorization'], isNull);
+        if (request.method == 'GET') {
+          expect(request.url.path, '/api/v1/accounting/auth/methods');
+          return http.Response(enabled, 200);
+        }
+        expect(request.method, 'POST');
+        expect(request.url.path, '/api/v1/accounting/auth/account/redeem');
+        expect(jsonDecode(utf8.decode(request.bodyBytes)), {
+          'purpose': invitation ? 'register' : 'recover',
+          'tenant': first['id'], 'token': ticket, 'password': secret,
+        });
+        return http.Response('', 204);
+      });
+      await startSetup(tester, client, invitation ? 'Use invitation' : 'Use recovery code');
+      await fillSetup(tester, confirmation: 'different');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('The passwords do not match.'), findsOneWidget);
+      expect(calls, ['methods']);
+      await tester.enterText(find.byType(TextField).last, secret);
+      if (invitation) {
+        await press(tester, 'Accept invitation');
+      } else {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+      }
+      expect(calls, ['methods', 'methods', 'redeem']);
+      expect(find.textContaining(invitation ? 'Invitation accepted.' : 'Password reset.'), findsOneWidget);
+      expect(find.text('Sign in'), findsOneWidget);
+      for (final field in tester.widgetList<TextField>(find.byType(TextField))) {
+        expect(field.controller!.text, isEmpty);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('disabled account codes leave the sign-in options available', (tester) async {
+    final client = MockClient((request) async {
+      expect(request.method, 'GET');
+      return http.Response('{"local":true}', 200);
+    });
+    await startSetup(tester, client, 'Use invitation');
+    expect(find.textContaining('Account codes are unavailable'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('Invitation code'), findsNothing);
+  });
+
+  for (final fail in ['redirect', 'success body', 'lost reply', 'policy change']) {
+    testWidgets('account update fails closed and clears secrets on $fail', (tester) async {
+      var checks = 0;
+      var submissions = 0;
+      final client = MockClient((request) async {
+        if (request.method == 'GET') {
+          checks++;
+          return http.Response(fail == 'policy change' && checks > 1 ? '{}' : enabled, 200);
+        }
+        submissions++;
+        if (fail == 'lost reply') throw http.ClientException('private response');
+        return http.Response('private response', fail == 'redirect' ? 307 : 200);
+      });
+      await startSetup(tester, client, 'Use recovery code');
+      await fillSetup(tester);
+      await press(tester, 'Reset password');
+      expect(find.textContaining('Unable to confirm'), findsOneWidget);
+      expect(find.textContaining('private response'), findsNothing);
+      expect(submissions, fail == 'policy change' ? 0 : 1);
+      expect(checks, 2);
+      for (final field in tester.widgetList<TextField>(find.byType(TextField)).skip(1)) {
+        expect(field.controller!.text, isEmpty);
+      }
+      await press(tester, 'Back to sign in');
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.textContaining('Unable to confirm'), findsNothing);
+    });
+  }
+
+  test('invalid input, an insecure origin and a retired form cannot transmit a code', () async {
+    var checks = 0;
+    final client = MockClient((request) async {
+      expect(request.method, 'GET');
+      checks++;
+      return http.Response(enabled, 200);
+    });
+    final dir = CompanyDirectory(client, Uri.https('example.test'));
+    final insecure = CompanyDirectory(client, Uri.http('example.test'));
+    final id = first['id']!;
+    for (final row in [
+      ('other', ticket, secret), (id, 'short', secret), (id, ticket, 'too short'),
+      (id, ticket, List.filled(257, 'x').join()), (id, ticket, 'embedded\u0000null'),
+    ]) {
+      await expectLater(dir.redeem(AccountAction.register, row.$1, row.$2, row.$3, () => true),
+          throwsFormatException);
+    }
+    await expectLater(insecure.redeem(AccountAction.recover, id, ticket, secret, () => true),
+        throwsStateError);
+    expect(checks, 0);
+    await expectLater(dir.redeem(AccountAction.recover, id, ticket, secret, () => false),
+        throwsStateError);
+    expect(checks, 1);
+  });
+
+  testWidgets('changing directory during the policy check discards the pending code', (tester) async {
+    final pending = Completer<http.Response>();
+    var checks = 0;
+    final sent = <String>[];
+    final client = MockClient((request) async {
+      sent.add(request.url.host + request.url.path);
+      checks++;
+      if (checks == 2) return pending.future;
+      return http.Response(enabled, 200);
+    });
+    await startSetup(tester, client, 'Use recovery code');
+    await fillSetup(tester);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(checks, 2);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.pumpWidget(AccountingApp(
+      directory: CompanyDirectory(client, Uri.https('other.test')),
+    ));
+    pending.complete(http.Response(enabled, 200));
+    await tester.pumpAndSettle();
+    expect(sent, List.filled(2, 'example.test/api/v1/accounting/auth/methods'));
+    expect(find.text('View companies'), findsOneWidget);
+    expect(find.textContaining('Password reset.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final mfa in [false, true]) {
     testWidgets('company password login and revocation with MFA=$mfa', (tester) async {
       tester.view.physicalSize = const Size(320, 640);

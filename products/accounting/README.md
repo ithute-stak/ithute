@@ -23,7 +23,15 @@ period, tax policy, journal, opening balance or external connection is created.
 
 Choose **Sign in with password** on the standalone company selector. Enter the company UUID, local username and password. Enter a fresh six-digit authenticator code for an enrolled account. Press Done in the code field or choose **Sign in**. Check the company name and currency before opening its accounts. Sign out before switching to a different company. Use **Use directory token** for an existing directory credential.
 
-The backend must have its own Accounting login installed, the `accounting.read` permission and a corresponding active membership. A local session is accepted only for the requested company and the Accounting product. The UI clears fields on submission and drops local state on expiry. Signing out of a password session requests server revocation. If the screen cannot confirm revocation, use the independent session controls to verify or revoke the session. Existing directory tokens remain externally managed. The password form does not perform enrolment, password reset or an Identity redirect.
+The backend must have its own Accounting login installed, the `accounting.read` permission and a corresponding active membership. A local session is accepted only for the requested company and the Accounting product. The UI clears fields on submission and drops local state on expiry. Signing out of a password session requests server revocation. If the screen cannot confirm revocation, use the independent session controls to verify or revoke the session. Existing directory tokens remain externally managed. Authenticator enrolment and optional Identity sign-in remain separate.
+
+### Accept an invitation or reset a password
+
+On **Sign in with password**, choose **Use invitation** or **Use recovery code**. Enter the company ID, the matching one-use code from your administrator and the new password twice. The password must contain 12 to 256 characters. Use **Accept invitation** or **Reset password**, then sign in with the username associated with the code.
+
+Your administrator must enable this feature and verify your identity before issuing the code. An invitation creates an account without permissions. Ask the administrator to confirm membership and read access separately. A reset ends existing sessions in that company, keeps your authenticator enrolled and leaves other companies alone.
+
+If the response is lost, try signing in with the new password before requesting a replacement code. Request a new code through your trusted administrator if the original expires. Never send codes through support logs or include them in a URL. See [isolated verification](../../docs/product-independence/ISOLATED_OPERATIONS.md#accounting-invitation-and-recovery).
 
 For synthetic verification run `python -m scripts.independence.test_accounting_access` from the repository root in the isolated test environment. From `products/accounting/frontend`, run `flutter test test/app_test.dart` and `flutter test --platform chrome test/app_test.dart`. The Flutter tests simulate the HTTP transport. The backend drill uses the actual product login with disposable PostgreSQL and a synthetic company directory. No ledger mutation, provider request, persistent browser credential or production connection is required.
 
