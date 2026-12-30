@@ -200,6 +200,8 @@ Install the shared security dependencies and the Identity and Security backends.
 
 ## Reopen placed reservations and domain orders
 
+The Hosting race now adds a reservation and two audit rows to the original 13-row sample. Check the restored five tables and 16 rows. During the [usage review](PERFORMANCE.md#hosting-usage-during-reservation-cancellation), a cancellation commits after the first read starts. Require a consistent count and storage pair on both reads, with the cancelled reservation excluded on the second. The default adapter retains its existing counting policy.
+
 Run `python -m scripts.independence.rehearse --native hosting domains` with the shared backend, local product packages and disposable PostgreSQL tools. The fixtures use synthetic actors, simulated placements and registrar responses. No DNS changes or infrastructure requests are required.
 
 1. For Hosting, compare the reservation with its creation audit and current tenant placement under lock. Before replaying a completed result, require the recorded outcome, completion time and node evidence. A moved project or incomplete history requires reconciliation. The drill replays two matching receipts concurrently on a separate restore, rejects a canceled database and a different host, changes placement behind a cached object and checks that a damaged outcome audit blocks replay. All changes used to model drift are rolled back.

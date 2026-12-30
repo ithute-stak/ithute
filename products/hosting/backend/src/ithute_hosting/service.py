@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from .databases import Databases, _safe_git_source
-from .metering import database_decision, hosting_usage, plan_meter, project_usage
+from .metering import database_decision, hosting_usage, plan_meter, project_usage, usage_snapshot
 from .projects import Projects, _normalize_hostname
 from .storage import (
     HOSTING_RULES_VERSION,
@@ -69,15 +69,7 @@ class Placement:
 
 
 def usage(db, tenant_id):
-    count, mb = project_usage(db, tenant_id, HostingProject)
-    shared = hosting_usage(db, tenant_id, HostingDatabase, Source, exclude_cancelled=True)
-    return dict(
-        hosted_projects=count,
-        hosting_storage_bytes=mb * 1024 * 1024,
-        hosting_database_count=shared["database_count"],
-        hosting_database_storage_bytes=shared["database_storage_bytes"],
-        hosting_source_storage_bytes=shared["source_storage_bytes"],
-    )
+    return usage_snapshot(db, tenant_id, HostingProject, HostingDatabase, Source)
 
 
 def project(db, tenant_id, project_id, *, lock=False):

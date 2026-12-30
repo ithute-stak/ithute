@@ -424,3 +424,18 @@ The first two columns below show one local sign-in per security mode while the r
 | security | 763.83 | 1182.48 | 1940.04 | 1303.58 |
 
 All 28 locked-row checks and 168 paired sign-ins passed identity, tenant and revocation checks. Two Hardware sign-ins in the first paired run exceeded two seconds. Retain earlier timing flags for all products. A login may defer cleanup if rows stay locked, and idle products do no login-driven cleanup. Check expired backlog and lock duration under sustained representative load before assessing capacity. Never count an expired row as an active session solely because it is still stored.
+
+## Hosting usage during reservation cancellation
+
+Run `python -I scripts/independence/rehearse.py --native hosting` on the disposable PostgreSQL setup. The fixture opens a reader with two valid reservations and commits a cancellation through the product API on a separate connection after the database count has been computed. At f7ac53c the reader mixed the old count with the new storage total. The updated reader obtains all five fields in one SQL statement. It returns the entire earlier view, then one database and its correct storage on the next read. An unrelated tenant sees zeros. The two aggregates each return exactly one row, including on an empty store. Suspended projects remain metered. Legacy database counts still include cancelled records by default.
+
+For the timing comparison, call `measure("hosting", engine, sustained=True)` in `scripts.independence.measure_workflows` on a fresh disposable database per run. Use separate Python processes for the original and changed packages in the order shown. Each exercises the existing data and tenant assertions, 30 sequential reads and four clients performing 100 reads each. The local run overlapped unrelated regressions. Values are milliseconds.
+
+| Package | Sequential p95 | Four-client median | Four-client p95 | Four-client maximum |
+| --- | ---: | ---: | ---: | ---: |
+| f7ac53c | 192.30 | 140.55 | 364.64 | 928.42 |
+| Single statement | 169.49 | 87.12 | 209.36 | 653.15 |
+| Single statement | 34.76 | 115.85 | 269.00 | 588.12 |
+| f7ac53c | 52.27 | 111.00 | 276.13 | 396.87 |
+
+All 1,720 measured requests passed, along with the foreign tenant and revoked session checks. The previous design ran five aggregate queries per usage read. The new version ran one. The second comparison shows a smaller p95 difference and a higher maximum on the changed version. Repeat with a larger inventory on a dedicated runner before assigning a service target. These observations cannot resolve the password login flag or establish external billing correctness.

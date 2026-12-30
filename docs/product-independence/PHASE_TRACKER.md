@@ -663,6 +663,12 @@ At [717963a](https://github.com/ithute-stak/ithute/commit/717963a6021a99d3419e5b
 
 A sign-in on a different tenant timed out when a transaction held an expired session. The shared login now skips busy rows and removes at most 128 expired sessions per issue. The [local regression](PERFORMANCE.md#session-cleanup-under-contention) passed on all 14 product databases with security off and on. Two Hardware logins exceeded two seconds during overlapping tests. All 84 sign-ins in the separate repeat stayed below two seconds. The cause of earlier latency remains open. No performance points changed. Verify the new architecture step at the next exact draft SHA.
 
+## Phase 70 Consistent Hosting usage during cancellation
+
+At [f7ac53c](https://github.com/ithute-stak/ithute/commit/f7ac53c9258dade0b5e5ee93376d3b931e67e84d) all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52759739667) passed. The [session expiry checks](https://github.com/ithute-stak/ithute/actions/runs/52759739667/job/163298031302) passed for all 14 product stores with security off and on. Their locked-row logins ranged from 399.72 to 420.06 ms. These samples cannot establish sustained capacity.
+
+Local Hosting checks reproduced a database count and storage discrepancy during cancellation. The [single statement](PERFORMANCE.md#hosting-usage-during-reservation-cancellation) preserved a consistent view during the same race. The new disposable restore matched five tables and 16 rows. The unplaced project still counted toward storage and stayed suspended. Provider reconciliation, independent placement and historical ownership remain open. No points changed. Confirm the new Hosting regression on the next draft SHA.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

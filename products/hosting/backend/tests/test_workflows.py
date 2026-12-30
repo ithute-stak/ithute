@@ -209,6 +209,57 @@ class HostingCases(TestCase):
             self.call("databases", dict(request, name="orders2")).status_code, 201
         )
 
+    def test_usage_groups_resources_before_combining_totals(self):
+        from ithute_hosting.metering import hosting_usage, project_usage
+
+        self.plan = replace(self.plan, hosting_database_limit=3)
+        key = self.create()
+        response = self.call("projects", dict(
+            name="Second project", runtime="static", storage_mb=256,
+            accept_hosting_rules=True,
+        ))
+        self.assertEqual(response.status_code, 201)
+        for index, mb in enumerate((128, 256, 512)):
+            request = dict(
+                engine="postgresql", project_id=key, name=f"orders{index}", storage_mb=mb
+            )
+            result = self.call("databases", request)
+            self.assertEqual(result.status_code, 201)
+        change = {k: result.json()[k] for k in (
+            "id", "node_id", "project_id", "engine", "database_name", "storage_mb"
+        )}
+        self.assertEqual(self.call("databases/cancel", change).status_code, 200)
+        self.assertEqual(
+            self.call("projects/" + key, {"status": "suspended"}, method="PATCH")
+            .json()["status"],
+            "suspended",
+        )
+        with self.sessions.begin() as db:
+            for kind, state, size in (
+                ("zip", "uploading", 21), ("zip", "ready", 31),
+                ("zip", "building", 41), ("zip", "failed", 51), ("git", "ready", 61),
+            ):
+                db.add(Source(
+                    tenant_id=self.first, source_type=kind, size_bytes=size, status=state
+                ))
+        result = self.call("usage", token="reader")
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertEqual(result.json(), dict(
+            hosted_projects=2, hosting_storage_bytes=1280 * 1024**2,
+            hosting_database_count=2, hosting_database_storage_bytes=384 * 1024**2,
+            hosting_source_storage_bytes=93,
+        ))
+        self.assertEqual(self.call("usage", tenant=self.other).status_code, 403)
+        with self.sessions() as db:
+            self.assertEqual(project_usage(db, self.first, HostingProject), (2, 1280))
+            # Existing adapters still count all reservations unless explicitly opted out.
+            legacy = hosting_usage(db, self.first, HostingDatabase, Source)
+            self.assertEqual(legacy, dict(
+                database_count=3, database_storage_bytes=896 * 1024**2,
+                source_storage_bytes=93,
+            ))
+
     def test_cancel_unclaimed_request_only(self):
         request = dict(engine="postgresql", project_id=self.create(), name="pending")
         result = self.call("databases", request)

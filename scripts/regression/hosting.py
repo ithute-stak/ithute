@@ -9,7 +9,7 @@ import time
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event as sql_events, select
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import sessionmaker
 
@@ -22,6 +22,7 @@ from ithute_hosting.service import (
     Actor,
     ProvisionReceipt,
     reconcile_provision,
+    usage,
 )
 from ithute_hosting.storage import (
     initialize,
@@ -293,6 +294,39 @@ def run():
             assert exc.status_code == 409
         else:
             raise AssertionError("A late receipt revived a cancelled reservation")
+
+        # Commit a real cancellation on a second connection after PostgreSQL
+        # has computed the database count but before the reader returns it.
+        reviewed = queue("midread")
+        with sessions() as reader:
+            before = usage(reader, tenant)
+            assert before["hosting_database_count"] == 2
+            statements = []
+
+            def interrupt_read(conn, cursor, statement, parameters, context, many):
+                statements.append(statement)
+                if HostingDatabase.__tablename__ in statement and "count(" in statement.lower():
+                    assert cancel(reviewed) == 200
+
+            connection = reader.connection()
+            sql_events.listen(connection, "after_cursor_execute", interrupt_read)
+            try:
+                observed = usage(reader, tenant)
+            finally:
+                sql_events.remove(connection, "after_cursor_execute", interrupt_read)
+            assert observed == before, "Usage mixed two different reservation states"
+            assert len(statements) == 1
+        with sessions() as reader:
+            after = usage(reader, tenant)
+            assert after == {
+                **before,
+                "hosting_database_count": 1,
+                "hosting_database_storage_bytes": (
+                    before["hosting_database_storage_bytes"] - reviewed["storage_mb"] * 1024**2
+                ),
+            }
+            assert all(value == 0 for value in usage(reader, second).values())
+        print("Hosting usage preserved one snapshot across a concurrent cancellation")
 
         change = queue("racing")
         pending = replace(receipt, database_id=UUID(change["id"]), name="racing")
