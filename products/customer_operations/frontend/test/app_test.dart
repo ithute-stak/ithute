@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:ithute_customer_operations/src/review.dart';
@@ -9,6 +11,8 @@ void main() {
     await tester.pumpWidget(const CustomerOperationsApp());
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Customer Operations'), findsOneWidget);
+    final view = tester.widget<ProductSessionView>(find.byType(ProductSessionView));
+    expect(view.integerResponses, containsAll(['application/review', 'application/review/status']));
   });
 
   const row = <String, dynamic>{
@@ -149,6 +153,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('decimal trial days cannot confirm approval on the web', (tester) async {
+    var writes = 0;
+    await tester.pumpWidget(panel((path, query) async {
+      if (path.last == 'review') return row;
+      final saved = {...row, 'status': 'approved', 'reviewed_by_me': true};
+      return decodeIntegerObject(jsonEncode(saved).replaceFirst('"trial_days":21', '"trial_days":21.0'));
+    }, (fields) async {
+      writes++;
+      return decodeIntegerObject(jsonEncode(fields).replaceFirst('"trial_days":21', '"trial_days":21e0'));
+    }));
+    await press(tester, 'Load application');
+    await press(tester, 'Approve');
+    await press(tester, 'Confirm approval');
+    expect(find.textContaining('Decision unconfirmed'), findsOneWidget);
+    await press(tester, 'Check recorded decision');
+    expect(find.textContaining('Unable to verify'), findsOneWidget);
+    expect(find.textContaining('Your account approved'), findsNothing);
+    expect(writes, 1);
+  });
 
   testWidgets('unverified history cannot confirm a rejection or repeat its reason', (tester) async {
     var writes = 0;

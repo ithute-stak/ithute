@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from secrets import token_urlsafe
 from threading import Barrier
 from time import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def run(secured):
@@ -33,11 +33,14 @@ def run(secured):
     path = f"{root}/tenants/{tenant}/plan-draft"
     password, factor = token_urlsafe(25), pyotp.random_base32()
     read, manage = "billing.read", "billing.manage"
+    status = path + "/status"
+    meter_calls = []
     count = 1
     online = True
     gate = None
 
     def meter(scope):
+        meter_calls.append(scope)
         if gate:
             gate.wait(timeout=15)
         if not online:
@@ -114,8 +117,10 @@ def run(secured):
         with client(db, enabled=False) as c:
             headers = sign_in(c)
             assert c.get(path, headers=headers).status_code == 404
+            assert c.get(status, headers=headers).status_code == 404
         with client(db) as c:
             assert c.get(path, headers=headers).status_code == 503
+            assert c.get(status, headers=headers).status_code == 503
         before = snapshot(db)
         provision(db)
         assert snapshot(db) == {**before, ("billing", history.name): []}
@@ -147,6 +152,8 @@ def run(secured):
 
         with client(db) as c:
             assert c.get(path).status_code == 401
+            assert c.get(status).status_code == 401
+            assert c.get(status, headers=headers).status_code == 409
             view = readback(c)
             assert (
                 view["revision"] == 0
@@ -159,11 +166,13 @@ def run(secured):
             for actor in ("reader", "limited"):
                 denied = sign_in(c, actor)
                 assert c.get(path, headers=denied).status_code == 403
+                assert c.get(status, headers=denied).status_code == 403
                 assert post(c, payload, denied).status_code == 403
             for features in (("read",), ("manage",)):
                 with client(db, features=features) as blocked:
                     assert blocked.get(path, headers=headers).status_code == 403
                     assert post(blocked, payload).status_code == 403
+                    assert blocked.get(status, headers=headers).status_code == 403
             peer = sign_in(c, "peer")
             assert post(c, payload, peer).status_code == 409
             assert post(c, dict(payload, plan_id=str(uuid4()))).status_code == 409
@@ -207,6 +216,17 @@ def run(secured):
                 accepted, product="billing", tenant_id=str(tenant), revision=1
             )
             assert "no-store" in replies[winner].headers["cache-control"]
+            calls = len(meter_calls)
+            checked = c.get(status, headers=headers)
+            assert checked.status_code == 200 and checked.json() == receipt
+            assert "no-store" in checked.headers["cache-control"]
+            unavailable = c.get(status, headers=peer)
+            assert unavailable.status_code == 409
+            assert receipt["review"] not in unavailable.text
+            assert accepted["plan_id"] not in unavailable.text
+            assert c.get(status, headers=foreign).status_code == 403
+            assert c.get(foreign_path + "/status", headers=foreign).status_code == 409
+            assert len(meter_calls) == calls
             assert post(c, accepted).json() == receipt
             assert post(c, accepted, peer).status_code == 409
             assert readback(c)["saved"]["code"] == ("first", "second")[winner]
@@ -240,7 +260,10 @@ def run(secured):
                         "ALTER TABLE billing.plan_draft_history_v1 DROP CONSTRAINT fixture_reject"
                     )
                 )
-            assert post(c, replace).json()["revision"] == 2
+            assert c.get(status, headers=headers).json() == receipt
+            changed = post(c, replace).json()
+            assert changed["revision"] == 2 and changed["review"] == replace["review"]
+            assert c.get(status, headers=headers).json() == changed
             assert post(c, accepted).status_code == 409
             saved = readback(c)
         state = snapshot(db)
@@ -254,23 +277,41 @@ def run(secured):
         assert snapshot(backup) == state
         with client(backup) as c:
             assert readback(c) == saved and post(c, replace).json()["revision"] == 2
+            online = False
+            calls = len(meter_calls)
+            for _ in range(2):
+                assert c.get(status, headers=headers).json() == changed
+            assert len(meter_calls) == calls and snapshot(backup) == state
             with sessionmaker(backup).begin() as store:
                 row = store.scalar(
                     select(BillingPlan).where(
                         BillingPlan.code == saved["saved"]["code"]
                     )
                 )
+                row.monthly_price_minor += 1
+            altered = c.get(status, headers=headers)
+            assert altered.status_code == 409 and changed["review"] not in altered.text
+            with sessionmaker(backup).begin() as store:
+                row = store.get(BillingPlan, UUID(changed["plan_id"]))
+                row.monthly_price_minor -= 1
                 row.customer_visible = False
-            online = False
+            hidden = c.get(status, headers=headers)
+            assert hidden.status_code == 409
+            assert changed["review"] not in hidden.text and changed["plan_id"] not in hidden.text
             stale = readback(c)
             assert stale["saved"] == {"state": "outdated"} and not stale["items"]
             clear = selection(stale)
             reply = post(c, clear)
             assert reply.json()["revision"] == 3 and reply.json()["plan_id"] is None
             assert post(c, clear).json() == reply.json()
+            calls = len(meter_calls)
+            assert c.get(status, headers=headers).json() == reply.json()
+            assert c.get(status, headers=peer).status_code == 409
+            assert len(meter_calls) == calls
             assert readback(c)["saved"] is None
             assert c.post(root + "/auth/logout", headers=headers).status_code == 200
             assert post(c, clear).status_code == 401
+            assert c.get(status, headers=headers).status_code == 401
         with backup.connect() as conn:
             rows = conn.execute(select(history).order_by(history.c.revision)).all()
             assert [r.revision for r in rows] == [1, 2, 3] and rows[-1].plan_id is None
@@ -279,7 +320,7 @@ def run(secured):
         for engine in (db, backup, auth):
             engine.dispose()
     print(
-        f"Billing drafts passed scope, race, rollback, replay, outage and restore (MFA={secured})"
+        f"Billing drafts passed scope, race, rollback, replay, outage, private receipt and restore (MFA={secured})"
     )
 
 

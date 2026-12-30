@@ -12,7 +12,7 @@ from ithute_shared import ProductSession
 from ithute_business_documents import create_app
 from uuid import uuid4
 
-from sqlalchemy import create_engine, select, delete
+from sqlalchemy import create_engine, select, delete, inspect
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import sessionmaker
 from ithute_business_documents.storage import initialize, Owner, tables
@@ -73,16 +73,31 @@ def run():
         assert exc.orig.sqlstate == "42P06"
     else:
         raise AssertionError("Second provisioning should fail")
+    archive = tables[0]
+    fk, = [
+        key for key in inspect(engine).get_foreign_keys(archive.name, schema=archive.schema)
+        if key["constrained_columns"] == ["mailbox_id"]
+    ]
+    assert fk["referred_schema"] == "business_documents"
+    assert fk["referred_table"] == "mailboxes" and fk["referred_columns"] == ["id"]
+    assert fk["options"]["ondelete"] == "RESTRICT"
+    with sessions() as db:
+        prior = set(db.scalars(select(archive.c.id).where(archive.c.mailbox_id == owner)))
+        assert len(prior) == 4
     try:
         with sessions.begin() as db:
             db.execute(delete(Owner).where(Owner.id == owner))
     except IntegrityError as exc:
-        assert exc.orig.sqlstate == "23503"
+        # PostgreSQL can report the FK violation or the more specific RESTRICT
+        # violation. Neither is sufficient without the exact archive constraint.
+        assert exc.orig.sqlstate in {"23503", "23001"}
+        assert exc.orig.diag.constraint_name == fk["name"]
     else:
         raise AssertionError("Owner removal must not erase document history")
     with sessions() as db:
         ids = list(db.scalars(select(tables[0].c.id)))
-        assert len(ids) == 4
+        assert len(ids) == 4 and set(ids) == prior
+        assert db.get(Owner, owner).tenant_id == tenant
         assert all(store.read(db, owner, key)["revision"] == 1 for key in ids)
 
     async def verify(token):

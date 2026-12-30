@@ -24,13 +24,14 @@ class _Choice {
 class _PlanDraftState extends State<PlanDraft> {
   static final uuid = RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$');
   static final digest = RegExp(r'^[0-9a-f]{64}$');
-  static const unknown = 'Save unconfirmed. Reload the draft before trying again.';
+  static const unknown = 'Save unconfirmed. Check the last decision before trying again.';
   String? status;
   String? tenant;
   int revision = 0;
   bool busy = false;
   List<_Choice> choices = const [];
   _Choice? selected;
+  _Choice? unconfirmed;
 
   String label(Map<String, dynamic> row) {
     final name = row['name'] as String;
@@ -44,6 +45,7 @@ class _PlanDraftState extends State<PlanDraft> {
     setState(() {
       busy = true;
       status = 'Loading plan draft…';
+      unconfirmed = null;
       choices = const [];
       selected = null;
     });
@@ -121,6 +123,47 @@ class _PlanDraftState extends State<PlanDraft> {
     }
   }
 
+  bool matches(Map<String, dynamic> result, _Choice choice) =>
+      result['product'] == 'billing' && result['tenant_id'] == tenant &&
+      result['revision'] is int && result['revision'] == revision + 1 &&
+      result['review'] == choice.review && result.containsKey('plan_id') &&
+      result['plan_id'] == choice.id;
+
+  String confirmed(_Choice choice) => choice.id == null
+      ? 'Draft withdrawn. Your subscription is unchanged.'
+      : 'Saved ${choice.label} for review. Your subscription is unchanged.';
+
+  Future<void> checkDecision() async {
+    final choice = unconfirmed;
+    if (choice == null || busy) return;
+    setState(() {
+      busy = true;
+      status = 'Checking the last draft decision…';
+    });
+    const changed = 'No matching decision confirmed. Reload the latest draft before choosing again.';
+    try {
+      final result = await widget.read(['plan-draft', 'status'], const {});
+      if (!mounted) return;
+      status = matches(result, choice) ? confirmed(choice) : changed;
+      unconfirmed = null;
+    } on ProductRejected catch (error) {
+      if (!mounted) return;
+      if (error.status == 409) {
+        status = changed;
+        unconfirmed = null;
+      } else if (const {401, 403, 404}.contains(error.status)) {
+        status = 'Decision history is unavailable to this account.';
+        unconfirmed = null;
+      } else {
+        status = unknown;
+      }
+    } catch (_) {
+      if (mounted) status = unknown;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> confirm() async {
     final choice = selected;
     if (choice == null || busy) return;
@@ -134,20 +177,22 @@ class _PlanDraftState extends State<PlanDraft> {
       final result = await widget.save({
         'revision': revision, 'plan_id': choice.id, 'review': choice.review,
       });
-      if (result['product'] != 'billing' || result['tenant_id'] != tenant ||
-          result['revision'] is! int || result['revision'] != revision + 1 ||
-          result['review'] != choice.review || !result.containsKey('plan_id') ||
-          result['plan_id'] != choice.id) {
-        throw const FormatException();
-      }
-      status = choice.id == null
-          ? 'Draft withdrawn. Your subscription is unchanged.'
-          : 'Saved ${choice.label} for review. Your subscription is unchanged.';
+      if (!mounted) return;
+      if (!matches(result, choice)) throw const FormatException();
+      status = confirmed(choice);
     } on ProductRejected catch (error) {
-      status = error.status == 409
-          ? 'The review has changed. Reload before choosing a plan.'
-          : unknown;
+      if (!mounted) return;
+      if (error.status == 409) {
+        status = 'The review has changed. Reload before choosing a plan.';
+      } else if (const {401, 403, 404, 422}.contains(error.status)) {
+        status = 'Unable to save this choice. Reload the draft to check access and terms.';
+      } else {
+        unconfirmed = choice;
+        status = unknown;
+      }
     } catch (_) {
+      if (!mounted) return;
+      unconfirmed = choice;
       status = unknown;
     } finally {
       if (mounted) setState(() => busy = false);
@@ -178,6 +223,8 @@ class _PlanDraftState extends State<PlanDraft> {
           TextButton(onPressed: () => setState(() => selected = null),
               child: const Text('Cancel')),
         ] else ...[
+          if (unconfirmed != null)
+            FilledButton(onPressed: checkDecision, child: const Text('Check last decision')),
           for (final option in choices) ...[
             const Divider(),
             if (option.id != null) Text(option.details),

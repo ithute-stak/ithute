@@ -12,6 +12,7 @@ class CustomerOperationsApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'customer_operations',
       title: 'Customer Operations',
+      integerResponses: {'application/review', 'application/review/status'},
       editor: ProductEditor('application', reviewApplication,
         path: ['review'], permission: 'platform.owner'),
       additionalEditors: [
