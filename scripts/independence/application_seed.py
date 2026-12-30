@@ -10,6 +10,8 @@ from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
+from .customer_source import APPLICATION, require_source
+
 
 @dataclass(frozen=True, repr=False)
 class PendingV1:
@@ -47,13 +49,16 @@ def snapshot(source, approved: PendingV1):
     approved.check()
     with source.connect() as db, db.begin():
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        require_source(db, APPLICATION)
         rows = db.execute(
             text("""
             SELECT t.id, a.user_id, a.id, p.id, t.name, t.requested_plan_code,
-                   t.created_at, a.status
+                   t.created_at, (a.status = 'active' AND u.is_active IS TRUE
+                       AND u.created_at = t.created_at AND a.created_at = t.created_at) AS original_admin
             FROM public.tenants t
             JOIN public.tenant_memberships a ON a.tenant_id = t.id
             JOIN public.customer_profiles p ON p.tenant_id = t.id
+            LEFT JOIN public.users u ON u.id = a.user_id
             WHERE t.id = :tenant AND a.role = 'tenant_admin'
               AND t.status = 'active' AND t.requires_approval IS TRUE
               AND t.approved_at IS NULL AND t.approved_by_user_id IS NULL
@@ -62,7 +67,7 @@ def snapshot(source, approved: PendingV1):
         """),
             {"tenant": approved.tenant},
         ).all()
-    if len(rows) != 1 or rows[0].status != "active":
+    if len(rows) != 1 or rows[0].original_admin is not True:
         raise ValueError("Missing, ambiguous or inactive application ownership")
     result = PendingV1(*rows[0][:-1])
     result.check()

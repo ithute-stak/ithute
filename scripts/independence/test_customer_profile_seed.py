@@ -75,6 +75,27 @@ def run():
         reject(lambda: snapshot(source, selected + selected))
         reject(lambda: snapshot(source, [(pairs[0][0], pairs[1][1])]))
         reject(lambda: snapshot(source, selected + [(uuid4(), uuid4())]))
+        # A privileged reader can still see rows with RLS enabled. Refuse the
+        # filtered schema even when these particular fixture rows are visible.
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.customer_profiles ENABLE ROW LEVEL SECURITY")
+            )
+        reject(lambda: snapshot(source, selected))
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.customer_profiles DISABLE ROW LEVEL SECURITY")
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE public.customer_profiles DROP CONSTRAINT customer_profiles_tenant_id_key"
+                )
+            )
+        reject(lambda: snapshot(source, selected))
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.customer_profiles ADD UNIQUE (tenant_id)")
+            )
         batch = snapshot(source, selected)
         assert len(batch.rows) == 2 and "fixture" not in repr(batch) + repr(batch.rows)
         assert all(not hasattr(p, "unrelated") for p in batch.rows)

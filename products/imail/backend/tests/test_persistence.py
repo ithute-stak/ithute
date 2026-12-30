@@ -311,6 +311,111 @@ class Persistence(unittest.TestCase):
         with self.assertRaises(ValueError):
             queue_inventory(self.origin, self.origin, tenant)
 
+    def test_checked_empty_queue_requires_all_mailboxes_and_connections(self):
+        from dataclasses import replace
+        from ithute_imail.workers.inventory import MailScopeV1, checked_queue_inventory
+
+        tenant, owner, peer, domain, creator, account = (uuid4() for _ in range(6))
+        boxes = m.Mailbox.__table__
+        links = m.ConnectedMailAccount.__table__
+        scope = MailScopeV1(
+            tenant,
+            ((owner, domain, creator), (peer, domain, creator)),
+            ((account, owner),),
+            (),
+        )
+
+        def cleanup(engine):
+            with engine.begin() as db:
+                db.execute(links.delete().where(links.c.id == account))
+                db.execute(boxes.delete().where(boxes.c.tenant_id == tenant))
+
+        def compare(before=scope, after=scope):
+            return checked_queue_inventory(
+                self.db.engine, self.origin, tenant, before=before, after=after
+            )
+
+        for engine in (self.db.engine, self.origin):
+            self.addCleanup(cleanup, engine)
+            with engine.begin() as db:
+                for key in (owner, peer):
+                    db.execute(
+                        boxes.insert().values(
+                            id=key,
+                            tenant_id=tenant,
+                            domain_id=domain,
+                            address=f"{key}@example.test",
+                            local_part=str(key),
+                            created_by_user_id=creator,
+                            password_hash="disabled",
+                        )
+                    )
+                db.execute(
+                    links.insert().values(
+                        id=account,
+                        tenant_id=tenant,
+                        mailbox_id=owner,
+                        address="external@example.test",
+                        imap_host="imap.invalid",
+                        smtp_host="smtp.invalid",
+                    )
+                )
+
+        self.assertEqual(compare(), {})
+        self.assertNotIn(str(owner), repr(scope))
+        for changed in (
+            None,
+            replace(scope, tenant=uuid4()),
+            replace(scope, mailboxes=scope.mailboxes[:1]),
+            replace(scope, mailboxes=scope.mailboxes * 2),
+            replace(scope, accounts=()),
+            replace(scope, accounts=((account, peer),)),
+            replace(scope, accounts=scope.accounts * 2),
+            replace(scope, jobs=((uuid4(), owner, account),)),
+            replace(scope, jobs=((uuid4(), peer, account),)),
+            replace(scope, mailboxes=((owner, domain, None),)),
+        ):
+            with self.assertRaises(ValueError):
+                compare(before=changed)
+            with self.assertRaises(ValueError):
+                compare(after=changed)
+        with self.origin.begin() as db:
+            db.execute(
+                boxes.update()
+                .where(boxes.c.id == peer)
+                .values(created_by_user_id=uuid4())
+            )
+        with self.assertRaises(ValueError):
+            compare()
+        with self.origin.begin() as db:
+            db.execute(
+                boxes.update()
+                .where(boxes.c.id == peer)
+                .values(created_by_user_id=creator)
+            )
+        with self.assertRaises(IntegrityError) as failure:
+            with self.origin.begin() as db:
+                db.execute(
+                    links.update()
+                    .where(links.c.id == account)
+                    .values(tenant_id=uuid4())
+                )
+        self.assertEqual(failure.exception.orig.sqlstate, "23503")
+        self.assertEqual(compare(), {})
+        with self.origin.begin() as db:
+            db.execute(
+                links.update().where(links.c.id == account).values(mailbox_id=peer)
+            )
+        with self.assertRaisesRegex(ValueError, "Unexpected scope"):
+            compare()
+        with self.origin.begin() as db:
+            db.execute(
+                links.update().where(links.c.id == account).values(mailbox_id=owner)
+            )
+            db.execute(boxes.delete().where(boxes.c.id == peer))
+        with self.assertRaisesRegex(ValueError, "Missing scope"):
+            compare()
+
     def test_migration_matches_models(self):
         from alembic.autogenerate import compare_metadata
         from alembic.migration import MigrationContext

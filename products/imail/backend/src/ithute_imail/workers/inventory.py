@@ -4,6 +4,7 @@ Only counts leave the comparison. No credential fields are loaded. This cannot
 validate authority, establish delivery or authorize a restart.
 """
 
+from dataclasses import dataclass
 from collections import Counter
 from contextlib import closing
 import json
@@ -14,9 +15,100 @@ from sqlalchemy import select, text
 from ..persistence import models as m
 
 
-def _jobs(db, tenant):
+@dataclass(frozen=True, repr=False)
+class MailScopeV1:
+    """Independently approved UUID relationships for one frozen tenant."""
+
+    tenant: UUID
+    # mailbox, domain, creator
+    mailboxes: tuple[tuple[UUID, UUID, UUID], ...]
+    # account, mailbox
+    accounts: tuple[tuple[UUID, UUID], ...]
+    # scheduled item, mailbox, optional account
+    jobs: tuple[tuple[UUID, UUID, UUID | None], ...]
+
+    def validate(self, tenant):
+        if type(self.tenant) is not UUID or self.tenant != tenant or not self.mailboxes:
+            raise ValueError("Missing or mismatched mailbox scope")
+        for rows, width, optional in (
+            (self.mailboxes, 3, False),
+            (self.accounts, 2, False),
+            (self.jobs, 3, True),
+        ):
+            if type(rows) is not tuple:
+                raise ValueError("Immutable scope required")
+            seen = set()
+            for row in rows:
+                if type(row) is not tuple or len(row) != width:
+                    raise ValueError("Malformed scope relationship")
+                for i, value in enumerate(row):
+                    if optional and i == 2 and value is None:
+                        continue
+                    if type(value) is not UUID or not value.int:
+                        raise ValueError("Invalid scope identifier")
+                if row[0] in seen:
+                    raise ValueError("Duplicate scope identifier")
+                seen.add(row[0])
+        boxes = {row[0] for row in self.mailboxes}
+        linked = dict(self.accounts)
+        if not set(linked.values()) <= boxes or any(
+            box not in boxes or (account is not None and linked.get(account) != box)
+            for _, box, account in self.jobs
+        ):
+            raise ValueError("Incomplete scope relationships")
+
+    def verify(self, db):
+        box, account, job = m.Mailbox, m.ConnectedMailAccount, m.ScheduledMail
+
+        def compare(statement, expected):
+            pending = set(expected)
+            with db.execute(statement.execution_options(yield_per=256)) as records:
+                for record in records:
+                    key = tuple(record)
+                    if key not in pending:
+                        raise ValueError("Unexpected scope relationship")
+                    pending.remove(key)
+            if pending:
+                raise ValueError("Missing scope relationship")
+
+        compare(
+            select(box.id, box.domain_id, box.created_by_user_id).where(
+                box.tenant_id == self.tenant
+            ),
+            self.mailboxes,
+        )
+        # A foreign tenant account must never silently disappear in an inner join.
+        if (
+            db.scalar(
+                select(account.id)
+                .join(box, box.id == account.mailbox_id)
+                .where(
+                    (account.tenant_id == self.tenant) != (box.tenant_id == self.tenant)
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            raise ValueError("Inconsistent account ownership")
+        compare(
+            select(account.id, account.mailbox_id).where(
+                account.tenant_id == self.tenant
+            ),
+            self.accounts,
+        )
+        compare(
+            select(job.id, job.mailbox_id, job.connected_account_id)
+            .join(box, box.id == job.mailbox_id)
+            .where(box.tenant_id == self.tenant),
+            self.jobs,
+        )
+
+
+def _jobs(db, tenant, scope):
     job, box, account = m.ScheduledMail, m.Mailbox, m.ConnectedMailAccount
     db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    if scope is not None:
+        scope.verify(db)
     if db.scalar(select(box.id).where(box.tenant_id == tenant).limit(1)) is None:
         raise ValueError("Tenant mailbox scope missing")
     statement = (
@@ -154,14 +246,31 @@ def queue_inventory(restored, newer, tenant: UUID) -> dict[str, int]:
     """Merge two UUID-ordered streams without retaining a mailbox in memory."""
     if type(tenant) is not UUID or not tenant.int or restored is newer:
         raise ValueError("Distinct snapshots and explicit tenant required")
+    return _compare(restored, newer, tenant, None, None)
+
+
+def checked_queue_inventory(
+    restored, newer, tenant: UUID, *, before: MailScopeV1, after: MailScopeV1
+) -> dict[str, int]:
+    """Require separate, complete relationships before comparing message content."""
+    if type(tenant) is not UUID or not tenant.int or restored is newer:
+        raise ValueError("Distinct snapshots and explicit tenant required")
+    for scope in (before, after):
+        if type(scope) is not MailScopeV1:
+            raise ValueError("Expected a version 1 scope")
+        scope.validate(tenant)
+    return _compare(restored, newer, tenant, before, after)
+
+
+def _compare(restored, newer, tenant, before, after):
     counts = Counter()
     with (
         restored.connect() as a,
         newer.connect() as b,
         a.begin(),
         b.begin(),
-        closing(_jobs(a, tenant)) as old,
-        closing(_jobs(b, tenant)) as new,
+        closing(_jobs(a, tenant, before)) as old,
+        closing(_jobs(b, tenant, after)) as new,
     ):
         left, right = next(old, None), next(new, None)
         while left is not None or right is not None:

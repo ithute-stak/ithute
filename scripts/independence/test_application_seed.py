@@ -47,11 +47,26 @@ def run():
                 created_at timestamptz, status text, requires_approval boolean,
                 approved_at timestamptz, approved_by_user_id uuid,
                 rejected_at timestamptz, rejection_reason text)"""))
-            db.execute(text("""CREATE TABLE public.tenant_memberships(
+            db.execute(text("""CREATE TABLE public.users(
+                id uuid PRIMARY KEY, is_active boolean, created_at timestamptz)"""))
+            db.execute(
+                text("""INSERT INTO public.users VALUES
+                (:applicant,true,:created),(:other,false,:created)"""),
+                dict(**vars(scope), other=other),
+            )
+            db.execute(
+                text(
+                    """CREATE TABLE public.tenant_memberships(
                 id uuid PRIMARY KEY, tenant_id uuid REFERENCES public.tenants,
-                user_id uuid, role text, status text)"""))
-            db.execute(text("""CREATE TABLE public.customer_profiles(
-                id uuid PRIMARY KEY, tenant_id uuid REFERENCES public.tenants)"""))
+                user_id uuid REFERENCES public.users, role text, status text, created_at timestamptz, UNIQUE(tenant_id,user_id))"""
+                )
+            )
+            db.execute(
+                text(
+                    """CREATE TABLE public.customer_profiles(
+                id uuid PRIMARY KEY, tenant_id uuid UNIQUE REFERENCES public.tenants)"""
+                )
+            )
             db.execute(
                 text("""INSERT INTO public.tenants VALUES(
                 :tenant,:company,:plan,:created,'active',true,NULL,NULL,NULL,NULL)"""),
@@ -65,8 +80,31 @@ def run():
             )
             db.execute(
                 text("""INSERT INTO public.tenant_memberships VALUES(
-                :membership,:tenant,:applicant,'tenant_admin','active')"""),
+                :membership,:tenant,:applicant,'tenant_admin','active',:created)"""),
                 vars(scope),
+            )
+        # A privileged reader can still see rows with RLS enabled. Refuse the
+        # filtered schema even when these particular fixture rows are visible.
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.tenant_memberships ENABLE ROW LEVEL SECURITY")
+            )
+        reject(lambda: snapshot(source, scope))
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.tenant_memberships DISABLE ROW LEVEL SECURITY")
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE public.tenant_memberships DROP CONSTRAINT tenant_memberships_tenant_id_user_id_key"
+                )
+            )
+        reject(lambda: snapshot(source, scope))
+        with source.begin() as db:
+            db.execute(
+                text(
+                    "ALTER TABLE public.tenant_memberships ADD UNIQUE (tenant_id,user_id)"
+                )
             )
         batch = snapshot(source, scope)
         assert batch == scope and scope.company not in repr(batch)
@@ -82,6 +120,18 @@ def run():
             reject(lambda: snapshot(source, replace(scope, **change)))
         for sql, undo in [
             (
+                "UPDATE public.users SET is_active=false",
+                "UPDATE public.users SET is_active=true WHERE id=:applicant",
+            ),
+            (
+                "UPDATE public.users SET created_at=created_at+interval '1 day'",
+                "UPDATE public.users SET created_at=:created",
+            ),
+            (
+                "UPDATE public.tenant_memberships SET created_at=created_at+interval '1 day'",
+                "UPDATE public.tenant_memberships SET created_at=:created",
+            ),
+            (
                 "UPDATE public.tenants SET approved_at=now()",
                 "UPDATE public.tenants SET approved_at=NULL",
             ),
@@ -94,11 +144,17 @@ def run():
                 "UPDATE public.tenant_memberships SET status='active'",
             ),
             (
-                "INSERT INTO public.tenant_memberships VALUES(:id,:tenant,:user,'tenant_admin','active')",
+                "INSERT INTO public.tenant_memberships VALUES(:id,:tenant,:user,'tenant_admin','active',now())",
                 "UPDATE public.tenant_memberships SET role='member' WHERE id=:id",
             ),
         ]:
-            params = dict(id=uuid4(), tenant=tenant, user=other)
+            params = dict(
+                id=uuid4(),
+                tenant=tenant,
+                user=other,
+                applicant=applicant,
+                created=scope.created,
+            )
             with source.begin() as db:
                 db.execute(text(sql), params)
             reject(lambda: snapshot(source, scope))

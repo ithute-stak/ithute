@@ -9,6 +9,8 @@ from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
+from .customer_source import THREAD, require_source
+
 
 @dataclass(frozen=True, repr=False)
 class ScopeV1:
@@ -126,6 +128,7 @@ def snapshot(source, scope):
     scope.validate()
     with source.connect() as db, db.begin():
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        require_source(db, THREAD)
         ticket = db.execute(
             text("""
             SELECT id,ticket_number,tenant_id,created_by_user_id,assigned_to_user_id,

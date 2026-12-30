@@ -155,3 +155,39 @@ Each run signs in four synthetic mailbox users with different signatures. Four T
 | 3 | 2.15 | 7.29 | 131.17 | 11.91 | 42.90 | 50.01 |
 
 The drill rejects unauthenticated reads, a wrong password, a foreign account header and a cross-origin update. A signed-out cookie must fail on replay while a second session still works. Stopping Redis must return 503 without leaking the signature. The 131.17 ms serial maximum is retained. This is a settings route with an authenticated session. Inbox rendering, IMAP, attachment download, public networks and production load are outside this measurement.
+
+## Repeat samples after the mail sanitizer change
+
+Using the same disposable workflow harness on a7c3d86, repeat `python -m scripts.independence.measure_workflows` and then add `--reverse`. The two orders use separate temporary clusters. Each row covers 30 serial and 40 four-client reads in each order. These 1,960 timings exclude warm-ups. The last column retains the slowest request across both runs. All values are milliseconds. Other local tests shared the machine. The samples cannot establish a production service level or isolate the effect of a change.
+
+| Product | Fixture | Serial p95 forward | Reverse | Parallel p95 forward | Reverse | Worst |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| mail_operations | queue | 7.84 | 25.77 | 29.49 | 216.59 | 223.82 |
+| accounting | companies | 8.59 | 7.3 | 207.62 | 29.53 | 221.87 |
+| hardware | equipment | 18.17 | 35.97 | 49.84 | 52.21 | 109.54 |
+| office | documents/open | 9.04 | 18.69 | 74.89 | 55.45 | 108.14 |
+| business_documents | documents | 18.42 | 19.49 | 77.46 | 83.11 | 105.8 |
+| operations | thresholds?hostname=test-0.example.invalid | 10.38 | 8.26 | 66.6 | 33.94 | 104.95 |
+| developer | reviews/pending | 26.2 | 6.14 | 69.99 | 37.92 | 104.03 |
+| domains | draft-ttl | 13.83 | 19.49 | 53.16 | 74.61 | 87.26 |
+| customer_operations | application/review | 15.71 | 9.68 | 61.15 | 36.12 | 78.91 |
+| hosting | usage | 21.79 | 23.01 | 66.15 | 46.53 | 71.34 |
+| billing | summary | 14.42 | 5.63 | 39.43 | 27.64 | 71.24 |
+| imail | repository.scheduled | 2.32 | 9.9 | 12.39 | 36.55 | 65.78 |
+| identity | security/sessions | 9.66 | 14.68 | 63.18 | 35.22 | 65.63 |
+| security | summary | 9.15 | 3.36 | 31.14 | 26.14 | 46.54 |
+
+## Authenticated inbox and signature samples
+
+Run `python -m scripts.independence.measure_imail` three times with local Redis available. The four private in-memory MIME messages share UID 1 but have distinct subjects, plain text and HTML. Every timed inbox request goes through the signed-in standalone HTTP reader. It must return only the correct content, retain approved color formatting, suppress remote media and script content, and prevent caching. A single simulated mailbox outage must fail without revealing its body while another remains readable. Recovery, sign-out, replay, foreign account headers and Redis loss are checked outside the timed sample.
+
+| Run | Route | Serial median | Serial p95 | Serial max | Parallel median | Parallel p95 | Parallel max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | webmail/messages/1 | 11.67 | 27.8 | 33.32 | 47.58 | 236.07 | 268.5 |
+| 1 | webmail/signature | 4.44 | 8.53 | 10.4 | 25.98 | 42.67 | 55.4 |
+| 2 | webmail/messages/1 | 7.56 | 11.42 | 12.72 | 66.66 | 217.12 | 240.47 |
+| 2 | webmail/signature | 3.28 | 5.32 | 7.82 | 9.14 | 18.33 | 24.46 |
+| 3 | webmail/messages/1 | 11.49 | 20.22 | 23.67 | 93.3 | 493.99 | 511.02 |
+| 3 | webmail/signature | 10.25 | 21.78 | 34.2 | 21.63 | 92.42 | 113.29 |
+
+Each route has 210 measured reads. Durations include in-process HTTP, Redis, and for inbox reads, simulated IMAP and MIME rendering. They exclude real server latency, Internet traffic, attachment download, browser painting and persistent mailbox storage. Repeat with a disposable mail server and a larger corpus before setting budgets.

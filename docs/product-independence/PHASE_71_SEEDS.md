@@ -42,6 +42,12 @@ checks audit counts, rejects conflicting names and verifies all rows are inactiv
    separately approved cutover. Rehearse recovery of a committed target from
    backup before live use. Never delete original source records.
 
+## Customer Operations snapshot prerequisites
+
+All three v1 readers acquire access-share locks in their read-only snapshot transaction and check ordinary public tables, primary IDs, required unique indexes and validated parent references. Filtered, inherited or partitioned relations require separate review. Do not disable row security or change the source to make a rehearsal pass. These checks establish structural preconditions only. Independently confirm completeness and provenance.
+
+Run the three commands below separately. Each disposable fixture rejects row security and a missing uniqueness guarantee. Support also rejects an unvalidated parent relationship. Pending applications require an active original user and membership created at the same transaction timestamp as the tenant in the host signup flow. Additional administrators still block import even when inactive. Historical records with different timestamps need independent evidence. User status and creation time are checked in place without copying credentials, identifiers from other identity systems or account data to the target.
+
 ## Customer Operations profiles v1
 
 Run `python -m scripts.independence.test_customer_profile_seed` from the repository root with the shared and Customer Operations backends installed and PostgreSQL tools on PATH. Run this separately from unittest discovery. It creates a disposable cluster and never takes a source URL. Local checks used two selected synthetic profiles out of three. The test exercises dry-run, missing dependencies, scope and owner mismatch, conflicts, identical replay, concurrent insert, explicit rollback and restoration of a committed database into a separate target. It rechecks every profile column, inactive status and two audit records after restore.

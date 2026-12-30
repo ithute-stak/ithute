@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## Verification record
 
+- [a7c3d86](https://github.com/ithute-stak/ithute/commit/a7c3d86bf105c2e544bbdedeb6d7b5a3f94604e8) passed all 16 workflows and 20 architecture jobs after the sanitizer change. Local disposable checks now cover three customer source schemas and a reviewed iMail mailbox, account and queue relationship set. These tests cannot attest to source completeness, mailbox content or live delivery. Scores unchanged.
+
 - At 6c6c37a Security CI failed on the Bleach dependency despite 20 passing architecture jobs. The replacement passed the local backend requirements audit and standalone rendering tests. Keep scores unchanged pending full CI and representative compatibility checks.
 
 - [859994d](https://github.com/ithute-stak/ithute/commit/859994daacf96585476d0bf694b67c207fb42d92) passed 16 workflows and 20 architecture jobs. Developer registration passed backend, concurrency and Flutter checks. The separate iMail inventory and authenticated settings drill use disposable services. No production delivery or scale evidence and no score changes.

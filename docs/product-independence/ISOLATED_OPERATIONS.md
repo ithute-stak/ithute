@@ -248,3 +248,11 @@ Keep workers stopped. Use authenticated frozen copies, complete unfiltered table
 - unresolved_queued and unresolved_sending must stay on hold. Never treat equal queues as restart authorization. There is no automatic repair, dispatch or new API route.
 
 Run `python -I scripts/independence/rehearse.py --native imail` in the disposable setup. The synthetic inventory has six jobs. Two need receipts before reconciliation and match sent records afterwards. Three queued rows and one in-flight row remain unresolved at the comparison point. The separate persistence suite tests missing and changed jobs across ten IDs and preserves the database constraint preventing foreign mailbox links.
+
+## Cross-check independent mail inventories
+
+Use the same disposable setup as above. Run `python -m scripts.independence.rehearse --native imail` and the PostgreSQL persistence suite. The read-only function `checked_queue_inventory(restored, newer, tenant, before=..., after=...)` takes two reviewed MailScopeV1 objects. Prepare each separately from trusted snapshot metadata. Do not infer completeness by generating the expected list from the database under test.
+
+- Include the tenant UUID, a tuple of (mailbox, domain, creator) UUID triples even for idle mailboxes, (connected account, mailbox) pairs and (scheduled job, mailbox, optional connected account) triples. Only hosted jobs use None. Keep identifiers outside the repository and logs.
+- The comparison verifies each list in the same read-only transaction as its payload stream. Duplicate IDs, missing records, extra records, conflicting tenant or mailbox links and changed ownership against the supplied scope abort the comparison. An empty queue is valid only with verified mailbox coverage. The original queue_inventory remains available for exploratory counts without this completeness check.
+- This rehearsal uses one synthetic manifest twice because the restore must preserve every ID. Two receipts reconcile, three jobs are queued and one is in flight. Keep all four on hold. Independent manifest provenance, content completeness, verified authority and delivery decisions remain external prerequisites. Never use a matching count to start workers.

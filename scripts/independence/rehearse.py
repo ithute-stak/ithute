@@ -533,7 +533,7 @@ def seed_mail(engine):
     from ithute_imail.productivity.scheduler import bind
     from ithute_imail.workers.delivery import Authority
     from ithute_imail.workers.recovery import AcceptanceV1, reconcile_acceptance
-    from ithute_imail.workers.inventory import queue_inventory
+    from ithute_imail.workers.inventory import MailScopeV1, checked_queue_inventory, queue_inventory
 
     key = Fernet.generate_key()
     hosted_secret, provider_secret = secrets.token_hex(20), secrets.token_hex(20)
@@ -547,6 +547,7 @@ def seed_mail(engine):
 
     original = authority(key)
     tenant, owner, other, account = (uuid4() for _ in range(4))
+    ownership = {box: (uuid4(), uuid4()) for box in (owner, other)}
     address = "synthetic@example.invalid"
     payload = {
         "to_json": ["recipient@example.invalid"],
@@ -571,8 +572,8 @@ def seed_mail(engine):
                 m.Mailbox(
                     id=ident,
                     tenant_id=tenant,
-                    domain_id=uuid4(),
-                    created_by_user_id=uuid4(),
+                    domain_id=ownership[ident][0],
+                    created_by_user_id=ownership[ident][1],
                     address=local + "@example.invalid",
                     local_part=local,
                     password_hash="disabled",
@@ -674,7 +675,31 @@ def seed_mail(engine):
                 source = db.get(m.ScheduledMail, receipt.job)
                 source.status, source.sent_at, source.auth_secret_encrypted = "sent", sent_at, None
         # Presence of an encrypted field alone cannot verify delivery authority.
+        scope = MailScopeV1(
+            tenant,
+            tuple((box, *refs) for box, refs in ownership.items()),
+            ((account, owner),),
+            (
+                (ids["hosted"], owner, None),
+                (ids["connected"], owner, account),
+                (ids["copy"], other, None),
+                (ids["uncertain"], owner, None),
+                *((item, owner, link) for link, item in accepted_ids.items()),
+            ),
+        )
         unresolved = dict(unresolved_queued=3, unresolved_sending=1)
+        assert checked_queue_inventory(
+            restored, engine, tenant, before=scope, after=scope
+        ) == dict(unresolved, needs_receipt=2)
+        for jobs in (scope.jobs[:-1], scope.jobs + scope.jobs[:1]):
+            try:
+                checked_queue_inventory(
+                    restored, engine, tenant, before=replace(scope, jobs=jobs), after=scope
+                )
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid job coverage accepted")
         assert queue_inventory(restored, engine, tenant) == dict(unresolved, needs_receipt=2)
         for receipt in receipts:
             for wrong in (
@@ -715,6 +740,9 @@ def seed_mail(engine):
                 assert job.auth_secret_encrypted is None
                 assert job.attachments_json == payload["attachments_json"]
         assert queue_inventory(restored, engine, tenant) == dict(unresolved, matching_sent=2)
+        assert checked_queue_inventory(
+            restored, engine, tenant, before=scope, after=scope
+        ) == dict(unresolved, matching_sent=2)
 
         attempts = []
 

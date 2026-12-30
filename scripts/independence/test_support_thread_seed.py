@@ -79,6 +79,44 @@ def run():
             dict(messages=(public, internal, internal)),
         ]:
             reject(lambda: snapshot(source, replace(scope, **changes)))
+        # A privileged reader can still see rows with RLS enabled. Refuse the
+        # filtered schema even when these particular fixture rows are visible.
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.support_tickets ENABLE ROW LEVEL SECURITY")
+            )
+        reject(lambda: snapshot(source, scope))
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.support_tickets DISABLE ROW LEVEL SECURITY")
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE public.support_tickets DROP CONSTRAINT support_tickets_ticket_number_key"
+                )
+            )
+        reject(lambda: snapshot(source, scope))
+        with source.begin() as db:
+            db.execute(
+                text("ALTER TABLE public.support_tickets ADD UNIQUE (ticket_number)")
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE public.support_ticket_messages DROP CONSTRAINT support_ticket_messages_ticket_id_fkey"
+                )
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE public.support_ticket_messages ADD CONSTRAINT checked_parent FOREIGN KEY (ticket_id) REFERENCES public.support_tickets(id) NOT VALID"
+                )
+            )
+        reject(lambda: snapshot(source, scope))
+        with source.begin() as db:
+            db.execute(
+                text(
+                    "ALTER TABLE public.support_ticket_messages VALIDATE CONSTRAINT checked_parent"
+                )
+            )
         batch = snapshot(source, scope)
         assert "fixture" not in repr(batch) + repr(batch.messages)
         initialize(target, product)

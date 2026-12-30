@@ -9,6 +9,8 @@ from ithute_customer_operations.storage import Account, CustomerProfile, AuditLo
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import deployment
 
+from .customer_source import PROFILE, require_source
+
 
 @dataclass(frozen=True, repr=False)
 class ProfileV1:
@@ -50,6 +52,7 @@ def snapshot(source, approved):
     scope = allowlist(approved)
     with source.connect() as db, db.begin():
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        require_source(db, PROFILE)
         rows = tuple(
             ProfileV1(*row)
             for row in db.execute(
