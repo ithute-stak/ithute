@@ -1,0 +1,209 @@
+import 'package:flutter/material.dart';
+import 'package:ithute_shared/ithute_shared.dart';
+
+Widget createDeliveryPanel(ProductRead read, ProductSave save) =>
+    _CreateDelivery(read, save);
+
+class _CreateDelivery extends StatefulWidget {
+  const _CreateDelivery(this.read, this.save);
+  final ProductRead read;
+  final ProductSave save;
+
+  @override
+  State<_CreateDelivery> createState() => _CreateDeliveryState();
+}
+
+class _Parcel {
+  final description = TextEditingController();
+  final quantity = TextEditingController(text: '1');
+
+  void dispose() {
+    description.dispose();
+    quantity.dispose();
+  }
+}
+
+class _CreateDeliveryState extends State<_CreateDelivery> {
+  static final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
+  static const identifiers = ['tenant_id', 'owner_id', 'request_id'];
+  final form = GlobalKey<FormState>();
+  final company = TextEditingController();
+  final party = TextEditingController();
+  final address = TextEditingController();
+  final issued = TextEditingController();
+  final parcels = <_Parcel>[];
+  bool busy = false;
+  bool attempted = false;
+  String? notice;
+  Map<String, dynamic>? pending;
+
+  void clear() {
+    for (final parcel in parcels) {
+      parcel.dispose();
+    }
+    parcels.clear();
+    for (final field in [company, party, address, issued]) {
+      field.clear();
+    }
+    pending = null;
+    attempted = false;
+    notice = null;
+  }
+
+  @override
+  void dispose() {
+    for (final parcel in parcels) {
+      parcel.dispose();
+    }
+    for (final field in [company, party, address, issued]) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> review() async {
+    if (busy || !form.currentState!.validate()) return;
+    final fields = <String, dynamic>{
+      'company': company.text.trim(),
+      'party': party.text.trim(),
+      'detail': address.text.trim(),
+      'issued': issued.text.trim(),
+      'items': [
+        for (final parcel in parcels)
+          {'description': parcel.description.text.trim(), 'quantity': int.parse(parcel.quantity.text.trim())},
+      ],
+    };
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    try {
+      final scope = await widget.read(['delivery-notes'], {});
+      if (!mounted) return;
+      if (!identifiers.every((key) => uuid.hasMatch(scope[key] as String)) ||
+          (scope['request_id'] as String)[14] != '4') {
+        throw const FormatException();
+      }
+      pending = {...fields, for (final key in identifiers) key: scope[key]};
+    } on ProductRejected catch (e) {
+      notice = e.status == 403 ? 'Document read and write access required.' : 'Unable to prepare the note.';
+    } catch (_) {
+      notice = 'Unable to verify the document owner. Review again.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> confirm() async {
+    final request = pending;
+    if (busy || request == null) return;
+    setState(() {
+      busy = true;
+      attempted = true;
+      notice = null;
+    });
+    const unknown = 'Save unconfirmed. Check saved documents or retry this same request.';
+    try {
+      final result = await widget.save(request);
+      if (!mounted) return;
+      final year = int.parse((request['issued'] as String).substring(0, 4));
+      final reference = result['reference'] as String;
+      if (!identifiers.every((key) => request[key] == result[key]) ||
+          !uuid.hasMatch(result['id'] as String) ||
+          result['revision'] != 1 ||
+          !RegExp('^DLV-$year-[0-9]{6,}' + r'$').hasMatch(reference)) {
+        throw const FormatException();
+      }
+      clear();
+      notice = 'Delivery note $reference saved. Reload the document list to open it.';
+    } on ProductRejected catch (e) {
+      notice = switch (e.status) {
+        403 => 'Access changed. Check the document owner before retrying.',
+        409 => 'This request conflicts with a saved note. Check the document list.',
+        _ => unknown,
+      };
+    } catch (_) {
+      notice = unknown;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget input(TextEditingController controller, String label,
+      {bool day = false, bool count = false}) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: count ? TextInputType.number : TextInputType.text,
+      decoration: InputDecoration(labelText: label, hintText: day ? 'YYYY-MM-DD' : null,
+          errorMaxLines: 3),
+      validator: (value) {
+        final s = (value ?? '').trim();
+        if (count) return RegExp(r'^[1-9][0-9]{0,4}$').hasMatch(s) ? null : 'Enter 1 to 99999 units.';
+        if (day) {
+          final date = DateTime.tryParse('${s}T00:00:00Z');
+          return date != null && date.year > 0 && date.year <= 9999 &&
+              date.toIso8601String().substring(0, 10) == s ? null : 'Use a valid YYYY-MM-DD date.';
+        }
+        return s.isEmpty || s.runes.length > 100 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(s)
+            ? 'Enter 1 to 100 printable characters.' : null;
+      },
+    );
+  }
+
+  Widget edit() => Form(
+    key: form,
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      input(company, 'Issuing company'),
+      input(party, 'Recipient'),
+      input(address, 'Delivery address'),
+      input(issued, 'Issue date', day: true),
+      for (final (i, parcel) in parcels.indexed)
+        Column(key: ObjectKey(parcel), children: [
+          input(parcel.description, 'Item ${i + 1}'),
+          input(parcel.quantity, 'Quantity ${i + 1}', count: true),
+          if (parcels.length > 1)
+            TextButton(onPressed: () => setState(() {
+              parcels.removeAt(i).dispose();
+            }), child: Text('Remove item ${i + 1}')),
+        ]),
+      if (parcels.length < 50)
+        TextButton(onPressed: () => setState(() => parcels.add(_Parcel())), child: const Text('Add item')),
+      FilledButton(onPressed: review, child: const Text('Review delivery note')),
+      TextButton(onPressed: () => setState(clear), child: const Text('Cancel')),
+    ]),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final note = pending;
+    return Card(child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+        if (busy)
+          const LinearProgressIndicator(semanticsLabel: 'Checking delivery note')
+        else if (parcels.isEmpty)
+          OutlinedButton(onPressed: () => setState(() {
+            notice = null;
+            parcels.add(_Parcel());
+          }), child: const Text('New delivery note'))
+        else if (note == null)
+          edit()
+        else ...[
+          Semantics(header: true, child: const Text('Check delivery details')),
+          Text('From ${note['company']} · ${note['issued']}'),
+          Text('Deliver to ${note['party']}'),
+          Text(note['detail'] as String),
+          for (final item in note['items'] as List)
+            Text("${item['quantity']} × ${item['description']}"),
+          const Text('Saving assigns a reference. No email or payment will be sent.'),
+          FilledButton(onPressed: confirm, child: Text(attempted ? 'Retry same request' : 'Save delivery note')),
+          if (!attempted)
+            TextButton(onPressed: () => setState(() => pending = null), child: const Text('Edit details'))
+          else
+            TextButton(onPressed: () => setState(clear), child: const Text('Close and check saved notes')),
+        ],
+      ]),
+    ));
+  }
+}

@@ -107,6 +107,95 @@ class Workflows(unittest.TestCase):
             headers={"Authorization": "Bearer " + token},
         )
 
+    def delivery(self):
+        response = self.call("delivery-notes")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        doc = payload("delivery")
+        doc.pop("kind")
+        doc["items"] = [
+            dict(description="First", quantity=2),
+            dict(description="Second", quantity=1),
+        ]
+        return response.json() | doc
+
+    def test_reviewed_delivery_retries_preserve_number_and_history(self):
+        body = self.delivery()
+        result = self.call("delivery-notes", body)
+        self.assertEqual(result.status_code, 200)
+        receipt = result.json()
+        self.assertEqual(receipt["reference"], "DLV-2026-000001")
+        for key in ("request_id", "owner_id", "tenant_id"):
+            self.assertEqual(receipt[key], body[key])
+        self.assertEqual(self.call("delivery-notes", body).json(), receipt)
+        self.assertEqual(
+            self.call("delivery-notes", body | dict(party="Changed")).status_code, 409
+        )
+        path = "documents/" + receipt["id"]
+        row = self.call(path).json()
+        self.assertFalse(row["tracked"])
+        self.assertEqual([i["quantity"] for i in row["data"]["items"]], [2, 1])
+        self.assertEqual(self.call(path, token="other").status_code, 404)
+        self.assertEqual(
+            self.call(
+                "delivery-detail", dict(id=receipt["id"], revision=1, detail="Changed")
+            ).status_code,
+            200,
+        )
+        self.assertEqual(self.call("delivery-notes", body).status_code, 409)
+        self.assertEqual(self.call(path).json()["data"]["detail"], "Changed")
+        second = self.call("delivery-notes", self.delivery()).json()
+        self.assertEqual(second["reference"], "DLV-2026-000002")
+        self.worker.assert_not_called()
+        self.assertEqual(self.service.reminders.transactional_mail.mock_calls, [])
+
+    def test_delivery_requires_current_scope_and_nonfinancial_items(self):
+        body = self.delivery()
+        for token in ("other", "write-only", "inactive"):
+            for data in (None, body):
+                self.assertEqual(
+                    self.call("delivery-notes", data, token=token).status_code, 403
+                )
+        self.assertEqual(
+            self.call("delivery-notes", body, tenant=uuid4()).status_code, 403
+        )
+        for field in ("tenant_id", "owner_id"):
+            self.assertEqual(
+                self.call("delivery-notes", body | {field: str(uuid4())}).status_code,
+                403,
+            )
+        for change in (
+            dict(issued="2026-02-29"),
+            dict(issued="20261210"),
+            dict(items=[]),
+            dict(items=[dict(description="Test", quantity=True)]),
+            dict(items=[dict(description="Test", quantity=1, price="1")]),
+            dict(request_id="00000000-0000-0000-0000-000000000000"),
+            dict(reference="CUSTOM"),
+            dict(track=True),
+            dict(company=" "),
+        ):
+            self.assertEqual(
+                self.call("delivery-notes", body | change).status_code, 422
+            )
+        with self.sessions() as db:
+            for table in tables[:2]:
+                self.assertFalse(db.execute(select(table)).all())
+
+    def test_failed_archive_rolls_back_note_and_number(self):
+        body = self.delivery()
+        with patch.object(
+            archive.Archive, "log_event", side_effect=RuntimeError("fixture")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "fixture"):
+                self.call("delivery-notes", body)
+        with self.sessions() as db:
+            for table in tables[:4]:
+                self.assertFalse(db.execute(select(table)).all())
+        self.assertEqual(
+            self.call("delivery-notes", body).json()["reference"], "DLV-2026-000001"
+        )
+
     def test_all_formats_and_reopen(self):
         for kind in ("invoice", "quotation", "receipt", "delivery", "payslip"):
             doc = payload(kind)

@@ -323,6 +323,12 @@ Parent 5d1059b passed 16 workflows and 20 architecture jobs. The dedicated synth
 - Final local discovery passed 299 shared and product backend tests. The same 68 Accounting and two Dovecot cases remained unavailable locally. The seven manual business seed rehearsals, ten API isolation checks, three packaging and 14 architecture tests passed. Thirteen native restores matched 416 rows in 95 tables. All 14 shared restores, both login matrices and 14 MFA flows passed in this window. TestClient deprecation warnings remain.
 - The branch still requires independent evidence of the original tenant and mailbox mappings, key custody and the contents of any future extract. The tests cover synthetic inputs only. The operator modules do not run automatically in CI. No product reached 152/160.
 
+### Phase 70 standalone delivery creation
+
+Parent 5fd97bb passed 16 workflows and 20 architecture jobs. CI passed ten Office backend tests, ten Office Flutter tests, 92 Accounting database cases including restricted restore checks, ten iMail persistence and 20 identity cases, both login matrices, 18 native and 117 Chrome frontend cases and 1,168 hosted backend cases with three warnings. The separate Office capacity rehearsal inserted 1,000 retained revisions for 200 documents and two synthetic owners. Exact replay inserted zero.
+
+The new delivery form uses both document grants, owner-bound requests and automatic references. Twelve local backend tests passed, including rollback after audit failure, denied ownership, stale retries and no provider calls. Four concurrent requests returned one receipt, one number and one activity. Native recovery compared 35 rows in seven tables. Exact replay, a changed request, a reader and another tenant left the restored snapshot unchanged. Fourteen architecture tests, three packaging checks and ten API scope checks passed. The six Dart sources parsed locally. Nine new widget cases require Flutter CI. Starlette still emits a TestClient deprecation warning.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

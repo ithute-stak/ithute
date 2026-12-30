@@ -1,0 +1,114 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ithute_business_documents/src/create_delivery.dart';
+import 'package:ithute_shared/ithute_shared.dart';
+
+void main() {
+  const scope = {
+    'tenant_id': '7482fac5-25ba-4395-82b8-85e1e9bdf02c',
+    'owner_id': '8bd655da-0c72-49b4-9fc5-8a635a7fe866',
+    'request_id': 'a22b3fb7-feaa-4996-91b2-dd87f3116ed2',
+  };
+  const receipt = <String, dynamic>{
+    ...scope,
+    'id': '88a66cd1-b186-542f-8216-82a2c5fb6724',
+    'revision': 1,
+    'reference': 'DLV-2026-000001',
+  };
+
+  Future<void> press(WidgetTester tester, String label) async {
+    final button = find.text(label);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> type(WidgetTester tester, int index, String value) async {
+    final field = find.byType(TextFormField).at(index);
+    await tester.ensureVisible(field);
+    await tester.enterText(field, value);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> open(WidgetTester tester, ProductSave save, {bool denied = false}) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: createDeliveryPanel((path, query) async {
+        expect(path, ['delivery-notes']);
+        expect(query, isEmpty);
+        if (denied) throw const ProductRejected(403);
+        return scope;
+      }, save)),
+    )));
+    await press(tester, 'New delivery note');
+    final entries = ['Fixture', 'Recipient', 'Warehouse', '2026-12-30', 'Parcel', '3'];
+    for (final (index, value) in entries.indexed) {
+      await type(tester, index, value);
+    }
+  }
+
+  testWidgets('narrow multi-item review and correction before save', (tester) async {
+    final calls = <Map<String, dynamic>>[];
+    await open(tester, (request) async { calls.add(request); return receipt; });
+    await press(tester, 'Add item');
+    await type(tester, 6, 'Crate');
+    await press(tester, 'Review delivery note');
+    expect(find.text('1 × Crate'), findsOneWidget);
+    await press(tester, 'Edit details');
+    await type(tester, 7, '2');
+    await press(tester, 'Review delivery note');
+    expect(find.text('2 × Crate'), findsOneWidget);
+    expect(calls, isEmpty);
+    await press(tester, 'Save delivery note');
+    expect(calls.single, {
+      ...scope, 'issued': '2026-12-30', 'company': 'Fixture', 'party': 'Recipient',
+      'detail': 'Warehouse', 'items': [
+        {'description': 'Parcel', 'quantity': 3}, {'description': 'Crate', 'quantity': 2},
+      ],
+    });
+    expect(find.textContaining('DLV-2026-000001'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('invalid date and quantity prevent review and cancel clears fields', (tester) async {
+    await open(tester, (_) async => receipt);
+    await type(tester, 3, '2026-02-29');
+    await type(tester, 5, '0');
+    await press(tester, 'Review delivery note');
+    expect(find.textContaining('valid YYYY'), findsOneWidget);
+    expect(find.textContaining('99999'), findsOneWidget);
+    expect(find.text('Save delivery note'), findsNothing);
+    await press(tester, 'Cancel');
+    await press(tester, 'New delivery note');
+    expect(find.text('Fixture'), findsNothing);
+  });
+
+  testWidgets('denied review keeps input and hides confirm', (tester) async {
+    await open(tester, (_) async => receipt, denied: true);
+    await press(tester, 'Review delivery note');
+    expect(find.textContaining('access required'), findsOneWidget);
+    expect(find.text('Save delivery note'), findsNothing);
+    expect(find.text('Recipient'), findsOneWidget);
+  });
+
+  for (final field in ['timeout', 'tenant_id', 'owner_id', 'request_id', 'reference', 'revision']) {
+    testWidgets('retry after $field uncertainty preserves request', (tester) async {
+      final calls = <Map<String, dynamic>>[];
+      await open(tester, (request) async {
+        calls.add(request);
+        if (calls.length > 1) return receipt;
+        if (field == 'timeout') throw const ProductRejected(503);
+        return {...receipt, field: 'different'};
+      });
+      await press(tester, 'Review delivery note');
+      await press(tester, 'Save delivery note');
+      expect(find.textContaining('unconfirmed'), findsOneWidget);
+      expect(find.text('Edit details'), findsNothing);
+      await press(tester, 'Retry same request');
+      expect(calls.length, 2);
+      expect(calls.first, calls.last);
+      expect(find.textContaining('DLV-2026-000001'), findsOneWidget);
+    });
+  }
+}

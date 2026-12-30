@@ -245,6 +245,20 @@ def seed_delivery(engine):
             worker_url="http://unused.invalid",
         )
 
+    from time import time
+    from fastapi.testclient import TestClient
+    from ithute_business_documents import create_app
+    from ithute_shared import ProductSession
+
+    tenant = uuid4()
+
+    async def verify(token):
+        rights = {"documents.read"}
+        if token == "writer":
+            rights.add("documents.write")
+        return ProductSession("business_documents", "restore", str(tenant),
+                              frozenset(rights), int(time()) + 120)
+
     original = service(engine, key)
     document = Document(
         kind="delivery",
@@ -259,7 +273,7 @@ def seed_delivery(engine):
             Owner(
                 id=owner,
                 subject="restore",
-                tenant_id=uuid4(),
+                tenant_id=tenant,
                 address=address,
                 status="active",
             )
@@ -300,8 +314,29 @@ def seed_delivery(engine):
     with patch("httpx.post", side_effect=AssertionError("Unexpected provider call")):
         expected = original.render(document, address)
 
+    path = f"/api/v1/business_documents/tenants/{tenant}/delivery-notes"
+    with TestClient(create_app(verify=verify, service=original)) as client:
+        client.headers["Authorization"] = "Bearer writer"
+        request = client.get(path).json() | dict(
+            company="Fixture", party="Synthetic", issued="2026-12-01",
+            detail="Storage", items=[dict(description="Synthetic crate", quantity=2)],
+        )
+        response = client.post(path, json=request)
+        assert response.status_code == 200
+        receipt = response.json()
+
     def reopen(restored):
         recovered = service(restored, key)
+        before = snapshot(restored)
+        with TestClient(create_app(verify=verify, service=recovered)) as client:
+            client.headers["Authorization"] = "Bearer reader"
+            assert client.post(path, json=request).status_code == 403
+            client.headers["Authorization"] = "Bearer writer"
+            result = client.post(path, json=request)
+            assert result.status_code == 200 and result.json() == receipt
+            assert client.post(path, json=request | dict(detail="Other")).status_code == 409
+            assert client.post(path.replace(str(tenant), str(uuid4())), json=request).status_code == 403
+        assert snapshot(restored) == before
         with recovered.sessions() as db:
             for archive_id, source, preview in [(entry.id, document, expected), *extra]:
                 row = recovered.store.read(db, owner, archive_id)

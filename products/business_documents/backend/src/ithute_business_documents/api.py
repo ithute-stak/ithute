@@ -1,6 +1,6 @@
 from datetime import date
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4, uuid5
 
 import httpx
 from fastapi import Depends, HTTPException, Query, Response
@@ -10,6 +10,24 @@ from sqlalchemy import select
 from ithute_shared import ProductSession
 from ithute_document_engine import archive, documents, reports
 from .storage import Owner, Status
+
+
+class Parcel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    description: documents.Label
+    quantity: int = Field(strict=True, ge=1, le=99999)
+
+
+class NewDelivery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    owner_id: UUID
+    request_id: UUID
+    company: documents.Label
+    party: documents.Label
+    issued: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    detail: documents.Label
+    items: list[Parcel] = Field(min_length=1, max_length=50)
 
 
 class DeliveryDetail(BaseModel):
@@ -29,7 +47,7 @@ def install(app, access, service):
     prefix = "/api/v1/business_documents/tenants/{tenant_id}"
     store = service.store
 
-    def scoped(permission):
+    def scoped(permission, *, exclusive=False):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
@@ -47,7 +65,7 @@ def install(app, access, service):
                         Owner.subject == grant.subject,
                         Owner.status == Status.active,
                     )
-                    .with_for_update(read=True)
+                    .with_for_update(read=not exclusive)
                 )
                 if owner is None:
                     raise HTTPException(403, "An active document owner is required")
@@ -82,6 +100,63 @@ def install(app, access, service):
             raise HTTPException(503, "Cannot verify document totals") from None
         except ValueError:
             raise HTTPException(422, "Check document values") from None
+
+    def creator(
+        reader: ProductSession = Depends(access.require("documents.read")),
+        scope=scoped("documents.write", exclusive=True),
+    ):
+        if reader.subject != scope[1].subject:
+            raise HTTPException(403, "Document owner mismatch")
+        return scope
+
+    @app.get(prefix + "/delivery-notes")
+    def prepare_delivery(scope=Depends(creator)):
+        # No series number or document is reserved before explicit confirmation.
+        _, owner = scope
+        return dict(tenant_id=owner.tenant_id, owner_id=owner.id, request_id=uuid4())
+
+    @app.post(prefix + "/delivery-notes")
+    def create_delivery(request: NewDelivery, scope=Depends(creator)):
+        db, owner = scope
+        if (request.tenant_id, request.owner_id) != (owner.tenant_id, owner.id):
+            raise HTTPException(403, "Document owner mismatch")
+        if request.request_id.version != 4:
+            raise HTTPException(422, "Invalid delivery request")
+        try:
+            issued = date.fromisoformat(request.issued)
+        except ValueError:
+            raise HTTPException(422, "Invalid issue date") from None
+        document = documents.Document(
+            kind="delivery",
+            company=request.company,
+            party=request.party,
+            issued=issued,
+            detail=request.detail,
+            items=[line.model_dump() for line in request.items],
+        )
+        # The exclusive owner lock serializes first saves and lost-response
+        # retries. The series increment and archive insertion commit together.
+        key = uuid5(owner.id, "delivery:" + request.request_id.hex)
+        if db.scalar(select(store.archive.c.id).where(store.archive.c.id == key)):
+            current = get(key, scope)
+            document.reference = current["data"].reference
+            if (
+                current["revision"] != 1
+                or current["tracked"]
+                or current["data"] != document
+            ):
+                raise HTTPException(409, "Delivery request has changed")
+        else:
+            document.reference = store.next_reference(db, owner.id, document)
+            store.save(db, owner.id, archive.Save(data=document), create_id=key)
+        return dict(
+            tenant_id=request.tenant_id,
+            owner_id=request.owner_id,
+            request_id=request.request_id,
+            id=key,
+            revision=1,
+            reference=document.reference,
+        )
 
     @app.post(prefix + "/delivery-detail")
     def edit_delivery(change: DeliveryDetail, scope=write):

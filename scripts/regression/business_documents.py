@@ -201,6 +201,45 @@ def run():
             assert winner["revision"] == after["revision"] == 2
             assert winner["detail"] in ("2027-01-01", "2027-01-02")
             assert after["data"] == {**before["data"], "detail": winner["detail"]}
+        endpoint = base + "/delivery-notes"
+        request = client.get(endpoint, headers=headers).json() | dict(
+            company="Fixture",
+            party="Recipient",
+            detail="Warehouse",
+            issued="2027-01-01",
+            items=[dict(description="Parcel", quantity=2)],
+        )
+        gate = Barrier(4)
+
+        def confirm(_):
+            gate.wait(timeout=15)
+            return client.post(endpoint, headers=headers, json=request)
+
+        with ThreadPoolExecutor(4) as workers:
+            responses = list(workers.map(confirm, range(4)))
+        receipt = responses[0].json()
+        assert all(r.status_code == 200 and r.json() == receipt for r in responses)
+        assert receipt["reference"] == "DLV-2027-000001"
+        assert (
+            client.post(
+                endpoint, headers=headers, json=request | dict(detail="Changed")
+            ).status_code
+            == 409
+        )
+        with sessions() as db:
+            assert (
+                db.scalar(
+                    select(store.series.c.number).where(
+                        store.series.c.mailbox_id == owner,
+                        store.series.c.series == "DLV-2027",
+                    )
+                )
+                == 1
+            )
+            history = store.history(db, owner, 0)["items"]
+            events = [e for e in history if e["document"] == receipt["id"]]
+            assert len(events) == 1 and events[0]["actor"] == str(owner)
+    print("Concurrent delivery creation and single activity record passed")
     engine.dispose()
     print("Competing quotation deadlines preserved one revision and all other fields")
     print("Document concurrency, owner retention and provisioning checks passed")

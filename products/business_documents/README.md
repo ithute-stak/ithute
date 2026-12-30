@@ -40,7 +40,8 @@ ownership from the verified subject. Requests cannot select another owner.
 | Permission | Routes |
 | --- | --- |
 | documents.read | GET documents, documents/{key}, documents/{key}/pdf and POST reports |
-| documents.write | POST preview and POST documents |
+| documents.write | POST preview, documents and delivery-detail |
+| documents.read and documents.write | GET and POST delivery-notes, POST document-detail |
 
 Preview returns a PDF and allocates a reference when blank. Save the document
 with that reference in the data field. Include the previous id and revision
@@ -53,7 +54,25 @@ iMail retains its routes, mailbox permissions, mail delivery, checkout adapter
 and existing encrypted tables. Its old module paths re-export the engine.
 The independent database does not synchronise with the existing tables.
 The existing iMail Flutter editor remains available. The standalone Flutter
-entry point handles session verification only.
+entry point supports creation and review of delivery notes, destination changes
+and quotation deadline edits.
+
+## Create a delivery note
+
+Choose **New delivery note**, enter the issuer, recipient, address and issue date,
+then add up to 50 descriptions and integer quantities. Review the entries and
+choose **Save delivery note**. Preparation under GET delivery-notes returns
+a fresh request ID and current owner scope. No reference is consumed at review.
+POST delivery-notes confirms that same scope against the current session.
+The issuing company is document text and does not grant ownership.
+
+A successful save allocates a reference in the owner's annual delivery series,
+archives the encrypted document and records one activity in a single transaction.
+No totals provider, payment or mail relay is required. If the response is lost,
+retry the **same** request in the current form. After a reload, check saved
+documents before starting another request. A new request ID represents a new
+note. Changed content or a later revision returns a conflict. Legacy preview and
+save remain separate APIs.
 
 For PostgreSQL regression tests, use a fresh disposable loopback database
 called documents_tmp, a test postgres role and PGPORT. Run
