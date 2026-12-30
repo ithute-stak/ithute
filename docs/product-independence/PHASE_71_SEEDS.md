@@ -286,6 +286,17 @@ The trusted input for this narrow mapping is an offline product-local inbox with
 
 The exercise uses memory proportional to the reviewed inventory. It does not cover concurrent source edits, changed identity bindings, historical owner decisions, external transport or large-store capacity. Independent approval and a fresh end-of-window comparison are necessary even after a clean rehearsal.
 
+## Disabled Developer client v1
+
+Run `python -m scripts.independence.test_developer_client_seed` with Python 3.12, local PostgreSQL tools, psycopg and the installed Developer and shared backends. It accepts no connection arguments and builds synthetic fixtures only.
+
+The hosted `ithute_developer_clients` model has no tenant key. Use a separately approved `DisabledClientV1` for one disabled client with its original UUID, identifier, name, creation time, one catalog product and the exact ordered, distinct product-prefixed scopes. Independently review the tenant, owner UUID, membership and historical authority. A textual reference alone cannot establish the tenant. The exercise accepts only the narrow case of a canonical user UUID in `owner_ref`, one membership, an active original tenant and an active source user predating the record. Linked webhook subscriptions, ambiguous aliases, unknown references, nonempty metadata and multi-product clients are excluded.
+
+1. Call `developer_client_seed.snapshot(source, approved)` against the frozen source. Keep approval independent and outside source control. No credentials, secret references or webhook payloads are selected.
+2. Use a separate isolated target with a Developer account, an inactive matching organisation and an inactive owner with no direct permissions. Call `stage(connection, batch, approved)` for a preview in a caller-owned read-committed transaction. Existing key or request history in the same owner and product scope requires separate review.
+3. Recheck the source before any rehearsal write. Pass `apply=True` and a separate operator UUID. The importer inserts a disabled client and a membership-bound audit record together. It creates no request, entitlement, key or webhook. Roll back the outer transaction on divergence. An exact retry by that operator must report one match and zero inserts.
+4. Compare the restored inventory with the original candidate. Recheck the source, reviewer evidence and exact replay before accepting the result. Isolate mismatches. Do not activate the record or infer consent, entitlement or revocation history from this fixture.
+
 ## Remaining mappings
 
 The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or an entire eligible single-creator tenant history. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.
@@ -303,7 +314,7 @@ The directory rehearsal applies to 14 products. Hosting adds one isolated suspen
 | Mail Operations | Domain bindings, mailbox ownership, routing and queue review history |
 | Hardware | Non-retired devices, independent site and retirement evidence, ordered telemetry and incident history. The hosted hardware_telemetry_snapshots link is to infrastructure_servers via server_id. Require a separately reviewed tenant and equipment mapping before any import |
 | Operations | Shared or enabled servers, active allocations, linked nodes, historical reviews and provider records. The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
-| Developer | The host developer client uses owner_ref and a list of products. Resolve tenant, local subject, per-product scope approvals and revocation history independently before splitting any record. |
+| Developer | Active or multi-product clients, non-UUID owners, multiple memberships, historical grants, revocations, key custody, linked webhooks and tenant or operator provenance remain outside the disabled-client rehearsal. |
 | Security | Local role bindings, reviewer history and policy versions |
 | Identity | Account references, linkage consent and revocation history |
 

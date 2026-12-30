@@ -569,6 +569,14 @@ Before the correction a manager could reconfigure an unplaced suspended record a
 
 All 11 local Hosting backend tests passed, including package and domain outages. Three independent runs of `scripts/regression/hosting.py` passed the PostgreSQL race, tenant, audit and receipt checks. The [suspended record drill](ISOLATED_OPERATIONS.md#verify-developer-registration-and-suspended-hosting-records) blocked four manager actions and a competing row lock after restore. The separate native Hosting restore passed five tables and 13 rows. The local repeat passed 341 backend tests with the same 73 skips, both login modes, the security harness, 14 common and 13 native restores. Verify CI against the new SHA before continuing. Synthetic placement and plan evidence cannot authorise operational activation.
 
+## Phase 71 · Disabled Developer client
+
+The preceding [9dfda9a020baf755c7a144ec1762683fabe6d647](https://github.com/ithute-stak/ithute/actions/runs/52727783358) passed 16 workflows and 20 architecture jobs. The local repeat for this change passed 341 backend cases with 73 skips, 16 explicit seed modules excluding the separately exercised directory and inbox, and 20 architecture and independence unit tests. Check the new exact SHA separately.
+
+The [offline Developer mapping](PHASE_71_SEEDS.md#disabled-developer-client-v1) requires a separate membership decision and forbids activation. Disposable PostgreSQL tests rejected ambiguous owners, multiple products, mismatched scopes, linked webhooks, schema drift, concurrent activation and changed audit evidence. Two competing applies inserted one disabled client and one audit. An injected audit failure rolled back the client. Restore and exact replay preserved the original IDs and created no key, grant or subscription. The 11 Developer backend tests, native six-table restore and isolated Developer concurrency harness passed locally. The first negative test fixture used an unescaped JSON colon interpreted as a bind parameter. Corrected the fixture and repeated the exercise.
+
+[The performance repeat](PERFORMANCE.md#paired-local-samples-through-9dfda9a) covers 14 workflows in both orders, four-client inbox reads and concurrent logins. These are synthetic measurements. No score or production state changed.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

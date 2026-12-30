@@ -284,3 +284,35 @@ The run covered 1,176 page requests and 56 foreign cursor checks. Timings includ
 | office | 84 | 102.99 | 165.78 | 287.11 |
 | operations | 84 | 64.64 | 104.13 | 296.44 |
 | security | 84 | 73.06 | 146.43 | 257.85 |
+
+## Paired local samples through 9dfda9a
+
+Run the modules below in separate disposable environments. All times in the table are milliseconds. The workflow columns show the 95th percentile of 40 concurrent reads per run after 30 serial reads. The inbox columns use 84 pages per product and four clients. The first inbox run overlapped other local regressions at f0e8539. The repeat at 9dfda9a ran with those jobs stopped. The machine was shared, so this is not a controlled comparison or a capacity guarantee.
+
+```sh
+python -m scripts.independence.measure_notices
+python -m scripts.independence.measure_workflows
+python -m scripts.independence.measure_workflows --reverse
+python -m scripts.independence.measure_tenant_sessions
+```
+
+| Product | Workflow | Forward p95 | Reverse p95 | Inbox p95 with other tests | Inbox p95 repeat | Slowest of six logins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| imail | repository.scheduled | 23.28 | 33.13 | 147.96 | 180.72 | 709.05 |
+| office | documents/open | 98.37 | 81.75 | 340.29 | 84.29 | 1110.60 |
+| accounting | companies | 283.49 | 326.76 | 227.61 | 141.54 | 582.84 |
+| business_documents | documents | 94.19 | 149.54 | 556.26 | 170.35 | 667.47 |
+| billing | summary | 151.44 | 136.55 | 115.87 | 76.99 | 536.17 |
+| hosting | usage | 421.18 | 129.30 | 93.05 | 173.58 | 720.13 |
+| domains | draft-ttl | 128.58 | 200.61 | 295.41 | 314.32 | 720.07 |
+| mail_operations | queue | 68.62 | 297.36 | 311.15 | 121.98 | 987.21 |
+| hardware | equipment | 138.35 | 80.32 | 137.80 | 95.24 | 835.26 |
+| customer_operations | application/review | 135.26 | 85.56 | 154.91 | 179.73 | 653.27 |
+| developer | reviews/pending | 196.44 | 103.33 | 207.50 | 137.43 | 1155.45 |
+| identity | security/sessions | 129.05 | 150.78 | 92.95 | 65.62 | 639.72 |
+| security | summary | 73.66 | 46.05 | 263.31 | 112.65 | 620.17 |
+| operations | thresholds?hostname=test-0.example.invalid | 102.76 | 241.82 | 346.75 | 174.88 | 795.43 |
+
+Each workflow run exercised 980 reads. The iMail workflow reads a repository fixture and the Accounting workflow uses a synthetic company directory. Neither establishes provider or ledger throughput. The separate `python -m scripts.independence.measure_imail` run used disposable Redis and four synthetic mailboxes. Concurrent attachment, message and signature p95 values were 72.73, 134.24 and 113.15 ms. The harness checked loss of Redis and cross-mailbox isolation. No real messages were sent.
+
+The login exercise checked tenant denial and independent revocation with matching usernames. All 84 samples were under two seconds in this repeat. Retain earlier exceptions. Investigate Business Documents paging and Hosting workflow variance on a dedicated runner before assigning any service target.
