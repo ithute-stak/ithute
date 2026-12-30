@@ -6,6 +6,249 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 
+def check_archive(fresh, pg, source, evidence, drifted_source):
+    """Use only the synthetic source above and fresh local stores."""
+    import json
+    from threading import Barrier
+    from .billing_plan_seed import FIELDS
+    from sqlalchemy import select, text
+    from sqlalchemy.exc import IntegrityError
+    from ithute_shared.login import initialize
+    from ithute_shared.login.organisations import initialize as registry, organisations
+    from ithute_shared.login.storage import accounts
+    from ithute_customer_operations import storage as m
+    from . import approved_application_archive as archive
+    from . import organisation_seed as directory, customer_profile_seed as profiles
+    from .application_seed import stage as pending
+    from .rehearse import snapshot
+    from .test_customer_profile_seed import reject
+
+    target, restored, wrong = [
+        fresh(name) for name in ("trial_history", "history_restore", "wrong_store")
+    ]
+    a = evidence.request
+    product = "customer_operations"
+    tenant = a.tenant
+    operator = uuid4()
+    table = archive.archive
+    audit = m.AuditLog.__table__
+    org = directory.snapshot(source, product, [tenant])
+    pairs = [(tenant, a.profile)]
+    profile = profiles.snapshot(source, pairs)
+    assert org.rows[0].state == "active"
+    initialize(wrong, "billing")
+    initialize(target, product)
+    registry(target, product)
+    m.initialize(target)
+
+    def stage(db, apply=False, *, actor=operator, src=source, manifest=evidence):
+        return archive.stage(db, src, manifest, apply=apply, operator=actor)
+
+    def refuse(db):
+        for apply in (False, True):
+            reject(lambda: stage(db, apply))
+
+    with wrong.begin() as db:
+        reject(lambda: archive.prepare(db))
+        refuse(db)
+    with target.begin() as db:
+        assert (
+            db.scalar(
+                text("SELECT to_regclass('customer_operations.approved_trials_v1')")
+            )
+            is None
+        )
+        archive.prepare(db)
+        archive.prepare(db)
+        reject(lambda: stage(db, src=target))
+        directory.stage(db, org, apply=True)
+        db.execute(m.Account.__table__.insert().values(tenant_id=tenant))
+        profiles.stage(db, profile, pairs, apply=True, operator=operator)
+        for actor in (a.applicant, evidence.reviewer):
+            refuse(db)
+            db.execute(
+                accounts.insert().values(
+                    id=str(uuid4()),
+                    tenant=str(tenant),
+                    subject=str(actor),
+                    username=str(actor),
+                    active=False,
+                    permissions=[],
+                )
+            )
+        assert stage(db) == dict(source=3, matched=0, inserted=0)
+        for actor in (None, a.applicant, evidence.reviewer):
+            reject(lambda: stage(db, True, actor=actor))
+        reject(
+            lambda: stage(
+                db,
+                True,
+                manifest=replace(evidence, end=evidence.end + timedelta(days=1)),
+            )
+        )
+        reject(
+            lambda: stage(db, True, manifest=replace(evidence, subscription=uuid4()))
+        )
+    before = snapshot(target)
+    with target.begin() as db:
+        assert stage(db, True)["inserted"] == 3
+        db.rollback()
+    with target.begin() as db:
+        db.execute(
+            text(
+                "ALTER TABLE customer_operations.audit ADD CONSTRAINT fail_archive CHECK(action <> 'seed.application.approved.v1')"
+            )
+        )
+        try:
+            stage(db, True)
+        except IntegrityError:
+            pass
+        else:
+            raise AssertionError("Expected failed archive audit")
+        assert not db.execute(select(table)).all()
+        assert db.scalars(select(audit.c.action)).all() == ["profile.seed.v1"]
+        db.rollback()
+    with target.begin() as db:
+        assert pending(db, a, a, apply=True, operator=operator)["inserted"] == 1
+        refuse(db)
+        db.rollback()
+    assert snapshot(target) == before
+    gate = Barrier(2, timeout=15)
+
+    def race(_):
+        with target.begin() as db:
+            gate.wait()
+            return stage(db, True)["inserted"]
+
+    with ThreadPoolExecutor(2) as workers:
+        assert sorted(workers.map(race, range(2))) == [0, 3]
+
+    def verify(engine):
+        with engine.begin() as db:
+            assert stage(db) == stage(db, True) == dict(source=3, matched=3, inserted=0)
+            for apply in (False, True):
+                reject(lambda: stage(db, apply, src=drifted_source))
+            reject(lambda: stage(db, True, actor=uuid4()))
+            reject(lambda: pending(db, a, a, apply=True, operator=operator))
+            row = db.execute(select(table)).one()
+            assert (
+                row.subscription,
+                row.period_start,
+                row.period_end,
+                row.decision,
+                row.submission,
+            ) == (
+                evidence.subscription,
+                evidence.start,
+                evidence.end,
+                evidence.decision,
+                evidence.submission,
+            )
+            assert (row.profile, row.membership, row.applicant, row.reviewer) == (
+                a.profile,
+                a.membership,
+                a.applicant,
+                evidence.reviewer,
+            )
+            assert (
+                row.created_at,
+                row.approved_at,
+                row.subscription_created,
+                row.event_at,
+                row.cutoff,
+            ) == (
+                a.created,
+                evidence.approved_at,
+                evidence.subscription_created,
+                evidence.event_at,
+                evidence.cutoff,
+            )
+            terms = json.loads(row.terms)
+            assert len(terms) == len(FIELDS) == 52
+            assert (
+                str(row.plan_id) == terms["id"]
+                and row.plan_code == terms["code"] == a.plan
+            )
+            for key, value in zip(FIELDS, evidence.plan_row, strict=True):
+                if isinstance(value, datetime):
+                    assert datetime.fromisoformat(terms[key]) == value
+                elif key == "id":
+                    assert terms[key] == str(value)
+                else:
+                    assert type(terms[key]) is type(value) and terms[key] == value
+            assert db.scalar(select(organisations.c.active)) is False
+            assert db.scalars(select(accounts.c.active)).all() == [False, False]
+            assert db.scalars(select(accounts.c.permissions)).all() == [[], []]
+            for model in (m.Application, m.TrialRequest, m.Notification):
+                assert not db.execute(select(model)).all()
+            assert set(
+                db.scalars(
+                    select(audit.c.id).where(
+                        audit.c.action.startswith("customer.application.")
+                    )
+                )
+            ) == {evidence.submission, evidence.decision}
+            for change in (
+                audit.insert().values(
+                    tenant_id=tenant,
+                    actor_user_id=operator,
+                    action=archive.APPROVAL_IMPORT,
+                    resource_type="application",
+                    resource_id=str(tenant),
+                ),
+                audit.insert().values(
+                    tenant_id=tenant,
+                    actor_user_id=evidence.reviewer,
+                    action="customer.application.reject",
+                    resource_type="tenant",
+                    resource_id=str(tenant),
+                ),
+                table.update().values(period_end=evidence.start),
+                table.update().values(terms="{}"),
+                table.update().values(membership=uuid4()),
+                table.update().values(reviewer=a.applicant),
+                table.update().values(subscription=uuid4()),
+                table.delete(),
+                audit.delete().where(audit.c.id == evidence.decision),
+                audit.delete().where(audit.c.action == archive.APPROVAL_IMPORT),
+                audit.update()
+                .where(audit.c.id == evidence.submission)
+                .values(actor_user_id=evidence.reviewer),
+                accounts.update().values(active=True),
+                accounts.update().values(permissions=["customer_operations.read"]),
+                organisations.update().values(active=True),
+                text(
+                    "ALTER TABLE customer_operations.approved_trials_v1 ADD COLUMN extra text"
+                ),
+                text(
+                    "ALTER TABLE customer_operations.approved_trials_v1 ALTER COLUMN terms DROP NOT NULL"
+                ),
+                text(
+                    "ALTER TABLE customer_operations.approved_trials_v1 ALTER COLUMN period_days TYPE bigint"
+                ),
+                text(
+                    "ALTER TABLE customer_operations.approved_trials_v1 ENABLE ROW LEVEL SECURITY"
+                ),
+            ):
+                with db.begin_nested() as simulated:
+                    db.execute(change)
+                    refuse(db)
+                    simulated.rollback()
+
+    captured = snapshot(target)
+    verify(target)
+    assert captured == snapshot(target)
+    pg("pg_dump", "-Fc", "-f", "history.dump", "trial_history")
+    pg("pg_restore", "-1", "-e", "-d", "history_restore", "history.dump")
+    verify(restored)
+    assert captured == snapshot(restored)
+    for engine in (target, restored, wrong):
+        engine.dispose()
+    print(
+        "Inactive approved trial preserved both events, terms and dates through race, rollback and restore"
+    )
+
+
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -305,6 +548,24 @@ def run():
         finally:
             event.remove(restored, "after_cursor_execute", drift_after_events)
         reject(lambda: seed.reconcile(restored, e))
+        assert snapshot(source) == original
+        # Retain the original source-only case with an incomplete profile.
+        # Build a separate disposable fixture with the required profile field.
+        complete = fresh("history_source")
+        pg("pg_restore", "-1", "-e", "-d", "history_source", "approval.dump")
+        with complete.begin() as db:
+            assert (
+                db.execute(
+                    text(
+                        "UPDATE customer_profiles SET country='Lesotho' WHERE country IS NULL"
+                    )
+                ).rowcount
+                == 1
+            )
+        frozen = snapshot(complete)
+        check_archive(fresh, pg, complete, e, restored)
+        assert snapshot(complete) == frozen
+        complete.dispose()
         assert snapshot(source) == original
         source.dispose()
         restored.dispose()

@@ -1,12 +1,26 @@
 """Offline Customer Operations evidence checks. No audit writes or repairs."""
 
-from sqlalchemy import or_, select, text
-from ithute_customer_operations.storage import AuditLog
+from sqlalchemy import (
+    inspect,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    MetaData,
+    Table,
+    Text,
+    Uuid,
+    func,
+    or_,
+    select,
+    text,
+)
+from ithute_customer_operations.storage import Account, AuditLog
 from ithute_shared.login.storage import accounts, sessions
 from ithute_shared.login.lifecycle import tickets
 from ithute_shared.security.storage import devices, factors, members, requests
 
-from .target_contract import require_product_store
+from .target_contract import require_product_store, require_history_store
 
 
 def require_events(
@@ -73,7 +87,7 @@ def require_inactive(db, tenant, participants, *, apply):
         sessions,
         *(security if present else ()),
         *((tickets,) if has_tickets else ()),
-        apply=apply
+        apply=apply,
     )
     subjects = sorted(expected)
     scope = (accounts.c.tenant == str(tenant)) & accounts.c.subject.in_(subjects)
@@ -128,3 +142,128 @@ def require_inactive(db, tenant, participants, *, apply):
         )
     ):
         raise ValueError("Historical role request requires review")
+
+
+# Independent metadata: a normal application startup must never create this
+# historical store. The only parent is the existing local customer account.
+APPROVAL_IMPORT = "seed.application.approved.v1"
+archived_approvals = Table(
+    "approved_trials_v1",
+    MetaData(schema="customer_operations"),
+    Column(
+        "tenant_id", Uuid, ForeignKey(Account.__table__.c.tenant_id), primary_key=True
+    ),
+    *(
+        Column(name, Uuid, nullable=False, unique=True)
+        for name in ("profile", "membership", "submission", "decision", "subscription")
+    ),
+    *(
+        Column(name, Uuid, nullable=False)
+        for name in ("applicant", "reviewer", "plan_id")
+    ),
+    *(
+        Column(name, Text, nullable=False)
+        for name in ("company_name", "plan_code", "terms")
+    ),
+    Column("period_days", Integer, nullable=False),
+    *(
+        Column(name, DateTime(timezone=True), nullable=False)
+        for name in (
+            "created_at",
+            "approved_at",
+            "event_at",
+            "subscription_created",
+            "period_start",
+            "period_end",
+            "cutoff",
+        )
+    ),
+)
+
+
+def require_archive_shape(db):
+    """Reject changes to the explicit v1 layout before any archive write."""
+    table = archived_approvals
+    columns = inspect(db).get_columns(table.name, schema=table.schema)
+    if len(columns) != len(table.columns):
+        raise ValueError("Unexpected approval archive layout")
+    for item in columns:
+        column = table.c.get(item["name"])
+        if (
+            column is None
+            or item["nullable"]
+            or item.get("default") is not None
+            or item.get("identity")
+            or item.get("computed")
+            or item["type"].compile(dialect=db.dialect)
+            != column.type.compile(dialect=db.dialect)
+        ):
+            raise ValueError("Unexpected approval archive field")
+
+
+def require_no_approval(db, tenant, *, apply):
+    """A staged approval can never be reintroduced as pending or rejected."""
+    table = archived_approvals
+    if db.scalar(
+        text("SELECT to_regclass('customer_operations.approved_trials_v1') IS NOT NULL")
+    ):
+        require_history_store(db, table, apply=apply)
+        require_archive_shape(db)
+        if db.scalar(select(select(table).where(table.c.tenant_id == tenant).exists())):
+            raise ValueError("Prior approved trial requires review")
+    audit = AuditLog.__table__
+    if db.scalar(
+        select(
+            select(audit)
+            .where(
+                audit.c.action.in_((APPROVAL_IMPORT, "customer.application.approve")),
+                or_(
+                    audit.c.tenant_id == tenant,
+                    func.lower(audit.c.resource_id) == str(tenant),
+                ),
+            )
+            .exists()
+        )
+    ):
+        raise ValueError("Prior approval event requires review")
+
+
+def check_decision_events(
+    read, tenant, participants, history, exists, action, operator
+):
+    """Require the original event pair and a single separate import record."""
+    audit = AuditLog.__table__
+    expected = dict(history) if exists else {}
+    imported = False
+    related = or_(
+        audit.c.tenant_id == tenant, func.lower(audit.c.resource_id) == str(tenant)
+    )
+    actions = or_(
+        audit.c.action.startswith("customer.application."),
+        audit.c.action.startswith("seed.application."),
+    )
+    for event in read(
+        select(audit)
+        .where(or_(audit.c.id.in_(history), related & actions))
+        .order_by(audit.c.id)
+        .limit(4)
+    ).mappings():
+        if event.action == action:
+            if (
+                imported
+                or not exists
+                or event.id in history
+                or event.tenant_id != tenant
+                or event.resource_type != "application"
+                or event.resource_id != str(tenant)
+                or event.actor_user_id in participants
+                or not event.actor_user_id.int
+                or (operator is not None and event.actor_user_id != operator)
+            ):
+                raise ValueError("Invalid decision import record")
+            imported = True
+        elif dict(event) != expected.pop(event.id, None):
+            raise ValueError("Unexpected decision history")
+    if expected or imported != exists:
+        raise ValueError("Partial application history")
+    return imported

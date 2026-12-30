@@ -681,3 +681,7 @@ Run `python -m scripts.independence.test_session_cleanup` with the installed sha
 4. Run the [paired sign-in drill](PERFORMANCE.md#sustained-paired-sign-ins) separately. It measures password requests. The locked-row exercise covers ticket and callback correctness.
 
 Each issuance sweeps at most 128 unlocked expired rows in the relevant table, oldest first. Expiry is checked separately on use. Direct replacement and revocation still wait for their intended records. An idle product or a long transaction can leave expired records on disk. If counts grow, compare issue rates and lock duration in a disposable copy. Do not shorten password verification, change session lifetimes or purge records to make this drill pass.
+
+## Review a restored approved trial
+
+Follow the [inactive history procedure](PHASE_71_SEEDS.md#inactive-approved-trial-history-v1) on disposable stores. Keep native Customer Operations and Billing services stopped. The original profile and event ownership must be independently approved before any future use. Check all three source matches, the separate import record, the 52 plan fields and the original subscription interval. Verify zero new local applications, trial requests, notifications or grants. Stop on any conflict, including a newly changed source subscription. Retain the original evidence for separate review without issuing a decision or repairing a record.

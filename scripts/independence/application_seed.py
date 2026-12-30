@@ -11,7 +11,7 @@ from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
 from .target_contract import require_history_store, require_owner_store
 
-from .customer_history import require_events, require_inactive
+from .customer_history import require_events, require_inactive, require_no_approval
 from .customer_source import APPLICATION, require_source
 
 
@@ -126,6 +126,7 @@ def stage(db, batch, approved, *, apply=False, operator=None):
     ):
         raise ValueError("Missing customer account")
     require_inactive(db, tenant, (batch.applicant,), apply=apply)
+    require_no_approval(db, tenant, apply=apply)
     if (
         read(
             select(m.CustomerProfile.id).where(m.CustomerProfile.tenant_id == tenant)

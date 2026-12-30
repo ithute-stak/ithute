@@ -5,13 +5,18 @@ from datetime import datetime
 import json
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import select, text
 
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
 
 from .application_seed import PendingV1
-from .customer_history import require_events, require_inactive
+from .customer_history import (
+    require_events,
+    require_inactive,
+    require_no_approval,
+    check_decision_events,
+)
 from .customer_source import APPLICATION, require_source
 from .source_contract import freeze_source, require_current_target, require_keys
 from .target_contract import (
@@ -207,6 +212,7 @@ def _stage(db, evidence, operator, apply):
             "Inactive organisation, account and reviewed profile without a trial required"
         )
     require_inactive(db, tenant, participants, apply=apply)
+    require_no_approval(db, tenant, apply=apply)
     require_events(
         read,
         "profile.seed.v1",
@@ -236,40 +242,15 @@ def _stage(db, evidence, operator, apply):
         )
         if row is not None and dict(row) != values:
             raise ValueError("Conflicting application")
-        expected = dict(history) if row is not None else {}
-        imported = False
-        related = or_(
-            audit.c.tenant_id == tenant, func.lower(audit.c.resource_id) == str(tenant)
+        return check_decision_events(
+            read,
+            tenant,
+            participants,
+            history,
+            row is not None,
+            IMPORT,
+            operator if apply else None,
         )
-        actions = or_(
-            audit.c.action.startswith("customer.application."),
-            audit.c.action.startswith("seed.application."),
-        )
-        for event in read(
-            select(audit)
-            .where(or_(audit.c.id.in_(history), related & actions))
-            .order_by(audit.c.id)
-            .limit(4)
-        ).mappings():
-            if event.action == IMPORT:
-                if (
-                    imported
-                    or row is None
-                    or event.id in history
-                    or event.tenant_id != tenant
-                    or event.resource_type != "application"
-                    or event.resource_id != str(tenant)
-                    or event.actor_user_id in participants
-                    or not event.actor_user_id.int
-                    or (apply and event.actor_user_id != operator)
-                ):
-                    raise ValueError("Invalid rejection import record")
-                imported = True
-            elif dict(event) != expected.pop(event.id, None):
-                raise ValueError("Unexpected decision history")
-        if expected or imported != (row is not None):
-            raise ValueError("Partial application history")
-        return imported
 
     exists = matching()
     if apply and not exists:
