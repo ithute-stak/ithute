@@ -453,6 +453,10 @@ The new hosted iMail rehearsal passed with two disposable ownership databases, a
 
 Two new journal regression cases reproduced missing reader coverage. All eight journal evidence tests passed after expanding restricted verification to every approved grant and separate revoked subjects. Accounting ran 106 tests locally with 69 database skips. Check the PostgreSQL job for the revoked-only policy fault and performance. All 13 non-Accounting native and 14 common recovery exercises passed locally. The target remains 152 per product.
 
+### Maildir dependency correction
+
+At c32fe1c the boundaries job rejected a direct cryptography import in the new test and skipped dependent jobs. Both diagnostics reproduced locally. The fixture now generates its disposable archive keys with the standard library, as in test_standalone, and uses the product archive interface. The unchanged Python rules returned zero findings over 364 local product backend files. All five new cases passed. The full local iMail rerun passed 113 with two Dovecot skips. Verify every workflow against the corrected head.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

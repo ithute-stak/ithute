@@ -1,5 +1,6 @@
 """Offline, synthetic Maildir++ and attachment recovery. No live mail transport."""
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from email import policy
@@ -12,7 +13,6 @@ from threading import Barrier
 import unittest
 from uuid import uuid4
 
-from cryptography.fernet import Fernet
 from ithute_imail.standalone.maildir_recovery import (
     FileV1,
     MaildirV1,
@@ -24,7 +24,7 @@ from ithute_imail.standalone.runtime import MailboxArchive
 
 class MaildirRecovery(unittest.TestCase):
     def setUp(self):
-        self.codec = MailboxArchive(Fernet.generate_key())
+        self.codec = MailboxArchive(base64.urlsafe_b64encode(os.urandom(32)))
         self.owner = OwnerV1(uuid4(), uuid4(), uuid4(), uuid4())
         self.data = {}
         self.attachments = {}
@@ -146,7 +146,7 @@ class MaildirRecovery(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     trial.stage(
                         self.owner,
-                        MailboxArchive(Fernet.generate_key()),
+                        MailboxArchive(base64.urlsafe_b64encode(os.urandom(32))),
                         self.entries,
                         apply=True,
                     )
