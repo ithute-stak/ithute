@@ -208,6 +208,7 @@ def fixture(product, engine, tenant, other, subject):
                         ascii_name=name,
                         unicode_name=name,
                         status=m.DomainStatus.verified,
+                        ownership_verified_at=datetime.now(timezone.utc),
                         dns_mode=m.DomainDnsMode.platform,
                         verification_token_hash="disabled",
                         verification_token_hint="fixture",

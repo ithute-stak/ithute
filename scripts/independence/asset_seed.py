@@ -163,53 +163,57 @@ def snapshot(source, approved):
     approved.validate()
     with source.begin() as db:
         freeze_source(db)
-        db.execute(text("""LOCK TABLE ONLY public.infrastructure_servers,
-            ONLY public.tenants, ONLY public.users IN ACCESS SHARE MODE NOWAIT"""))
-        _dependencies(db, approved.server)
-        require_keys(
-            db,
-            ("tenants", "users", "infrastructure_servers", ALLOCATION),
-            {
-                (ALLOCATION, ("tenant_id", "server_id")),
-                ("infrastructure_servers", ("hostname",)),
-            },
-            {
-                (ALLOCATION, "tenant_id", "tenants"),
-                (ALLOCATION, "server_id", "infrastructure_servers"),
-                (ALLOCATION, "created_by_user_id", "users"),
-                (ALLOCATION, "updated_by_user_id", "users"),
-                ("infrastructure_servers", "created_by_user_id", "users"),
-            },
-        )
-        row = db.execute(
-            text("""
-            SELECT t.name AS company,s.name,s.hostname,s.region,s.roles_json,
-                s.cpu_alert_percent,s.memory_alert_percent,s.disk_alert_percent,s.offline_alert_minutes,
-                s.updated_at,a.updated_at
-            FROM public.infrastructure_servers s
-            JOIN public.tenant_infrastructure_allocations a ON a.server_id=s.id
-            JOIN public.tenants t ON t.id=a.tenant_id
-            JOIN public.users u ON u.id=s.created_by_user_id
-            WHERE s.id=:server AND t.id=:tenant AND a.id=:allocation AND u.id=:creator
-                AND u.is_active AND u.created_at<=s.created_at AND s.created_at<=s.updated_at
-                AND t.status::text='active' AND t.approved_at<=a.created_at AND t.rejected_at IS NULL
-                AND s.created_at<=a.created_at AND a.created_at<=a.updated_at
-                AND s.mail_node_id IS NULL AND s.hosting_node_id IS NULL
-                AND s.status='disabled' AND s.public_ip IS NULL AND s.provider IS NULL AND s.notes IS NULL
-                AND a.active IS FALSE AND a.source='manual' AND a.notes IS NULL
-                AND a.created_by_user_id=u.id AND a.updated_by_user_id=u.id
-                AND NOT EXISTS (SELECT FROM public.tenant_infrastructure_allocations x
-                                WHERE x.server_id=s.id AND x.id<>a.id)
-                AND NOT EXISTS (SELECT FROM public.infrastructure_servers other
-                                WHERE other.id<>s.id AND lower(rtrim(btrim(other.hostname),'.'))=s.hostname)
-        """),
-            dict(
-                server=approved.server,
-                tenant=approved.tenant,
-                allocation=approved.allocation,
-                creator=approved.creator,
-            ),
-        ).all()
+        return _reviewed_row(db, approved)
+
+
+def _reviewed_row(db, approved):
+    db.execute(text("""LOCK TABLE ONLY public.infrastructure_servers,
+        ONLY public.tenants, ONLY public.users IN ACCESS SHARE MODE NOWAIT"""))
+    _dependencies(db, approved.server)
+    require_keys(
+        db,
+        ("tenants", "users", "infrastructure_servers", ALLOCATION),
+        {
+            (ALLOCATION, ("tenant_id", "server_id")),
+            ("infrastructure_servers", ("hostname",)),
+        },
+        {
+            (ALLOCATION, "tenant_id", "tenants"),
+            (ALLOCATION, "server_id", "infrastructure_servers"),
+            (ALLOCATION, "created_by_user_id", "users"),
+            (ALLOCATION, "updated_by_user_id", "users"),
+            ("infrastructure_servers", "created_by_user_id", "users"),
+        },
+    )
+    row = db.execute(
+        text("""
+        SELECT t.name AS company,s.name,s.hostname,s.region,s.roles_json,
+            s.cpu_alert_percent,s.memory_alert_percent,s.disk_alert_percent,s.offline_alert_minutes,
+            s.updated_at,a.updated_at
+        FROM public.infrastructure_servers s
+        JOIN public.tenant_infrastructure_allocations a ON a.server_id=s.id
+        JOIN public.tenants t ON t.id=a.tenant_id
+        JOIN public.users u ON u.id=s.created_by_user_id
+        WHERE s.id=:server AND t.id=:tenant AND a.id=:allocation AND u.id=:creator
+            AND u.is_active AND u.created_at<=s.created_at AND s.created_at<=s.updated_at
+            AND t.status::text='active' AND t.approved_at<=a.created_at AND t.rejected_at IS NULL
+            AND s.created_at<=a.created_at AND a.created_at<=a.updated_at
+            AND s.mail_node_id IS NULL AND s.hosting_node_id IS NULL
+            AND s.status='disabled' AND s.public_ip IS NULL AND s.provider IS NULL AND s.notes IS NULL
+            AND a.active IS FALSE AND a.source='manual' AND a.notes IS NULL
+            AND a.created_by_user_id=u.id AND a.updated_by_user_id=u.id
+            AND NOT EXISTS (SELECT FROM public.tenant_infrastructure_allocations x
+                            WHERE x.server_id=s.id AND x.id<>a.id)
+            AND NOT EXISTS (SELECT FROM public.infrastructure_servers other
+                            WHERE other.id<>s.id AND lower(rtrim(btrim(other.hostname),'.'))=s.hostname)
+    """),
+        dict(
+            server=approved.server,
+            tenant=approved.tenant,
+            allocation=approved.allocation,
+            creator=approved.creator,
+        ),
+    ).all()
     if len(row) != 1:
         raise ValueError("Missing or ambiguous disabled inventory")
     fields = tuple(row[0])
@@ -251,6 +255,10 @@ def stage(db, source, approved, *, apply=False, operator=None):
     ):
         raise ValueError("Separate operator required")
     unit = snapshot(source, approved)
+    return _stage_unit(db, unit, apply, operator)
+
+
+def _stage_unit(db, unit, apply, operator, *, inventory=None):
     tenant = str(unit.tenant)
     if unit.product == "hardware":
         from ithute_hardware import storage as m
@@ -302,7 +310,15 @@ def stage(db, source, approved, *, apply=False, operator=None):
         )
         related = (m.Sample, m.Incident, m.Review)
     audit = m.Audit.__table__
-    action = "seed." + unit.product + ".retired.v1"
+    version = "v1" if inventory is None else "v2"
+    action = "seed." + unit.product + ".retired." + version
+
+    def event_id(actor):
+        single = _event_id(unit, actor)
+        if inventory is None:
+            return single
+        return uuid5(single, inventory)
+
     with db.begin_nested():
         require_owner_store(db, unit.product, m.Account.__table__, apply=apply)
         require_history_store(
@@ -353,8 +369,8 @@ def stage(db, source, approved, *, apply=False, operator=None):
                 or events[0]["reference"] != unit.review
                 or events[0]["actor"] in (unit.creator, unit.reviewer)
                 or not events[0]["actor"].int
-                or (apply and events[0]["actor"] != operator)
-                or events[0]["id"] != _event_id(unit, events[0]["actor"])
+                or ((apply or inventory is not None) and events[0]["actor"] != operator)
+                or events[0]["id"] != event_id(events[0]["actor"])
             ):
                 raise ValueError("Conflicting inventory or approval record")
             return True
@@ -365,7 +381,7 @@ def stage(db, source, approved, *, apply=False, operator=None):
             db.execute(
                 audit.insert().values(
                     **{fk: key},
-                    id=_event_id(unit, operator),
+                    id=event_id(operator),
                     actor=operator,
                     action=action,
                     reference=unit.review,
@@ -374,3 +390,103 @@ def stage(db, source, approved, *, apply=False, operator=None):
             if not matches():
                 raise ValueError("Incomplete inventory")
     return dict(source=1, matching=int(found), inserted=int(apply and not found))
+
+
+@dataclass(frozen=True, repr=False)
+class RetiredInventoryV2:
+    """A complete reviewed allocation set for one tenant in one product."""
+
+    units: tuple[RetirementV1, ...]
+    operator: UUID
+
+    def ordered(self):
+        if type(self.units) is not tuple or not self.units:
+            raise ValueError("Nonempty retirement inventory required")
+        if type(self.operator) is not UUID or not self.operator.int:
+            raise ValueError("Reviewed operator required")
+        for unit in self.units:
+            if type(unit) is not RetirementV1:
+                raise ValueError("Individual asset review required")
+            unit.validate()
+        first = self.units[0]
+        if any(
+            (unit.tenant, unit.company, unit.product)
+            != (first.tenant, first.company, first.product)
+            for unit in self.units
+        ):
+            raise ValueError("Mixed inventory scope")
+        creators = {unit.creator for unit in self.units}
+        reviewers = {unit.reviewer for unit in self.units}
+        identities = {first.tenant, self.operator} | creators | reviewers
+        if len(identities) != 2 + len(creators) + len(reviewers):
+            raise ValueError("Separate inventory actors required")
+        hosts, tags = set(), set()
+        for unit in self.units:
+            for value in (unit.server, unit.allocation, unit.review, unit.equipment):
+                if value is not None:
+                    if value in identities:
+                        raise ValueError("Repeated inventory identity")
+                    identities.add(value)
+            if unit.hostname in hosts or (unit.tag is not None and unit.tag in tags):
+                raise ValueError("Repeated inventory label")
+            hosts.add(unit.hostname)
+            tags.add(unit.tag)
+        return tuple(sorted(self.units, key=lambda unit: unit.server))
+
+
+def stage_inventory(db, source, approved, *, apply=False, operator=None):
+    """Insert the whole retired set or verify an exact replay. Caller owns commit."""
+    require_current_target(db)
+    if type(approved) is not RetiredInventoryV2 or type(apply) is not bool:
+        raise ValueError("Explicit v2 inventory required")
+    units = approved.ordered()
+    if (apply and (type(operator) is not UUID or operator != approved.operator)) or (
+        not apply and operator is not None
+    ):
+        raise ValueError("Unexpected inventory operator")
+    first = units[0]
+    with source.begin() as view:
+        freeze_source(view)
+        for unit in units:
+            _reviewed_row(view, unit)
+        # Do not filter by state or creator. Even one unreviewed allocation
+        # (including an active one) makes this closed inventory incomplete.
+        actual = view.execute(
+            text("""
+            SELECT id,server_id FROM public.tenant_infrastructure_allocations
+            WHERE tenant_id=:tenant ORDER BY server_id,id
+        """),
+            dict(tenant=first.tenant),
+        ).all()
+        if actual != [(unit.allocation, unit.server) for unit in units]:
+            raise ValueError("Unreconciled source inventory")
+    if first.product == "hardware":
+        from ithute_hardware import storage as m
+
+        table = m.Equipment.__table__
+    else:
+        from ithute_operations import storage as m
+
+        table = m.Server.__table__
+
+    # Bind each receipt to the entire ordered manifest once, in linear space.
+    members = ",".join(str(_event_id(unit, approved.operator)) for unit in units)
+    binding = "asset.v2:" + str(uuid5(approved.operator, "inventory.v2:" + members))
+    with db.begin_nested():
+        # Acquire the same locks in the same order as single-item staging.
+        # A failed later unit must roll back earlier inserts and audit rows.
+        counts = [
+            _stage_unit(db, unit, apply, approved.operator, inventory=binding)
+            for unit in units
+        ]
+        matched = sum(result["matching"] for result in counts)
+        inserted = sum(result["inserted"] for result in counts)
+        if matched not in (0, len(units)):
+            raise ValueError("Partial retirement history")
+        keys = {unit.equipment or unit.server for unit in units}
+        current = set(
+            db.scalars(select(table.c.id).where(table.c.tenant_id == first.tenant))
+        )
+        if current != (keys if matched or apply else set()):
+            raise ValueError("Unexpected target inventory")
+    return dict(source=len(units), matching=matched, inserted=inserted)

@@ -273,6 +273,205 @@ def run():
                         drift.rollback()
                     assert db.scalar(select(organisations.c.active)) is False
                 engine.dispose()
+        # Reuse only the synthetic source. The v1 targets stay independent.
+        from .asset_seed import RetiredInventoryV2, stage_inventory
+        from .test_customer_profile_seed import check_visibility
+        from .rehearse import snapshot as contents
+
+        second = replace(
+            approved,
+            server=uuid4(),
+            allocation=uuid4(),
+            creator=uuid4(),
+            review=uuid4(),
+            hostname="second.invalid",
+            name="Second",
+        )
+        with source.begin() as db:
+            fields = dict(
+                s=second.server,
+                a=second.allocation,
+                u=second.creator,
+                t=tenant,
+                now=now,
+            )
+            db.execute(text("INSERT INTO users VALUES (:u,true,:now)"), fields)
+            db.execute(
+                text("""INSERT INTO infrastructure_servers VALUES
+                (:s,'Second','second.invalid','test','["application"]','disabled',
+                 NULL,NULL,NULL,NULL,NULL,75,80,70,15,:u,:now,:now)"""),
+                fields,
+            )
+            db.execute(
+                text("""INSERT INTO tenant_infrastructure_allocations VALUES
+                (:a,:t,:s,false,'manual',NULL,:u,:u,:now,:now)"""),
+                fields,
+            )
+        original = contents(source)
+        for first, sibling, m, record in (
+            (approved, second, ops, ops.Server),
+            (
+                retired,
+                replace(
+                    second,
+                    product="hardware",
+                    equipment=uuid4(),
+                    review=uuid4(),
+                    tag="TEST-2",
+                ),
+                hw,
+                hw.Equipment,
+            ),
+        ):
+            batch = RetiredInventoryV2((first, sibling), operator)
+            reverse = replace(batch, units=(sibling, first))
+            name = "inventory_" + first.product
+            target = fresh(name)
+            backup = fresh(name + "_copy")
+            initialize(target, first.product)
+            registry(target, first.product)
+            m.initialize(target)
+            with target.begin() as db:
+                db.execute(
+                    organisations.insert().values(
+                        tenant=str(tenant), name=first.company, active=False
+                    )
+                )
+                db.execute(m.Account.__table__.insert().values(tenant_id=tenant))
+            empty = contents(target)
+
+            def save(db, selected=batch):
+                return stage_inventory(
+                    db, source, selected, apply=True, operator=operator
+                )
+
+            def capture(candidate):
+                with target.begin() as db:
+                    return stage_inventory(db, candidate, batch)
+
+            check_visibility(
+                source,
+                target,
+                capture,
+                lambda db: stage_inventory(db, source, batch),
+                save,
+            )
+            assert contents(target) == empty
+            with target.begin() as db:
+                assert stage_inventory(db, source, batch) == dict(
+                    source=2, matching=0, inserted=0
+                )
+                for bad in (
+                    (first,),
+                    (first, first),
+                    (first, replace(sibling, tenant=other)),
+                    (first, replace(sibling, review=first.review)),
+                    (first, replace(sibling, reviewer=first.creator)),
+                    (first, replace(sibling, creator=operator)),
+                    (first, replace(sibling, name="Changed")),
+                    (first, replace(sibling, product="billing")),
+                ):
+                    reject(lambda: save(db, replace(batch, units=bad)))
+                if first.product == "hardware":
+                    reject(
+                        lambda: save(
+                            db,
+                            replace(
+                                batch, units=(first, replace(sibling, tag=first.tag))
+                            ),
+                        )
+                    )
+                reject(
+                    lambda: stage_inventory(
+                        db, source, batch, apply=True, operator=other
+                    )
+                )
+                assert save(db)["inserted"] == 2
+                db.rollback()
+            assert contents(target) == empty
+
+            # Reject a late audit insert and retain neither inventory item.
+            with target.begin() as db:
+                db.execute(
+                    text(
+                        f"ALTER TABLE {first.product}.audit ADD CHECK (reference <> "
+                        f"'{batch.ordered()[-1].review}'::uuid)"
+                    )
+                )
+                try:
+                    save(db)
+                except IntegrityError:
+                    assert not db.execute(select(record.id)).all()
+                    assert not db.execute(select(m.Audit.id)).all()
+                else:
+                    raise AssertionError("Accepted incomplete inventory audit")
+                db.rollback()
+            assert contents(target) == empty
+
+            barrier = Barrier(2)
+
+            def race(selected):
+                with target.begin() as db:
+                    barrier.wait(timeout=10)
+                    return save(db, selected)["inserted"]
+
+            with ThreadPoolExecutor(2) as pool:
+                assert sorted(pool.map(race, (batch, reverse))) == [0, 2]
+            state = contents(target)
+            pg("pg_dump", "-Fc", "-f", name + ".dump", name)
+            pg("pg_restore", "-e", "-1", "-d", name + "_copy", name + ".dump")
+            for engine in (target, backup):
+                assert contents(engine) == state
+                with engine.begin() as db:
+                    assert save(db, reverse) == dict(source=2, matching=2, inserted=0)
+                    assert stage_inventory(db, source, batch)["matching"] == 2
+                    reject(
+                        lambda: stage_inventory(
+                            db, source, replace(batch, operator=other)
+                        )
+                    )
+                    reject(lambda: stage(db, source, first))
+                    reject(
+                        lambda: save(
+                            db,
+                            replace(
+                                batch, units=(first, replace(sibling, review=uuid4()))
+                            ),
+                        )
+                    )
+                    with db.begin_nested() as extra:
+                        table = record.__table__
+                        copy = dict(db.execute(select(table).limit(1)).mappings().one())
+                        copy["id"] = uuid4()
+                        if first.product == "hardware":
+                            copy.update(server_id=uuid4(), tag="OUTSIDE")
+                        else:
+                            copy["hostname"] = "outside.invalid"
+                        db.execute(table.insert().values(**copy))
+                        reject(lambda: stage_inventory(db, source, batch))
+                        reject(lambda: save(db))
+                        extra.rollback()
+                    with db.begin_nested() as partial:
+                        fk = (
+                            m.Audit.server_id
+                            if first.product == "operations"
+                            else m.Audit.equipment_id
+                        )
+                        key = sibling.equipment or sibling.server
+                        db.execute(m.Audit.__table__.delete().where(fk == key))
+                        db.execute(record.__table__.delete().where(record.id == key))
+                        reject(lambda: stage_inventory(db, source, batch))
+                        reject(lambda: save(db))
+                        assert db.execute(select(record.id)).all() == [
+                            (first.equipment or first.server,)
+                        ]
+                        partial.rollback()
+                assert contents(engine) == state
+                engine.dispose()
+            assert contents(source) == original
+        print(
+            "Two-creator retired inventories passed completeness, rollback, concurrent replay and restore for Operations and Hardware"
+        )
         source.dispose()
     print(
         "Disabled Operations and retired Hardware passed 18 dependency vetoes, tenant checks, concurrent replay, audit rollback and restored comparison"

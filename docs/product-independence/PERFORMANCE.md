@@ -649,3 +649,28 @@ Run `python -m scripts.independence.measure_office` with the [disposable Office 
 | Revision and format checks | 18.21 | 60.36 | 99.48 | 78.94 | 144.70 | 291.52 |
 
 The second sample overlapped local regressions. Neither sample isolates the cost of the write checks. These are list requests against 1,000 retained synthetic revisions using TestClient and loopback PostgreSQL. They exclude document rendering, large payload downloads, remote key services and production traffic. Performance remains 6/10.
+
+## Product reads with verified Domains fixtures
+
+On the first local pass at [4449f3d](https://github.com/ithute-stak/ithute/commit/4449f3daaaa7599bf853245785cf738a43b41a45), the Domains check rejected the old synthetic fixture after eight products. It had a verified status without an ownership timestamp. Preserve the original 25-record assertion. The updated fixture supplies both pieces of evidence. The separate [negative rehearsal](ISOLATED_OPERATIONS.md#domains-ownership-checks-after-restore) still checks that missing evidence hides records and blocks edits.
+
+The corrected runs below started from fresh clusters. Use `python -m scripts.independence.measure_workflows --sustained`, then repeat with `--reverse`. Each order measures 30 serial and 400 concurrent reads per product across four concurrent lanes, excluding warm-ups. Times below are milliseconds. Each peak is the slowest concurrent request in that run.
+
+| Product | Read | Forward serial p95 | Forward concurrent p95 | Forward peak | Reverse serial p95 | Reverse concurrent p95 | Reverse peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| imail | repository.scheduled | 2.70 | 10.07 | 126.73 | 2.99 | 30.02 | 71.38 |
+| office | documents/open | 12.64 | 45.42 | 138.13 | 18.58 | 122.29 | 284.91 |
+| accounting | companies | 9.49 | 31.91 | 132.90 | 8.63 | 35.45 | 122.76 |
+| business_documents | documents | 57.41 | 154.69 | 296.52 | 26.40 | 103.01 | 254.13 |
+| billing | summary | 46.60 | 117.90 | 211.48 | 11.70 | 61.33 | 174.70 |
+| hosting | usage | 64.03 | 97.97 | 195.91 | 40.45 | 88.70 | 141.70 |
+| domains | draft-ttl | 22.24 | 93.71 | 184.52 | 14.72 | 100.21 | 342.08 |
+| mail_operations | queue | 7.55 | 49.29 | 196.84 | 64.03 | 217.43 | 436.90 |
+| hardware | equipment | 15.28 | 274.62 | 745.35 | 28.76 | 165.83 | 480.02 |
+| customer_operations | application/review | 58.57 | 204.73 | 593.04 | 86.30 | 96.96 | 629.91 |
+| developer | reviews/pending | 60.29 | 114.15 | 273.41 | 23.30 | 135.36 | 457.02 |
+| identity | security/sessions | 20.00 | 99.09 | 344.32 | 17.75 | 110.42 | 288.57 |
+| security | summary | 12.15 | 49.16 | 202.41 | 20.72 | 58.71 | 108.04 |
+| operations | thresholds | 44.20 | 160.42 | 283.04 | 18.51 | 98.33 | 206.59 |
+
+All 12,040 measured reads passed. The serial peak was 166.82 ms. The two highest concurrent peaks were Hardware at 745.35 ms and Customer Operations at 629.91 ms. These samples overlapped local regression work. They exercise selected synthetic reads, including an iMail repository query and an Accounting company lookup. They exclude delivery, posting and external providers. Retain the earlier password latency exceptions and existing scores. A fast read cannot resolve an unrelated sign-in discrepancy.
