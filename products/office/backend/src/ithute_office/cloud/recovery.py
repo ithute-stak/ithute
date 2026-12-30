@@ -141,7 +141,14 @@ def frozen_library(engine, *, seal=None):
     if engine.dialect.name != "postgresql":
         raise ValueError("Dedicated PostgreSQL snapshots required")
     with engine.connect() as db, db.begin():
+        if getattr(db.connection.driver_connection, "autocommit", None) is not False:
+            raise ValueError("An explicit Office source transaction is required")
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        if not db.scalar(text("""
+            SELECT current_setting('transaction_read_only') = 'on'
+                AND current_setting('transaction_isolation') = 'repeatable read'
+        """)):
+            raise ValueError("Office evidence requires a frozen read-only snapshot")
         db.execute(text("SET LOCAL lock_timeout = '5s'"))
         db.execute(
             text("LOCK TABLE ONLY public.imail_office_versions IN ACCESS SHARE MODE")

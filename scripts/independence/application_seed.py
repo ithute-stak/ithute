@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select, text
+from .source_contract import freeze_source, require_current_target
 
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
@@ -49,7 +50,7 @@ def snapshot(source, approved: PendingV1):
         raise ValueError("Expected an approved pending application")
     approved.check()
     with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(db)
         require_source(db, APPLICATION)
         rows = db.execute(
             text("""
@@ -79,6 +80,7 @@ def snapshot(source, approved: PendingV1):
 
 def stage(db, batch, approved, *, apply=False, operator=None):
     """No approval, plan creation, trial, notification, identity change or commit."""
+    require_current_target(db)
     if not isinstance(batch, PendingV1) or batch != approved:
         raise ValueError("Expected exact approved pending application")
     batch.check()

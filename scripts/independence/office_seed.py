@@ -12,6 +12,7 @@ from ithute_office.cloud.recovery import (
     checked_versions,
     frozen_library,
 )
+from .source_contract import require_current_target
 
 
 def _validate(row, address, decrypt):
@@ -48,6 +49,7 @@ def _validate(row, address, decrypt):
 
 def stage(db, source, approved, bindings, decrypt, *, apply=False):
     """Insert a complete library or verify exact replay. Caller owns the transaction."""
+    require_current_target(db)
     seal = approved if type(approved) is SealedLibraryV1 else None
     if seal is not None:
         seal.validate()
@@ -82,6 +84,7 @@ def stage(db, source, approved, bindings, decrypt, *, apply=False):
     with frozen_library(source, seal=seal) as (origin, rows), db.begin_nested():
         if db.scalar(text("SELECT current_database()")) == origin:
             raise ValueError("Use a separately named target")
+        previous = db.scalar(text("SHOW lock_timeout"))
         db.execute(text("SET LOCAL lock_timeout = '5s'"))
         if apply:
             db.execute(
@@ -128,6 +131,9 @@ def stage(db, source, approved, bindings, decrypt, *, apply=False):
             seen += 1
         if db.scalar(total) != (seen if existing or apply else 0):
             raise ValueError("Unreconciled Office rows")
+        db.execute(
+            text("SELECT set_config('lock_timeout', :old, true)"), dict(old=previous)
+        )
     return dict(
         source=seen, matched=existing, inserted=seen if apply and not existing else 0
     )

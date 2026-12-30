@@ -129,6 +129,21 @@ def run():
             challenge(db)
             plans.stage(db, catalog, catalog.approval(), apply=True)
             assert db.scalar(count) == 0
+        # A frozen target must never mask another writer activating the organisation.
+        stale = target.execution_options(isolation_level="REPEATABLE READ")
+        with stale.begin() as db:
+            assert db.scalar(select(organisations.c.active)) is False
+            with target.begin() as other:
+                other.execute(organisations.update().values(active=True))
+            challenge(db)
+        with target.begin() as db:
+            db.execute(organisations.update().values(active=False))
+        with target.execution_options(isolation_level="AUTOCOMMIT").begin() as db:
+            challenge(db)
+        unlocked = source.execution_options(isolation_level="AUTOCOMMIT")
+        with target.begin() as db:
+            reject(lambda: stage(db, unlocked, approved, apply=True))
+
         with target.begin() as db:
             for change in (
                 dict(subscription=uuid4()),
@@ -141,9 +156,12 @@ def run():
                 dict(updated=start),
             ):
                 challenge(db, replace(approved, **change))
+            db.execute(text("SET LOCAL lock_timeout = '2s'"))
             assert stage(db, source, approved) == dict(matched=0, source=1, inserted=0)
             assert db.scalar(count) == 0
+            assert db.scalar(text("SHOW lock_timeout")) == "2s"
             assert stage(db, source, approved, apply=True)["inserted"] == 1
+            assert db.scalar(text("SHOW lock_timeout")) == "2s"
             db.rollback()
         with target.begin() as db:
             assert db.scalar(count) == 0

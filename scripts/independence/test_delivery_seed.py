@@ -126,6 +126,22 @@ def run():
         def apply(db, review=approval, reader=decrypt):
             return stage(db, source, review, reader, apply=True)
 
+        # A frozen target must never mask another writer activating the issuer.
+        stale = target.execution_options(isolation_level="REPEATABLE READ")
+        with stale.begin() as db:
+            assert db.scalar(select(organisations.c.active)) is False
+            with target.begin() as other:
+                other.execute(organisations.update().values(active=True))
+            reject(lambda: stage(db, source, approval, decrypt))
+            reject(lambda: apply(db))
+        with target.begin() as db:
+            db.execute(organisations.update().values(active=False))
+        with target.execution_options(isolation_level="AUTOCOMMIT").begin() as db:
+            reject(lambda: apply(db))
+        unlocked = source.execution_options(isolation_level="AUTOCOMMIT")
+        with target.begin() as db:
+            reject(lambda: stage(db, unlocked, approval, decrypt, apply=True))
+
         with source.begin() as db:
             reject(lambda: apply(db))
         with target.begin() as db:

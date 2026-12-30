@@ -15,6 +15,30 @@ def reject(call):
     raise AssertionError("Expected rejection")
 
 
+def check_visibility(source, target, capture, preview, apply):
+    """A concurrent activation must invalidate even a pre-existing preview."""
+    from sqlalchemy import select
+    from ithute_shared.login.organisations import organisations
+
+    stale = target.execution_options(isolation_level="REPEATABLE READ")
+    with stale.begin() as db:
+        before = list(db.scalars(select(organisations.c.active)))
+        assert before and not any(before)
+        with target.begin() as writer:
+            writer.execute(organisations.update().values(active=True))
+        reject(lambda: preview(db))
+        reject(lambda: apply(db))
+    with target.begin() as db:
+        assert all(db.scalars(select(organisations.c.active)))
+        reject(lambda: preview(db))
+        reject(lambda: apply(db))
+        db.execute(organisations.update().values(active=False))
+    with target.execution_options(isolation_level="AUTOCOMMIT").begin() as db:
+        reject(lambda: preview(db))
+        reject(lambda: apply(db))
+    reject(lambda: capture(source.execution_options(isolation_level="AUTOCOMMIT")))
+
+
 def check_provenance(db, audit, preview, apply, *, blocked_actor=None):
     """Neither a dry run nor a retry may silently accept missing evidence."""
     from sqlalchemy import select
@@ -141,6 +165,13 @@ def run():
             db.execute(
                 Account.__table__.insert(), [{"tenant_id": t} for t, _ in selected]
             )
+        check_visibility(
+            source,
+            target,
+            lambda engine: snapshot(engine, selected),
+            lambda db: stage(db, batch, selected),
+            lambda db: stage(db, batch, selected, apply=True, operator=operator),
+        )
         with target.connect() as db:
             tx = db.begin()
             reject(lambda: stage(db, batch, selected, apply=True, operator=UUID(int=0)))

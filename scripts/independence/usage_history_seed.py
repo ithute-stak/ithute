@@ -10,7 +10,7 @@ from ithute_billing.models import UsageSnapshot
 from ithute_billing.usage import Usage
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import deployment
-from .source_contract import require_keys
+from .source_contract import freeze_source, require_current_target, require_keys
 
 TABLE = UsageSnapshot.__table__
 COLUMNS = tuple("""
@@ -245,20 +245,12 @@ def stage(db, source, batch, *, apply=False):
         or source.dialect.name != "postgresql"
         or not db.engine.hide_parameters
         or not source.hide_parameters
-        or getattr(db.connection.driver_connection, "autocommit", None) is not False
     ):
         raise ValueError("Private snapshots and caller transaction required")
-    # The ownership query must see commits made before the target locks were won.
-    if db.scalar(text("SHOW transaction_isolation")) != "read committed":
-        raise ValueError("Current target visibility required after locking")
+    require_current_target(db)
     rows = batch.rows()
     with source.connect() as src, src.begin(), db.begin_nested():
-        src.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        if not src.scalar(text("""
-            SELECT current_setting('transaction_read_only')='on'
-                AND current_setting('transaction_isolation')='repeatable read'
-        """)):
-            raise ValueError("Source must be a frozen read-only snapshot")
+        freeze_source(src)
         if src.scalar(text("SELECT current_database()")) == db.scalar(
             text("SELECT current_database()")
         ):

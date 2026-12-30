@@ -42,13 +42,17 @@ def run():
         keys = [UUID(company["id"]), uuid4(), uuid4(), uuid4()]
         with source.begin() as db:
             db.execute(
-                text("""CREATE TABLE public.tenants(id uuid primary key,name varchar(150),
-                status text,approved_at timestamptz,rejected_at timestamptz)""")
+                text(
+                    """CREATE TABLE public.tenants(id uuid primary key,name varchar(150),
+                status text,approved_at timestamptz,rejected_at timestamptz)"""
+                )
             )
             for i, key in enumerate(keys + [uuid4()]):
                 db.execute(
-                    text("""INSERT INTO public.tenants VALUES (:key,:name,:status,
-                    CASE WHEN :pending THEN NULL ELSE now() END,CASE WHEN :rejected THEN now() END)"""),
+                    text(
+                        """INSERT INTO public.tenants VALUES (:key,:name,:status,
+                    CASE WHEN :pending THEN NULL ELSE now() END,CASE WHEN :rejected THEN now() END)"""
+                    ),
                     dict(
                         key=key,
                         name=company["name"] if i == 0 else f"Fixture {i}",
@@ -59,6 +63,8 @@ def run():
                 )
         reject(lambda: snapshot(source, "billing", keys + [uuid4()]))
         reject(lambda: snapshot(source, "billing", keys + keys))
+        unlocked = source.execution_options(isolation_level="AUTOCOMMIT")
+        reject(lambda: snapshot(unlocked, "billing", keys))
         for product in products:
             target = fresh("seed_" + product)
             try:
@@ -66,6 +72,10 @@ def run():
                 registry(target, product)
                 controls(target, product)
                 batch = snapshot(source, product, keys)
+                for mode in ("REPEATABLE READ", "AUTOCOMMIT"):
+                    with target.execution_options(isolation_level=mode).begin() as db:
+                        reject(lambda: stage(db, batch))
+                        reject(lambda: stage(db, batch, apply=True))
                 with target.connect() as db:
                     tx = db.begin()
                     reject(

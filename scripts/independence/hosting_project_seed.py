@@ -13,7 +13,7 @@ from ithute_hosting.projects import HostingProjectCreate
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
-from .source_contract import require_keys
+from .source_contract import freeze_source, require_current_target, require_keys
 from .target_contract import require_history_store
 
 ACTION = "seed.hosting.suspended.v1"
@@ -100,7 +100,7 @@ def snapshot(source, approved):
     approved.validate()
     expected = {"hosting_projects", "tenants", "users", "tenant_memberships", *CHILDREN}
     with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(db)
         # Only repository-defined identifiers enter this statement. Lock the
         # complete read set before inspecting the catalog or selecting any rows.
         relations = ", ".join("ONLY public." + name for name in sorted(expected))
@@ -184,6 +184,7 @@ def snapshot(source, approved):
 
 def stage(db, batch, approved, *, apply=False, operator=None):
     """Use one caller-owned transaction per reviewed project. Never commit or dispatch."""
+    require_current_target(db)
     if (
         not db.in_transaction()
         or type(apply) is not bool

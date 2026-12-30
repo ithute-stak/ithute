@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import or_, select, text
+from .source_contract import freeze_source, require_current_target
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import deployment
@@ -128,7 +129,7 @@ def snapshot(source, scope):
     """Select an entire approved thread in one read-only source snapshot."""
     scope.validate()
     with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(db)
         require_source(db, THREAD)
         ticket = db.execute(
             text("""
@@ -159,6 +160,7 @@ def snapshot(source, scope):
 
 def stage(db, batch, scope, *, apply=False, operator=None):
     """Never fill gaps in an existing thread. Reject any partial or changed target."""
+    require_current_target(db)
     if (
         not db.in_transaction()
         or type(apply) is not bool

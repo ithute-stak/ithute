@@ -11,6 +11,7 @@ from sqlalchemy import MetaData, func, inspect, or_, select, text
 from ithute_billing.catalog import LEGACY_PLAN_CODES
 from ithute_billing.models import BillingPlan
 from ithute_shared.login.storage import deployment
+from .source_contract import freeze_source, require_current_target
 
 FIELDS = tuple("""
 id code name currency monthly_price_minor annual_price_minor setup_fee_minor
@@ -178,7 +179,7 @@ def read(db, table, pairs):
 def snapshot(source, approved):
     pairs = selection(approved)
     with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(db)
         batch = CatalogV1(read(db, SOURCE, pairs))
     batch.validate()
     if tuple(row[:2] for row in batch.rows) != pairs:
@@ -196,6 +197,7 @@ def stage(db, batch, approved_digest, *, apply=False):
         or batch.approval() != approved_digest
     ):
         raise ValueError("Manifest changed since approval")
+    require_current_target(db)
     pairs = tuple(row[:2] for row in batch.rows)
     with db.begin_nested():
         if list(db.scalars(select(deployment.c.product).with_for_update())) != [

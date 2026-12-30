@@ -74,6 +74,23 @@ def run():
             return stage(db, source, manifest, reviewed, reader, apply=True)
 
         total = select(func.count()).select_from(table)
+        # Reject invalid transaction modes before exposing any ciphertext to the codec.
+        calls = []
+
+        def watched(value):
+            calls.append(True)
+            return decrypt(value)
+
+        for mode in ("REPEATABLE READ", "SERIALIZABLE", "AUTOCOMMIT"):
+            with target.execution_options(isolation_level=mode).begin() as db:
+                for write in (False, True):
+                    reject(
+                        lambda: stage(db, source, seal, bindings, watched, apply=write)
+                    )
+        with target.begin() as db:
+            unlocked = source.execution_options(isolation_level="AUTOCOMMIT")
+            reject(lambda: stage(db, unlocked, seal, bindings, watched, apply=True))
+            assert not calls and db.scalar(total) == 0
         with source.begin() as db:
             reject(lambda: apply(db))
         for change in (
@@ -88,9 +105,11 @@ def run():
                 assert db.scalar(total) == 0
                 db.rollback()
         with target.begin() as db:
+            db.execute(text("SET LOCAL lock_timeout = '2s'"))
             assert stage(db, source, approval, bindings, decrypt) == dict(
                 source=6, matched=0, inserted=0
             )
+            assert db.scalar(text("SHOW lock_timeout")) == "2s"
             for review in (
                 (),
                 bindings[:1],
@@ -111,7 +130,9 @@ def run():
             bad = LibraryV1((ordered[0], (a, b, c, n + 1)))
             reject(lambda: apply(db, manifest=bad))
             assert db.scalar(total) == 0
+            assert db.scalar(text("SHOW lock_timeout")) == "2s"
             assert apply(db) == dict(source=6, matched=0, inserted=6)
+            assert db.scalar(text("SHOW lock_timeout")) == "2s"
             db.rollback()
         with target.begin() as db:
             assert stage(db, source, seal, bindings, decrypt) == dict(

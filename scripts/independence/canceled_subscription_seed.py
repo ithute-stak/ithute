@@ -10,7 +10,7 @@ from ithute_billing.models import TenantSubscription, SubscriptionStatus
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import deployment
 from . import billing_plan_seed as plans
-from .source_contract import require_keys
+from .source_contract import freeze_source, require_current_target, require_keys
 
 TARGET = TenantSubscription.__table__
 COLUMNS = tuple("""
@@ -310,13 +310,15 @@ def stage(db, source, approved, *, apply=False):
         or not db.engine.hide_parameters
     ):
         raise ValueError("Private snapshots and explicit transaction required")
+    require_current_target(db)
     expected = approved.values()
     with source.connect() as src, src.begin(), db.begin_nested():
-        src.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(src)
         if src.scalar(text("SELECT current_database()")) == db.scalar(
             text("SELECT current_database()")
         ):
             raise ValueError("Separate snapshots required")
+        timeout = db.scalar(text("SHOW lock_timeout"))
         db.execute(text("SET LOCAL lock_timeout='5s'"))
         _check(src, approved, origin=True)
         _present(src, expected, origin=True)
@@ -326,4 +328,7 @@ def stage(db, source, approved, *, apply=False):
             db.execute(TARGET.insert().values(**expected))
             if not _present(db, expected, origin=False):
                 raise ValueError("Subscription not reconciled")
+        db.execute(
+            text("SELECT set_config('lock_timeout', :old, true)"), dict(old=timeout)
+        )
         return dict(matched=int(matched), inserted=int(apply and not matched), source=1)

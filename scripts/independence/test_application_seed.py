@@ -20,7 +20,7 @@ def run():
     from ithute_shared.login.organisations import initialize as registry, organisations
     from ithute_shared.login.storage import accounts
     from .application_seed import PendingV1, snapshot, stage
-    from .test_customer_profile_seed import check_provenance, reject
+    from .test_customer_profile_seed import check_visibility, check_provenance, reject
     from .rehearse import disposable
 
     tenant, applicant, membership, profile, operator, other = [
@@ -190,6 +190,13 @@ def run():
             ]:
                 reject(lambda: stage(db, batch, scope))
                 db.execute(insert)
+        check_visibility(
+            source,
+            target,
+            lambda engine: snapshot(engine, scope),
+            lambda db: stage(db, batch, scope),
+            lambda db: stage(db, batch, scope, apply=True, operator=operator),
+        )
         with target.connect() as db:
             tx = db.begin()
             reject(lambda: stage(db, batch, scope, apply=True, operator=UUID(int=0)))

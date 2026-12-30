@@ -8,7 +8,7 @@ from sqlalchemy import inspect, text
 
 from ithute_office.cloud.recovery import frozen_library
 from .office_hosted_seed import HostedOwnerV1, _review, stage_hosted
-from .source_contract import require_keys
+from .source_contract import freeze_source, require_current_target, require_keys
 
 
 @dataclass(frozen=True, repr=False)
@@ -117,13 +117,8 @@ def _expected(records):
 
 
 def _verify_projection(db, records):
-    db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    freeze_source(db)
     db.execute(text("SET LOCAL search_path = pg_catalog"))
-    if not db.scalar(text("""
-        SELECT current_setting('transaction_read_only')='on'
-        AND current_setting('transaction_isolation')='repeatable read'
-    """)):
-        raise ValueError("Frozen authority projection required")
     db.execute(text("""LOCK TABLE ONLY public.tenants, ONLY public.users,
         ONLY public.tenant_memberships, ONLY public.domains, ONLY public.mailboxes
         IN ACCESS SHARE MODE NOWAIT"""))
@@ -176,6 +171,7 @@ def stage_authorized(
     apply=False,
 ):
     """Verify all dependencies before decoding any title or payload. Never commit."""
+    require_current_target(db)
     if (
         type(records) is not tuple
         or not records

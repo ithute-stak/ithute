@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import or_, select, text
+from .source_contract import freeze_source, require_current_target
 from ithute_customer_operations.storage import Account, CustomerProfile, AuditLog
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import deployment
@@ -52,7 +53,7 @@ def snapshot(source, approved):
     """Read only the approved pairs from an isolated, trusted host snapshot."""
     scope = allowlist(approved)
     with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(db)
         require_source(db, PROFILE)
         rows = tuple(
             ProfileV1(*row)
@@ -78,6 +79,7 @@ def snapshot(source, approved):
 
 def stage(db, batch, approved, *, apply=False, operator=None):
     """Require explicitly approved dependencies. Never create an account or grant access."""
+    require_current_target(db)
     if (
         type(apply) is not bool
         or not db.in_transaction()

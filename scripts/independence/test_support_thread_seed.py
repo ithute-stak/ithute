@@ -20,7 +20,7 @@ def run():
     from ithute_customer_operations.desk import CustomerDesk
     from .rehearse import disposable
     from .support_thread_seed import ScopeV1, snapshot, stage
-    from .test_customer_profile_seed import check_provenance, reject
+    from .test_customer_profile_seed import check_visibility, check_provenance, reject
 
     tenant, other, ticket, user, staff, public, internal, operator = [
         uuid4() for _ in range(8)
@@ -143,6 +143,13 @@ def run():
                     )
                 )
         audit = m.AuditLog.__table__
+        check_visibility(
+            source,
+            target,
+            lambda engine: snapshot(engine, scope),
+            lambda db: stage(db, batch, scope),
+            lambda db: stage(db, batch, scope, apply=True, operator=operator),
+        )
         with target.connect() as db:
             tx = db.begin()
             reject(lambda: stage(db, batch, scope, apply=True, operator=UUID(int=0)))

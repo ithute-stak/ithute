@@ -489,20 +489,57 @@ class IdentityTests(unittest.TestCase):
             self.assertFalse(store.exists(name))
             self.assertEqual(probe.call_count, 2)
 
+    def assert_socket_denied(self, path, code, headers=None):
+        # Wait for the entire ASGI call. Closing a TestClient session on a
+        # pre-accept rejection can cancel the middleware's listener cleanup.
+        import asyncio
+        from ithute_imail.identity.sessions import current_request
+
+        request = self.client.build_request("GET", ROOT + path, headers=headers)
+        scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "scheme": "wss",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "headers": request.headers.raw,
+            "client": ("127.0.0.1", 12345),
+            "server": ("mail.example.org", 443),
+            "subprotocols": [],
+            "state": {},
+        }
+
+        async def exercise():
+            incoming = asyncio.Queue()
+            incoming.put_nowait({"type": "websocket.connect"})
+            frames = []
+
+            async def send(message):
+                frames.append((message["type"], message.get("code")))
+
+            previous = current_request.get(None)
+            pending = asyncio.all_tasks()
+            async with asyncio.timeout(5):
+                await self.app(scope, incoming.get, send)
+            self.assertIs(current_request.get(None), previous)
+            self.assertFalse(asyncio.all_tasks() - pending)
+            self.assertEqual(frames, [("websocket.close", code)])
+
+        asyncio.run(exercise())
+
     def test_socket_revocation(self):
         from fastapi import WebSocketDisconnect
 
         self.login()
         url = "wss://mail.example.org" + API + "events/ws"
         realtime = self.app.state.workers.realtime
-        with (
-            self.assertRaises(WebSocketDisconnect) as denied,
-            self.client.websocket_connect(
-                url, headers={"origin": "https://other.invalid"}
-            ),
-        ):
-            self.fail("cross origin socket accepted")
-        self.assertEqual(denied.exception.code, 4403)
+        self.assert_socket_denied(
+            API + "events/ws", 4403, {"origin": "https://other.invalid"}
+        )
+        for header in ("x-imail-account-id", "x-imail-account-request"):
+            self.assert_socket_denied(API + "events/ws", 4403, {header: "1"})
         with self.client.websocket_connect(url) as ws:
             self.assertEqual(ws.receive_json()["type"], "ready")
             realtime.publish(self.second, "wrong")
@@ -577,16 +614,7 @@ class IdentityTests(unittest.TestCase):
             asyncio.run(exercise())
 
     def test_external_socket_rejects_unknown_session(self):
-        from fastapi import WebSocketDisconnect
-
-        with (
-            self.assertRaises(WebSocketDisconnect) as denied,
-            self.client.websocket_connect(
-                "wss://mail.example.org" + API + "external/events/ws"
-            ),
-        ):
-            self.fail("external session required")
-        self.assertEqual(denied.exception.code, 4401)
+        self.assert_socket_denied(API + "external/events/ws", 4401)
 
     def test_accounting_and_supplier_scope(self):
         self.login()

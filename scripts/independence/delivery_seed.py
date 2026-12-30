@@ -14,6 +14,8 @@ from ithute_document_engine.documents import Document, KINDS
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
+from .source_contract import freeze_source, require_current_target
+
 archive, series, _, activity, _ = tables
 history = (series, archive, activity)
 
@@ -224,12 +226,11 @@ def stage(db, source, approved, decrypt, *, apply=False):
         or not db.engine.hide_parameters
     ):
         raise ValueError("Expected protected rehearsal connections and v1 approval")
+    require_current_target(db)
     approved.validate()
     count = len(approved.notes)
     with source.begin() as origin:
-        origin.execute(
-            text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        )
+        freeze_source(origin)
         if origin.scalar(text("SELECT current_database()")) == db.scalar(
             text("SELECT current_database()")
         ):

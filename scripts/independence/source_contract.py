@@ -56,3 +56,30 @@ def require_keys(db, tables, required, links):
         (*link, "id", True, 1, True) for link in links
     }:
         raise ValueError("Missing or ambiguous source parent constraint")
+
+
+def require_current_target(db):
+    """Post-lock ownership checks must see changes committed before lock acquisition."""
+    if (
+        db.dialect.name != "postgresql"
+        or not db.in_transaction()
+        or getattr(db.connection.driver_connection, "autocommit", None) is not False
+        or db.scalar(text("SHOW transaction_isolation")) != "read committed"
+    ):
+        raise ValueError("Current caller-owned target transaction required")
+
+
+def freeze_source(db):
+    """Check the actual PostgreSQL transaction before any evidence reads."""
+    if (
+        db.dialect.name != "postgresql"
+        or not db.in_transaction()
+        or getattr(db.connection.driver_connection, "autocommit", None) is not False
+    ):
+        raise ValueError("Source transaction required")
+    db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    if not db.scalar(text("""
+        SELECT current_setting('transaction_read_only')='on'
+           AND current_setting('transaction_isolation')='repeatable read'
+    """)):
+        raise ValueError("Source must be a frozen read-only snapshot")

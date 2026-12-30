@@ -439,6 +439,14 @@ A separate Billing usage fixture validated three periods, 64-bit storage, identi
 
 All 84 paired logins passed for 14 products. Tenant-specific deactivation preserved the other tenant's sessions. Both authentication modes passed all 196 audience checks with simulated SSO. Local backend suites passed 319 tests with 69 Accounting PostgreSQL and two Dovecot skips. Thirteen non-Accounting native and 14 common restore rehearsals passed.
 
+## Phase 71 · Concurrent activation during preview
+
+On the 9070d8a baseline, a suspended organisation appeared inactive to stale delivery and closed subscription previews after a second connection activated it. Both disposable reproductions failed their expected rejection checks before the fix. Preview and apply now require current target visibility and verify frozen source settings. The two rehearsals passed with the new cases, including rollback, concurrent replay and restore. The usage rehearsal passed with the same shared guard. A concurrent legacy plan insert with the same normalized code was missed during stale apply before this change. The catalog now uses the guard and the new conflict regression passed. No readiness scores changed.
+
+The same stale preview reproduced in all three Customer Operations exercises and in Hosting and Domains. A second connection activated the organisation after the first read. All five now reject both preview and apply. The directory, all eleven business exercises and the native Office restore passed locally. Office rejects an unfrozen connection before calling the decoder. Billing and Office restore the caller's lock timeout.
+
+The iMail run initially failed during TestClient cleanup after a denied handshake. The denial tests now await ASGI completion and check for one close frame, the expected code, restored request context and no pending listener. The positive socket still uses TestClient and checks revocation. Twenty repetitions of both cases passed. The iMail rerun passed 108 with two Dovecot skips. Other backend suites passed 211 with 69 Accounting database skips. Both login modes passed 196 audience checks each, including MFA when enabled. All 27 local restore exercises, ten API scope exercises, three package and fourteen architecture tests passed. Starlette still warns about TestClient's HTTP dependency.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

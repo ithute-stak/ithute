@@ -11,7 +11,7 @@ from ithute_domains.registrar import DOMAIN_RE
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts, deployment
 
-from .source_contract import require_keys
+from .source_contract import freeze_source, require_current_target, require_keys
 from .target_contract import require_history_store
 
 ACTION = "seed.domain.closed.v1"
@@ -56,7 +56,7 @@ def snapshot(source, approved):
         raise ValueError("Expected a reviewed v1 order")
     approved.validate()
     with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(db)
         db.execute(text("""
             LOCK TABLE ONLY public.domain_orders, ONLY public.tenant_memberships,
                 ONLY public.tenants, ONLY public.users IN ACCESS SHARE MODE
@@ -114,6 +114,7 @@ def snapshot(source, approved):
 
 def stage(db, batch, approved, *, apply=False, operator=None):
     """Use one caller-owned transaction per reviewed order. Never commit or dispatch."""
+    require_current_target(db)
     if (
         not db.in_transaction()
         or type(apply) is not bool

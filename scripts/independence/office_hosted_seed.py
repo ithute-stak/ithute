@@ -9,7 +9,7 @@ from sqlalchemy import inspect, text
 
 from ithute_office.cloud.recovery import SealedLibraryV1
 from .office_seed import stage
-from .source_contract import require_keys
+from .source_contract import freeze_source, require_current_target, require_keys
 
 
 @dataclass(frozen=True, repr=False)
@@ -82,12 +82,7 @@ def _checked_directory(engine, reviewed):
     if engine.dialect.name != "postgresql" or not engine.hide_parameters:
         raise ValueError("Private PostgreSQL snapshot required")
     with engine.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        if not db.scalar(text("""
-            SELECT current_setting('transaction_read_only')='on'
-               AND current_setting('transaction_isolation')='repeatable read'
-        """)):
-            raise ValueError("Expected frozen read-only directory")
+        freeze_source(db)
         db.execute(text("SET LOCAL search_path = pg_catalog"))
         db.execute(text("LOCK TABLE ONLY public.mailboxes IN ACCESS SHARE MODE NOWAIT"))
         catalog = inspect(db)
@@ -145,6 +140,7 @@ def _checked_directory(engine, reviewed):
 
 def stage_hosted(db, source, seal, approved, before, after, decrypt, *, apply=False):
     """Require both frozen mailbox projections before even a preview or replay."""
+    require_current_target(db)
     reviewed, bindings = _review(seal, approved)
     if (
         not db.in_transaction()

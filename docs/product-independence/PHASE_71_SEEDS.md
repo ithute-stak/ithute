@@ -103,6 +103,10 @@ The v1 reader pins each ordinary PostgreSQL table inside the transaction. It req
 
 The disposable test removes the source primary key and substitutes a partial target index in separate negative cases. It also exercises a padded uppercase code, row filtering, an insert rule and a trigger. The target remains unchanged on rejection. These checks supplement the 52-field comparison. They do not certify a source or approve tenant relationships.
 
+## Transaction requirements for every v1 import
+
+Use a separate, frozen source for each rehearsal, including the directory and Office owner projections. The source connection must enter a read-only REPEATABLE READ transaction and verify both settings before reading evidence. Disable driver autocommit on both sides. Use a caller-managed READ COMMITTED transaction on the disposable target. A transaction holding an earlier snapshot could report that an organisation remains inactive even after a second writer activated it. The rehearsals reject that configuration during preview and apply. The target rule applies to previews too. Recheck activation, account roles and approved identifiers in the transaction that performs the insert. Discard the preview if another writer changes ownership or a normalized code. Pause application writers throughout. These guards do not prove that separate databases share a coordinated snapshot.
+
 ## Billing unbilled usage history v1
 
 Run `python -m scripts.independence.test_usage_history_seed` explicitly with the shared and Billing backends, SQLAlchemy, psycopg and local PostgreSQL tools. Only synthetic, disposable data participates. This is an independent case for a suspended organisation with no subscriptions or financial history. Never combine it with the closed subscription example.

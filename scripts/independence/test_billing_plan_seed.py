@@ -165,6 +165,21 @@ def run():
                 assert stage(db, batch, approval, apply=True)["inserted"] == 2
                 db.rollback()
         expected = dict(zip(FIELDS, batch.rows[0], strict=True))
+        stale = target.execution_options(isolation_level="REPEATABLE READ")
+        alias = dict(expected, id=uuid4(), code=" " + expected["code"].upper())
+        with stale.begin() as db:
+            assert db.scalar(select(func.count()).select_from(TARGET)) == 0
+            with target.begin() as other:
+                other.execute(TARGET.insert().values(alias))
+            reject(lambda: stage(db, batch, approval, apply=True))
+            reject(lambda: stage(db, batch, approval))
+        with target.begin() as db:
+            assert db.scalar(select(func.count()).select_from(TARGET)) == 1
+            db.execute(TARGET.delete().where(TARGET.c.id == alias["id"]))
+        with target.execution_options(isolation_level="AUTOCOMMIT").begin() as db:
+            reject(lambda: stage(db, batch, approval, apply=True))
+        unlocked = source.execution_options(isolation_level="AUTOCOMMIT")
+        reject(lambda: snapshot(unlocked, scope))
         for change in (
             {"id": uuid4()},
             {"code": "different"},

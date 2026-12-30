@@ -22,7 +22,7 @@ def run():
     from ithute_shared.login.storage import accounts
     from .domain_order_seed import ClosedOrderV1, snapshot, stage
     from .rehearse import disposable
-    from .test_customer_profile_seed import reject
+    from .test_customer_profile_seed import check_visibility, reject
 
     tenant, user, membership, order, operator, other = [uuid4() for _ in range(6)]
     now = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -213,6 +213,13 @@ def run():
             reject(lambda: stage(db, batch, approved, apply=1, operator=operator))
             reject(lambda: stage(db, replace(batch, years=2), approved))
             assert stage(db, batch, approved) == dict(source=1, matched=0, inserted=0)
+        check_visibility(
+            source,
+            target,
+            lambda engine: snapshot(engine, approved),
+            lambda db: stage(db, batch, approved),
+            lambda db: stage(db, batch, approved, apply=True, operator=operator),
+        )
         for table in (accounts, organisations):
             with target.begin() as db:
                 db.execute(table.update().values(active=True))

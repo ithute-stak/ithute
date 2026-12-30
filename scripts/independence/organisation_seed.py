@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from uuid import UUID
 from sqlalchemy import inspect, select, text
+from .source_contract import freeze_source, require_current_target
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import deployment
 from ithute_shared.security import record
@@ -32,7 +33,7 @@ def snapshot(source, product, selected):
     ):
         raise ValueError("Expected distinct tenant UUIDs")
     with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        freeze_source(db)
         rows = tuple(
             Tenant(*row)
             for row in db.execute(
@@ -54,6 +55,7 @@ def snapshot(source, product, selected):
 
 def stage(db, batch, *, apply=False):
     """Plan by default. Apply only inside a caller-owned transaction on the target."""
+    require_current_target(db)
     if (
         type(apply) is not bool
         or not db.in_transaction()
