@@ -12,7 +12,7 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from fastapi.testclient import TestClient
-    from sqlalchemy import select
+    from sqlalchemy import select, text
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import sessionmaker
     from ithute_shared import ProductSession
@@ -127,6 +127,42 @@ def run():
                 assert reconcile(newer, db, tenant, approved) == 2
                 assert reconcile(newer, db, tenant, approved) == 0
                 transaction.rollback()
+            assert snapshot(older) == before
+
+            # Matching both sides to the same store proves nothing, even on replay.
+            with newer.begin() as db:
+                reject(db, approved)
+            with older.execution_options(isolation_level="AUTOCOMMIT").begin() as db:
+                reject(db, approved)
+            with older.begin() as db:
+                try:
+                    reconcile(newer.execution_options(isolation_level="AUTOCOMMIT"), db, tenant, approved)
+                except ValueError as exc:
+                    assert str(exc) == "Separate frozen review source required"
+                else:
+                    raise AssertionError("Source without stable snapshot accepted")
+            for relation in ("accounts", "queue_reviews", "audit"):
+                # An owner may bypass RLS. Accept neither a filtered result nor
+                # a test that passed only because the rehearsal runs as owner.
+                with older.connect() as db, db.begin() as transaction:
+                    db.execute(text(f"ALTER TABLE mail_operations.{relation} ENABLE ROW LEVEL SECURITY"))
+                    reject(db, approved)
+                    transaction.rollback()
+                with newer.begin() as db:
+                    db.execute(text(f"ALTER TABLE mail_operations.{relation} ENABLE ROW LEVEL SECURITY"))
+                with older.begin() as db:
+                    reject(db, approved)
+                with newer.begin() as db:
+                    db.execute(text(f"ALTER TABLE mail_operations.{relation} DISABLE ROW LEVEL SECURITY"))
+            for change in (
+                "ALTER TABLE mail_operations.audit DROP CONSTRAINT audit_pkey",
+                "ALTER TABLE mail_operations.queue_reviews DROP CONSTRAINT queue_reviews_tenant_id_fkey",
+                "CREATE TABLE mail_operations.extra_audit () INHERITS (mail_operations.audit)",
+            ):
+                with older.connect() as db, db.begin() as transaction:
+                    db.execute(text(change))
+                    reject(db, approved)
+                    transaction.rollback()
             assert snapshot(older) == before
 
             # Legacy request events omit the snapshot. Never use one event

@@ -14,7 +14,7 @@ from sqlalchemy import select, text
 from .storage import Account, Audit, QueueReview
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class DecisionV1:
     tenant: UUID
     snapshot: UUID
@@ -97,6 +97,59 @@ def _check(db, item):
     return bool(events)
 
 
+def _verify_history(db, *, writing):
+    # The account lock alone cannot establish complete visibility of requests
+    # or exclude concurrent direct audit inserts. Hold all three relations.
+    mode = "SHARE ROW EXCLUSIVE" if writing else "ACCESS SHARE"
+    timeout = db.scalar(text("SHOW lock_timeout"))
+    db.execute(text("SET LOCAL lock_timeout='5s'"))
+    db.execute(
+        text(
+            "LOCK TABLE ONLY mail_operations.accounts, ONLY mail_operations.audit, "
+            f"ONLY mail_operations.queue_reviews IN {mode} MODE"
+        )
+    )
+    db.execute(
+        text("SELECT set_config('lock_timeout',:original,true)"), {"original": timeout}
+    )
+    keys = db.execute(text("""
+        SELECT c.relname,
+               ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY k(num,pos)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=k.num
+                     WHERE k.pos<=i.indnkeyatts ORDER BY k.pos)
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_index i ON i.indrelid=c.oid
+        WHERE c.relnamespace='mail_operations'::regnamespace
+          AND c.relname IN ('accounts','audit','queue_reviews')
+          AND c.relkind='r' AND NOT c.relispartition AND NOT c.relrowsecurity
+          AND NOT c.relhasrules AND i.indisprimary AND i.indisvalid
+          AND i.indisready AND i.indimmediate
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhparent=c.oid OR inhrelid=c.oid)
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger WHERE tgrelid=c.oid AND NOT tgisinternal)
+    """)).all()
+    if dict(keys) != {
+        "accounts": ["tenant_id"],
+        "audit": ["id"],
+        "queue_reviews": ["tenant_id", "snapshot_id", "queue_id"],
+    }:
+        raise ValueError("Filtered or ambiguous review history")
+    links = db.execute(text("""
+        SELECT c.relname, a.attname, b.attname
+        FROM pg_catalog.pg_constraint f
+        JOIN pg_catalog.pg_class c ON c.oid=f.conrelid
+        JOIN pg_catalog.pg_attribute a ON a.attrelid=f.conrelid AND a.attnum=f.conkey[1]
+        JOIN pg_catalog.pg_attribute b ON b.attrelid=f.confrelid AND b.attnum=f.confkey[1]
+        WHERE f.contype='f' AND f.convalidated AND NOT f.condeferrable
+          AND cardinality(f.conkey)=1 AND f.confdeltype='a' AND f.confupdtype='a'
+          AND f.confrelid='mail_operations.accounts'::regclass
+          AND f.conrelid IN ('mail_operations.audit'::regclass,'mail_operations.queue_reviews'::regclass)
+        ORDER BY c.relname
+    """)).all()
+    if links != [
+        (table, "tenant_id", "tenant_id") for table in ("audit", "queue_reviews")
+    ]:
+        raise ValueError("Missing review account binding")
+
+
 def reconcile(source, target, tenant: UUID, approved: tuple[DecisionV1, ...]) -> int:
     """Use a frozen source Engine and a caller-owned target Connection transaction.
 
@@ -107,11 +160,14 @@ def reconcile(source, target, tenant: UUID, approved: tuple[DecisionV1, ...]) ->
         source.dialect.name != "postgresql"
         or target.dialect.name != "postgresql"
         or not target.in_transaction()
+        or getattr(target.connection.driver_connection, "autocommit", None) is not False
         or not isinstance(tenant, UUID)
         or not isinstance(approved, tuple)
         or not approved
     ):
-        raise ValueError("Explicit tenant, evidence and PostgreSQL transaction required")
+        raise ValueError(
+            "Explicit tenant, evidence and PostgreSQL transaction required"
+        )
     keys, audits = set(), set()
     for item in approved:
         if type(item) is not DecisionV1:
@@ -125,10 +181,21 @@ def reconcile(source, target, tenant: UUID, approved: tuple[DecisionV1, ...]) ->
     account = select(Account.tenant_id).where(Account.tenant_id == tenant)
     with source.connect() as db, db.begin():
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        if (
+            not db.scalar(text("""
+            SELECT current_setting('transaction_read_only')='on'
+               AND current_setting('transaction_isolation')='repeatable read'
+        """))
+            or db.scalar(text("SELECT current_database()"))
+            == target.scalar(text("SELECT current_database()"))
+        ):
+            raise ValueError("Separate frozen review source required")
+        _verify_history(db, writing=False)
         if db.scalar(account) != tenant or not all(_check(db, row) for row in approved):
             raise ValueError("Missing source decision")
 
     with target.begin_nested():
+        _verify_history(target, writing=True)
         if target.scalar(account.with_for_update()) != tenant:
             raise ValueError("Missing destination account")
         missing = [row.event() for row in approved if not _check(target, row)]

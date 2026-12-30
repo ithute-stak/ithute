@@ -204,3 +204,28 @@ Run `python -m scripts.independence.measure_imail` in the same disposable enviro
 In the Accounting PostgreSQL job for e8fc844 the restricted runtime portfolio took 1,136 ms to compare 205 companies. Three others lacked an active reader. Reproduce with the isolated `tests/postgres.sh` procedure. This single aggregate sample includes connection, authorisation, row visibility and journal validation. Repeat across representative volumes before setting service targets. Neither measurement includes a live network or production workload.
 
 The supporting reverse-order checks on this working tree used `python -m scripts.independence.measure_workflows --reverse` followed by `python -m scripts.independence.measure --reverse`. Each included all 14 product IDs. Across products, the observed workflow p95 ranged from 4.63 to 77.97 ms sequentially and from 35.46 to 465.08 ms with four clients. Account reads ranged from 7.05 to 24.35 ms and 27.71 to 407.60 ms respectively. Each set used 420 sequential and 560 concurrent requests. The 70 login samples gave per-product p95 values between 639.32 and 1,061.45 ms with only five observations per product. Other local tests were running. Do not compare these numbers with isolated service-level targets.
+
+## Same username in two independent tenants
+
+Run `python -m scripts.independence.measure_tenant_sessions`. Each product receives its own temporary PostgreSQL database. Two synthetic accounts use the same username and subject, different tenants and separately generated passwords. A barrier starts two logins together three times. Every token must identify the correct account and fail against the opposite tenant. Deactivating one account must revoke all three of its tokens while keeping the other account's sessions valid. Each surviving session must then fail after local sign-out.
+
+The fixture shuffles catalog order reproducibly with seed 609 and uses random credentials independent of that order. The table follows execution order. Each row contains six local login requests, including the first pair without warm-up. Other local regression work was active. No browser, live service, MFA or external identity provider is part of this timing sample.
+
+| Product | Median ms | Maximum ms | Over two seconds |
+| --- | ---: | ---: | ---: |
+| hosting | 652.60 | 871.91 | 0 |
+| hardware | 562.00 | 1124.85 | 0 |
+| domains | 732.80 | 970.63 | 0 |
+| office | 819.68 | 969.60 | 0 |
+| security | 868.93 | 1082.14 | 0 |
+| operations | 550.92 | 772.39 | 0 |
+| billing | 550.78 | 641.83 | 0 |
+| identity | 665.68 | 810.51 | 0 |
+| customer_operations | 570.80 | 628.18 | 0 |
+| business_documents | 529.60 | 897.08 | 0 |
+| accounting | 608.36 | 905.41 | 0 |
+| developer | 786.55 | 1034.20 | 0 |
+| imail | 590.76 | 728.97 | 0 |
+| mail_operations | 680.85 | 1014.14 | 0 |
+
+All 84 login attempts passed. The sample is too small to resolve prior contention flags or estimate production tail latency. Keep the earlier slower observations and password protection controls unchanged.

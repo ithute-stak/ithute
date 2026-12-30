@@ -433,6 +433,12 @@ The separate Office authority rehearsal checks five parent projections and the c
 
 Standalone overviews can page through previously hidden rows in a response. Pending responses are discarded on session changes. Four new shared widget tests cover narrow keyboard navigation, off-page inconsistencies and delayed success or expiry after switching sessions. Flutter execution requires CI. The shared Dart files parsed locally. Across the changed tree 319 backend tests passed locally with 69 Accounting cluster and two iMail Dovecot skips. The 14 common and 13 non-Accounting native restore exercises passed, as did all ten business seed rehearsals. Both authentication modes passed 196 audience comparisons, including security-enabled MFA and revocation across 14 products. The new iMail tests initially lacked a time import and expected sender validation before the existing scope check. Both were corrected and the suite passed with two Dovecot skips.
 
+## Phases 70 and 71 · Unbilled history and decision evidence
+
+A separate Billing usage fixture validated three periods, 64-bit storage, identity collisions, inactive ownership, competing writers, rollback and restore. It created no invoices, subscriptions, entitlements or payments. A new test reproduced a stale snapshot accepting a tenant activated by a concurrent writer. Both preview and apply now reject stale isolation modes. Eleven business import rehearsals passed locally. Mail Operations previously accepted the same store as both inputs. It now checks separate stores, primary keys, tenant links and visibility on both sides. Its race, rollback and offline replay checks passed.
+
+All 84 paired logins passed for 14 products. Tenant-specific deactivation preserved the other tenant's sessions. Both authentication modes passed all 196 audience checks with simulated SSO. Local backend suites passed 319 tests with 69 Accounting PostgreSQL and two Dovecot skips. Thirteen non-Accounting native and 14 common restore rehearsals passed.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
