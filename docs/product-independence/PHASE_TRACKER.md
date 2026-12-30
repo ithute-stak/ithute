@@ -613,6 +613,12 @@ Domains previously fetched full order and claim lists and loaded zone contents t
 
 An expired trial allowed a metered mailbox 30 days past the end of its stored period. The policy now checks the trial interval before allowing either included or metered capacity. The status and dates remain unchanged. The shared host adapter consumes the same decision function. Seven local unit tests passed, including a UTC boundary after a SQLite reload and the distinct past-due grace rule. The initial PostgreSQL test compared the race helper's list with a tuple. After correcting that assertion, both readers denied all nine resources and returned unchanged tenant summaries. The native five-table restore confirmed the start, expiry and current-time results again. No checkout, renewal, communications or real financial activity. Verify the new code in CI and keep independent approval of historical terms and dates open.
 
+### Billing trial review during meter outages
+
+The preceding draft head `3d57b7f6451c11888f7ba41f6b12bce3192e9130` passed 16 workflows and all 20 Product architecture jobs. This increment reuses the entitlement time rule in a tenant-scoped trial read. The signed-in panel shows UTC boundaries, distinguishes absent and non-trial subscriptions and clears stale information before a retry. No changes to payment grace, enrolment, provider configuration or historical scores.
+
+Nine local Billing tests passed. Concurrent reads with the meter unavailable, foreign-tenant rejection and native restore (five tables, 20 fixture rows) passed on disposable PostgreSQL. The separate signed-in exercise passed with MFA both enabled and disabled. Verify the new Flutter cases and full regressions against this change's own SHA. Operator assistive-technology validation and independent plan administration remain open.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

@@ -52,6 +52,17 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None) -> 
         with sessions() as db:
             return service.billing_summary(db, tenant)
 
+    @app.get(prefix + "/trial-review")
+    def trial_review(tenant=Depends(authorize)):
+        with sessions() as db:
+            try:
+                return service.trial_review(db, tenant)
+            except (ValueError, LookupError, OverflowError):
+                raise HTTPException(
+                    409, "Trial history requires reconciliation",
+                    headers={"Cache-Control": "private, no-store"},
+                ) from None
+
     @app.get(prefix + "/plan-comparison")
     def compare(tenant=Depends(authorize)):
         """One tenant reading across the public catalog. Never issue an entitlement."""

@@ -110,6 +110,7 @@ def run():
             "payments",
             "entitlements/mailbox",
             "plan-comparison",
+            "trial-review",
         ):
             assert get(route, "viewer").status_code == 403
             assert get(route, "other").status_code == 403
@@ -221,11 +222,14 @@ def run():
             assert len(get(route).json()["items"]) == 1
             assert get(route, "other", other).json()["items"] == []
         assert get("summary", "other", other).json()["subscription"] is None
+        assert get("trial-review", "other", other).json()["state"] == "missing"
+        assert get("trial-review").json()["state"] == "not_trial"
         assert get("summary").json()["subscription"]["status"] == "active"
         with sessions() as db:
             trial_plan = db.scalar(select(BillingPlan).where(BillingPlan.code == "starter"))
             service.assign_subscription(db, other, trial_plan, SubscriptionStatus.trialing)
         assert get("entitlements/storage", "other", other).json()["allowed"] is True
+        assert get("trial-review", "other", other).json()["state"] == "open"
         clock = datetime.now(timezone.utc)
         with sessions.begin() as db:
             trial = service.get_subscription(db, other)
@@ -244,6 +248,26 @@ def run():
             return get("summary", "other", other).json()
 
         assert race(check_expired) == [saved, saved]
+        failure = "timeout"
+        assert get("summary", "other", other).status_code == 503
+
+        def read_trial():
+            reply = get("trial-review", "other", other)
+            assert reply.status_code == 200 and "no-store" in reply.headers["cache-control"]
+            data = reply.json()
+            assert datetime.fromisoformat(data.pop("checked")) >= clock
+            return data
+
+        expected = dict(
+            tenant_id=str(other), state="expired",
+            start=(clock - timedelta(days=2)).isoformat(timespec="microseconds"),
+            end=(clock - timedelta(days=1)).isoformat(timespec="microseconds"),
+        )
+        assert race(read_trial) == [expected, expected]
+        assert get("trial-review", "reader", other).status_code == 403
+        failure = None
+        assert get("summary", "other", other).json() == saved
+        print("Tenant trial review survived meter outage without granting access")
         assert get("summary").json() == baseline
         assert get("entitlements/storage", "reader", other).status_code == 403
         for route in ("invoices", "payments"):

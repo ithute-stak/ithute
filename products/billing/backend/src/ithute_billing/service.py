@@ -17,6 +17,17 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def _trial_state(start, end, checked):
+    if not isinstance(start, datetime) or not isinstance(end, datetime):
+        return "invalid"
+    start, end, checked = _utc(start), _utc(end), _utc(checked)
+    if start >= end:
+        return "invalid"
+    if checked < start:
+        return "scheduled"
+    return "open" if checked < end else "expired"
+
+
 class Billing:
     """The composition root supplies usage readings and, optionally, legacy mappings."""
 
@@ -131,6 +142,33 @@ class Billing:
         db.refresh(subscription)
         return subscription
 
+    def trial_review(self, db: Session, tenant_id: UUID, *, now: datetime | None = None) -> dict:
+        """Return only local period evidence, without consulting usage or issuing access."""
+        model = self.models.TenantSubscription
+        rows = db.execute(
+            select(model.status, model.current_period_start, model.current_period_end)
+            .where(model.tenant_id == tenant_id)
+            .limit(2)
+        ).all()
+        if len(rows) > 1:
+            raise ValueError("Conflicting subscription periods")
+        checked = _utc(now or datetime.now(timezone.utc))
+        result = dict(
+            tenant_id=str(tenant_id), checked=checked.isoformat(timespec="microseconds"),
+            state="not_trial" if rows else "missing", start=None, end=None,
+        )
+        if not rows or rows[0].status != self.models.SubscriptionStatus.trialing:
+            return result
+        _, start, end = rows[0]
+        state = _trial_state(start, end, checked)
+        if state == "invalid":
+            raise ValueError("Invalid trial period")
+        result.update(
+            state=state, start=_utc(start).isoformat(timespec="microseconds"),
+            end=_utc(end).isoformat(timespec="microseconds"),
+        )
+        return result
+
     def entitlement_decision(
         self,
         db: Session,
@@ -166,11 +204,7 @@ class Billing:
             }
         if subscription.status == self.models.SubscriptionStatus.trialing:
             start, end = subscription.current_period_start, subscription.current_period_end
-            if (
-                not isinstance(start, datetime)
-                or not isinstance(end, datetime)
-                or not _utc(start) <= _utc(now) < _utc(end)
-            ):
+            if _trial_state(start, end, now) != "open":
                 return {
                     "allowed": False,
                     "reason": "Trial is outside its subscription period",

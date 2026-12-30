@@ -1,6 +1,6 @@
 # Next actions on draft PR #609
 
-1. Verify 16 workflows and 20 architecture jobs on the exact draft commit. Check all seven Billing backend cases, the concurrent expired trial checks and host compatibility. Repeat `python -m scripts.independence.rehearse --native billing` independently of CI. Keep the configured trial window and payment grace rule separate. No real plan changes, invoicing, checkout or provider calls. Next review the signed-in trial status workflow and independent plan administration. Follow up on the Billing reverse-order timing and Customer Operations forward-order timing before making performance claims.
+1. Verify 16 workflows and 20 architecture jobs on the exact draft commit, including the Billing trial review, Flutter keyboard and refresh tests, concurrency and host compatibility. Repeat `python -m scripts.independence.test_trial_session` separately with the meter offline. Review remaining source mappings and operator workflows on the next product in the evidence matrix. Keep plan administration, reverse-order Billing timing and forward-order Customer Operations timing open. Leave checkout and external actions disabled.
 
    Repeat `python -m scripts.independence.test_domain_review` and `python -m scripts.independence.test_domain_order_seed` separately. Keep historical ownership and issuer evidence separate from synthetic records.
 

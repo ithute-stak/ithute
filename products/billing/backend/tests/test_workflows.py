@@ -142,6 +142,47 @@ class Workflows(unittest.TestCase):
         self.db.commit()
         self.assertFalse(allowed())
 
+    def test_trial_review_matches_entitlement_boundaries_without_metering(self):
+        start = datetime(2026, 12, 1, 2, tzinfo=timezone(timedelta(hours=2)))
+        end = start + timedelta(weeks=1)
+        tick = timedelta(microseconds=1)
+        self.sub.status = SubscriptionStatus.trialing
+        self.sub.current_period_start = start.astimezone(timezone.utc)
+        self.sub.current_period_end = end.astimezone(timezone.utc)
+        self.sub.provider_customer_id = "fixture-private"
+        self.db.commit()
+        for when, expected in (
+            (start - tick, "scheduled"), (start, "open"), (end - tick, "open"),
+            (end, "expired"), (end + tick, "expired"),
+        ):
+            reads = self.reads
+            result = self.service.trial_review(self.db, self.tenant, now=when)
+            self.assertEqual(result, dict(
+                tenant_id=str(self.tenant), state=expected,
+                checked=when.astimezone(timezone.utc).isoformat(timespec="microseconds"),
+                start="2026-12-01T00:00:00.000000+00:00",
+                end="2026-12-08T00:00:00.000000+00:00",
+            ))
+            self.assertEqual(self.reads, reads)
+            decision = self.service.entitlement_decision(self.db, self.tenant, "storage", now=when)
+            self.assertEqual(decision["allowed"], expected == "open")
+
+    def test_trial_review_never_borrows_another_period(self):
+        when = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        foreign = uuid4()
+        empty = dict(checked=when.isoformat(timespec="microseconds"), start=None, end=None)
+        self.assertEqual(self.service.trial_review(self.db, foreign, now=when),
+                         dict(empty, tenant_id=str(foreign), state="missing"))
+        for status in (SubscriptionStatus.active, SubscriptionStatus.canceled, SubscriptionStatus.past_due):
+            self.sub.status = status
+            self.assertEqual(self.service.trial_review(self.db, self.tenant, now=when),
+                             dict(empty, tenant_id=str(self.tenant), state="not_trial"))
+        self.sub.status = SubscriptionStatus.trialing
+        self.sub.current_period_end = self.sub.current_period_start
+        with self.assertRaises(ValueError):
+            self.service.trial_review(self.db, self.tenant, now=when)
+        self.assertEqual(self.reads, 0)
+
     def test_record_only_payment(self):
         bill = self.invoice()
 

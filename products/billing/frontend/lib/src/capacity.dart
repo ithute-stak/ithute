@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 import 'comparison.dart';
+import 'trial.dart';
 
 Widget capacityPanel(ProductRead read) => Column(
   crossAxisAlignment: CrossAxisAlignment.stretch,
-  children: [CapacityPanel(read: read), PlanComparison(read: read)],
+  children: [TrialPanel(read: read), CapacityPanel(read: read), PlanComparison(read: read)],
 );
 
 class CapacityPanel extends StatefulWidget {
@@ -70,6 +71,8 @@ class _CapacityPanelState extends State<CapacityPanel> {
               : 'Within the current plan.')
           : switch (reason) {
               'No active subscription' => 'No active subscription.',
+              'Trial is outside its subscription period' =>
+                'Outside the trial period. Check trial dates before adding resources.',
               'Payment grace period has expired' => 'The payment grace period has expired.',
               'Subscription is canceled' => 'The subscription is cancelled.',
               'Billing plan is unavailable' => 'Billing plan unavailable.',

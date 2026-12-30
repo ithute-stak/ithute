@@ -54,3 +54,9 @@ and checks tenant access with synthetic data. Use a fresh database per run.
 Billing checks the stored subscription period before allowing any new resource for a trial, including a metered overage. The start instant is included and the end instant is excluded. Missing or reversed bounds deny eligibility. PostgreSQL provides timezone-aware timestamps. The SQLite fixture reads the UTC values written by Billing without timezone metadata. A payment grace period applies only to past-due subscriptions. Expiry checks do not change subscription status, remove existing resources, generate invoices or start a renewal.
 
 Use the entitlement endpoint for a decision. The usage comparison and the stored subscription status alone cannot establish eligibility. The host adapter also uses this policy. Before any future rollout, reconcile trial dates and timezones with independently approved terms. Never extend a trial by rewriting its dates to pass a check.
+
+### Review trial dates
+
+Sign in with a licensed Billing account with `billing.read`. In **Trial period**, choose **Check trial dates**. The workspace shows the last check in UTC and, for trials, the inclusive start and exclusive end. It clears the previous answer on refresh. The dates can be checked even when the usage meter is down. An open trial alone does not guarantee capacity. Use **Check capacity** for the resource you intend to add.
+
+The read-only `GET /api/v1/billing/tenants/{tenant_id}/trial-review` returns the tenant ID, checked time, state and nullable start and end. A missing subscription and a non-trial have distinct states without dates. A conflict needs reconciliation by a billing administrator. This endpoint never changes a plan, extends a trial or contacts a payment provider.
