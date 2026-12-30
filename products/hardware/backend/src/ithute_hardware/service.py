@@ -51,8 +51,13 @@ class Hardware:
             raise HTTPException(404, "Equipment source unavailable")
         return row
 
+    def verify_equipment(self, row):
+        """Only accept the same directory binding the owner registered."""
+        if self.binding(row.tenant_id, row.server_id).name != row.name:
+            raise HTTPException(409, "Equipment directory changed")
+
     def collect(self, db, row):
-        self.binding(row.tenant_id, row.server_id)
+        self.verify_equipment(row)
         try:
             value = self.observe(row.tenant_id, row.server_id)
         except OSError:
@@ -63,6 +68,9 @@ class Hardware:
             value.agent_id,
         ) != (row.tenant_id, row.server_id, str(row.server_id)):
             raise HTTPException(403, "Unverified equipment source")
+        # The observation adapter can take time. A reassignment during the
+        # call must not attach an otherwise valid reading to the old asset.
+        self.verify_equipment(row)
         now = int(time())
         if (
             type(value.issued) is not int

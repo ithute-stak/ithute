@@ -128,6 +128,28 @@ def run():
                     == 403
                 )
                 assert client.get(status, headers=viewer).json()["status"] == "open"
+                # Even direct routes must refuse stale authority. The separate
+                # reader can still see the last committed incident during outage.
+                online = False
+                before = client.get(item, headers=viewer).json()
+                for response in (
+                    client.post(item + "/collect", headers=owner),
+                    client.put(
+                        item + "/maintenance",
+                        json={"until": int(time()) + 120},
+                        headers=owner,
+                    ),
+                    client.post(
+                        status.removesuffix("/status") + "/acknowledge", headers=owner
+                    ),
+                    client.post(item + "/retire", headers=owner),
+                ):
+                    assert response.status_code == 503
+                    assert "synthetic directory" not in response.text
+                assert client.get(item, headers=viewer).json() == before
+                assert client.get(status, headers=viewer).json()["status"] == "open"
+                assert samples == [server]
+                online = True
                 assert (
                     client.post(incident, json=preview, headers=owner).status_code
                     == 200
@@ -168,7 +190,7 @@ def run():
         finally:
             db.dispose()
     print(
-        "Hardware reader, manager, licence withdrawal, offline status and separate sign-out passed"
+        "Hardware reader, manager, licence withdrawal, offline write refusal, status and separate sign-out passed"
     )
 
 

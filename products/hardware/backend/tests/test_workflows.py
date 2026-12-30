@@ -42,6 +42,7 @@ class Workflows(unittest.TestCase):
                 int(time()) + 120,
             )
 
+        self.verify = verify
         self.binding = Binding(self.tenant, self.server, "test")
         self.sample = VerifiedReading(
             self.tenant,
@@ -86,6 +87,71 @@ class Workflows(unittest.TestCase):
         self.assertEqual(self.client.post(self.collect).status_code, 403)
         self.rights.remove("platform.owner")
         self.assertEqual(self.client.get(self.item).status_code, 403)
+
+    def test_reassigned_equipment_refuses_writes_but_keeps_history(self):
+        valid = self.binding
+        self.binding = replace(valid, name="Reassigned")
+        self.assertEqual(self.client.post(self.item + "/retire").status_code, 409)
+        self.assertEqual(self.client.post(self.collect).status_code, 409)
+        self.binding = valid
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        detail = self.client.get(self.item).json()
+        (incident,) = detail["incidents"]
+        url = self.item + "/incidents/" + incident["id"]
+        until = int(time()) + 300
+        window = dict(
+            equipment_id=detail["id"],
+            server_id=detail["server_id"],
+            tag=detail["tag"],
+            previous=None,
+            until=until,
+        )
+        for self.binding, code in (
+            (replace(valid, tenant_id=self.other), 404),
+            (replace(valid, server_id=uuid4()), 404),
+            (replace(valid, name="Reassigned"), 409),
+            (None, 404),
+        ):
+            for reply in (
+                self.client.post(url + "/acknowledge"),
+                self.client.put(self.item + "/maintenance", json={"until": until}),
+                self.client.post(self.base + "/maintenance", json=window),
+                self.client.post(self.collect),
+            ):
+                self.assertEqual(reply.status_code, code)
+            self.assertEqual(self.client.get(self.item).json(), detail)
+            self.assertEqual(self.client.get(url + "/status").json()["status"], "open")
+        with self.sessions() as db:
+            self.assertEqual(
+                sorted(db.scalars(select(Audit.action))), ["collect", "register"]
+            )
+        self.binding = valid
+        self.assertEqual(self.client.post(url + "/acknowledge").status_code, 200)
+
+    def test_reassignment_during_observation_discards_the_sample(self):
+        original = self.binding
+        requests = []
+
+        def observe(*args):
+            requests.append(args)
+            self.binding = replace(original, name="Reassigned")
+            return self.sample
+
+        service = Hardware(self.sessions, lambda *_: self.binding, observe)
+        with TestClient(
+            create_app(verify=self.verify, service=service),
+            headers={"Authorization": f"Bearer {self.tenant}"},
+        ) as client:
+            self.assertEqual(client.post(self.collect).status_code, 409)
+            self.assertEqual(client.post(self.collect).status_code, 409)
+        self.assertEqual(requests, [(self.tenant, self.server)])
+        before = self.client.get(self.item).json()
+        self.assertEqual(before["readings"], [])
+        self.assertEqual(before["incidents"], [])
+        with self.sessions() as db:
+            self.assertEqual(list(db.scalars(select(Audit.action))), ["register"])
+        self.binding = original
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
 
     def test_bad_evidence(self):
         original = self.sample

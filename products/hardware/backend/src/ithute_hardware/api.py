@@ -255,6 +255,7 @@ def install(app, access, service):
     @app.post(item + "/incidents/{incident_id}/acknowledge")
     def acknowledge(equipment_id: UUID, incident_id: UUID, scope=manage):
         row = equipment(scope, equipment_id, True)
+        service.verify_equipment(row)
         incident = open_incident(scope[0], row)
         if not incident or incident.id != incident_id or incident.acknowledged_by:
             raise HTTPException(409, "Open unacknowledged incident required")
@@ -265,6 +266,7 @@ def install(app, access, service):
     @app.put(item + "/maintenance")
     def maintenance(equipment_id: UUID, payload: Maintenance, scope=manage):
         row = equipment(scope, equipment_id, True)
+        service.verify_equipment(row)
         if payload.until is not None and not int(time()) < payload.until <= 2147483647:
             raise HTTPException(422, "Invalid maintenance deadline")
         row.maintenance_until = payload.until
@@ -326,8 +328,7 @@ def install(app, access, service):
             or alert.opened < 1
         ):
             raise HTTPException(409, "One open unacknowledged incident required")
-        if service.binding(tenant, row.server_id).name != row.name:
-            raise HTTPException(409, "Equipment directory changed")
+        service.verify_equipment(row)
         return (
             row,
             alert,
@@ -382,8 +383,7 @@ def install(app, access, service):
             raise HTTPException(409, "Equipment unavailable for retirement")
         if open_incident(db, row):
             raise HTTPException(409, "Open incident")
-        if service.binding(tenant, row.server_id).name != row.name:
-            raise HTTPException(409, "Equipment directory changed")
+        service.verify_equipment(row)
         return row, Retirement(
             tenant_id=tenant,
             equipment_id=row.id,
@@ -413,6 +413,7 @@ def install(app, access, service):
     @app.post(item + "/retire")
     def retire(equipment_id: UUID, scope=manage):
         row = equipment(scope, equipment_id, True)
+        service.verify_equipment(row)
         if open_incident(scope[0], row):
             raise HTTPException(409, "Open incident")
         row.retired = True

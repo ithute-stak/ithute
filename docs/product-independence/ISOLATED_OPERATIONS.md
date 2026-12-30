@@ -559,3 +559,11 @@ python -m scripts.independence.test_queue_recovery
 Check the requester, action and recorded instant against the matching audit. The batch fixture includes 32 entries, another tenant and a reused ID at a different instant. A missing, conflicting or duplicate event and two snapshots claiming the same request must each stop the affected operation. An orphaned decision must not acquire a new request. On PostgreSQL, both reviewers must get conflicts with no new decision while the creator disagrees. With intact evidence, concurrent approvals return the same saved outcome.
 
 The isolated session repeat measured 40 reads with four concurrent readers of one saved review. Median latency was 117.31 ms, p95 was 263.67 ms and the maximum was 276.53 ms. This small local sample does not settle the earlier login contention finding. Verify the distinct-source recovery test independently, including rollback, replay and lost responses with the adapter unavailable. A local review never dispatches a retry or deletion.
+
+## Hardware directory changes
+
+Run the Hardware backend tests, `scripts/regression/hardware.py` against a newly created loopback `hardware_tmp` and `python -m scripts.independence.test_hardware_session` with the shared and Hardware packages installed. Only use the generated inventory and injected adapters. Run `python -m scripts.independence.test_asset_seed` separately with Operations installed to verify the existing inactive inventory rehearsal.
+
+Keep the tenant and server IDs unchanged and change the name returned by the synthetic directory. Confirm that collection, maintenance, acknowledgement and retirement refuse the change. Repeat with a wrong tenant, unavailable directory and changed binding during observation. A failed observation must leave readings, incident state, suppression and audit history unchanged. After the original binding returns, the valid unconsumed sample can be collected. A separately signed-in reader must still see the stored incident during an outage. Verify licence withdrawal, concurrent writes and sign-out independently.
+
+These checks use a bounded local lookup before and after collection. They cannot lock an external directory or attest to physical device ownership. Keep site evidence, agent authenticity and ordered historical snapshots separate from this exercise.

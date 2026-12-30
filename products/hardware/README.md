@@ -42,3 +42,9 @@ Reviewed incident and retirement confirmations recheck hardware.read against the
 In the independent client, enter the tag and select **Review retirement**. Check the equipment and server IDs, then cancel or confirm. The server keeps running. Retirement stops new readings and changes to this asset. It preserves existing readings and incident history. If no matching audit receipt arrives, inspect inventory before retrying.
 
 The sibling resource `/api/v1/hardware/tenants/{tenant_id}/retirement` accepts GET with a canonical uppercase tag and POST with the unchanged preview. Use platform.owner with hardware.read for preview and both hardware.read and hardware.manage for confirmation. Both steps verify the current directory binding. Active maintenance and unresolved incidents block this workflow. A new audit event invalidates review even after maintenance is cleared. The existing equipment retire endpoint remains compatible and does not enforce the new preview protocol.
+
+## Directory changes during collection
+
+The standalone product compares the registered tenant, server ID and name with the directory before accepting a change. Collection repeats that check after observation to catch reassignment while waiting for the adapter. A changed name requires reconciliation, even when it may be a legitimate rename. No reading or incident change is saved in that case.
+
+If the directory is unavailable, inspect stored history and incident status with read access. Leave the existing maintenance window and incident unchanged. Reconcile the equipment with an independently approved inventory before retrying the operation. Do not edit the saved name or substitute another server to clear a conflict. The check cannot establish physical site ownership or distinguish a replacement with identical identifiers and name. See the [isolated checks](../../docs/product-independence/ISOLATED_OPERATIONS.md#hardware-directory-changes).

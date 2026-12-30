@@ -133,6 +133,7 @@ def run():
         for source, expected in [
             (ConnectionError("fixture endpoint"), 503),
             (Binding(uuid4(), server, "Wrong tenant"), 404),
+            (Binding(tenant, server, "Reassigned"), 409),
         ]:
             response = client.post(collect, headers=headers)
             assert (
@@ -159,6 +160,33 @@ def run():
         previous=None,
         until=int(time()) + 180,
     )
+    # Directory mismatch must block both maintenance paths and the direct
+    # acknowledgement before any change can hide an active alert.
+    with sessions() as db:
+        current = db.scalars(select(Incident)).one()
+        incident_id = str(current.id)
+    with TestClient(app, headers=headers) as client:
+        item = url + "/" + row["id"]
+        alert_url = item + "/incidents/" + incident_id
+        for source, expected in (
+            (TimeoutError("private directory"), 503),
+            (Binding(uuid4(), server, "Wrong tenant"), 404),
+            (Binding(tenant, server, "Reassigned"), 409),
+        ):
+            for response in (
+                client.post(url + "/maintenance", json=window),
+                client.put(item + "/maintenance", json={"until": window["until"]}),
+                client.post(alert_url + "/acknowledge"),
+            ):
+                assert response.status_code == expected
+                assert "private directory" not in response.text
+            assert client.get(alert_url + "/status").json()["status"] == "open"
+    with sessions() as db:
+        incident = db.scalars(select(Incident)).one()
+        assert not incident.suppressed and incident.acknowledged_by is None
+        assert sorted(db.scalars(select(Audit.action))) == ["collect", "register"]
+    print("Hardware mismatched directory prevented writes and preserved incident evidence")
+    source = Binding(tenant, server, "Synthetic")
     result = race(url + "/maintenance", 200, json=window)
     assert result["until"] == window["until"] and result["equipment_id"] == row["id"]
     with sessions() as db:
@@ -225,6 +253,7 @@ def run():
         proposed = client.get(review + "?tag=TEST").json()
         assert proposed["revision"] == 6
         source = TimeoutError("fixture directory")
+        assert client.post(item + "/retire").status_code == 503
         failure = client.post(review, json=proposed)
         assert failure.status_code == 503 and "fixture directory" not in failure.text
         source = Binding(tenant, server, "Synthetic")
