@@ -12,6 +12,16 @@ void main() {
     expect(find.text('Domains'), findsOneWidget);
   });
 
+  const order = {
+    'id': '38272e2b-0944-468f-bde4-7e8153e05f84', 'operation': 'register',
+    'status': 'completed', 'created': '2026-12-01', 'years': 1,
+  };
+  const summary = <String, dynamic>{
+    'tenant_id': 'a003ac9a-304d-4622-9b1d-22eb7bf48b23',
+    'name': 'example.invalid', 'total': 1, 'items': [order],
+    'claim': null, 'draft': null,
+  };
+
   testWidgets('registrar completion never substitutes for a verified claim', (tester) async {
     var verified = false;
     var revision = 3;
@@ -19,19 +29,12 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(
       body: SingleChildScrollView(child: orderPanel((path, query) async {
         reads.add(path.join('/'));
-        return switch (path.join('/')) {
-          'orders' => {'items': [
-            {'domain_name': 'example.invalid', 'operation': 'register', 'status': 'completed',
-             'id': 'order', 'response': 'hidden-detail'},
-          ]},
-          'claims' => {'items': [
-            {'id': 'claim', 'name': 'example.invalid', 'dns_mode': 'platform', 'revision': 3,
-             'status': verified ? 'verified' : 'pending_verification'},
-          ]},
-          'claims/claim/zone' => {
-            'revision': revision, 'published': false, 'rrsets': [{'value': 'hidden-record'}],
-          },
-          _ => throw StateError('Unexpected read'),
+        expect(query, {'name': 'example.invalid'});
+        return {
+          ...summary,
+          'claim': {'dns_mode': 'platform', 'revision': 3,
+            'status': verified ? 'verified' : 'pending_verification'},
+          'draft': verified ? {'revision': revision, 'published': false, 'count': 1} : null,
         };
       })),
     )));
@@ -45,17 +48,77 @@ void main() {
     expect(reads, isEmpty);
     await tester.enterText(find.byType(TextField), 'Example.Invalid.');
     await check();
-    expect(reads, ['orders', 'claims']);
+    expect(reads, ['order-review']);
     expect(find.textContaining('Registration · completed'), findsOneWidget);
     expect(find.textContaining('Ownership unverified'), findsOneWidget);
     verified = true;
     await check();
-    expect(reads.last, 'claims/claim/zone');
+    expect(reads, ['order-review', 'order-review']);
     expect(find.textContaining('Unpublished draft · revision 3'), findsOneWidget);
     revision = 4;
     await check();
     expect(find.textContaining('Inconsistent records'), findsOneWidget);
     expect(find.textContaining('Domain ownership verified'), findsNothing);
+  });
+
+  testWidgets('reject inconsistent history or private fields without showing stale results', (tester) async {
+    final invalid = [
+      {...summary, 'name': 'foreign.invalid'},
+      {...summary, 'total': 2},
+      {...summary, 'total': 2, 'items': [order, order]},
+      {...summary, 'items': [{...order, 'response': 'hidden-detail'}]},
+      {...summary, 'items': [{...order, 'created': '2026-02-31'}]},
+      {...summary, 'items': [{...order, 'years': 1.0}]},
+      {...summary, 'draft': {'rrsets': ['hidden-record']}},
+      {...summary, 'claim': {'status': 'verified', 'dns_mode': 'platform', 'revision': 1}},
+    ];
+    var reads = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: orderPanel((path, query) async {
+        expect(path, ['order-review']);
+        return reads++ == 0 ? summary : invalid[reads - 2];
+      })),
+    )));
+    await tester.enterText(find.byType(TextField), 'example.invalid');
+    await tester.tap(find.text('Check domain order'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Registration · completed'), findsOneWidget);
+    for (var i = 0; i < invalid.length; i++) {
+      await tester.tap(find.text('Check domain order'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Inconsistent records'), findsOneWidget);
+      expect(find.textContaining('hidden-'), findsNothing);
+      expect(find.textContaining('Registration · completed'), findsNothing);
+      expect(find.textContaining('Domain ownership verified'), findsNothing);
+    }
+    expect(reads, invalid.length + 1);
+  });
+
+  testWidgets('narrow keyboard lookup shows only the newest eight local orders', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var reads = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: orderPanel((path, query) async {
+        reads++;
+        expect(path, ['order-review']);
+        expect(query, {'name': 'example.invalid'});
+        return {
+          ...summary, 'total': 10, 'items': [
+            for (var n = 8; n > 0; n--)
+              {...order, 'id': '38272e2b-0944-468f-bde4-7e8153e05f8$n', 'created': '2026-12-0$n'},
+          ],
+        };
+      })),
+    )));
+    await tester.enterText(find.byType(TextField), 'Example.Invalid.');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    expect(find.textContaining('Showing the latest 8 of 10 orders.'), findsOneWidget);
+    expect(find.textContaining('2026-12-08 UTC · 1 year'), findsOneWidget);
+    expect(find.textContaining('Ownership unverified'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('provider errors remove stale domain results', (tester) async {

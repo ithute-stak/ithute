@@ -299,6 +299,91 @@ class Workflow(TestCase):
             ],
         )
 
+    def test_order_review_is_scoped_bounded_and_does_not_infer_ownership(self):
+        from datetime import datetime, timezone
+        from ithute_domains.storage import DomainOrder
+
+        path = self.prefix + "/order-review"
+        params = {"name": "example.invalid"}
+        self.assertEqual(self.client.get(path, params=params).json(), {
+            "tenant_id": str(self.first), "name": params["name"],
+            "items": [], "total": 0, "claim": None, "draft": None,
+        })
+        for invalid in ("../bad", "example.invalid.", "Example.invalid", "bad..invalid"):
+            self.assertEqual(self.client.get(path, params={"name": invalid}).status_code, 422)
+        for token in ("manage-only", "other"):
+            self.assertEqual(self.client.get(
+                path, params=params, headers={"Authorization": "Bearer " + token}
+            ).status_code, 403)
+        stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with self.sessions.begin() as db:
+            for number in range(1, 13):
+                db.add(DomainOrder(
+                    id=UUID(int=number), tenant_id=self.second if number == 12 else self.first,
+                    domain_name="other.invalid" if number == 11 else params["name"],
+                    operation="register", years=1, provider="private",
+                    provider_order_id="private_ref", response_json="private-data",
+                    status="completed", created_by_user_id=uuid4(), created_at=stamp,
+                ))
+        result = self.client.get(path, params=params, headers={"Authorization": "Bearer viewer"})
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertNotIn("private", result.text)
+        data = result.json()
+        self.assertIsNone(data["claim"])
+        self.assertIsNone(data["draft"])
+        self.assertEqual(data["total"], 10)
+        self.assertEqual(data["items"], [
+            dict(id=str(UUID(int=n)), operation="register", status="completed",
+                 years=1, created="2026-01-01")
+            for n in range(10, 2, -1)
+        ])
+        self.assertEqual(self.client.get(path, params=params).json(), data)
+        # Invalid history outside the first eight must also block a partial summary.
+        with self.sessions.begin() as db:
+            db.get(DomainOrder, UUID(int=1)).status = "private"
+        bad = self.client.get(path, params=params)
+        self.assertEqual(bad.status_code, 409)
+        self.assertNotIn("private", bad.text)
+
+    def test_external_and_suspended_claims_hide_draft_metadata(self):
+        from ithute_domains.storage import DomainStatus
+
+        self.verified("external")
+        path = self.prefix + "/order-review"
+        query = {"name": "example.invalid"}
+        current = self.client.get(path, params=query).json()
+        self.assertEqual(current["claim"]["status"], "verified")
+        self.assertEqual(current["claim"]["dns_mode"], "external")
+        self.assertIsNone(current["draft"])
+        for state in (DomainStatus.suspended, DomainStatus.archived):
+            with self.sessions.begin() as db:
+                db.get(Domain, UUID(self.data["id"])).status = state
+            observed = self.client.get(path, params=query).json()
+            self.assertEqual(observed["claim"]["status"], state.value)
+            self.assertIsNone(observed["draft"])
+
+    def test_claim_review_never_returns_challenges_or_zone_contents(self):
+        self.verified()
+        path = self.prefix + "/order-review"
+        query = {"name": "example.invalid"}
+        seeded = self.client.put(self.url + "/zone", json={
+            "expected_revision": 0, "name": "sample", "type": "TXT",
+            "ttl": 300, "contents": ["private-marker"],
+        })
+        self.assertEqual(seeded.status_code, 200)
+        observed = self.client.get(path, params=query)
+        self.assertEqual(observed.status_code, 200)
+        self.assertNotIn("private-marker", observed.text)
+        self.assertNotIn(self.data["verification_value"], observed.text)
+        info = observed.json()
+        self.assertEqual(info["items"], [])
+        self.assertEqual(info["claim"], dict(status="verified", dns_mode="platform", revision=1))
+        self.assertEqual(info["draft"], dict(revision=1, published=False, count=1))
+        with self.sessions.begin() as db:
+            db.get(Domain, UUID(self.data["id"])).ownership_verified_at = None
+        self.assertEqual(self.client.get(path, params=query).status_code, 409)
+
     def test_orders_and_certificates(self):
         self.verified()
         order = self.prefix + "/orders"

@@ -13,3 +13,9 @@ Under /api/v1/domains/tenants/{tenant_id} use dns.read or dns.manage grants for 
 Orders and renewal reviews are pending requests only. No registrar, ACME, DNS write or payment transport is provided. The certificate endpoint parses a supplied snapshot and does not validate a live TLS handshake. Do not point the standalone service at production.
 
 Run python -m unittest discover -s products/domains/backend/tests and use scripts/regression/domains.py only against a fresh loopback domains_tmp with PGPORT set.
+
+## Local order review
+
+Sign in with `dns.read`, enter one bare domain in **Domain name**, then press Enter or choose **Check domain order**. The standalone screen requests `GET /api/v1/domains/tenants/{tenant_id}/order-review?name=example.invalid` with a canonical ASCII name. It shows the latest eight matching orders with the total, creation dates in UTC and terms. A completed registration does not verify ownership. Only a verified platform claim can show an unpublished draft count and revision. The review sends no provider requests. A conflict requires checking claim evidence and the complete local order history.
+
+The existing orders, claims and zone APIs remain available. Use a matching backend for the new lookup. When the lookup is unavailable, the screen clears its result and does not fall back to downloading all tenant records.

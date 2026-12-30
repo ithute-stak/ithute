@@ -1,17 +1,19 @@
 from types import SimpleNamespace
+from datetime import timezone
 from uuid import UUID
 import re
 from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from . import storage as m
 from .service import audit, capacity, domain, event, snapshot, zone
 from .ownership import check_ownership, confirm
 from .claims import create_claim
 from .records import validate_record
 from .defaults import desired_package_records, merge_defaults
-from .registrar import request_order, DomainOrderCreate, _out
+from .registrar import ALLOWED_OPERATIONS, OWNER_STATUSES, request_order, DomainOrderCreate, _out
+from .ownership import normalize_domain
 from .certificates import _certificate_expiry, _certificate_issuer
 
 
@@ -283,6 +285,73 @@ def install(app, access, service):
                 select(m.DomainOrder).where(m.DomainOrder.tenant_id == tenant)
             )
         ]
+
+    @app.get(prefix + "/order-review")
+    def order_review(name: str = Query(min_length=4, max_length=253), scope=read):
+        db, tenant, _ = scope
+        try:
+            if normalize_domain(name)[0] != name:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422, "Canonical domain name required") from None
+
+        # Keep orders, independent claim evidence and the draft count in one
+        # statement. Do not load provider replies, challenges or record contents.
+        o, d, r = m.DomainOrder, m.Domain, m.Record
+        valid = and_(
+            o.status.in_(OWNER_STATUSES), o.operation.in_(ALLOWED_OPERATIONS),
+            o.years.between(1, 10), o.created_at.is_not(None),
+        )
+        history = (
+            select(
+                o.id, o.operation, o.status, o.years, o.created_at,
+                func.count().over().label("total"),
+                func.count().filter(valid).over().label("valid_count"),
+            )
+            .where(o.tenant_id == tenant, o.domain_name == name)
+            .order_by(o.created_at.desc(), o.id.desc())
+            .limit(8).subquery()
+        )
+        count = select(func.count()).where(r.domain_id == d.id).correlate(d).scalar_subquery()
+        rows = db.execute(
+            select(
+                history, d.status.label("claim_status"), d.dns_mode, d.zone_revision,
+                d.ownership_verified_at, count.label("records"),
+            )
+            .select_from(m.Account)
+            .outerjoin(d, and_(d.tenant_id == m.Account.tenant_id, d.ascii_name == name))
+            .outerjoin(history, history.c.id.is_not(None))
+            .where(m.Account.tenant_id == tenant)
+            .order_by(history.c.created_at.desc(), history.c.id.desc())
+            .limit(9)
+        ).all()
+        if not rows:
+            raise HTTPException(403, "Domains account required")
+        first = rows[0]
+        total = first.total or 0
+        if first.total != first.valid_count or len(rows) != max(1, min(8, total)):
+            raise HTTPException(409, "Order history requires reconciliation")
+        claim = draft = None
+        if first.claim_status is not None:
+            revision = first.zone_revision
+            verified = first.claim_status == m.DomainStatus.verified
+            if revision < 0 or (verified and first.ownership_verified_at is None):
+                raise HTTPException(409, "Claim evidence requires reconciliation")
+            claim = dict(status=first.claim_status, dns_mode=first.dns_mode, revision=revision)
+            if verified and first.dns_mode == m.DomainDnsMode.platform:
+                draft = dict(revision=revision, published=False, count=first.records)
+        items = []
+        for row in rows:
+            if row.id is None:
+                continue
+            stamp = row.created_at
+            if stamp.tzinfo is not None:
+                stamp = stamp.astimezone(timezone.utc)
+            items.append(dict(
+                id=row.id, operation=row.operation, status=row.status,
+                years=row.years, created=stamp.date().isoformat(),
+            ))
+        return dict(tenant_id=tenant, name=name, total=total, items=items, claim=claim, draft=draft)
 
     @app.get(item + "/certificate")
     def certificate(domain_id: UUID, scope=read):

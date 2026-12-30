@@ -1,6 +1,8 @@
 # Next actions on draft PR #609
 
-1. Verify 16 workflows and 20 architecture jobs against the exact draft head. For Mail Operations check the two new Flutter cases, concurrent offline status reads and refusal of damaged decisions in the PostgreSQL job. Repeat `python -m scripts.independence.test_queue_session` and `python -m scripts.independence.test_queue_recovery` separately. Check keyboard focus in a full signed-in session and repeat with larger histories. Keep the queue disconnected. Next rotate to independent domain order review and historical issuer evidence. Require separate evidence before importing owners, granting access or changing scores.
+1. Verify all 16 workflows and 20 architecture jobs against the exact draft head. Check Domains order isolation during concurrent edits, malformed responses and the keyboard lookup at narrow width. Repeat `python -m scripts.independence.test_domain_review` and `python -m scripts.independence.test_domain_order_seed` separately. Keep historical ownership and issuer evidence separate from synthetic records. Next inspect Billing's independent plan and trial administration without connecting payment providers. Follow up on the Billing reverse-order timing and Customer Operations forward-order timing before making performance claims.
+
+   For Mail Operations repeat `python -m scripts.independence.test_queue_session` and `python -m scripts.independence.test_queue_recovery` separately. Check keyboard focus in a full signed-in session and repeat with larger histories. Keep the queue disconnected.
 
    Run `python -m scripts.independence.test_hardware_session` and `python -m scripts.independence.test_operations_session` separately when changing access or recovery. Repeat the delivery seed drill when changing Business Documents ownership.
 

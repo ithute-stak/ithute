@@ -232,6 +232,14 @@ def run():
             db.rollback()
         refuse(409, status="failed")
         assert client.get(orders).json()[0]["status"] == "completed"
+        review = prefix + "/order-review"
+        query = {"name": receipt.domain_name}
+        before_claim = client.get(review, params=query).json()
+        assert before_claim["claim"] is None and before_claim["draft"] is None
+        assert before_claim["total"] == 1
+        assert before_claim["items"][0]["id"] == str(receipt.order_id)
+        assert before_claim["items"][0]["status"] == "completed"
+        assert not {"provider_order_id", "response", "created_by_user_id"} & before_claim["items"][0].keys()
         assert client.get(prefix + "/claims").json() == []
         result = client.post(prefix + "/claims", json={"name": receipt.domain_name})
         assert result.status_code == 201
@@ -255,6 +263,11 @@ def run():
         assert record["revision"] == 1 and record["ttl"] == 300
         request_ttl = dict(record, previous=300, ttl=600)
         unavailable = True
+        offline = client.get(review, params=query)
+        assert offline.status_code == 200
+        assert sample["contents"][0] not in offline.text
+        assert claim["verification_value"] not in offline.text
+        assert offline.json()["draft"] == dict(revision=1, published=False, count=1)
         assert client.post(url, json=request_ttl).status_code == 503
         unavailable = False
         assert client.get(path + "/zone").json() == seeded.json()
@@ -264,8 +277,21 @@ def run():
             ready.wait(timeout=10)
             return client.post(url, json=dict(request_ttl, ttl=seconds))
 
-        with ThreadPoolExecutor(2) as pool:
+        def observe(_):
+            result = client.get(review, params=query)
+            assert result.status_code == 200
+            state = result.json()
+            assert state["items"] == before_claim["items"]
+            revision = state["claim"]["revision"]
+            assert revision in (1, 2)
+            assert state["draft"] == dict(revision=revision, published=False, count=1)
+            return revision
+
+        with ThreadPoolExecutor(6) as pool:
+            readers = [pool.submit(observe, i) for i in range(4)]
             outcomes = list(pool.map(competing, (600, 900)))
+            for reader in readers:
+                reader.result()
         assert sorted(r.status_code for r in outcomes) == [200, 409]
         winner = next(r.json() for r in outcomes if r.status_code == 200)
         assert winner["ttl"] in (600, 900) and winner["previous"] == 300
@@ -277,6 +303,8 @@ def run():
         expected["revision"] = 2
         expected["rrsets"][0]["ttl"] = winner["ttl"]
         assert client.get(path + "/zone").json() == expected
+        assert observe(0) == 2
+        print("Domain review preserved order and draft scope through outage and concurrent edits")
     with sessions() as db:
         events = db.scalars(select(Audit).where(Audit.tenant_id == tenant)).all()
         assert sum(e.action == "domain.order.status" for e in events) == 2
