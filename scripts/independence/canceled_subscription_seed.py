@@ -82,7 +82,8 @@ class ClosedV1:
         )
 
 
-def _check_dependencies(db, approved, *, origin):
+def require_subscription_shape(db, *, origin):
+    """Lock the complete read set and verify the host or standalone subscription contract."""
     schema = "public" if origin else "billing"
     if origin:
         db.execute(
@@ -208,7 +209,6 @@ def _check_dependencies(db, approved, *, origin):
         )
     if sorted(edges) != sorted(expected):
         raise ValueError("Unexpected subscription dependencies")
-    ids = dict(tenant=approved.tenant, sub=approved.subscription)
     if origin:
         require_keys(
             db,
@@ -229,6 +229,23 @@ def _check_dependencies(db, approved, *, origin):
                 ("billing_invoices", "subscription_id", "tenant_subscriptions"),
             },
         )
+    else:
+        keys = db.execute(text("""
+            SELECT a.attname, i.indisprimary FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
+            WHERE i.indrelid='billing.tenant_subscriptions'::regclass AND i.indisunique
+              AND i.indisvalid AND i.indisready AND i.indimmediate AND i.indnkeyatts=1
+              AND i.indpred IS NULL AND i.indexprs IS NULL
+        """))
+        if not {("id", True), ("tenant_id", False)} <= set(keys):
+            raise ValueError("Missing subscription identity")
+
+
+def _check_dependencies(db, approved, *, origin):
+    require_subscription_shape(db, origin=origin)
+    schema = "public" if origin else "billing"
+    ids = dict(tenant=approved.tenant, sub=approved.subscription)
+    if origin:
         parents = db.execute(
             text("""
             SELECT name FROM public.tenants WHERE id=:tenant AND status::text IN ('active','suspended')
@@ -247,15 +264,6 @@ def _check_dependencies(db, approved, *, origin):
             )
         ).all() != [(approved.organisation, False)]:
             raise ValueError("Expected an inactive matching organisation")
-        keys = db.execute(text("""
-            SELECT a.attname, i.indisprimary FROM pg_catalog.pg_index i
-            JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
-            WHERE i.indrelid='billing.tenant_subscriptions'::regclass AND i.indisunique
-              AND i.indisvalid AND i.indisready AND i.indimmediate AND i.indnkeyatts=1
-              AND i.indpred IS NULL AND i.indexprs IS NULL
-        """))
-        if not {("id", True), ("tenant_id", False)} <= set(keys):
-            raise ValueError("Missing subscription identity")
     # Schema names are constants, never user input. Do not read event payloads or provider IDs.
     if db.scalar(
         text(f"""

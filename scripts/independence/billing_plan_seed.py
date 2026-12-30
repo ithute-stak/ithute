@@ -34,6 +34,24 @@ TARGET = BillingPlan.__table__
 SOURCE = TARGET.to_metadata(MetaData(), schema="public")
 
 
+def validated_fields(row):
+    """Validate shared field types and limits before applying plan-specific rules."""
+    if not isinstance(row, tuple) or len(row) != len(FIELDS):
+        raise ValueError("Unexpected plan shape")
+    plan = dict(zip(FIELDS, row, strict=True))
+    for key, value in plan.items():
+        col = TARGET.c[key]
+        if value is None and col.nullable:
+            continue
+        if type(value) is not col.type.python_type:
+            raise ValueError("Invalid catalog field")
+        if isinstance(value, datetime) and value.utcoffset() is None:
+            raise ValueError("Unzoned timestamp")
+        if type(value) is int and key != "sort_order" and value < 0:
+            raise ValueError("Negative price or limit")
+    return plan
+
+
 @dataclass(frozen=True, repr=False)
 class CatalogV1:
     rows: tuple[tuple, ...]
@@ -62,19 +80,7 @@ class CatalogV1:
             raise ValueError("Empty or mutable manifest")
         pairs = []
         for row in self.rows:
-            if not isinstance(row, tuple) or len(row) != len(FIELDS):
-                raise ValueError("Unexpected plan shape")
-            plan = dict(zip(FIELDS, row, strict=True))
-            for key, value in plan.items():
-                col = TARGET.c[key]
-                if value is None and col.nullable:
-                    continue
-                if type(value) is not col.type.python_type:
-                    raise ValueError("Invalid catalog field")
-                if isinstance(value, datetime) and value.utcoffset() is None:
-                    raise ValueError("Unzoned timestamp")
-                if type(value) is int and key != "sort_order" and value < 0:
-                    raise ValueError("Negative price or limit")
+            plan = validated_fields(row)
             if (
                 plan["lifecycle_state"] != "legacy"
                 or plan["customer_visible"]
