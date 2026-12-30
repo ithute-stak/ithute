@@ -22,6 +22,31 @@ Run `python scripts/independence/package_product.py billing /tmp/billing-kit.zip
 
 Run `python -m unittest discover -s scripts/independence` for packaging regressions. Build wheels inside an extracted disposable kit with an approved offline build environment. For Billing use `python -m pip wheel --no-index --no-deps --no-build-isolation shared/backend products/billing/backend -w wheels`. Include the engine for packages that require it. Run the selected product tests with the resulting wheels and compatible locally available dependencies. Use the product frontend's standalone build steps from Product architecture. The kit excludes platform deployment settings and desktop wrappers. It does not bundle third-party dependencies, images or compiled web assets.
 
+## Offline installed backend verification
+
+Use a clean, reviewed checkout and a disposable Python 3.12 test environment containing pip, setuptools 68 or later, wheel, the backend test dependencies and the required third-party runtime libraries. Run `python -I scripts/independence/verify_backend_wheels.py`. Use no live settings. The verifier copies Python, SQL and TOML package inputs to a temporary build tree. It builds without index access or dependency installation. Each backend and only its declared first-party dependencies install in a fresh temporary directory.
+
+The isolated Python probe starts in an empty directory and restricts Ithute imports to that installation. It compares distribution names, versions and every installed payload byte, including the Accounting configuration and SQL migrations. The tests reject a missing or changed migration, a foreign payload and the wrong version. Keep the deployment unconfigured. The eleven shared-session factories reject anonymous access. Accounting checks local health and unauthenticated company denial. Office round-trips three document formats. iMail opens a locally encrypted synthetic archive entry without starting a mail provider.
+
+| Product | Installed wheels | Files compared including declared dependencies |
+| --- | ---: | ---: |
+| hosting | 2 | 39 |
+| hardware | 2 | 42 |
+| domains | 2 | 40 |
+| office | 1 | 8 |
+| security | 2 | 36 |
+| operations | 2 | 37 |
+| billing | 2 | 39 |
+| identity | 2 | 30 |
+| customer_operations | 2 | 37 |
+| business_documents | 3 | 42 |
+| accounting | 1 | 57 |
+| developer | 2 | 37 |
+| imail | 2 | 156 |
+| mail_operations | 2 | 42 |
+
+The local run used preinstalled dependencies. A reporting error after extracting the file comparison into a separate function was corrected and all fourteen installations were rerun. No release was built for publication. Package discovery and these offline probes do not verify complete configured products, third-party dependency closure, frontend installation, upgrades or live operations. All temporary artifacts are discarded.
+
 ## Private monitoring
 
 Use `ithute_shared.health.management` on a separate restricted management listener. The product app does not publish these routes. Supply mandatory probes for local services and optional probes only for nonessential capabilities. Use `database(engine, deployment, accounts, sessions)` for a login schema and `worker_health(engine, max_delay=...)` for delayed or failed jobs. Configure connection, pool and statement timeouts on engines. Liveness checks only the process. Readiness returns 503 on mandatory failure. Metrics include only readiness and optional degradation flags. A missing provider must not disable independent login.

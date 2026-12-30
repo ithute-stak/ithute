@@ -226,7 +226,10 @@ class ProductLogin:
                     )
                 )
                 return None
-            db.execute(update.values(failures=0, retry=0))
+            # Keep the account lock through factor verification and issuance.
+            # A clean sign-in has no account state to reset.
+            if row.failures or row.retry:
+                db.execute(update.values(failures=0, retry=0))
             if self.security:
                 verified = self.security.factor(db, row, code)
                 if verified is None:

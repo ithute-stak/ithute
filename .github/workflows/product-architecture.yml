@@ -348,6 +348,7 @@ jobs:
           python -m scripts.independence.test_office_seed
           python -m scripts.independence.test_office_hosted_seed
           python -m scripts.independence.test_maildir_group_seed
+          python -m scripts.independence.test_delivery_seed
           python -m scripts.independence.test_queue_recovery
           python -m scripts.independence.test_queue_session
           python -m scripts.independence.test_domain_order_seed
@@ -421,6 +422,14 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.measure_tenant_sessions --backlog
+
+      - name: Verify isolated backend wheels and disposable HTTP sign-ins
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "setuptools>=68" wheel
+          python -I scripts/independence/verify_backend_wheels.py
+          python -m scripts.independence.measure_tenant_sessions --loopback --backlog --reverse
 
   backend-regression:
     runs-on: ubuntu-latest

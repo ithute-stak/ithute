@@ -9,7 +9,7 @@ import tomllib
 def exercise(engine, product, secured, password):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from sqlalchemy import func, select
+    from sqlalchemy import func, select, text
     from ithute_shared.login import ProductLogin, fingerprint
     from ithute_shared.login.storage import accounts, sessions
     from ithute_shared.security import ProductSecurity
@@ -44,6 +44,16 @@ def exercise(engine, product, secured, password):
     assert login.resolve(stale) is None
     assert login.resolve(other).tenant == "first"
 
+    def account_state():
+        # A row lock changes xmax. Only a new row version should change xmin.
+        with engine.connect() as db:
+            return db.execute(text("""
+                SELECT xmin::text, failures, retry FROM product_login.accounts
+                WHERE tenant='second' AND subject='member'
+            """)).one()
+
+    before = account_state()
+    assert before[1:] == (0, 0)
     with TestClient(app) as client:
 
         def issue():
@@ -89,7 +99,23 @@ def exercise(engine, product, secured, password):
         assert login.resolve(other).tenant == "first"
         assert login.resolve(token).tenant == "second"
         assert later != token
-        for item in (later, token, other):
+        assert account_state() == before, "Clean sign-in rewrote the account"
+
+        # Still record an actual failure and clear both counters on recovery.
+        assert login.local("second", "viewer", token_urlsafe(24)) is None
+        failed = account_state()
+        assert failed[0] != before[0] and failed[1:] == (1, 0)
+        with engine.begin() as db:
+            db.execute(
+                accounts.update()
+                .filter_by(tenant="second", subject="member")
+                .values(failures=5, retry=1)
+            )
+        recovered, _ = issue()
+        after = account_state()
+        assert after[0] != failed[0] and after[1:] == (0, 0)
+        assert login.resolve(token).tenant == "second"
+        for item in (recovered, later, token, other):
             login.logout(item)
             assert login.resolve(item) is None
         return duration

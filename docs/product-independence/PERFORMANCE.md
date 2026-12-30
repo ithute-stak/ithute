@@ -674,3 +674,30 @@ The corrected runs below started from fresh clusters. Use `python -m scripts.ind
 | operations | thresholds | 44.20 | 160.42 | 283.04 | 18.51 | 98.33 | 206.59 |
 
 All 12,040 measured reads passed. The serial peak was 166.82 ms. The two highest concurrent peaks were Hardware at 745.35 ms and Customer Operations at 629.91 ms. These samples overlapped local regression work. They exercise selected synthetic reads, including an iMail repository query and an Accounting company lookup. They exclude delivery, posting and external providers. Retain the earlier password latency exceptions and existing scores. A fast read cannot resolve an unrelated sign-in discrepancy.
+
+## Paired sign-ins over local HTTP
+
+Run `python -m scripts.independence.measure_tenant_sessions --loopback --backlog` and then repeat with `--reverse`. Use a disposable environment with the existing prerequisites and Uvicorn. Each product identity uses the shared login API, a new PostgreSQL database and a temporary HTTP server restricted to an ephemeral IPv4 loopback socket. Two clients ignore proxy settings and redirects. The 8,192 expired rows belong to a separate disabled tenant. The test checks the remaining count after each pair, tenant denial, revocation and all session identities. The short sample intentionally leaves 7,424 expired sessions before the temporary store is discarded.
+
+Run `python -m scripts.independence.test_session_cleanup` separately. Under the existing account lock, a successful password check only writes the account row if a failure or retry value needs clearing. Earlier clean sign-ins wrote a new PostgreSQL row version even with both fields at zero. Check the account row version before and after two clean sign-ins, then verify failed-password recording, reset of an elapsed block and continued tenant isolation in both security modes. The session and security event writes remain necessary.
+
+All values below are milliseconds. Each HTTP maximum covers six password sign-ins. The last two columns show a single in-process sign-in with an unrelated expired row locked.
+
+| Product | HTTP forward maximum | HTTP reverse maximum | Locked, security off | Locked, security on |
+| --- | ---: | ---: | ---: | ---: |
+| hosting | 1060.73 | 602.93 | 564.48 | 548.78 |
+| hardware | 571.30 | 751.99 | 662.39 | 569.89 |
+| domains | 821.12 | 1089.27 | 835.53 | 528.91 |
+| office | 961.77 | 891.07 | 578.57 | 541.88 |
+| security | 806.08 | 729.96 | 571.57 | 662.93 |
+| operations | 1022.36 | 573.82 | 555.40 | 648.68 |
+| billing | 955.98 | 910.34 | 588.09 | 568.37 |
+| identity | 866.31 | 1059.91 | 807.61 | 648.15 |
+| customer_operations | 769.65 | 964.51 | 663.22 | 1041.69 |
+| business_documents | 579.18 | 1155.33 | 861.76 | 644.11 |
+| accounting | 1071.98 | 902.51 | 834.78 | 645.40 |
+| developer | 716.78 | 891.21 | 621.04 | 604.12 |
+| imail | 1014.16 | 878.34 | 549.17 | 558.77 |
+| mail_operations | 1193.88 | 1218.25 | 789.11 | 622.89 |
+
+All 168 HTTP sign-ins passed. None exceeded two seconds. Concurrent local test work and different ordering limit comparison. Keep all previous exceptions. The row version check demonstrates fewer writes and makes no latency claim. These synthetic HTTP checks exclude TLS, mobile devices, production scale, optional providers and product-specific business activity. Keep the 1,400-request in-process regression separate.

@@ -1,8 +1,8 @@
-"""Synthetic overlap test for same-name accounts. No supplied database or network."""
+"""Synthetic overlap test for same-name accounts. Disposable stores and optional loopback HTTP only."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 from random import Random
@@ -50,7 +50,48 @@ def _check_backlog(engine, sign_ins, live):
         return expired
 
 
-def exercise(product, engine, *, backlog=False, sustained=False):
+@contextmanager
+def _loopback(app):
+    """Serve a single synthetic application on an ephemeral IPv4 loopback port."""
+    import socket
+    from threading import Thread
+    from time import sleep
+
+    import uvicorn
+
+    # Bind first so another local process cannot claim the port before startup.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=port,
+            access_log=False,
+            log_config=None,
+            proxy_headers=False,
+            server_header=False,
+            ws="none",
+            timeout_graceful_shutdown=5,
+        )
+        server = uvicorn.Server(config)
+        worker = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        worker.start()
+        try:
+            deadline = perf_counter() + 10
+            while not server.started:
+                if not worker.is_alive() or perf_counter() >= deadline:
+                    raise RuntimeError("Disposable HTTP server unavailable")
+                sleep(0.01)
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            server.should_exit = True
+            worker.join(timeout=10)
+            if worker.is_alive():
+                raise RuntimeError("Disposable HTTP server did not stop")
+
+
+def exercise(product, engine, *, backlog=False, sustained=False, loopback=False):
     rounds = 50 if sustained else 3
     initialize(engine, product)
     if backlog:
@@ -70,7 +111,23 @@ def exercise(product, engine, *, backlog=False, sustained=False):
 
     gate = Barrier(2, timeout=15)
     with ExitStack() as stack:
-        clients = [stack.enter_context(TestClient(app)) for _ in tenants]
+        if loopback:
+            from httpx import Client
+
+            url = stack.enter_context(_loopback(app))
+            clients = [
+                stack.enter_context(
+                    Client(
+                        base_url=url,
+                        trust_env=False,
+                        follow_redirects=False,
+                        timeout=15,
+                    )
+                )
+                for _ in tenants
+            ]
+        else:
+            clients = [stack.enter_context(TestClient(app)) for _ in tenants]
 
         def sign_in(lane):
             payload = dict(
@@ -124,6 +181,8 @@ def exercise(product, engine, *, backlog=False, sustained=False):
             login=summarize(timings),
             over_two_seconds=sum(value > 2000 for value in timings),
         )
+        if loopback:
+            result["transport"] = "loopback"
         if sustained and backlog:
             # Pairs 1-32 drain 8,192 expired rows in batches of 128 per login.
             # Keep the drain and subsequent steady sample separately observable.
@@ -151,6 +210,11 @@ def run():
     parser.add_argument(
         "--reverse", action="store_true", help="Reverse the seeded product order"
     )
+    parser.add_argument(
+        "--loopback",
+        action="store_true",
+        help="Use a temporary local HTTP server per product with proxies and redirects off",
+    )
     options = parser.parse_args()
     catalog = Path(__file__).resolve().parents[2] / "products/catalog.toml"
     products = sorted(tomllib.loads(catalog.read_text())["products"])
@@ -170,6 +234,7 @@ def run():
                             engine,
                             backlog=options.backlog,
                             sustained=options.sustained,
+                            loopback=options.loopback,
                         )
                     ),
                     flush=True,
