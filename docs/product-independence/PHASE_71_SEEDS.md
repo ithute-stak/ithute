@@ -307,6 +307,35 @@ The same disposable test also covers two independently reviewed single-product c
 4. Repeat the frozen source check and confirm the independent approval before applying with `apply=True, operator=reviewer_id`. The operator must be distinct from the owner. Reconcile the source, matched and inserted counts, disabled flags, original IDs and per-client audit receipts. The entire set must have one consistent operator. Roll back the outer transaction on a discrepancy. A late audit failure rolls back the set together within a savepoint.
 5. Restore to a fresh disposable database, compare inventories and require zero inserts on replay by the same operator. The rehearsal cannot certify that an external capture was complete or that the operator had historical authority. It issues no credentials or grants.
 
+## Repeatable offline evidence in the architecture job
+
+Run each module from the repository root with the product backends installed and PostgreSQL tools on PATH. Each creates temporary synthetic stores and exits on failure. The persistence job now includes the following five checks after the independent adapters are installed.
+
+- `python -m scripts.independence.test_accounting_chart_seed`
+- `python -m scripts.independence.test_office_seed`
+- `python -m scripts.independence.test_office_hosted_seed`
+- `python -m scripts.independence.test_maildir_group_seed`
+- `python -m scripts.independence.test_queue_recovery`
+
+At 89a0dad the local repeats covered the unused chart projection, encrypted two-owner histories, split authority across two tenants, four multipart messages in two Maildirs, and offline queue decisions. The projection is separate from the restricted Accounting runtime restore in the standalone job. No rehearsal authorizes a real account, proves independent source provenance, sends mail or applies a production migration.
+
+The additional local run at 89a0dad passed all twelve modules below. These use disposable fixtures and include private inbox replay and restore under all fourteen product identities. Keep the skipped production relationships listed below outside the rehearsal.
+
+```sh
+python -m scripts.independence.test_application_seed
+python -m scripts.independence.test_asset_seed
+python -m scripts.independence.test_billing_plan_seed
+python -m scripts.independence.test_canceled_subscription_seed
+python -m scripts.independence.test_customer_profile_seed
+python -m scripts.independence.test_delivery_seed
+python -m scripts.independence.test_domain_order_seed
+python -m scripts.independence.test_hosting_project_seed
+python -m scripts.independence.test_maildir_seed
+python -m scripts.independence.test_notice_seed
+python -m scripts.independence.test_support_thread_seed
+python -m scripts.independence.test_usage_history_seed
+```
+
 ## Remaining mappings
 
 The directory rehearsal applies to 14 products. Hosting adds one isolated suspended-project case. Billing covers a hidden legacy catalog, a closed manual subscription with no financial history and separate unbilled period history. Domains rehearses a single closed manual registration or an entire eligible single-creator tenant history. Profiles, pending applications and complete support threads have explicit rehearsals in Customer Operations. No mapping for credentials, entitlements, memberships, historical audits, incremental changes or attachments is approved. Office adds an unchanged-scope, encrypted version rehearsal for a dedicated extract. Business Documents covers only an approved delivery-only archive and its issuer counter. The next business mappings still need explicit parent and ownership checks.

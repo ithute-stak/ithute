@@ -13,7 +13,8 @@ class AccountingApp extends StatefulWidget {
 
 class _AccountingAppState extends State<AccountingApp> {
   final client = http.Client();
-  late final directory = widget.directory ?? CompanyDirectory(client, Uri.base);
+  late final defaultDirectory = CompanyDirectory(client, Uri.base);
+  CompanyDirectory get directory => widget.directory ?? defaultDirectory;
   @override
   void dispose() {
     client.close();
@@ -28,6 +29,7 @@ class _AccountingAppState extends State<AccountingApp> {
       colorSchemeSeed: const Color(0xff006658),
       scaffoldBackgroundColor: const Color(0xfff2f6f7),
     ),
-    home: CompanySelector(directory),
+    // A new authority must not inherit tokens or pending results from the old one.
+    home: CompanySelector(directory, key: ObjectKey(directory)),
   );
 }

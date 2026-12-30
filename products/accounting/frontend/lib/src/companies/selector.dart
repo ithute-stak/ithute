@@ -69,10 +69,14 @@ class _SelectorState extends State<CompanySelector> {
     });
     try {
       if (requested == null) {
-        companies = await widget.directory.list(credential);
+        final choices = await widget.directory.list(credential);
+        if (!mounted) return;
+        companies = choices;
         token = credential;
       } else {
-        current = await widget.directory.select(credential, requested);
+        final selected = await widget.directory.select(credential, requested);
+        if (!mounted) return;
+        current = selected;
       }
     } catch (_) {
       if (!mounted) return;
@@ -177,13 +181,8 @@ class _SelectorState extends State<CompanySelector> {
                               const Text('Chart of accounts unavailable.'),
                             if (chart?.isEmpty == true)
                               const Text('No accounts in this company.'),
-                            if (chart != null)
-                              for (final account in chart!)
-                                ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text('${account.code} · ${account.name}'),
-                                  subtitle: Text(account.kind),
-                                ),
+                            if (chart != null && chart!.isNotEmpty)
+                              _ChartBrowser(chart!, key: ObjectKey(chart)),
                             StatementPanel(
                               key: ValueKey(company.id),
                               company: company,
@@ -215,6 +214,71 @@ class _SelectorState extends State<CompanySelector> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ChartBrowser extends StatefulWidget {
+  const _ChartBrowser(this.accounts, {super.key});
+  final List<ChartAccount> accounts;
+
+  @override
+  State<_ChartBrowser> createState() => _ChartBrowserState();
+}
+
+class _ChartBrowserState extends State<_ChartBrowser> {
+  static const pageSize = 20;
+  String query = '';
+  int offset = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = widget.accounts.where((account) =>
+        account.code.toLowerCase().contains(query) ||
+        account.name.toLowerCase().contains(query) ||
+        account.kind.contains(query)).toList();
+    final page = matches.skip(offset).take(pageSize).toList();
+    final end = offset + page.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+            labelText: 'Find an account',
+            helperText: 'Search by code, name or type',
+            helperMaxLines: 2,
+          ),
+          onChanged: (value) => setState(() {
+            query = value.trim().toLowerCase();
+            offset = 0;
+          }),
+        ),
+        Semantics(
+          liveRegion: true,
+          child: Text(page.isEmpty
+              ? 'No matching accounts.'
+              : 'Accounts ${offset + 1}–$end of ${matches.length}'),
+        ),
+        for (final account in page)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('${account.code} · ${account.name}'),
+            subtitle: Text(account.kind),
+          ),
+        if (matches.length > pageSize)
+          Wrap(children: [
+            TextButton(
+              onPressed: offset == 0 ? null : () => setState(() => offset -= pageSize),
+              child: const Text('Previous accounts'),
+            ),
+            TextButton(
+              onPressed: end >= matches.length ? null : () => setState(() => offset = end),
+              child: const Text('Next accounts'),
+            ),
+          ]),
+      ],
     );
   }
 }

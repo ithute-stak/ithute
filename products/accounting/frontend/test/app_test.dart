@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -175,6 +176,147 @@ void main() {
     expect(find.textContaining('Unable to verify statements'), findsOneWidget);
     expect(find.textContaining('9007199254740993'), findsNothing);
   });
+  testWidgets('a directory replacement drops the old company and pending chart', (tester) async {
+    final delayed = Completer<http.Response>();
+    var oldReads = 0;
+    final original = MockClient((request) async {
+      oldReads++;
+      if (request.url.path.endsWith('/accounts')) return delayed.future;
+      return http.Response(jsonEncode(request.url.path.endsWith('/companies') ? [first] : first), 200);
+    });
+    var newReads = 0;
+    final replacement = MockClient((request) async {
+      newReads++;
+      expect(request.headers['Authorization'], 'Bearer second-fixture');
+      return http.Response(jsonEncode([second]), 200);
+    });
+    addTearDown(original.close);
+    addTearDown(replacement.close);
+    AccountingApp app(http.Client client) =>
+        AccountingApp(directory: CompanyDirectory(client, Uri.https('example.test')));
+    await tester.pumpWidget(app(original));
+    await tester.enterText(find.byType(TextField), 'first-fixture');
+    await tester.tap(find.text('View companies'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Example One'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chart of accounts'));
+    await tester.pump();
+    expect(oldReads, 3);
+    await tester.pumpWidget(app(replacement));
+    delayed.complete(http.Response(jsonEncode([
+      {'company_id': first['id'], 'code': '100', 'name': 'Previous cash', 'kind': 'asset'},
+    ]), 200));
+    await tester.pumpAndSettle();
+    expect(find.text('Company access'), findsOneWidget);
+    expect(find.text('Example One'), findsNothing);
+    expect(find.textContaining('Previous cash'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+    expect(newReads, 0);
+    await tester.enterText(find.byType(TextField), 'second-fixture');
+    await tester.tap(find.text('View companies'));
+    await tester.pumpAndSettle();
+    expect(find.text('Example Two'), findsOneWidget);
+    expect(newReads, 1);
+    expect(oldReads, 3);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('duplicate membership never opens a company picker', (tester) async {
+    await open(tester, (_) => [first, {...first, 'name': 'Different name'}]);
+    expect(find.textContaining('Unable to verify access'), findsOneWidget);
+    expect(find.text('Example One'), findsNothing);
+    expect(find.text('Different name'), findsNothing);
+  });
+
+  for (final field in ['name', 'currency', 'timezone']) {
+    testWidgets('selection rejects changed $field', (tester) async {
+      final changed = {'name': 'Renamed', 'currency': 'USD', 'timezone': 'UTC'};
+      await open(tester, (id) => id == 'companies' ? [first] : {...first, field: changed[field]});
+      await tester.tap(find.text('Example One'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Unable to verify access'), findsOneWidget);
+      expect(find.text('Chart of accounts'), findsNothing);
+      expect(find.text('Financial statements'), findsNothing);
+    });
+  }
+
+  testWidgets('duplicate account code prevents partial chart display', (tester) async {
+    await open(tester, (id) {
+      if (id == 'companies') return [first];
+      if (id != 'accounts') return first;
+      return [
+        for (final name in ['Cash', 'Duplicate'])
+          {'company_id': first['id'], 'code': '100', 'name': name, 'kind': 'asset'},
+      ];
+    });
+    await tester.tap(find.text('Example One'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chart of accounts'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Unable to verify access'), findsOneWidget);
+    expect(find.textContaining('100 ·'), findsNothing);
+  });
+
+  testWidgets('small chart browser searches locally and clears on lost access', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var reads = 0;
+    await open(tester, (id) {
+      if (id == 'companies') return [first];
+      if (id != 'accounts') return first;
+      if (++reads > 1) return null;
+      return [
+        for (var i = 0; i < 21; i++)
+          {'company_id': first['id'], 'code': 'A$i',
+           'name': i == 20 ? 'Staff travel' : 'Cash $i', 'kind': i == 20 ? 'expense' : 'asset'},
+      ];
+    });
+    Future<void> press(String label) async {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    await press('Example One');
+    await press('Chart of accounts');
+    expect(find.text('Accounts 1–20 of 21'), findsOneWidget);
+    expect(find.textContaining('Staff travel'), findsNothing);
+    await press('Next accounts');
+    expect(find.text('Accounts 21–21 of 21'), findsOneWidget);
+    expect(find.text('A20 · Staff travel'), findsOneWidget);
+    await press('Previous accounts');
+    expect(find.text('Accounts 1–20 of 21'), findsOneWidget);
+    await press('Next accounts');
+    Future<void> search(String value) async {
+      final field = find.byType(TextField);
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, value);
+      await tester.pumpAndSettle();
+    }
+    await search('asset');
+    expect(find.text('Accounts 1–20 of 20'), findsOneWidget);
+    expect(find.text('Next accounts'), findsNothing);
+    await search('absent');
+    expect(find.text('No matching accounts.'), findsOneWidget);
+    for (final term in [' travel ', 'a20', 'EXPENSE']) {
+      await search(term);
+      expect(find.text('Accounts 1–1 of 1'), findsOneWidget);
+      expect(find.text('A20 · Staff travel'), findsOneWidget);
+    }
+    expect(reads, 1);
+    await press('Refresh accounts');
+    expect(reads, 2);
+    expect(find.textContaining('Unable to verify access'), findsOneWidget);
+    expect(find.textContaining('Staff travel'), findsNothing);
+    expect(find.text('Find an account'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
 }
 
 Map<String, String> statement() => {

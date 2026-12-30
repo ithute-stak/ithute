@@ -339,3 +339,26 @@ Run `python -m scripts.independence.measure_workflows` and then the same command
 | imail | 15.53 | 3.24 | 38.02 | 30.77 |
 
 The earlier slow Billing reverse and Customer Operations forward samples remain in the evidence. They did not recur at the same magnitude here. Accounting's forward concurrent p95 reached 511.77 ms, compared with 174.70 ms in reverse. To isolate the variation, run `measure("accounting", engine)` from the same module three times using a fresh database per call in another disposable cluster. The concurrent p95 values were 467.62, 103.39 and 52.63 ms in order. The workload is too small to attribute the difference to a cause. Retain all samples and profile the directory and session path under sustained contention before making throughput claims. No ledger writes, live traffic or score changes were involved.
+
+## Tenant isolation repeat at 89a0dad
+
+The disposable `python -m scripts.independence.measure_tenant_sessions` run used three pairs of simultaneous password sign-ins per product. All 84 logins passed, including the associated checks for cross-tenant denials, account deactivation and local revocation. Measurements are in milliseconds. For six observations the nearest-rank p95 is the maximum.
+
+| Product | Median | Maximum | Over 2 seconds |
+| --- | ---: | ---: | ---: |
+| hosting | 884.61 | 1060.22 | 0 |
+| hardware | 1146.41 | 1231.55 | 0 |
+| domains | 622.08 | 738.80 | 0 |
+| office | 684.91 | 900.54 | 0 |
+| security | 829.37 | 962.64 | 0 |
+| operations | 1249.89 | 1507.56 | 0 |
+| billing | 658.48 | 945.37 | 0 |
+| identity | 731.54 | 890.28 | 0 |
+| customer_operations | 975.86 | 1009.80 | 0 |
+| business_documents | 638.68 | 815.90 | 0 |
+| accounting | 761.40 | 978.36 | 0 |
+| developer | 1025.49 | 1151.02 | 0 |
+| imail | 597.55 | 897.32 | 0 |
+| mail_operations | 646.64 | 684.64 | 0 |
+
+Earlier slower samples still count. This two-client exercise did not measure sustained demand, MFA or browser latency. Repeat on a dedicated runner with larger datasets before changing criterion 13.

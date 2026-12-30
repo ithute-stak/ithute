@@ -9,7 +9,7 @@ class ChartAccount {
         name = row['name'] as String,
         kind = row['kind'] as String {
     if (row['company_id'] != company.id ||
-        code.isEmpty || name.trim().isEmpty ||
+        !RegExp(r'^[A-Z0-9][A-Z0-9.-]{0,31}$').hasMatch(code) || name.trim().isEmpty ||
         !const {'asset', 'liability', 'equity', 'income', 'expense'}.contains(kind)) {
       throw const FormatException('Invalid chart entry');
     }
@@ -36,9 +36,8 @@ class CompanyDirectory {
           )
           ..followRedirects = false
           ..headers['Authorization'] = 'Bearer $token';
-    final response = await http.Response.fromStream(
-      await client.send(request).timeout(const Duration(seconds: 15)),
-    );
+    final response = await client.send(request).then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 15));
     if (allowUnavailable && response.statusCode == 503) return _unavailable;
     if (response.statusCode != 200) throw StateError('Directory unavailable');
     return jsonDecode(utf8.decode(response.bodyBytes));
@@ -46,13 +45,21 @@ class CompanyDirectory {
 
   Future<List<Company>> list(String token) async {
     final data = await _get(token, '') as List;
-    return data.map((row) => Company.fromJson(row)).toList();
+    final companies = data.map((row) => Company.fromJson(row)).toList();
+    if (companies.map((item) => item.id).toSet().length != companies.length) {
+      throw const FormatException('Duplicate company');
+    }
+    return companies;
   }
 
   Future<List<ChartAccount>?> accounts(String token, Company company) async {
     final rows = await _get(token, '/${company.id}/accounts', allowUnavailable: true);
     if (identical(rows, _unavailable)) return null;
-    return (rows as List).map((row) => ChartAccount.fromJson(row, company)).toList();
+    final chart = (rows as List).map((row) => ChartAccount.fromJson(row, company)).toList();
+    if (chart.map((item) => item.code).toSet().length != chart.length) {
+      throw const FormatException('Duplicate account code');
+    }
+    return chart;
   }
 
   Future<Map<String, BigInt>?> statements(
@@ -84,7 +91,10 @@ class CompanyDirectory {
 
   Future<Company> select(String token, Company requested) async {
     final result = Company.fromJson(await _get(token, '/${requested.id}'));
-    if (result.id != requested.id) throw StateError('Invalid company');
+    if (result.id != requested.id || result.currency != requested.currency ||
+        result.timezone != requested.timezone || result.name != requested.name) {
+      throw StateError('Company details changed during selection');
+    }
     return result;
   }
 }
