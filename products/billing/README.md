@@ -48,3 +48,9 @@ database named `billing_tmp`. Set `PGPORT` and `PGUSER` (regression or postgres)
 and run `python -I scripts/regression/billing.py` from the repository root.
 The script uses loopback, creates a new schema, exercises competing requests
 and checks tenant access with synthetic data. Use a fresh database per run.
+
+## Trial eligibility
+
+Billing checks the stored subscription period before allowing any new resource for a trial, including a metered overage. The start instant is included and the end instant is excluded. Missing or reversed bounds deny eligibility. PostgreSQL provides timezone-aware timestamps. The SQLite fixture reads the UTC values written by Billing without timezone metadata. A payment grace period applies only to past-due subscriptions. Expiry checks do not change subscription status, remove existing resources, generate invoices or start a renewal.
+
+Use the entitlement endpoint for a decision. The usage comparison and the stored subscription status alone cannot establish eligibility. The host adapter also uses this policy. Before any future rollout, reconcile trial dates and timezones with independently approved terms. Never extend a trial by rewriting its dates to pass a check.

@@ -1,6 +1,6 @@
 import unittest
 from uuid import uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import Session
 from ithute_billing.models import (
@@ -88,6 +88,58 @@ class Workflows(unittest.TestCase):
         self.assertFalse(allowed())
         self.plan.allow_metered_overages = False
         self.sub.status = SubscriptionStatus.active
+        self.assertFalse(allowed())
+
+    def test_trial_boundaries_apply_to_included_and_metered_resources(self):
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        end = start + timedelta(days=7)
+        tick = timedelta(microseconds=1)
+        self.sub.status = SubscriptionStatus.trialing
+        self.sub.current_period_start = start
+        self.sub.current_period_end = end
+        self.sub.grace_ends_at = end + timedelta(days=90)
+        self.db.commit()
+        # Reload SQLite's timezone-naive representation of the stored UTC values.
+        self.db.expire_all()
+        for resource in ("storage", "mailbox"):
+            for when, allowed in (
+                (start - tick, False), (start, True), (end - tick, True),
+                (end, False), (end + timedelta(days=30), False),
+            ):
+                with self.subTest(resource=resource, when=when):
+                    decision = self.service.entitlement_decision(
+                        self.db, self.tenant, resource, now=when,
+                    )
+                    self.assertIs(decision["allowed"], allowed)
+                    if allowed:
+                        self.assertIs(decision["metered_overage"], resource == "mailbox")
+        self.assertEqual(self.sub.status, SubscriptionStatus.trialing)
+        self.assertFalse(self.db.dirty)
+        self.assertFalse(invoices(self.db, self.tenant))
+        self.assertFalse(payments(self.db, self.tenant))
+
+    def test_invalid_trial_does_not_change_active_or_past_due_policy(self):
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        self.sub.current_period_start = now
+        self.sub.current_period_end = now
+
+        def allowed():
+            return self.service.entitlement_decision(
+                self.db, self.tenant, "storage", now=now
+            )["allowed"]
+
+        self.sub.status = SubscriptionStatus.trialing
+        self.assertFalse(allowed())
+        self.sub.current_period_end = now - timedelta(days=1)
+        self.assertFalse(allowed())
+        self.sub.status = SubscriptionStatus.active
+        self.assertTrue(allowed())
+        self.sub.status = SubscriptionStatus.past_due
+        self.sub.grace_ends_at = now + timedelta(days=1)
+        self.db.commit()
+        self.assertTrue(allowed())
+        self.sub.grace_ends_at = now
+        self.db.commit()
         self.assertFalse(allowed())
 
     def test_record_only_payment(self):

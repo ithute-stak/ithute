@@ -1,7 +1,7 @@
 """Run against a disposable local, empty billing_tmp database with synthetic data."""
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -222,6 +222,33 @@ def run():
             assert get(route, "other", other).json()["items"] == []
         assert get("summary", "other", other).json()["subscription"] is None
         assert get("summary").json()["subscription"]["status"] == "active"
+        with sessions() as db:
+            trial_plan = db.scalar(select(BillingPlan).where(BillingPlan.code == "starter"))
+            service.assign_subscription(db, other, trial_plan, SubscriptionStatus.trialing)
+        assert get("entitlements/storage", "other", other).json()["allowed"] is True
+        clock = datetime.now(timezone.utc)
+        with sessions.begin() as db:
+            trial = service.get_subscription(db, other)
+            trial.current_period_start = clock - timedelta(days=2)
+            trial.current_period_end = clock - timedelta(days=1)
+            trial.grace_ends_at = clock + timedelta(days=1)
+        saved = get("summary", "other", other).json()
+
+        def check_expired():
+            for resource in resources:
+                reply = get("entitlements/" + resource, "other", other)
+                assert reply.status_code == 200 and "no-store" in reply.headers["cache-control"]
+                result = reply.json()
+                assert result["allowed"] is False
+                assert result["reason"] == "Trial is outside its subscription period"
+            return get("summary", "other", other).json()
+
+        assert race(check_expired) == [saved, saved]
+        assert get("summary").json() == baseline
+        assert get("entitlements/storage", "reader", other).status_code == 403
+        for route in ("invoices", "payments"):
+            assert get(route, "other", other).json()["items"] == []
+        print("Concurrent expired trial checks denied all nine resources without changing history")
     engine.dispose()
     print("Billing concurrency, replay and tenant access passed")
 

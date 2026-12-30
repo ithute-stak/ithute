@@ -12,6 +12,11 @@ from .payments import apply_payment
 from .pricing import _limits, _can_meter_resource, calculate_overage
 
 
+def _utc(value: datetime) -> datetime:
+    # SQLite drops tzinfo when reading the UTC periods written by Billing.
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 class Billing:
     """The composition root supplies usage readings and, optionally, legacy mappings."""
 
@@ -159,8 +164,21 @@ class Billing:
                 "usage": usage,
                 "limits": _limits(plan),
             }
+        if subscription.status == self.models.SubscriptionStatus.trialing:
+            start, end = subscription.current_period_start, subscription.current_period_end
+            if (
+                not isinstance(start, datetime)
+                or not isinstance(end, datetime)
+                or not _utc(start) <= _utc(now) < _utc(end)
+            ):
+                return {
+                    "allowed": False,
+                    "reason": "Trial is outside its subscription period",
+                    "usage": usage,
+                    "limits": _limits(plan),
+                }
         if subscription.status == self.models.SubscriptionStatus.past_due and (
-            subscription.grace_ends_at is None or subscription.grace_ends_at <= now
+            subscription.grace_ends_at is None or _utc(subscription.grace_ends_at) <= _utc(now)
         ):
             return {
                 "allowed": False,

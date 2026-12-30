@@ -1777,6 +1777,46 @@ def reviewed_hosting(original):
     return reopen
 
 
+def reviewed_trial(original):
+    """Compare trial boundaries after restore without running a billing cycle."""
+    from datetime import timedelta
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from ithute_billing.models import SubscriptionStatus, TenantSubscription
+    from ithute_billing.service import Billing
+    from ithute_billing.usage import Usage
+
+    with Session(original) as db:
+        trial = db.scalars(
+            select(TenantSubscription).filter_by(status=SubscriptionStatus.trialing)
+        ).one()
+        tenant, start, end = trial.tenant_id, trial.current_period_start, trial.current_period_end
+
+    def meter(db, scope):
+        assert scope == tenant
+        return Usage(scope, 1, 1, 0, 0, 0, 0, 0, 0, 0).metrics()
+
+    def check(engine):
+        service = Billing(meter)
+        tick = timedelta(microseconds=1)
+        with Session(engine) as db:
+            for moment, allowed in (
+                (start - tick, False), (start, True), (end - tick, True), (end, False)
+            ):
+                result = service.entitlement_decision(db, tenant, "storage", now=moment)
+                assert result["allowed"] is allowed
+            assert not service.entitlement_decision(db, tenant, "storage")["allowed"]
+            assert not (db.dirty or db.new or db.deleted)
+
+    check(original)
+
+    def reopen(restored):
+        check(restored)
+        assert snapshot(original) == snapshot(restored)
+
+    return reopen
+
+
 def native(product, fresh, run):
     """Run the existing synthetic regression in a separate product process."""
     root = Path(__file__).resolve().parents[2]
@@ -1810,6 +1850,7 @@ def native(product, fresh, run):
                 *paths,
             )
         reopen_checks = {
+            "billing": reviewed_trial,
             "business_documents": seed_delivery,
             "operations": reviewed_incident,
             "hardware": reviewed_retirement,
