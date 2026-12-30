@@ -793,6 +793,14 @@ Local `python -m scripts.independence.test_accounting_visibility` rejected 13 pe
 
 The disposable Accounting restore script exercises five temporary changes under the restricted login and then checks the original coverage again. Verify its result on the exact commit. Unresolved source authority and historical balances remain separate.
 
+## Phases 70 and 71 · Hosting ownership and Mail Operations history
+
+[be91555](https://github.com/ithute-stak/ithute/commit/be915557413bfce03aad936f422ecb92e1caa31f) passed all 16 workflows and [20 architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/52810712997). The [Accounting job](https://github.com/ithute-stak/ithute/actions/runs/52810712997/job/163472649032) passed 116 tests, rejected five temporary permission changes and restored 216 synthetic companies. It verified 211 companies with approved readers. Three had no memberships and two had only inactive memberships.
+
+- [Hosting v3](PHASE_71_SEEDS.md#hosting-suspended-inventory-v3) uses one frozen snapshot to reconcile the complete reviewed roster and two creators sharing 1,536 MB. The local exercise rejected a 1,535 MB allowance, changed membership IDs, unauthorised actors, partial history and a platform owner. Concurrent runs inserted two projects in total. Restored replay inserted none. Projects stayed suspended. V1, v2, cancellation and the five-table native restore with 16 rows passed.
+- [Mail Operations v2](ISOLATED_OPERATIONS.md#complete-mail-operations-queue-review-history) checked complete review and audit inventories in two snapshots. The local test restored two decisions, preserved one pending request, rejected orphaned evidence and rolled back on an audit ID collision. The original decision exercise, two signed-in roles, 16 backend tests and the nine-table native restore with 14 rows passed. No dispatch occurred.
+- Reproduce with `python -m scripts.independence.test_hosting_project_seed`, `python -m scripts.independence.test_hosting_cancellation`, `python -m scripts.independence.test_queue_recovery` and `python -m scripts.independence.test_queue_session`. Run `python -m scripts.independence.rehearse --native hosting mail_operations` for the separate native checks. Verify CI against the new head. Historical permission changes, real placement authority and transport outcomes remain unverified.
+
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.

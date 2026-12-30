@@ -250,6 +250,163 @@ def run():
             with client(older) as http:
                 assert http.get(path, headers={"Authorization": "Bearer review"}).json() == []
             assert snapshot(older) == after
+            # Keep a separate tenant history with a pending request that reuses
+            # the first queue ID in a later snapshot. No transport is available.
+            from ithute_mail_operations.recovery import (
+                PendingV2,
+                QueueHistoryV2,
+                reconcile_history,
+            )
+            from .test_customer_profile_seed import reject as refuse
+
+            history_source, history_target = fresh("history_new"), fresh("history_old")
+            execute("pg_dump", "-Fc", "-f", "new.dump", "review_source")
+            execute("pg_restore", "-e", "-1", "-d", "history_new", "new.dump")
+            execute("pg_restore", "-e", "-1", "-d", "history_old", "review.dump")
+            at = max(item.decided_at for item in approved) + timedelta(minutes=1)
+            pending = PendingV2(
+                tenant, uuid4(), first.queue_id, "delete", requester, at, uuid4()
+            )
+            history = QueueHistoryV2(tenant, at, approved, (pending,))
+            reviews, audits = QueueReview.__table__, Audit.__table__
+            extra_request = dict(
+                tenant_id=tenant,
+                snapshot_id=pending.snapshot,
+                queue_id=pending.queue_id,
+                actor=requester,
+                action=pending.action,
+                created_at=at,
+            )
+            extra_event = dict(
+                tenant_id=tenant,
+                resource=pending.queue_id,
+                actor=requester,
+                action="queue.review.delete",
+                created_at=at,
+                id=pending.request_audit,
+            )
+            for engine in (history_source, history_target):
+                with engine.begin() as db:
+                    db.execute(reviews.insert().values(**extra_request))
+                    db.execute(audits.insert().values(**extra_event))
+            unchanged = snapshot(history_target)
+
+            def complete(db, review=history, apply=True):
+                return reconcile_history(history_source, db, review, apply=apply)
+
+            with history_target.begin() as db:
+                for change in (
+                    dict(tenant=other),
+                    dict(captured=at.replace(tzinfo=None)),
+                    dict(captured=at - timedelta(seconds=1)),
+                    dict(decisions=(first,)),
+                    dict(pending=()),
+                    dict(pending=(replace(pending, snapshot=first.snapshot),)),
+                    dict(pending=(replace(pending, tenant=other),)),
+                    dict(pending=(replace(pending, requester=reviewer),)),
+                    dict(pending=(replace(pending, requested_at=first.requested_at),)),
+                    dict(
+                        pending=(replace(pending, request_audit=first.decision_audit),)
+                    ),
+                    dict(pending=(replace(pending, queue_id="ab123"),)),
+                ):
+                    refuse(lambda: complete(db, replace(history, **change)))
+                assert reconcile_history(history_source, db, history) == dict(
+                    decisions=2, pending=1, missing=2, inserted=0
+                )
+                assert complete(db)["inserted"] == 2
+                assert complete(db)["missing"] == 0
+                db.rollback()
+            assert snapshot(history_target) == unchanged
+            with history_target.execution_options(
+                isolation_level="REPEATABLE READ"
+            ).begin() as db:
+                refuse(lambda: complete(db))
+            with history_source.begin() as db:
+                refuse(lambda: complete(db))
+            # One orphan receipt in either database must block the whole recovery.
+            orphan = dict(
+                last.event(),
+                id=uuid4(),
+                resource=f"{pending.snapshot}/{pending.queue_id}/delete",
+                created_at=at,
+            )
+            with history_source.begin() as db:
+                db.execute(audits.insert().values(**orphan))
+            with history_target.begin() as db:
+                refuse(lambda: complete(db))
+            with history_source.begin() as db:
+                db.execute(audits.delete().where(audits.c.id == orphan["id"]))
+            with history_target.begin() as db:
+                for mutation in (
+                    audits.insert().values(**orphan),
+                    audits.insert().values(**dict(orphan, action="unknown")),
+                    audits.delete().where(audits.c.id == pending.request_audit),
+                    audits.insert().values(**dict(extra_event, id=uuid4())),
+                    reviews.delete().where(reviews.c.snapshot_id == pending.snapshot),
+                    reviews.insert().values(**dict(extra_request, snapshot_id=uuid4())),
+                ):
+                    with db.begin_nested() as simulated:
+                        db.execute(mutation)
+                        refuse(lambda: complete(db, apply=False))
+                        refuse(lambda: complete(db))
+                        simulated.rollback()
+                db.execute(
+                    audits.insert().values(**dict(last.event(), tenant_id=other))
+                )
+                try:
+                    complete(db)
+                except IntegrityError:
+                    pass
+                else:
+                    raise AssertionError("Cross-tenant audit ID reused")
+                assert (
+                    db.scalar(select(Audit.id).where(Audit.id == first.decision_audit))
+                    is None
+                )
+                db.rollback()
+            assert snapshot(history_target) == unchanged
+            with history_target.begin() as db:
+                db.execute(audits.insert().values(**dict(orphan, tenant_id=other)))
+                db.execute(audits.insert().values(**first.event()))
+                assert complete(db, apply=False)["missing"] == 1
+                assert complete(db)["inserted"] == 1
+                db.rollback()
+
+            def restore_history(_):
+                with history_target.begin() as db:
+                    barrier.wait(timeout=10)
+                    return complete(db)["inserted"]
+
+            with ThreadPoolExecutor(2) as workers:
+                assert sorted(workers.map(restore_history, range(2))) == [0, 2]
+            assert snapshot(history_target) == snapshot(history_source)
+            execute("pg_dump", "-Fc", "-f", "checked.dump", "history_old")
+            copy = fresh("history_copy")
+            execute("pg_restore", "-e", "-1", "-d", "history_copy", "checked.dump")
+            with copy.begin() as db:
+                assert complete(db) == dict(
+                    decisions=2, pending=1, missing=0, inserted=0
+                )
+            with client(copy, offline=True) as http:
+                result = http.get(
+                    f"{path}/{pending.snapshot}/{pending.queue_id}/delete/status",
+                    headers={"Authorization": "Bearer review"},
+                )
+                assert result.status_code == 200 and result.json() == dict(
+                    tenant_id=str(tenant),
+                    snapshot_id=str(pending.snapshot),
+                    queue_id=pending.queue_id,
+                    action="delete",
+                    status="pending",
+                    dispatched=False,
+                )
+            assert snapshot(copy) == snapshot(history_source)
+            for engine in (history_source, history_target, copy):
+                engine.dispose()
+            print(
+                "Queue history v2 passed two decisions, one pending request, reused ID, rollback, race and offline restored replay"
+            )
             print("Queue decisions v1 passed restore, conflict, rollback, race and offline replay")
         finally:
             newer.dispose()

@@ -452,10 +452,314 @@ def check_capacity(fresh, pg, source, legacy, first, operator):
             }
     check_quarantine(restored, tenant, second.key, operator)
     assert contents(target) == contents(restored)
+    check_multiple_creators(fresh, pg, source, approved)
     target.dispose()
     restored.dispose()
     print(
         "Hosting v2 passed complete plan, two suspended projects, ownership, race, rollback and restore"
+    )
+
+
+def check_multiple_creators(fresh, pg, source, original):
+    """A complete tenant keeps one shared capacity across distinct creators."""
+    import json
+    from datetime import timedelta
+    from sqlalchemy import func, select, text
+    from ithute_hosting import storage as m
+    from ithute_shared.login import initialize, lifecycle, organisations
+    from ithute_shared.security import initialize as controls
+    from . import member_seed, organisation_seed
+    from ithute_shared.login.storage import accounts
+    from .hosting_capacity_seed import (
+        stage_rostered_inventory,
+        SuspendedInventoryV3,
+        snapshot_inventory,
+        stage_inventory,
+    )
+    from .hosting_project_seed import MULTI_CREATOR_ACTION, INVENTORY_ACTION
+    from .rehearse import snapshot as contents
+    from .test_customer_profile_seed import check_visibility, reject
+
+    first, prior = original.projects
+    second = replace(prior, creator=uuid4(), membership=uuid4())
+    limit = original.capacity
+
+    def member(project):
+        return member_seed.MemberV1(
+            project.membership,
+            project.creator,
+            "tenant_admin",
+            project.created,
+            project.created,
+        )
+
+    actor = member(second)
+
+    def directory(other=actor):
+        return member_seed.RosterV1(
+            "hosting",
+            first.tenant,
+            first.company,
+            first.created,
+            original.captured,
+            original.operator,
+            tuple(sorted((member(first), other), key=lambda r: r.membership)),
+        )
+
+    approved = SuspendedInventoryV3(limit, (first, second), directory())
+    params = dict(
+        tenant=first.tenant,
+        key=second.key,
+        creator=actor.user,
+        member=actor.membership,
+        joined=actor.joined,
+        first=first.creator,
+    )
+    with source.begin() as db:
+        db.execute(
+            text("INSERT INTO public.users VALUES (:creator,true,:joined)"), params
+        )
+        db.execute(
+            text(
+                "INSERT INTO public.tenant_memberships VALUES (:member,:creator,:tenant,'active',:joined,'tenant_admin')"
+            ),
+            params,
+        )
+        assert (
+            db.execute(
+                text(
+                    """UPDATE public.hosting_projects
+          SET created_by_user_id=:creator,rules_accepted_by_user_id=:creator WHERE id=:key"""
+                ),
+                params,
+            ).rowcount
+            == 1
+        )
+
+        db.execute(
+            text(
+                "ALTER TABLE public.users ADD COLUMN is_platform_owner boolean NOT NULL DEFAULT false"
+            )
+        )
+    reject(lambda: snapshot_inventory(source, original))
+    batch = snapshot_inventory(source, approved)
+    assert batch == approved and "Synthetic" not in repr(batch)
+    for change in (
+        dict(roster=replace(directory(), operator=actor.user)),
+        dict(capacity=replace(limit, storage_mb=1535)),
+        dict(capacity=replace(limit, project_count=1)),
+        dict(projects=(first, replace(second, key=first.key))),
+        dict(projects=(first, replace(second, slug=first.slug))),
+        dict(projects=(first, replace(second, tenant=uuid4()))),
+        dict(projects=(first, replace(second, membership=first.membership))),
+        dict(projects=(first, prior)),
+        dict(roster=replace(directory(), product="domains")),
+        dict(roster=directory(replace(actor, role="auditor"))),
+        dict(
+            roster=directory(
+                replace(actor, joined=second.created + timedelta(seconds=1))
+            )
+        ),
+        dict(roster=directory(replace(actor, membership=first.membership))),
+        dict(roster=directory(replace(actor, user=first.creator))),
+    ):
+        reject(lambda: replace(approved, **change).validate())
+
+    for table, selector, drift, undo in (
+        ("tenant_memberships", ":member", "role='auditor'", "role='tenant_admin'"),
+        ("tenant_memberships", ":member", "status='suspended'", "status='active'"),
+        (
+            "tenant_memberships",
+            ":member",
+            "created_at=:joined + interval '1 second'",
+            "created_at=:joined",
+        ),
+        ("users", ":creator", "is_active=false", "is_active=true"),
+        ("users", ":creator", "is_platform_owner=true", "is_platform_owner=false"),
+        (
+            "hosting_projects",
+            ":key",
+            "rules_accepted_by_user_id=:first",
+            "rules_accepted_by_user_id=:creator",
+        ),
+    ):
+        with source.begin() as db:
+            assert (
+                db.execute(
+                    text(f"UPDATE public.{table} SET {drift} WHERE id={selector}"),
+                    params,
+                ).rowcount
+                == 1
+            )
+        reject(lambda: snapshot_inventory(source, approved))
+        with source.begin() as db:
+            assert (
+                db.execute(
+                    text(f"UPDATE public.{table} SET {undo} WHERE id={selector}"),
+                    params,
+                ).rowcount
+                == 1
+            )
+    assert snapshot_inventory(source, approved) == batch
+
+    def preview(db):
+        return stage_rostered_inventory(db, source, approved)
+
+    def apply(db):
+        return stage_rostered_inventory(
+            db, source, approved, apply=True, operator=approved.operator
+        )
+
+    def counts(db):
+        return tuple(
+            db.scalar(select(func.count()).select_from(model))
+            for model in (m.HostingProject, m.Audit)
+        )
+
+    target, restored = fresh("group_projects"), fresh("restored_group")
+    initialize(target, "hosting")
+    organisations.initialize(target, "hosting")
+    lifecycle.initialize(target, "hosting")
+    controls(target, "hosting")
+    m.initialize(target)
+    with target.begin() as db:
+        organisation_seed.stage(
+            db,
+            organisation_seed.snapshot(source, "hosting", [first.tenant]),
+            apply=True,
+        )
+        db.execute(m.Account.__table__.insert().values(tenant_id=first.tenant))
+        reject(lambda: apply(db))
+        assert counts(db) == (0, 0)
+        assert (
+            member_seed.stage(
+                db, source, approved.roster, apply=True, operator=approved.operator
+            )["inserted"]
+            == 2
+        )
+        reject(lambda: stage_inventory(db, batch, approved))
+    check_visibility(
+        source,
+        target,
+        lambda engine: snapshot_inventory(engine, approved),
+        preview,
+        apply,
+    )
+    with target.begin() as db:
+        reject(lambda: stage_inventory(db, batch, original))
+        reject(
+            lambda: stage_rostered_inventory(
+                db, source, approved, apply=True, operator=actor.user
+            )
+        )
+        assert preview(db) == dict(
+            source=2, matched=0, inserted=0, projected_storage_mb=1536
+        )
+        assert apply(db)["inserted"] == 2
+        db.rollback()
+    with target.begin() as db:
+        assert counts(db) == (0, 0)
+        db.execute(
+            accounts.update()
+            .where(accounts.c.subject == str(actor.user))
+            .values(permissions=["hosting.manage"])
+        )
+        reject(lambda: apply(db))
+        assert counts(db) == (0, 0)
+        db.rollback()
+    gate = Barrier(2)
+
+    def compete(_):
+        with target.begin() as db:
+            gate.wait(timeout=10)
+            return apply(db)["inserted"]
+
+    with ThreadPoolExecutor(2) as workers:
+        assert sorted(workers.map(compete, range(2))) == [0, 2]
+    pg("pg_dump", "-Fc", "-f", "group.dump", "group_projects")
+    pg("pg_restore", "-e", "-1", "-d", "restored_group", "group.dump")
+    assert contents(target) == contents(restored)
+    for engine in (target, restored):
+        with engine.begin() as db:
+            assert apply(db) == dict(
+                source=2, matched=2, inserted=0, projected_storage_mb=1536
+            )
+            assert counts(db) == (2, 2)
+            assert db.execute(
+                select(accounts.c.active, accounts.c.permissions)
+            ).all() == [(False, []), (False, [])]
+            assert set(
+                db.execute(
+                    select(
+                        m.HostingProject.id,
+                        m.HostingProject.created_by_user_id,
+                        m.HostingProject.status,
+                    )
+                )
+            ) == {(p.key, p.creator, "suspended") for p in batch.projects}
+            events = {
+                key: json.loads(details)
+                for key, details in db.execute(
+                    select(m.Audit.resource_id, m.Audit.details).where(
+                        m.Audit.action == MULTI_CREATOR_ACTION
+                    )
+                )
+            }
+            assert len({e["inventory_sha256"] for e in events.values()}) == 1
+            for project in batch.projects:
+                assert events[project.key]["capacity"]["creator"] == str(
+                    project.creator
+                )
+                assert events[project.key]["membership"] == str(project.membership)
+            reversed_review = replace(batch, projects=(second, first))
+            assert stage_rostered_inventory(db, source, reversed_review)["matched"] == 2
+    audit = m.Audit.__table__
+    projects = m.HostingProject.__table__
+    with source.begin() as db:
+        db.execute(
+            text("UPDATE public.users SET is_platform_owner=true WHERE id=:creator"),
+            params,
+        )
+    with restored.begin() as db:
+        reject(lambda: preview(db))
+        reject(lambda: apply(db))
+        assert counts(db) == (2, 2)
+    with source.begin() as db:
+        db.execute(
+            text("UPDATE public.users SET is_platform_owner=false WHERE id=:creator"),
+            params,
+        )
+    with restored.begin() as db:
+        for fault in (
+            accounts.update()
+            .where(accounts.c.subject == str(actor.user))
+            .values(id=uuid4().hex),
+            audit.update()
+            .where(audit.c.resource_id == second.key)
+            .values(action=INVENTORY_ACTION),
+            audit.update()
+            .where(audit.c.resource_id == first.key)
+            .values(actor=actor.user),
+            accounts.update()
+            .where(accounts.c.subject == str(actor.user))
+            .values(active=True),
+        ):
+            with db.begin_nested() as simulation:
+                assert db.execute(fault).rowcount == 1
+                reject(lambda: preview(db))
+                reject(lambda: apply(db))
+                simulation.rollback()
+        db.execute(audit.delete().where(audit.c.resource_id == second.key))
+        db.execute(projects.delete().where(projects.c.id == second.key))
+        reject(lambda: apply(db))
+        assert counts(db) == (1, 1)
+        db.rollback()
+    check_quarantine(restored, first.tenant, second.key, approved.operator)
+    assert contents(target) == contents(restored)
+    target.dispose()
+    restored.dispose()
+    print(
+        "Hosting v3 passed two creators, shared capacity, authority drift, rollback, race, quarantine and restored replay"
     )
 
 

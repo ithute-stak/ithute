@@ -271,6 +271,15 @@ Run `python -m scripts.independence.test_queue_recovery` from the repository roo
 
 This exercise covers explicit decision records for existing requests only. Account and request creation, historical permission proof, host-to-product migration, completeness of the selected set and actual transport outcomes remain separate. An approved record cannot establish whether a mail node acted. Keep unknown outcomes on hold until separately reconciled.
 
+## Complete Mail Operations queue review history
+
+Run `python -m scripts.independence.test_queue_recovery` in the isolated environment described above. The existing v1 check compares individual decisions. To reconcile a complete tenant history across snapshots, use `ithute_mail_operations.recovery.QueueHistoryV2` and `reconcile_history(source, target, approved)`. Keep the provider and queue disconnected throughout.
+
+1. Review the original tenant, capture time, every terminal `DecisionV1` and every still-pending `PendingV2`. Retain the original actor, request audit ID, action, snapshot, queue ID and timestamp for pending requests. Authenticate the snapshot, cutoff and reviewer authority independently. Keep this evidence private.
+2. Preview inside a caller-owned read-committed transaction on a separate disposable restore. The source must support a read-only repeatable snapshot. Preview takes the same target table locks as apply and writes nothing. Compare decision, pending and missing counts. Stop on any unlisted review, stray receipt, changed actor, duplicate audit, late event or missing original request. A legacy request audit omits the snapshot ID. Require the queue ID and instant to identify a unique request in that tenant.
+3. Only a separately reviewed `apply=True` on the disconnected fixture may add missing decision audits. Verify counts before committing. A conflict must leave no partial inserts. Compare the restored tables and retry after another backup and restore. Check that the pending item still reads as pending with dispatch disabled.
+4. Rehearse two simultaneous restorers. Across both sessions only two decisions should be added in the three-request fixture. One item reuses a queue ID in a later snapshot. It must stay pending. No message has been retried, deleted or delivered. Uncertain external outcomes still need separate reconciliation.
+
 ## Verify Developer registration and suspended Hosting records
 
 Install the shared, Developer and Hosting backends in an isolated test environment. Run the following from the repository root with PostgreSQL tools available.

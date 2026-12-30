@@ -4,6 +4,7 @@ The operator must authenticate both the frozen newer database and the independen
 allowlist. Reconciliation never proves dispatch or authorizes a queue operation.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import re
@@ -150,6 +151,23 @@ def _verify_history(db, *, writing):
         raise ValueError("Missing review account binding")
 
 
+@contextmanager
+def _frozen_history(source, target):
+    with source.connect() as db, db.begin():
+        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        if (
+            not db.scalar(text("""
+            SELECT current_setting('transaction_read_only')='on'
+               AND current_setting('transaction_isolation')='repeatable read'
+        """))
+            or db.scalar(text("SELECT current_database()"))
+            == target.scalar(text("SELECT current_database()"))
+        ):
+            raise ValueError("Separate frozen review source required")
+        _verify_history(db, writing=False)
+        yield db
+
+
 def reconcile(source, target, tenant: UUID, approved: tuple[DecisionV1, ...]) -> int:
     """Use a frozen source Engine and a caller-owned target Connection transaction.
 
@@ -179,18 +197,7 @@ def reconcile(source, target, tenant: UUID, approved: tuple[DecisionV1, ...]) ->
         raise ValueError("Repeated review or audit identity")
 
     account = select(Account.tenant_id).where(Account.tenant_id == tenant)
-    with source.connect() as db, db.begin():
-        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        if (
-            not db.scalar(text("""
-            SELECT current_setting('transaction_read_only')='on'
-               AND current_setting('transaction_isolation')='repeatable read'
-        """))
-            or db.scalar(text("SELECT current_database()"))
-            == target.scalar(text("SELECT current_database()"))
-        ):
-            raise ValueError("Separate frozen review source required")
-        _verify_history(db, writing=False)
+    with _frozen_history(source, target) as db:
         if db.scalar(account) != tenant or not all(_check(db, row) for row in approved):
             raise ValueError("Missing source decision")
 
@@ -204,3 +211,158 @@ def reconcile(source, target, tenant: UUID, approved: tuple[DecisionV1, ...]) ->
         if not all(_check(target, row) for row in approved):
             raise ValueError("Incomplete decision reconciliation")
         return len(missing)
+
+
+@dataclass(frozen=True, repr=False)
+class PendingV2:
+    tenant: UUID
+    snapshot: UUID
+    queue_id: str
+    action: str
+    requester: UUID
+    requested_at: datetime
+    request_audit: UUID
+
+
+@dataclass(frozen=True, repr=False)
+class QueueHistoryV2:
+    """All tenant reviews across snapshots at an independently approved cutoff."""
+
+    tenant: UUID
+    captured: datetime
+    decisions: tuple[DecisionV1, ...]
+    pending: tuple[PendingV2, ...]
+
+    def expected(self):
+        if (
+            type(self.tenant) is not UUID
+            or not self.tenant.int
+            or type(self.captured) is not datetime
+            or self.captured.utcoffset() is None
+            or type(self.decisions) is not tuple
+            or type(self.pending) is not tuple
+            or not (self.decisions or self.pending)
+        ):
+            raise ValueError("Complete queue review evidence required")
+        reviews, requests, decisions, legacy = {}, {}, {}, set()
+        for item in self.decisions:
+            if type(item) is not DecisionV1:
+                raise ValueError("Expected reviewed decisions")
+            item.validate(self.tenant)
+            if item.decided_at > self.captured or item.decision_audit in decisions:
+                raise ValueError("Late or repeated decision")
+            decisions[item.decision_audit] = item.event()
+        if any(type(item) is not PendingV2 for item in self.pending):
+            raise ValueError("Expected pending review evidence")
+        for item in (*self.decisions, *self.pending):
+            if (
+                not all(
+                    type(x) is UUID and x.int
+                    for x in (
+                        item.tenant,
+                        item.snapshot,
+                        item.requester,
+                        item.request_audit,
+                    )
+                )
+                or item.tenant != self.tenant
+                or type(item.queue_id) is not str
+                or not re.fullmatch(r"[A-F0-9]{5,32}", item.queue_id)
+                or item.action not in ("retry", "delete")
+                or type(item.requested_at) is not datetime
+                or item.requested_at.utcoffset() is None
+                or item.requested_at > self.captured
+            ):
+                raise ValueError("Invalid request or cutoff")
+            key = item.snapshot, item.queue_id
+            event = item.queue_id, item.requested_at
+            if (
+                key in reviews
+                or event in legacy
+                or item.request_audit in requests
+                or item.request_audit in decisions
+            ):
+                raise ValueError("Ambiguous review or reused audit")
+            legacy.add(event)
+            reviews[key] = (item.requester, item.action, item.requested_at)
+            requests[item.request_audit] = dict(
+                id=item.request_audit,
+                tenant_id=item.tenant,
+                resource=item.queue_id,
+                actor=item.requester,
+                action="queue.review." + item.action,
+                created_at=item.requested_at,
+            )
+        return reviews, requests, decisions
+
+
+def _compare_tenant(db, tenant, expected):
+    """Return missing decisions only. Fail on every other kind of difference."""
+    reviews, requests, decisions = (part.copy() for part in expected)
+    if (
+        db.scalar(select(Account.tenant_id).where(Account.tenant_id == tenant))
+        != tenant
+    ):
+        raise ValueError("Missing review tenant")
+    query = select(QueueReview.__table__).where(QueueReview.tenant_id == tenant)
+    with db.execute(query.execution_options(yield_per=128)) as stream:
+        for row in stream:
+            if reviews.pop((row.snapshot_id, row.queue_id), None) != (
+                row.actor,
+                row.action,
+                row.created_at,
+            ):
+                raise ValueError("Unexpected tenant review")
+    # The status endpoint checks the resource prefix even if an event has
+    # lost its queue action. Never certify a history it would refuse to read.
+    query = select(Audit.__table__).where(
+        Audit.tenant_id == tenant,
+        Audit.action.startswith("queue.")
+        | Audit.resource.regexp_match(r"^[0-9a-f-]{36}/[A-F0-9]{5,32}/"),
+    )
+    with db.execute(query.execution_options(yield_per=128)) as stream:
+        for row in stream.mappings():
+            pool = requests if row.id in requests else decisions
+            if pool.pop(row.id, None) != row:
+                raise ValueError("Unexpected queue receipt")
+    if reviews or requests:
+        raise ValueError("Missing review or request receipt")
+    return list(decisions.values())
+
+
+def reconcile_history(source, target, approved: QueueHistoryV2, *, apply=False):
+    """Preview by default. Only insert missing decision audits, never touch the queue."""
+    if (
+        type(approved) is not QueueHistoryV2
+        or type(apply) is not bool
+        or source.dialect.name != "postgresql"
+        or target.dialect.name != "postgresql"
+        or not target.in_transaction()
+        or getattr(target.connection.driver_connection, "autocommit", None) is not False
+        or source.get_execution_options().get("schema_translate_map")
+        or target.get_execution_options().get("schema_translate_map")
+        or target.scalar(text("SHOW transaction_isolation")) != "read committed"
+    ):
+        raise ValueError(
+            "Expected reviewed queue history and current target transaction"
+        )
+    expected = approved.expected()
+    tenant = approved.tenant
+    with _frozen_history(source, target) as db:
+        if _compare_tenant(db, tenant, expected):
+            raise ValueError("Incomplete decision source")
+    with target.begin_nested():
+        # Keep the same locks in preview so that the two reads cannot straddle
+        # a concurrent reviewer commit under READ COMMITTED.
+        _verify_history(target, writing=True)
+        missing = _compare_tenant(target, tenant, expected)
+        if missing and apply:
+            target.execute(Audit.__table__.insert(), missing)
+            if _compare_tenant(target, tenant, expected):
+                raise ValueError("Unreconciled decision history")
+        return dict(
+            decisions=len(approved.decisions),
+            pending=len(approved.pending),
+            missing=len(missing),
+            inserted=len(missing) if apply else 0,
+        )

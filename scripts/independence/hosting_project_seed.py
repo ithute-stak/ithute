@@ -19,6 +19,7 @@ from .target_contract import require_history_store, require_owner_store
 
 ACTION = "seed.hosting.suspended.v1"
 INVENTORY_ACTION = "seed.hosting.suspended.v2"
+MULTI_CREATOR_ACTION = "seed.hosting.suspended.v3"
 # Each of these host relations can still own state even after a node is detached.
 CHILDREN = (
     "hosting_resource_reservations",
@@ -229,7 +230,16 @@ def stage(db, batch, approved, *, apply=False, operator=None):
         return _stage_locked(db, batch, apply=apply, operator=operator)
 
 
-def _stage_locked(db, batch, *, apply, operator, capacity=None, reviewer=None):
+def _stage_locked(
+    db,
+    batch,
+    *,
+    apply,
+    operator,
+    capacity=None,
+    reviewer=None,
+    inventory_action=INVENTORY_ACTION,
+):
     """Both public callers pin the stores and hold an outer savepoint."""
 
     def rows(stmt):
@@ -284,7 +294,7 @@ def _stage_locked(db, batch, *, apply, operator, capacity=None, reviewer=None):
         created_at=batch.created,
         updated_at=batch.updated,
     )
-    action = ACTION if capacity is None else INVENTORY_ACTION
+    action = ACTION if capacity is None else inventory_action
     evidence = dict(membership=str(batch.membership), rules=batch.rules)
     if capacity is not None:
         evidence.update(capacity)

@@ -544,3 +544,26 @@ There were 0 of 84 requests over two seconds with a backlog and 0 of 84 in the d
 ### Independent runner comparison
 
 The product architecture workflow repeats `python -m scripts.independence.measure_tenant_sessions --backlog` in the existing PostgreSQL persistence job. The script creates its own loopback cluster. It prints a single aggregate row for each product. Check that all 14 products appear exactly once, with six timed sign-ins and 7,424 expired rows remaining per product. Inspect maximum latency and counts above two seconds separately for each product. The job must fail on an isolation, revocation or cleanup discrepancy. Latency remains a review signal. Six observations per product cannot establish production capacity or resolve historical contention on their own.
+
+## Two-order sign-in check at be91555
+
+The [draft revision](https://github.com/ithute-stak/ithute/commit/be915557413bfce03aad936f422ecb92e1caa31f) passed local `python -m scripts.independence.measure` and the same command with `--reverse`, each in a fresh disposable cluster. Across both runs 140 timed logins, 840 serial reads and 1,120 concurrent reads passed. The [separate CI exercise](https://github.com/ithute-stak/ithute/actions/runs/52810712997/job/163472648762) ran six concurrent sign-ins in pairs per product against 8,192 expired sessions. It verified 7,424 remaining per store. All timings below are milliseconds.
+
+| Product | Login max forward | Login max reverse | Concurrent account p95 forward | Concurrent account p95 reverse | CI backlog login max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| accounting | 689.39 | 777.35 | 225.77 | 253.85 | 431.89 |
+| billing | 690.34 | 775.51 | 148.83 | 370.82 | 428.93 |
+| business_documents | 775.97 | 879.10 | 65.23 | 92.56 | 433.49 |
+| customer_operations | 791.46 | 704.38 | 217.12 | 271.16 | 445.46 |
+| developer | 771.68 | 735.84 | 58.48 | 92.62 | 428.76 |
+| domains | 790.51 | 1029.02 | 132.60 | 79.55 | 432.73 |
+| hardware | 765.90 | 763.75 | 167.15 | 43.08 | 451.47 |
+| hosting | 596.60 | 655.20 | 51.76 | 139.01 | 427.79 |
+| identity | 839.20 | 971.82 | 193.46 | 105.78 | 437.25 |
+| imail | 684.93 | 1013.00 | 62.19 | 115.07 | 426.74 |
+| mail_operations | 790.30 | 901.96 | 74.48 | 70.15 | 432.03 |
+| office | 673.88 | 635.39 | 72.78 | 186.15 | 458.04 |
+| operations | 863.29 | 764.68 | 57.75 | 157.62 | 429.90 |
+| security | 611.17 | 820.48 | 52.35 | 251.48 | 427.28 |
+
+The largest local sign-in time was 1,029.02 ms for Domains in reverse order. The maximum with a backlog on CI was 458.04 ms for Office. No sample exceeded two seconds. Different machines and concurrency make direct speed comparisons unreliable. Retain the historical flags. These small synthetic tests do not establish sustained latency under representative workloads.

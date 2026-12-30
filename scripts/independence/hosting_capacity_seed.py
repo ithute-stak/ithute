@@ -4,7 +4,9 @@ The source and target are separate frozen fixtures. This projects resource limit
 only. No billing, account activation, placement or application startup path.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from hashlib import sha256
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -13,9 +15,11 @@ from ithute_hosting import storage as m
 from ithute_hosting.metering import project_usage
 from ithute_identity.policy import has_permission
 
+from . import member_seed
 from .hosting_project_seed import (
     ACTION,
     INVENTORY_ACTION,
+    MULTI_CREATOR_ACTION,
     SuspendedProjectV1,
     _frozen_projects,
     _read_project,
@@ -145,10 +149,161 @@ class SuspendedInventoryV2:
         }
 
 
+@dataclass(frozen=True, repr=False)
+class SuspendedInventoryV3:
+    """One plan with several creators in a previously approved inactive roster."""
+
+    capacity: CapacityV2
+    projects: tuple[SuspendedProjectV1, ...]
+    roster: member_seed.RosterV1
+
+    @property
+    def captured(self):
+        return self.roster.captured
+
+    @property
+    def operator(self):
+        return self.roster.operator
+
+    def limits(self):
+        creators = {project.creator for project in self.projects}
+        for row in self.roster.rows:
+            if row.user in creators:
+                yield replace(
+                    self.capacity,
+                    creator=row.user,
+                    membership=row.membership,
+                    role=row.role,
+                    joined=row.joined,
+                )
+
+    def validate(self):
+        member_seed._validate(self.roster)
+        if type(self.capacity) is not CapacityV2 or type(self.projects) is not tuple:
+            raise ValueError("Expected a complete multi-creator inventory")
+        self.capacity.validate()
+        if (
+            self.roster.product != "hosting"
+            or self.roster.tenant != self.capacity.tenant
+            or not 2 <= len(self.projects) <= self.capacity.project_count
+        ):
+            raise ValueError("Different product, tenant or project allowance")
+        for project in self.projects:
+            if type(project) is not SuspendedProjectV1:
+                raise ValueError("Expected a suspended project")
+            project.validate()
+        owners = {limit.creator: (limit, []) for limit in self.limits()}
+        if (
+            len(owners) < 2
+            or self.capacity.creator not in owners
+            or owners[self.capacity.creator][0] != self.capacity
+        ):
+            raise ValueError(
+                "Expected distinct creators including the reviewed plan member"
+            )
+
+        ids, slugs = set(), set()
+        storage = 0
+        for project in self.projects:
+            storage += project.storage
+            if (
+                project.creator not in owners
+                or project.key in ids
+                or project.slug in slugs
+                or project.company != self.roster.name
+                or storage > self.capacity.storage_mb
+            ):
+                raise ValueError("Invalid shared project inventory")
+            ids.add(project.key)
+            slugs.add(project.slug)
+            owners[project.creator][1].append(project)
+        # Each owner must be represented. Reuse all v2 limits, timing and role
+        # checks independently, including separation from the reviewer.
+        for limit, group in owners.values():
+            SuspendedInventoryV2(
+                limit, tuple(group), self.captured, self.operator
+            ).validate()
+
+    def receipts(self):
+        # Bind every receipt to the entire cohort, so valid rows from different
+        # captures cannot be combined into a seemingly complete replay.
+        def encode(value):
+            if isinstance(value, UUID):
+                return str(value)
+            if isinstance(value, datetime):
+                return value.astimezone(timezone.utc).isoformat()
+            raise TypeError("Unexpected Hosting evidence")
+
+        reviewed = dict(
+            roster=member_seed._receipt(self.roster),
+            owners=sorted(
+                (asdict(item) for item in self.limits()), key=lambda x: x["creator"]
+            ),
+            projects=sorted(
+                (asdict(item) for item in self.projects), key=lambda x: x["key"]
+            ),
+            captured=self.captured,
+            operator=self.operator,
+        )
+        digest = sha256(
+            json.dumps(
+                reviewed, sort_keys=True, separators=(",", ":"), default=encode
+            ).encode()
+        ).hexdigest()
+        storage = sum(p.storage for p in self.projects)
+        return {
+            limit.creator: dict(
+                capacity={
+                    k: encode(v) if isinstance(v, (UUID, datetime)) else v
+                    for k, v in asdict(limit).items()
+                },
+                captured=encode(self.captured),
+                projects=len(self.projects),
+                storage_mb=storage,
+                inventory_sha256=digest,
+            )
+            for limit in self.limits()
+        }
+
+
+def _check_capacity(db, limit):
+    rows = db.execute(
+        text("""
+        SELECT s.tenant_id, s.id, b.id, b.code, b.included_hosted_projects,
+               b.hosting_storage_mb, b.hosting_memory_mb_per_project,
+               b.hosting_cpu_millicores_per_project, b.hosting_pids_per_project,
+               s.current_period_start, s.current_period_end, b.updated_at, s.updated_at,
+               u.id, m.id, m.role::text, m.created_at
+        FROM public.tenant_subscriptions s
+        JOIN public.billing_plans b ON b.id=s.plan_id
+        JOIN public.tenants t ON t.id=s.tenant_id
+        JOIN public.tenant_memberships m ON m.tenant_id=t.id
+        JOIN public.users u ON u.id=m.user_id
+        WHERE s.tenant_id=:tenant AND m.id=:membership
+          AND u.created_at <= m.created_at AND t.approved_at <= m.created_at
+          AND b.is_active AND NOT b.allow_metered_overages
+          AND b.created_at <= b.updated_at AND s.created_at <= s.updated_at
+          AND s.status::text='active' AND s.provider='manual'
+          AND s.provider_customer_id IS NULL AND s.provider_subscription_id IS NULL
+          AND s.base_plan_id IS NULL AND s.pending_plan_id IS NULL
+          AND s.pending_plan_effective_at IS NULL AND NOT s.cancel_at_period_end
+          AND s.past_due_since IS NULL AND s.grace_ends_at IS NULL
+        LIMIT 2
+    """),
+        dict(tenant=limit.tenant, membership=limit.membership),
+    ).all()
+    if len(rows) != 1:
+        raise ValueError("Missing or ambiguous plan and creator")
+    capacity = CapacityV2(*rows[0])
+    capacity.validate()
+    if capacity != limit:
+        raise ValueError("Changed capacity or membership")
+
+
 def snapshot_inventory(source, approved):
     """Match a separately supplied plan, membership and all tenant project IDs."""
-    if type(approved) is not SuspendedInventoryV2:
-        raise ValueError("Reviewed v2 inventory required")
+    if type(approved) not in (SuspendedInventoryV2, SuspendedInventoryV3):
+        raise ValueError("Reviewed v2 or v3 inventory required")
     approved.validate()
     limit = approved.capacity
     with _frozen_projects(source, capacity=True) as db:
@@ -161,37 +316,13 @@ def snapshot_inventory(source, approved):
                 ("tenant_subscriptions", "plan_id", "billing_plans"),
             },
         )
-        rows = db.execute(
-            text("""
-            SELECT s.tenant_id, s.id, b.id, b.code, b.included_hosted_projects,
-                   b.hosting_storage_mb, b.hosting_memory_mb_per_project,
-                   b.hosting_cpu_millicores_per_project, b.hosting_pids_per_project,
-                   s.current_period_start, s.current_period_end, b.updated_at, s.updated_at,
-                   u.id, m.id, m.role::text, m.created_at
-            FROM public.tenant_subscriptions s
-            JOIN public.billing_plans b ON b.id=s.plan_id
-            JOIN public.tenants t ON t.id=s.tenant_id
-            JOIN public.tenant_memberships m ON m.tenant_id=t.id
-            JOIN public.users u ON u.id=m.user_id
-            WHERE s.tenant_id=:tenant AND m.id=:membership
-              AND u.created_at <= m.created_at AND t.approved_at <= m.created_at
-              AND b.is_active AND NOT b.allow_metered_overages
-              AND b.created_at <= b.updated_at AND s.created_at <= s.updated_at
-              AND s.status::text='active' AND s.provider='manual'
-              AND s.provider_customer_id IS NULL AND s.provider_subscription_id IS NULL
-              AND s.base_plan_id IS NULL AND s.pending_plan_id IS NULL
-              AND s.pending_plan_effective_at IS NULL AND NOT s.cancel_at_period_end
-              AND s.past_due_since IS NULL AND s.grace_ends_at IS NULL
-            LIMIT 2
-        """),
-            dict(tenant=limit.tenant, membership=limit.membership),
-        ).all()
-        if len(rows) != 1:
-            raise ValueError("Missing or ambiguous plan and creator")
-        capacity = CapacityV2(*rows[0])
-        capacity.validate()
-        if capacity != limit:
-            raise ValueError("Changed capacity or membership")
+        if type(approved) is SuspendedInventoryV3:
+            member_seed._verify_source(db, approved.roster)
+        limits = (
+            approved.limits() if type(approved) is SuspendedInventoryV3 else (limit,)
+        )
+        for owner in limits:
+            _check_capacity(db, owner)
         if db.scalar(
             text(
                 "SELECT count(*) FROM public.hosting_projects WHERE tenant_id=:tenant"
@@ -200,19 +331,36 @@ def snapshot_inventory(source, approved):
         ) != len(approved.projects):
             raise ValueError("Incomplete project inventory")
         projects = tuple(_read_project(db, project) for project in approved.projects)
-        return SuspendedInventoryV2(
-            capacity, projects, approved.captured, approved.operator
-        )
+        return replace(approved, projects=projects)
 
 
 def stage_inventory(db, batch, approved, *, apply=False, operator=None):
+    """The two-manifest path is only for the original single-creator format."""
+    if type(approved) is not SuspendedInventoryV2:
+        raise ValueError("Expected a reviewed v2 inventory")
+    return _stage_inventory(db, batch, approved, apply=apply, operator=operator)
+
+
+def stage_rostered_inventory(db, source, approved, *, apply=False, operator=None):
+    """Recheck the complete private source and the inactive roster on every attempt."""
+    require_current_target(db)
+    if type(approved) is not SuspendedInventoryV3 or type(apply) is not bool:
+        raise ValueError("Expected a reviewed v3 inventory")
+    approved.validate()
+    if operator != (approved.operator if apply else None):
+        raise ValueError("Unexpected operator")
+    batch = snapshot_inventory(source, approved)
+    member_seed._target(db, approved.roster, apply=apply, require_existing=True)
+    return _stage_inventory(db, batch, approved, apply=apply, operator=operator)
+
+
+def _stage_inventory(db, batch, approved, *, apply, operator):
     """Accept an empty tenant or an exact replay. The caller owns the transaction."""
     require_current_target(db)
-    if (
-        type(approved) is not SuspendedInventoryV2
-        or type(batch) is not SuspendedInventoryV2
-    ):
-        raise ValueError("Only matching v2 inventories are supported")
+    if type(approved) not in (SuspendedInventoryV2, SuspendedInventoryV3) or type(
+        batch
+    ) is not type(approved):
+        raise ValueError("Only matching v2 or v3 inventories are supported")
     approved.validate()
     batch.validate()
     if (
@@ -244,14 +392,20 @@ def stage_inventory(db, batch, approved, *, apply=False, operator=None):
             ):
                 raise ValueError("Unreviewed Hosting dependencies")
         matched = inserted = 0
-        evidence = approved.evidence()
+        multiple = type(approved) is SuspendedInventoryV3
+        evidence = (
+            approved.receipts()
+            if multiple
+            else {approved.capacity.creator: approved.evidence()}
+        )
         for project in batch.projects:
             result = _stage_locked(
                 db,
                 project,
                 apply=apply,
                 operator=operator,
-                capacity=evidence,
+                capacity=evidence[project.creator],
+                inventory_action=MULTI_CREATOR_ACTION if multiple else INVENTORY_ACTION,
                 reviewer=approved.operator,
             )
             matched += result["matched"]
@@ -267,7 +421,7 @@ def stage_inventory(db, batch, approved, *, apply=False, operator=None):
             .select_from(m.Audit)
             .where(
                 m.Audit.tenant_id == tenant,
-                m.Audit.action.in_((ACTION, INVENTORY_ACTION)),
+                m.Audit.action.in_((ACTION, INVENTORY_ACTION, MULTI_CREATOR_ACTION)),
             )
         )
         if audits != total:
