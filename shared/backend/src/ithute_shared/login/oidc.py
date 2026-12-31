@@ -37,6 +37,26 @@ class Identity:
         if not self.client_id or not self.public_key:
             raise ValueError("Missing Identity configuration")
 
+    def verify_logout_signature(self, token):
+        """Verify this client's signed input before checking the local event profile."""
+        try:
+            return jwt.decode_complete(
+                token,
+                self.public_key,
+                algorithms=["RS256"],
+                issuer=self.issuer,
+                audience=self.client_id,
+                options={"strict_aud": True, "require": ["exp", "iat", "sub", "jti"]},
+            )
+        except (
+            jwt.InvalidTokenError,
+            ValueError,
+            TypeError,
+            OverflowError,
+            RecursionError,
+        ):
+            raise ValueError("Invalid logout event") from None
+
     def exchange(self, code, redirect, flow):
         response = httpx.post(
             self.issuer + "/oauth/token",

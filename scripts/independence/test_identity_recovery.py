@@ -236,6 +236,7 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from .rehearse import disposable
+    from .test_logout_events import exercise_events
 
     products = tomllib.loads(
         (Path(__file__).resolve().parents[2] / "products/catalog.toml").read_text()
@@ -244,6 +245,7 @@ def run():
     with disposable() as (fresh, pg):
         for product in products:
             exercise(product, fresh, pg)
+        exercise_events(products, fresh)
 
 
 if __name__ == "__main__":

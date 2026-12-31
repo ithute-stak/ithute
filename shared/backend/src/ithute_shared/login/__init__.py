@@ -271,43 +271,47 @@ class ProductLogin:
         ):
             return False
         with self.engine.begin() as db:
-            account = db.execute(
-                select(a)
-                .filter_by(tenant=tenant, issuer=issuer, external_id=external_id)
-                .with_for_update()
-            ).first()
-            if not account or (subject is not None and subject != account.subject):
-                return False
-            if subject is not None:
-                if not account.salt or not account.digest:
-                    raise ValueError("Set up local sign-in before unlinking Identity")
-                db.execute(
-                    a.update().where(a.c.id == account.id).values(
-                        issuer=None, external_id=None
-                    )
-                )
-            # Include pending exchanges as well as completed SSO sessions.
-            revoked = list(db.scalars(
-                s.delete().where(
-                    s.c.account == account.id,
-                    s.c.issuer == issuer,
-                    s.c.external_id == external_id,
-                ).returning(s.c.fingerprint)
-            ))
-            if self.security and (revoked or subject is not None):
-                from ..security import record, devices
+            return self._apply_federation_end(db, tenant, issuer, external_id, subject)
 
-                if revoked:
-                    db.execute(devices.delete().where(
-                        devices.c.account == account.id,
-                        devices.c.fingerprint.in_(revoked),
-                    ))
-                record(
-                    db, tenant,
-                    "identity.unlinked" if subject is not None else "identity.logout",
-                    target=account.subject,
+    def _apply_federation_end(self, db, tenant, issuer, external_id, subject):
+        """Share the caller's transaction with any signed event receipt."""
+        account = db.execute(
+            select(a)
+            .filter_by(tenant=tenant, issuer=issuer, external_id=external_id)
+            .with_for_update()
+        ).first()
+        if not account or (subject is not None and subject != account.subject):
+            return False
+        if subject is not None:
+            if not account.salt or not account.digest:
+                raise ValueError("Set up local sign-in before unlinking Identity")
+            db.execute(
+                a.update().where(a.c.id == account.id).values(
+                    issuer=None, external_id=None
                 )
-            return bool(revoked) or subject is not None
+            )
+        # Include pending exchanges as well as completed SSO sessions.
+        revoked = list(db.scalars(
+            s.delete().where(
+                s.c.account == account.id,
+                s.c.issuer == issuer,
+                s.c.external_id == external_id,
+            ).returning(s.c.fingerprint)
+        ))
+        if self.security and (revoked or subject is not None):
+            from ..security import record, devices
+
+            if revoked:
+                db.execute(devices.delete().where(
+                    devices.c.account == account.id,
+                    devices.c.fingerprint.in_(revoked),
+                ))
+            record(
+                db, tenant,
+                "identity.unlinked" if subject is not None else "identity.logout",
+                target=account.subject,
+            )
+        return bool(revoked) or subject is not None
 
     def resolve(self, token):
         if not token.startswith(self.prefix):
