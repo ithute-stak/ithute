@@ -72,8 +72,18 @@ void main() {
         }
       }
       await tester.enterText(find.byType(TextField).last, '13');
-      await press(tester, 'Review changes');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final review = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Review changes'));
+      expect(review.focusNode!.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final heading = find.text('Check threshold changes');
+      expect(heading, findsOneWidget);
+      expect(Focus.of(tester.element(heading)).hasPrimaryFocus, isTrue);
       expect(find.bySemanticsLabel('Offline (minutes) from 5 to 13'), findsOneWidget);
+      expect(find.text('Offline (minutes) from 5 to 13'), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget); // Only the hostname remains.
       expect(confirmed, isEmpty);
       await press(tester, 'Confirm thresholds');
       expect(confirmed.single['previous'], row['limits']);

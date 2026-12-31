@@ -23,6 +23,8 @@ class ThresholdPanel extends StatefulWidget {
 class _ThresholdPanelState extends State<ThresholdPanel> {
   final host = TextEditingController();
   final loadButton = FocusNode();
+  final reviewButton = FocusNode();
+  final reviewHeading = FocusNode();
   final warning = FocusNode();
 
   void focusAfterLayout(FocusNode node) {
@@ -57,6 +59,8 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
   void dispose() {
     host.dispose();
     loadButton.dispose();
+    reviewButton.dispose();
+    reviewHeading.dispose();
     warning.dispose();
     for (final input in inputs.values) {
       input.dispose();
@@ -153,6 +157,10 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
       message = null;
       proposal = next;
     });
+    // The four input controls disappear on successful review. Put focus
+    // on the immutable review heading and scroll it into view, instead of
+    // leaving focus on a removed editing control or an action below it.
+    focusAfterLayout(reviewHeading);
   }
 
   Future<void> save() async {
@@ -270,23 +278,39 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
                 decoration: InputDecoration(labelText: field.value.$1,
                   helperText: '${field.value.$2} to ${field.value.$3}'),
               ),
-            OutlinedButton(onPressed: review, child: const Text('Review changes')),
+            OutlinedButton(focusNode: reviewButton, onPressed: review,
+              child: const Text('Review changes')),
           ] else ...[
-            for (final key in _fields.keys)
-              if (snapshot!['limits'][key] != proposal![key])
-                Semantics(
+            Semantics(
+              container: true,
+              explicitChildNodes: true,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Focus(focusNode: reviewHeading, child: Semantics(
                   container: true,
-                  excludeSemantics: true,
-                  label: '${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}',
-                  child: Text('${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}'),
-                ),
+                  header: true,
+                  liveRegion: true,
+                  child: const Text('Check threshold changes'),
+                )),
+                for (final key in _fields.keys)
+                  if (snapshot!['limits'][key] != proposal![key])
+                    Semantics(
+                      container: true,
+                      excludeSemantics: true,
+                      label: '${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}',
+                      child: Text('${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}'),
+                    ),
+              ]),
+            ),
             const Text('Existing incidents remain until the next successful reading.'),
             if (awaitingComparison) ...[
               OutlinedButton(onPressed: compare, child: const Text('Compare current thresholds')),
               TextButton(onPressed: dismiss, child: const Text('Dismiss review')),
             ] else ...[
               FilledButton(onPressed: save, child: const Text('Confirm thresholds')),
-              TextButton(onPressed: () => setState(() => proposal = null), child: const Text('Cancel')),
+              TextButton(onPressed: () {
+                setState(() => proposal = null);
+                focusAfterLayout(editors[_fields.keys.first]!);
+              }, child: const Text('Cancel')),
             ],
           ],
         ],

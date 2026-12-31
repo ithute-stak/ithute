@@ -224,17 +224,109 @@ def run(browser=True):
                       }))};
                 }""", [str(limits[key]) for key in ordered]), flush=True)
                 raise
-            button("Review changes").click()
-            # The actual app exposes each changed value as its own
-            # accessible review node. Confirm only after the exact change
-            # is present, in addition to the original exact POST check.
+            # The exact final editor is focused and contains 13. Activate
+            # review by real keyboard traversal, just as the native test
+            # checks the Review changes focus node. A click on a semantics
+            # coordinate can race Flutter's scrolling/keyboard teardown.
+            page.keyboard.press("Tab")
+            page.keyboard.press("Enter")
+            heading = "Check threshold changes"
             summary = f"Offline (minutes) from {limits['offline_alert_minutes']} to 13"
-            review_line = page.locator(f'flt-semantics[aria-label="{summary}"]')
-            review_line.wait_for(state="attached")
-            review_line.scroll_into_view_if_needed()
-            review_line.wait_for(state="visible")
+            expected = {heading, summary}
+            stale = f"Offline (minutes) from {limits['offline_alert_minutes']} to {limits['offline_alert_minutes']}"
+            confirm = button("Confirm thresholds")
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Accessibility.enable")
+
+            def inspect_review():
+                # Only exact reviewed strings in the real rendered
+                # accessibility tree count; a 200 GET or confirm button
+                # alone is not proof. Flutter sometimes exposes static text
+                # as an AX name rather than a standalone aria-label.
+                all_ax, visible_ax = set(), set()
+                for node in cdp.send("Accessibility.getFullAXTree")["nodes"]:
+                    if node.get("ignored"):
+                        continue
+                    labels = set()
+                    for key in ("name", "value"):
+                        value = node.get(key, {}).get("value")
+                        if isinstance(value, str):
+                            labels.update(part.strip() for part in value.splitlines())
+                    matches = labels & (expected | {stale})
+                    all_ax.update(matches)
+                    if matches and node.get("backendDOMNodeId"):
+                        try:
+                            quad = cdp.send("DOM.getBoxModel", {
+                                "backendNodeId": node["backendDOMNodeId"],
+                            })["model"]["border"]
+                            x, y = quad[0::2], quad[1::2]
+                            if (max(x) > max(0, min(x)) and max(y) > max(0, min(y))
+                                    and min(x) < page.viewport_size["width"]
+                                    and min(y) < page.viewport_size["height"]):
+                                visible_ax.update(matches)
+                        except Exception:
+                            pass
+                visible_dom = set()
+                for label in expected | {stale}:
+                    locator = page.get_by_text(label, exact=True).or_(
+                        page.locator(f'[aria-label="{label}"]'))
+                    for i in range(locator.count()):
+                        element = locator.nth(i)
+                        box = element.bounding_box()
+                        if (box and element.is_visible()
+                                and box["x"] + box["width"] > 0
+                                and box["y"] + box["height"] > 0
+                                and box["x"] < page.viewport_size["width"]
+                                and box["y"] < page.viewport_size["height"]):
+                            visible_dom.add(label)
+                    if label == stale:
+                        assert not locator.count(), "Review retains old limit"
+                assert stale not in all_ax, "Old limit in accessibility tree"
+                # Bounded fixture-only matches and geometry: never log
+                # arbitrary page text, IDs, credentials or input values.
+                report = page.locator("flt-semantics").evaluate_all(
+                    """(nodes, labels) => nodes.slice(0, 80).map(e => {
+                        const r = e.getBoundingClientRect();
+                        const value = e.getAttribute('aria-label') || e.textContent || '';
+                        return {role: e.getAttribute('role'), bounds: [
+                          Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)
+                        ], known: labels.filter(label => value.includes(label)),
+                          length: value.length};
+                    })""",
+                    [heading, summary, stale, "Offline (minutes)", "Review changes",
+                     "Confirm thresholds", "No thresholds changed.", "Cancel"],
+                )
+                print("Operations rendered review:", {"DOM": sorted(visible_dom),
+                    "AX": sorted(visible_ax), "AX exact including offscreen": sorted(all_ax),
+                    "nodes": report}, flush=True)
+                return visible_dom | visible_ax
+
+            try:
+                # Confirm action exists only after a valid proposal.
+                confirm.wait_for(state="visible")
+                bounds = confirm.bounding_box()
+                assert bounds is not None
+                page.mouse.move(bounds["x"] + bounds["width"] / 2,
+                                bounds["y"] + bounds["height"] / 2)
+                observed = set()
+                for delta in (0, -350, -350, 350, 350):
+                    if delta:
+                        page.mouse.wheel(0, delta)
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                    observed.update(inspect_review())
+                    if expected <= observed:
+                        break
+                assert heading in observed, "Rendered threshold review heading not accessible"
+                assert summary in observed, "Rendered exact reviewed limit not accessible"
+                confirm.wait_for(state="visible")
+            except Exception:
+                try:
+                    inspect_review()
+                except Exception as diagnostic_error:
+                    print("Operations review diagnostic:", type(diagnostic_error).__name__, flush=True)
+                raise
             with reply(page, origin, path, "POST") as saved:
-                button("Confirm thresholds").click()
+                confirm.click()
             assert saved.value.status == 503 and saved.value.request.post_data_json == request
             committed = snapshot(restored)
             button("Compare current thresholds").wait_for()
