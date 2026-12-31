@@ -186,17 +186,25 @@ void main() {
     await press(tester, 'Confirm cancellation');
     await press(tester, 'Check cancellation receipt');
     expect(find.textContaining('independent review'), findsOneWidget);
+    expect(find.text('Review cancellation'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
     await press(tester, 'Check cancellation receipt');
     expect(find.textContaining('still queued'), findsOneWidget);
+    expect(find.text('Review cancellation'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
     for (var i = 0; i < 4; i++) {
       await press(tester, 'Check cancellation receipt');
       expect(find.textContaining('did not match'), findsOneWidget);
+      expect(find.text('Review cancellation'), findsNothing);
+      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
       expect(find.textContaining('private-fixture'), findsNothing);
       expect(find.text('Confirm cancellation'), findsNothing);
     }
     await press(tester, 'Check cancellation receipt');
     expect(find.textContaining('Both audit events match'), findsOneWidget);
     expect(find.text('Check cancellation receipt'), findsNothing);
+    expect(find.text('Review cancellation'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
     expect(reads.skip(2), everyElement(equals(['databases', 'cancel', 'status'])));
     expect(queries, everyElement(equals({'id': request['id']})));
     expect(queries, hasLength(7));

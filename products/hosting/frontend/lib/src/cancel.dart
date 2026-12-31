@@ -19,6 +19,7 @@ class _CancelPanelState extends State<CancelPanel> {
   String? message;
   Map<String, dynamic>? pending;
   Map<String, dynamic>? unresolved;
+  bool confirmedQueued = false;
 
   @override
   void dispose() {
@@ -28,11 +29,12 @@ class _CancelPanelState extends State<CancelPanel> {
 
   void reset() {
     pending = unresolved = null;
+    confirmedQueued = false;
     message = null;
   }
 
   Future<void> review() async {
-    if (busy) return;
+    if (busy || (unresolved != null && !confirmedQueued)) return;
     final id = request.text.trim().toLowerCase();
     final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
     setState(() {
@@ -87,6 +89,7 @@ class _CancelPanelState extends State<CancelPanel> {
     if (busy || expected == null) return;
     setState(() {
       busy = true;
+      confirmedQueued = false;
       message = null;
     });
     try {
@@ -104,6 +107,7 @@ class _CancelPanelState extends State<CancelPanel> {
           unresolved = null;
           message = 'Reservation cancelled. Both audit events match. The name stays reserved.';
         case 'queued':
+          confirmedQueued = true;
           message = 'Request still queued. Check again before reviewing a new cancellation.';
         default:
           throw const FormatException();
@@ -164,7 +168,9 @@ class _CancelPanelState extends State<CancelPanel> {
         Text('Cancel a pending reservation', style: Theme.of(context).textTheme.titleLarge),
         const Text('Only the original requester can cancel an unclaimed database request.'),
         TextField(
-          controller: request, enabled: !busy, onChanged: (_) => setState(reset),
+          controller: request,
+          enabled: !busy && (unresolved == null || confirmedQueued),
+          onChanged: (_) => setState(reset),
           decoration: const InputDecoration(labelText: 'Reservation request ID'),
         ),
         if (busy)
@@ -179,7 +185,8 @@ class _CancelPanelState extends State<CancelPanel> {
         ] else ...[
           if (unresolved != null)
             FilledButton(onPressed: checkReceipt, child: const Text('Check cancellation receipt')),
-          OutlinedButton(onPressed: review, child: const Text('Review cancellation')),
+          if (unresolved == null || confirmedQueued)
+            OutlinedButton(onPressed: review, child: const Text('Review cancellation')),
         ],
         if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       ]),
