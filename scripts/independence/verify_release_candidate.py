@@ -38,7 +38,7 @@ def safe_name(name):
         or len(path.parts) < 2
         or path.parts[0] not in {"web", "wheels"}
     ):
-        raise ValueError("Unexpected candidate path")
+        raise ValueError(f"Unexpected candidate path {name[:160]!r}")
     if path.parts[0] == "wheels" and (
         len(path.parts) != 2 or path.suffix != ".whl"
     ):
@@ -58,11 +58,22 @@ def entries(web, artifacts):
     for path in web.rglob("*"):
         if path.is_symlink():
             raise ValueError("Linked web input")
+        relative = path.relative_to(web).as_posix()
         if path.is_dir():
+            safe_name("web/" + relative)
             continue
         if not path.is_file():
             raise ValueError("Unexpected web input")
-        name = "web/" + path.relative_to(web).as_posix()
+        # Flutter 3.32.8 creates this root-only incremental build-system
+        # marker from its MD5 build configuration directory name. It is not
+        # a runtime web asset. Never package it, and fail closed if its shape
+        # differs. Symlinks, other dot paths and archive entries remain banned.
+        if relative == ".last_build_id":
+            if path.stat().st_size != 32 or not re.fullmatch(rb"[0-9a-f]{32}", path.read_bytes()):
+                raise ValueError("Invalid Flutter build-system marker")
+            print("Excluded root Flutter .last_build_id build metadata", flush=True)
+            continue
+        name = "web/" + relative
         safe_name(name)
         files[name] = path
     for path in artifacts:

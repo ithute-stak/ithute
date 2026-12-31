@@ -164,16 +164,25 @@ def run(browser=True):
             token = sign_in(page, origin, ROOT, str(tenant), people["operator"][2], login)
             fonts_loaded()
             button = lambda label: page.get_by_role("button", name=label, exact=True)
-            # The threshold panel precedes the incident panel, which may have
-            # another hostname field. The first is the threshold review.
+            # Use the real Flutter text editors in widget order, as in
+            # the already passing Hardware and Hosting compiled workflows.
+            # Input labels can belong to ancestor semantics nodes, rather
+            # than aria-label on the input itself. The native widget test
+            # pins exact editor label/order and these GET/POST assertions
+            # bind the typed values to the threshold route, not incidents.
+            fields = page.locator("flt-semantics input, flt-semantics textarea")
             button("Load thresholds").wait_for()
-            enter_field(page, page.locator('flt-semantics input[aria-label^="Server hostname"]').first,
-                        HOST, obscured=False)
+            fields.first.wait_for(state="visible")
+            enter_field(page, fields.first, HOST, obscured=False)
             with reply(page, origin, query, "GET") as loaded:
                 button("Load thresholds").click()
             assert loaded.value.status == 200 and loaded.value.json() == initial
-            field = page.locator('flt-semantics input[aria-label^="Offline (minutes)"]')
-            field.click()
+            button("Review changes").wait_for()
+            # Hostname, CPU, memory, disk and offline minutes, then the
+            # unrelated incident lookup. Preserve exact old/new value
+            # verification at the actual focused editor.
+            fields.nth(4).wait_for(state="visible")
+            fields.nth(4).click()
             # Wait for the actual editing control to be attached before
             # replacing the prefilled value through normal keyboard input.
             old_value = str(initial["limits"]["offline_alert_minutes"])

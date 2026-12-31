@@ -11,6 +11,8 @@ void main() {
     await tester.pumpWidget(const OperationsApp());
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Operations'), findsOneWidget);
+    expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).integerResponses,
+        contains('thresholds'));
   });
 
   const row = <String, dynamic>{
@@ -41,6 +43,9 @@ void main() {
     ));
     await tester.enterText(find.byType(TextField).first, 'Node.Example.Invalid.');
     await press(tester, 'Load thresholds');
+    expect(tester.widgetList<TextField>(find.byType(TextField))
+        .map((field) => field.decoration?.labelText),
+        ['Server hostname', 'CPU (%)', 'Memory (%)', 'Disk (%)', 'Offline (minutes)']);
   }
 
   testWidgets('narrow review validates changes and binds the receipt', (tester) async {
@@ -158,8 +163,16 @@ void main() {
         expect(load.focusNode!.hasPrimaryFocus, isTrue);
       } else {
         expect(find.text('Offline (minutes) from 5 to 30'), findsOneWidget);
-        expect(find.textContaining(mode == 'denied' ? 'unavailable to this account' :
-            mode == 'unavailable' ? 'Unable to compare' : 'do not match'), findsOneWidget);
+        expect(find.textContaining(switch (mode) {
+          'denied' => 'unavailable to this account',
+          'unavailable' => 'Unable to compare',
+          'float revision' || 'float limit' => 'invalid response format',
+          _ => 'do not match',
+        }), findsOneWidget);
+        // Malformed wire values never complete the review or permit a resend.
+        expect(find.text('Load thresholds'), findsNothing);
+        expect(find.text('Compare current thresholds'), findsOneWidget);
+        expect(tester.widget<TextField>(find.byType(TextField).first).enabled, isFalse);
         expect(find.text('Confirm thresholds'), findsNothing);
         await press(tester, 'Dismiss review');
         expect(find.text('Load thresholds'), findsOneWidget);

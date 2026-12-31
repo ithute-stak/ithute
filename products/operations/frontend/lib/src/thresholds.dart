@@ -202,6 +202,9 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
       message = e.status == 401 || e.status == 403
           ? 'Current thresholds are unavailable to this account.'
           : 'Unable to compare current thresholds. Check again or dismiss this review.';
+    } on FormatException {
+      message = 'Current thresholds have an invalid response format. '
+          'Check again or dismiss this review.';
     } catch (_) {
       message = 'Unable to compare current thresholds. Check again or dismiss this review.';
     } finally {

@@ -86,6 +86,44 @@ class Candidate(unittest.TestCase):
                 self.install(path=bad_path, digest=digest_file(bad_path), name="rejected")
             self.assertFalse((self.root / "rejected").exists())
 
+    def test_flutter_incremental_marker_is_not_a_runtime_asset(self):
+        marker = self.web / ".last_build_id"
+        marker.write_bytes(b"a" * 32)
+        manifest, digest = self.build(self.root / "with-marker.zip")
+        self.assertEqual((manifest, digest), (self.manifest, self.digest))
+        self.assertNotIn("web/.last_build_id", manifest["files"])
+        marker.write_bytes(b"not a build id")
+        with self.assertRaisesRegex(ValueError, "Invalid Flutter build-system marker"):
+            self.build(self.root / "malformed-marker.zip")
+        marker.unlink()
+        marker.symlink_to(self.web / "index.html")
+        with self.assertRaisesRegex(ValueError, "Linked web input"):
+            self.build(self.root / "linked-marker.zip")
+        marker.unlink()
+        marker.mkdir()
+        with self.assertRaisesRegex(ValueError, "Unexpected candidate path"):
+            self.build(self.root / "directory-marker.zip")
+
+    def test_other_hidden_input_and_hidden_archive_entries_remain_forbidden(self):
+        hidden = self.web / ".unexpected"
+        hidden.write_text("fixture")
+        with self.assertRaisesRegex(ValueError, "Unexpected candidate path"):
+            self.build(self.root / "hidden.zip")
+        hidden.unlink()
+        folder = self.web / "assets"
+        folder.mkdir()
+        (folder / ".last_build_id").write_bytes(b"b" * 32)
+        with self.assertRaisesRegex(ValueError, "Unexpected candidate path"):
+            self.build(self.root / "nested-marker.zip")
+        bad_path = self.root / "hidden-entry.zip"
+        with ZipFile(self.bundle) as good, ZipFile(bad_path, "w") as bad:
+            for name in good.namelist():
+                bad.writestr(name, good.read(name))
+            bad.writestr("web/.last_build_id", b"b" * 32)
+        with self.assertRaises(ValueError):
+            self.install(path=bad_path, digest=digest_file(bad_path), name="rejected")
+        self.assertFalse((self.root / "rejected").exists())
+
     def test_incomplete_or_linked_build_is_rejected(self):
         (self.web / "main.dart.js").unlink()
         with self.assertRaises(ValueError):

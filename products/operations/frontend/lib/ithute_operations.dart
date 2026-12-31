@@ -13,6 +13,7 @@ class OperationsApp extends StatelessWidget {
       product: 'operations',
       fontFamily: 'Roboto',
       title: 'Operations',
+      integerResponses: {'thresholds'},
       editor: ProductEditor('thresholds', thresholdPanel,
         permission: 'operations.manage'),
       additionalEditors: [
