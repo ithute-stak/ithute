@@ -211,24 +211,45 @@ def run(browser=True):
                 page.keyboard.press("Enter")
             assert prepare.value.status == 200
             request = {**prepare.value.json(), **FIELDS}
-            button("Save delivery note").wait_for()
-            # The compiled CanvasKit tree needs a dedicated accessibility
-            # node for each reviewed line, not an inferred text DOM node.
-            # The value is checked before the deliberate save and again in
-            # the exact outgoing body and persisted receipt.
-            line = page.locator('[aria-label="2 × Parcel"]')
+            # The review heading receives actual Flutter focus so the
+            # operator starts at the summary, not below it at the buttons.
+            # The accessibility engine can expose static labels as text
+            # nodes or aria-labels; both must match the exact reviewed item.
+            heading = page.get_by_role("heading", name="Check delivery details", exact=True).or_(
+                page.get_by_text("Check delivery details", exact=True)).or_(
+                page.locator('[aria-label="Check delivery details"]'))
+            heading.first.wait_for(state="visible")
+            expected_line = f"{FIELDS['items'][0]['quantity']} × {FIELDS['items'][0]['description']}"
+            line = page.get_by_text(expected_line, exact=True).or_(
+                page.locator(f'[aria-label="{expected_line}"]'))
+            # Locate the exact content in the accessibility tree before
+            # deliberately saving. Ordinary scrolling is allowed because
+            # Flutter only exposes semantic nodes in the visible viewport.
             try:
-                line.wait_for(state="visible")
+                line.first.wait_for(state="visible", timeout=2500)
             except Exception:
-                print("Review summary accessibility state:", page.evaluate("""() => {
-                  const nodes = Array.from(document.querySelectorAll('flt-semantics'));
-                  const labels = nodes.map(e => e.getAttribute('aria-label') || '');
-                  return {semanticsNodes: nodes.length,
-                    itemLabel: labels.some(s => s.includes('Parcel')),
-                    expectedQuantity: labels.some(s => s.includes('2 ×')),
-                    exactLine: labels.some(s => s === '2 × Parcel')};
-                }"""), flush=True)
-                raise
+                page.mouse.move(180, 750)
+                page.mouse.wheel(-600)
+                try:
+                    line.first.wait_for(state="visible", timeout=2500)
+                except Exception:
+                    page.mouse.wheel(500)
+                    try:
+                        line.first.wait_for(state="visible")
+                    except Exception:
+                        # The fixture strings are synthetic; report only whether
+                        # the exact text or label was present, never user data.
+                        nodes = page.locator("flt-semantics").evaluate_all(
+                            """(nodes, value) => ({
+                                count: nodes.length,
+                                text: nodes.some(e => e.textContent?.trim() === value),
+                                label: nodes.some(e => e.getAttribute('aria-label') === value)
+                            })""", expected_line)
+                        print("Reviewed-line semantic presence:", nodes, flush=True)
+                        raise
+            assert not page.get_by_text("1 × Parcel", exact=True).count()
+            assert not page.locator('[aria-label="1 × Parcel"]').count()
+            button("Save delivery note").wait_for()
             with reply(page, origin, path, "POST") as save:
                 button("Save delivery note").click()
             assert save.value.status == 503

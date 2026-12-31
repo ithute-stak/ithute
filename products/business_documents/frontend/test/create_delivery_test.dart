@@ -115,12 +115,16 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
+    expect(Focus.of(tester.element(find.text('Check delivery details'))).hasPrimaryFocus, isTrue);
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
-    await tester.pumpAndSettle();
-    expect(find.text('2 × Parcel'), findsOneWidget);
-    expect(find.bySemanticsLabel('2 × Parcel'), findsOneWidget);
-    expect(find.bySemanticsLabel('1 × Parcel'), findsNothing);
+    try {
+      await tester.pumpAndSettle();
+      expect(find.text('2 × Parcel'), findsOneWidget);
+      expect(find.bySemanticsLabel('2 × Parcel'), findsOneWidget);
+      expect(find.bySemanticsLabel('1 × Parcel'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
     await press(tester, 'Save delivery note');
     expect(calls.single, {
       ...scope, 'issued': '2026-12-30', 'company': 'Fixture', 'party': 'Recipient',
@@ -160,6 +164,8 @@ void main() {
       await tester.pumpAndSettle();
     }
     await press(tester, 'Review delivery note');
+    expect(Focus.of(tester.element(find.text('Check delivery details'))).hasPrimaryFocus, isTrue);
+    await key(LogicalKeyboardKey.tab);
     final edit = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Edit details'));
     expect(edit.focusNode!.hasPrimaryFocus, isTrue);
     await key(LogicalKeyboardKey.escape);
@@ -168,6 +174,9 @@ void main() {
     expect(review.focusNode!.hasPrimaryFocus, isTrue);
     expect(tester.widgetList<EditableText>(find.byType(EditableText)).last.controller.text, '3');
     await key(LogicalKeyboardKey.enter);
+    expect(Focus.of(tester.element(find.text('Check delivery details'))).hasPrimaryFocus, isTrue);
+    await key(LogicalKeyboardKey.tab);
+    expect(edit.focusNode!.hasPrimaryFocus, isTrue);
     await key(LogicalKeyboardKey.tab);
     expect(calls, isEmpty);
     await key(LogicalKeyboardKey.enter);

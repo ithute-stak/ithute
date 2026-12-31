@@ -38,6 +38,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
   final heading = FocusNode();
   final addItemButton = FocusNode();
   final reviewButton = FocusNode();
+  final reviewHeading = FocusNode();
   final editButton = FocusNode();
   final warning = FocusNode();
 
@@ -113,7 +114,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
 
   @override
   void dispose() {
-    for (final node in [start, heading, addItemButton, reviewButton, editButton, warning,
+    for (final node in [start, heading, addItemButton, reviewButton, reviewHeading, editButton, warning,
         companyFocus, partyFocus, addressFocus, issuedFocus]) {
       node.dispose();
     }
@@ -157,7 +158,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
     } finally {
       if (mounted) {
         setState(() => busy = false);
-        focusAfterLayout(pending == null ? reviewButton : editButton);
+        focusAfterLayout(pending == null ? reviewButton : reviewHeading);
       }
     }
   }
@@ -344,36 +345,41 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
           }, child: const Text('New delivery note'))
         else if (note == null)
           edit()
-        else ...[
-          Semantics(header: true, liveRegion: true, child: const Text('Check delivery details')),
-          Text('From ${note['company']} · ${note['issued']}'),
-          Text('Deliver to ${note['party']}'),
-          Text(note['detail'] as String),
-          for (final item in note['items'] as List)
-            // Each reviewed line has its own readable accessibility node.
-            // The visual line and spoken label come from the same values.
-            Semantics(
-              container: true,
-              excludeSemantics: true,
-              label: "${item['quantity']} × ${item['description']}",
-              child: Text("${item['quantity']} × ${item['description']}"),
-            ),
-          const Text('Saving assigns a reference. No email or payment will be sent.'),
+        else
           CallbackShortcuts(
             bindings: {
               if (!attempted) const SingleActivator(LogicalKeyboardKey.escape): correct,
             },
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (!attempted)
-                TextButton(focusNode: editButton, onPressed: correct, child: const Text('Edit details')),
-              FilledButton(onPressed: confirm, child: Text(attempted ? 'Retry same request' : 'Save delivery note')),
-              if (attempted)
-                OutlinedButton(onPressed: checkSaved, child: const Text('Check saved note')),
-              if (attempted)
-                TextButton(onPressed: close, child: const Text('Close and check saved notes')),
-            ]),
+            child: FocusTraversalGroup(
+              policy: WidgetOrderTraversalPolicy(),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Focus(focusNode: reviewHeading, child: Semantics(
+                  header: true, liveRegion: true,
+                  child: const Text('Check delivery details'),
+                )),
+                Text('From ${note['company']} · ${note['issued']}'),
+                Text('Deliver to ${note['party']}'),
+                Text(note['detail'] as String),
+                for (final item in note['items'] as List)
+                  // Keep each reviewed line readable by accessibility tools
+                  // and from the same immutable values as the outgoing save.
+                  Semantics(
+                    container: true,
+                    excludeSemantics: true,
+                    label: "${item['quantity']} × ${item['description']}",
+                    child: Text("${item['quantity']} × ${item['description']}"),
+                  ),
+                const Text('Saving assigns a reference. No email or payment will be sent.'),
+                if (!attempted)
+                  TextButton(focusNode: editButton, onPressed: correct, child: const Text('Edit details')),
+                FilledButton(onPressed: confirm, child: Text(attempted ? 'Retry same request' : 'Save delivery note')),
+                if (attempted)
+                  OutlinedButton(onPressed: checkSaved, child: const Text('Check saved note')),
+                if (attempted)
+                  TextButton(onPressed: close, child: const Text('Close and check saved notes')),
+              ]),
+            ),
           ),
-        ],
       ]),
     ));
   }
