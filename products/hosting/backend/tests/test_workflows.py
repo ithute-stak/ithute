@@ -58,8 +58,10 @@ class HostingCases(TestCase):
             lambda value: "fixture:" + value[::-1],
         )
 
+        self.observer = uuid4()
+
         async def verify(token):
-            if token not in {"reader", "owner", "second", "manager_only"}:
+            if token not in {"reader", "owner", "second", "manager_only", "observer"}:
                 return None
             rights = set() if token == "manager_only" else {"hosting.read"}
             if token != "reader":
@@ -67,7 +69,7 @@ class HostingCases(TestCase):
             tenant = self.other if token == "second" else self.first
             return ProductSession(
                 "hosting",
-                str(self.user),
+                str(self.observer if token == "observer" else self.user),
                 str(tenant),
                 frozenset(rights),
                 int(time.time()) + 120,
@@ -157,6 +159,70 @@ class HostingCases(TestCase):
         self.plan = replace(self.plan, hosting_enabled=True, tenant_id=self.other)
         self.assertEqual(self.call("projects", self.request).status_code, 503)
         self.assertFalse(self.place.called)
+
+    def test_reviewed_reservation_receipt_never_reissues_credentials(self):
+        path = "databases/reservations"
+        intent = dict(name="reviewed", engine="postgresql", storage_mb=512)
+        query = path + "/receipt?name=reviewed&engine=postgresql&storage_mb=512"
+        for token in ("reader", "manager_only"):
+            self.assertEqual(self.call(path, intent, token=token).status_code, 403)
+            self.assertEqual(self.call(query, token=token).status_code, 403)
+        self.assertEqual(self.call(query).status_code, 404)
+        self.assertEqual(self.call(path, dict(intent, storage_mb=True)).status_code, 422)
+        self.assertEqual(self.call(path, dict(intent, name="Review ED")).status_code, 422)
+        self.assertEqual(self.call(path, dict(intent, node_id=str(self.node))).status_code, 422)
+        result = self.call(path, intent)
+        self.assertEqual(result.status_code, 200, result.text)
+        row = result.json()
+        self.assertEqual(row["status"], "queued")
+        self.assertTrue(row["password"])
+        self.assertIn("no-store", result.headers["cache-control"])
+        calls = self.place.call_count
+        self.place.side_effect = OSError("unavailable")
+        self.plan = replace(self.plan, hosting_enabled=False)
+        got = self.call(query)
+        self.assertEqual(got.status_code, 200, got.text)
+        self.assertEqual(got.json(), {
+            key: row[key] for key in
+            ("id", "tenant_id", "node_id", "project_id", "engine", "database_name", "storage_mb", "status")
+        })
+        self.assertNotIn(row["password"], got.text)
+        self.assertNotIn("username", got.json())
+        self.assertEqual(self.call(query, token="observer").status_code, 404)
+        self.assertEqual(self.call(query, token="second", tenant=self.other).status_code, 404)
+        self.assertEqual(self.call(query.replace("512", "513")).status_code, 409)
+        self.assertEqual(self.call(query + "&project_id=" + str(uuid4())).status_code, 409)
+        self.assertEqual(self.place.call_count, calls)
+        with self.sessions() as db:
+            self.assertEqual(len(list(db.scalars(select(HostingDatabase)))), 1)
+            self.assertEqual(len(list(db.scalars(select(Audit)))), 1)
+        with self.sessions.begin() as db:
+            event = db.scalar(select(Audit))
+            event.details = "{}"
+        self.assertEqual(self.call(query).status_code, 409)
+
+    def test_reviewed_reservation_licence_cannot_grant_or_bypass_roles(self):
+        from ithute_shared.licensing import ProductLicenses, Subscription
+
+        app = create_app(verify=self.verify, service=self.service)
+        ProductLicenses(
+            "hosting", {"expired": {"hosting": ["reserve"]}},
+            [Subscription(str(self.first), "expired", "active", 1, 2)],
+            required={"hosting.read": "reserve", "hosting.manage": "reserve"},
+        ).install(app)
+        with TestClient(app) as client:
+            headers = {"Authorization": "Bearer owner"}
+            path = f"/api/v1/hosting/tenants/{self.first}/databases/reservations"
+            self.assertEqual(client.post(path, headers=headers, json={
+                "name": "reviewed", "engine": "postgresql", "storage_mb": 512,
+            }).status_code, 403)
+            self.assertEqual(client.get(path + "/receipt", headers=headers, params={
+                "name": "reviewed", "engine": "postgresql", "storage_mb": 512,
+            }).status_code, 403)
+        self.assertFalse(self.place.called)
+        with self.sessions() as db:
+            self.assertEqual(list(db.scalars(select(HostingDatabase))), [])
+            self.assertEqual(list(db.scalars(select(Audit))), [])
 
     def test_usage_and_database_queue(self):
         key = self.create()

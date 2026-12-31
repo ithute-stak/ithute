@@ -658,6 +658,12 @@ jobs:
           )
           python -m scripts.independence.hosting_browser
 
+      - name: Verify Hosting creation and exact lost-reply reservation receipt in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.hosting_reservation_browser
+
       - name: Verify Mail Operations pending review in isolated narrow Chromium
         timeout-minutes: 6
         env:

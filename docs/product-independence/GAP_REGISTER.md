@@ -16,8 +16,8 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | security | 124 | 28 | 35 | 12 | 2 | 2 |
 | business_documents | 125 | 27 | 34 | 13 | 2 | 1 |
 | office | 129 | 23 | 30 | 10 | 3 | 3 |
-| imail | 132 | 20 | 27 | 6 | 3 | 7 |
 | accounting | 133 | 19 | 26 | 5 | 3 | 8 |
+| imail | 133 | 19 | 26 | 6 | 3 | 7 |
 
 ## Accounting
 
@@ -284,7 +284,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 10 | Commercial readiness | 7 → 8 | mixed | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. Also require Independent commercial, support, contractual and payment/provider acceptance. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |
 | 12 | Backup and recovery | 8 → 9 | local candidate | Capture a complete disposable product store, restore under restricted credentials, compare table/content/keys/counters and ownership, execute the same core workflow after restart and reject an incomplete or mismatched recovery without touching the source. |
-| 13 | Performance | 6 → 7 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
+| 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
 | 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 9 → 10 | external | Signed operator documentation/onboarding and recovery acceptance. |

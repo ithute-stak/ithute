@@ -311,6 +311,35 @@ def cancellation_status(db, tenant, actor, key):
     }
 
 
+def reservation_status(db, tenant, actor, intent):
+    """Read-only reconciliation for one canonical review, including a lost reply.
+
+    The name/engine is unique within the tenant and remains reserved after
+    cancellation. A match is an existing exact reservation, not proof a
+    particular HTTP response reached the requester. Never reissue credentials.
+    """
+    row = db.scalar(
+        select(HostingDatabase)
+        .where(
+            HostingDatabase.tenant_id == tenant,
+            HostingDatabase.created_by_user_id == actor.id,
+            HostingDatabase.engine == intent.engine,
+            HostingDatabase.database_name == intent.name,
+        )
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(404, "Unknown reservation")
+    if (
+        row.storage_mb != intent.storage_mb
+        or row.project_id != intent.project_id
+        or row.engine_version is not None
+    ):
+        raise HTTPException(409, "Reservation differs from your review")
+    return cancellation_status(db, tenant, actor, row.id)
+
+
 def cancel_reservation(db, tenant, actor, change):
     """Cancel a local, unclaimed initial request under the account and row locks."""
     row = db.scalar(

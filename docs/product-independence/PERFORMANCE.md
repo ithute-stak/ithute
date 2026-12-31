@@ -884,3 +884,16 @@ The terminal [integrated run](https://github.com/ithute-stak/ithute/actions/runs
 
 The [Accounting standalone job](https://github.com/ithute-stak/ithute/actions/runs/53012235638/job/164145579920) measured both orders after restricted restore, preserving exact source state; the [Office persistence job](https://github.com/ithute-stak/ithute/actions/runs/53012235638/job/164145579485) measured both orders in both security modes with actual restored encrypted history and ownership checks. Independent review against the existing criterion 13 next-level acceptance approves Accounting 6→7 and Office 6→7, one point each; retain prior measurements and flags. Office backup and recovery criterion remains unchanged (complete independently approved historical key custody and restricted full-store recovery still missing); Accounting optional Security is not tested by these database transaction timings. No extrapolation to live capacity, no release approval, and no claims from skipped cases.
 
+
+### Exact 74fadfa mixed iMail queue acceptance review
+
+The [native PostgreSQL persistence job](https://github.com/ithute-stak/ithute/actions/runs/53020382602/job/164172873730) on exact draft `74fadfa55522e59767c9a65ffe65546f00a6dece` passed, as did the complete 16-workflow/20-architecture-job gate. Hosted checkout `0489b4e8015ea548a6e65f08422232370ac6e03a` has the exact draft tree `975242011bb077f8e8707334106b6acf83e2d6c4` and includes the draft as parent. Reproduce with `python -m scripts.independence.imail_batch_restore` in the isolated CI environment.
+
+In each fresh forward/reverse disposable source/restore group: two tenants, four owners and connected accounts, 96 scheduled jobs with 192 ordered attachments, 48 explicitly approved receipts reconciled, 48 exact replays, 48 unapproved jobs unchanged. Restricted non-superuser role, full modeled store and source integrity, rejected mismatched ownership/content and actual late rollback were verified; zero transport dispatches. Concurrent measured operations comprised 24 committed batches, 24 replayed batches, and 384 scoped content reads per order.
+
+| Order | Commit median/p95/max (ms) | Replay median/p95/max (ms) | Read median/p95/max (ms) | Python RSS MiB |
+| --- | --- | --- | --- | --- |
+| forward | 55.55 / 115.60 / 123.17 | 64.35 / 126.38 / 129.50 | 3.63 / 16.80 / 50.25 | 163.16 |
+| reverse | 56.45 / 67.24 / 71.31 | 65.74 / 75.40 / 80.60 | 3.65 / 14.76 / 33.43 | 164.79 |
+
+All predeclared bounds held (zero unexpected errors, zero timed samples above 2,000 ms, Python process ≤512 MiB). The actual bounded mixed multi-tenant workload meets the existing criterion 13 6→7 candidate definition. This review awards one performance point (132→133 total), does not establish production throughput, operator or provider acceptance, recipient acceptance or historical authority, and does not change backup/recovery: independent historical mapping, Maildir custody and restricted full historical restore acceptance remain open.

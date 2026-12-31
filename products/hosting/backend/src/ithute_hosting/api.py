@@ -1,9 +1,10 @@
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from .databases import HostingDatabaseCreate, _db_out
 from .deployments import _validate_image_ref, _validate_source_commit
@@ -14,6 +15,7 @@ from .service import (
     cancellation_status,
     check_source,
     project,
+    reservation_status,
     usage,
 )
 from .storage import Account, HostingDatabase
@@ -26,6 +28,15 @@ class ReservationReview(BaseModel, extra="forbid"):
     engine: str = Field(min_length=1, max_length=24)
     database_name: str = Field(min_length=1, max_length=63)
     storage_mb: int = Field(strict=True, gt=0)
+
+
+class ReservationIntent(BaseModel, extra="forbid"):
+    """Canonical, client-reviewed v1 local reservation; no manual node override."""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,47}$")
+    engine: str = Field(pattern=r"^(postgresql|mysql)$")
+    storage_mb: int = Field(strict=True, ge=128, le=102400)
+    project_id: UUID | None = None
 
 
 class DeploymentPreview(BaseModel):
@@ -101,6 +112,41 @@ def install(app, access, service):
     def reserve(payload: HostingDatabaseCreate, scope=manage):
         db, tenant, actor = scope
         return service.databases().create(db, tenant, payload, actor)
+
+    @app.post(prefix + "/databases/reservations")
+    def reserve_reviewed(payload: ReservationIntent, scope=scoped("hosting.manage", require_read=True)):
+        # Preserve the legacy 201 API and its one-time credential contract; this
+        # standalone, reviewed workflow returns an exact 200 receipt.
+        db, tenant, actor = scope
+        try:
+            result = service.databases().create(
+                db, tenant, HostingDatabaseCreate(**payload.model_dump()), actor
+            )
+        except IntegrityError:
+            # Do not expose database details or imply a retry is safe.
+            # Flush/commit failures rewind the entire reservation and audit.
+            db.rollback()
+            raise HTTPException(409, "Reservation could not be confirmed; check its receipt") from None
+        return {
+            key: result[key] for key in (
+                "id", "tenant_id", "node_id", "project_id", "engine", "database_name",
+                "storage_mb", "status", "username", "password", "credential_warning",
+            )
+        }
+
+    @app.get(prefix + "/databases/reservations/receipt")
+    def reserve_receipt(
+        name: str = Query(pattern=r"^[a-z][a-z0-9_]{1,47}$"),
+        engine: str = Query(pattern=r"^(postgresql|mysql)$"),
+        storage_mb: int = Query(ge=128, le=102400),
+        project_id: UUID | None = None,
+        scope=scoped("hosting.manage", require_read=True),
+    ):
+        # A receipt only compares the review to local immutable identity and
+        # audit; it never requests placement, package or credentials again.
+        return reservation_status(*scope, ReservationIntent(
+            name=name, engine=engine, storage_mb=storage_mb, project_id=project_id
+        ))
 
     @app.post(prefix + "/databases/cancel")
     def cancel(payload: ReservationReview, scope=manage):
