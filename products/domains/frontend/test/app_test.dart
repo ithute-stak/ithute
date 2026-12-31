@@ -14,6 +14,7 @@ void main() {
     expect(find.text('Domains'), findsOneWidget);
     expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).integerResponses,
         containsAll(['order-review', 'draft-ttl', 'draft-ttl/status']));
+    expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).fontFamily, 'Roboto');
   });
 
   const order = {

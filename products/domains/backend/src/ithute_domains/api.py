@@ -4,16 +4,17 @@ from uuid import UUID
 import re
 from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, UUID4, field_validator
 from sqlalchemy import and_, func, select
+from sqlalchemy.exc import IntegrityError
 from . import storage as m
-from .service import audit, capacity, domain, event, snapshot, zone
+from .service import audit, capacity, domain, event, snapshot, zone, request_receipt
 from .ownership import check_ownership, confirm
 from .claims import create_claim
 from .records import validate_record
 from .addresses import install_addresses
 from .defaults import desired_package_records, merge_defaults
-from .registrar import ALLOWED_OPERATIONS, OWNER_STATUSES, request_order, DomainOrderCreate, _out
+from .registrar import ALLOWED_OPERATIONS, OWNER_STATUSES, request_order, DomainOrderCreate, _out, _normalize_domain
 from .ownership import normalize_domain
 from .certificates import _certificate_expiry, _certificate_issuer
 
@@ -41,6 +42,20 @@ class DraftTTL(BaseModel, extra="forbid"):
     revision: int = Field(strict=True, ge=0, lt=2147483647)
     previous: int = Field(strict=True, ge=60, le=86400)
     ttl: int = Field(strict=True, ge=60, le=86400)
+
+
+class ReviewedOrder(BaseModel, extra="forbid"):
+    order_id: UUID4
+    domain_name: str = Field(min_length=4, max_length=253)
+    operation: str = Field(pattern=r"^(register|renew|transfer_in)$")
+    years: int = Field(strict=True, ge=1, le=10)
+
+    @field_validator("domain_name")
+    @classmethod
+    def canonical_name(cls, value):
+        if _normalize_domain(value) != value:
+            raise ValueError("Canonical domain name required")
+        return value
 
 
 def install(app, access, service):
@@ -288,8 +303,7 @@ def install(app, access, service):
             published=False,
         )
 
-    @app.post(prefix + "/orders", status_code=202)
-    def order(payload: DomainOrderCreate, scope=manage):
+    def create_order(payload, scope, *, request_id=None, commit=True):
         db, tenant, _ = scope
         plan = service.subscription(tenant)
         existing = db.scalar(
@@ -305,7 +319,58 @@ def install(app, access, service):
             models=m,
             entitlement_decision=lambda *_: {"allowed": capacity(db, tenant, plan)},
             audit=audit,
+            request_id=request_id, commit=commit,
         )
+
+    @app.post(prefix + "/orders", status_code=202)
+    def order(payload: DomainOrderCreate, scope=manage):
+        return create_order(payload, scope)
+
+    def require_order_reader(scope, reader):
+        _, tenant, actor = scope
+        if reader.subject != str(actor.id) or reader.tenant != str(tenant):
+            raise HTTPException(403, "Domain session mismatch")
+
+    @app.post(prefix + "/order-requests")
+    def request_reviewed_order(
+        intent: ReviewedOrder, scope=manage,
+        reader: ProductSession = Depends(access.require("dns.read")),
+    ):
+        require_order_reader(scope, reader)
+        db, tenant, actor = scope
+        # Idempotency is the actual order primary key, not name or latest row.
+        # Exact replay does not ask an unavailable package/registrar again.
+        existing = request_receipt(*scope, intent, required=False)
+        if existing is not None:
+            return existing
+        try:
+            create_order(
+                DomainOrderCreate(domain_name=intent.domain_name,
+                                  operation=intent.operation, years=intent.years),
+                scope, request_id=intent.order_id, commit=False,
+            )
+            receipt = request_receipt(db, tenant, actor, intent)
+            db.commit()
+            return receipt
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "Order request could not be confirmed") from None
+
+    @app.get(prefix + "/order-requests/receipt")
+    def reviewed_order_receipt(
+        order_id: UUID4,
+        domain_name: str = Query(min_length=4, max_length=253),
+        operation: str = Query(pattern=r"^(register|renew|transfer_in)$"),
+        years: int = Query(ge=1, le=10),
+        scope=manage, reader: ProductSession = Depends(access.require("dns.read")),
+    ):
+        require_order_reader(scope, reader)
+        try:
+            intent = ReviewedOrder(order_id=order_id, domain_name=domain_name,
+                                   operation=operation, years=years)
+        except ValueError:
+            raise HTTPException(422, "Canonical domain name required") from None
+        return request_receipt(*scope, intent)
 
     @app.get(prefix + "/orders")
     def orders(scope=read):

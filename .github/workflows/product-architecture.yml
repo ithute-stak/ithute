@@ -664,6 +664,21 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.hosting_reservation_browser
 
+      - name: Verify Domains reviewed order and exact receipt in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest discover -s scripts/independence -p test_domain_order_delta.py
+          python -m pip install ./products/domains/backend
+          (
+            cd products/domains/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.domains_order_browser
+
       - name: Verify Mail Operations pending review in isolated narrow Chromium
         timeout-minutes: 6
         env:
@@ -677,6 +692,13 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.mail_queue_browser
+
+      - name: Verify Mail Operations separate decision and fresh-session recovered receipts in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest discover -s scripts/independence -p test_mail_queue_review_delta.py
+          python -m scripts.independence.mail_queue_recovery_browser
 
       - name: Verify delivery note receipt after an unavailable reply in isolated Chromium
         timeout-minutes: 6

@@ -150,16 +150,18 @@ class RegistrarReceipt:
     status: str
 
 
-def _check_order_history(db, row):
+def _check_order_history(db, row, *, lock_events=True):
     """Validate the local request and receipt trail before advancing or replaying."""
     conflict = HTTPException(409, "Order history requires reconciliation")
-    events = db.scalars(
+    query = (
         select(m.Audit)
         .where(m.Audit.tenant_id == row.tenant_id, m.Audit.resource == row.id)
         .limit(4)
-        .with_for_update()
         .execution_options(populate_existing=True)
-    ).all()
+    )
+    if lock_events:
+        query = query.with_for_update()
+    events = db.scalars(query).all()
     created = [event for event in events if event.action == "domain.order.create"]
     states = [event for event in events if event.action == "domain.order.status"]
     if (
@@ -213,6 +215,49 @@ def _check_order_history(db, row):
             or processing[0].created_at > terminal[0].created_at
         ):
             raise conflict
+
+
+def request_receipt(db, tenant, actor, intent, *, required=True):
+    """Compare a single local order ID and reviewed intent, never submit it.
+
+    The caller holds the same tenant-account lock as order creation. Avoid
+    disclosing another requester or tenant even if the ID is known.
+    """
+    row = db.scalar(
+        select(m.DomainOrder).where(
+            m.DomainOrder.id == intent.order_id,
+            m.DomainOrder.tenant_id == tenant,
+            m.DomainOrder.created_by_user_id == actor.id,
+        ).execution_options(populate_existing=True)
+    )
+    if row is None:
+        if required:
+            raise HTTPException(404, "Unknown order request")
+        return None
+    if (
+        row.domain_name != intent.domain_name or row.operation != intent.operation
+        or row.years != intent.years or type(row.years) is not int
+        or row.status not in {"pending", "processing", "completed", "failed", "canceled"}
+        or row.created_at is None
+    ):
+        raise HTTPException(409, "Order review differs from saved request")
+    # The existing manage dependency locks the tenant account before this
+    # function, as does reconcile_order before changing order history. Do not
+    # require UPDATE on orders or append-only audit merely to compare receipt
+    # evidence. The reconciliation mutation retains its own row/event locks.
+    _check_order_history(db, row, lock_events=False)
+    if row.status == "pending":
+        try:
+            response = json.loads(row.response_json)
+        except (TypeError, ValueError):
+            raise HTTPException(409, "Order history requires reconciliation") from None
+        if not isinstance(response, dict) or response.get("registrar_automation") is not False:
+            raise HTTPException(409, "Order history requires reconciliation")
+    return {
+        "order_id": row.id, "tenant_id": tenant, "domain_name": row.domain_name,
+        "operation": row.operation, "years": row.years, "status": row.status,
+        "dispatch_attempted": False,
+    }
 
 
 def reconcile_order(db, tenant, operator, receipt: RegistrarReceipt):

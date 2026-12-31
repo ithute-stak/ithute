@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
+import 'queue_history.dart';
 
 Widget requestPanel(ProductRead read, ProductSave save) =>
-    QueueRequestPanel(read: read, save: save);
+    Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      QueueRequestPanel(read: read, save: save),
+      QueueHistoryLookup(read: read, reviewer: false),
+    ]);
 
 class QueueRequestPanel extends StatefulWidget {
   const QueueRequestPanel({super.key, required this.read, required this.save});
@@ -20,11 +24,13 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
   String? message;
   Map<String, String>? outstanding;
   final checkButton = FocusNode();
+  final reviewFocus = FocusNode(debugLabel: "Queue request review");
   bool busy = false;
 
   @override
   void dispose() {
     checkButton.dispose();
+    reviewFocus.dispose();
     input.dispose();
     super.dispose();
   }
@@ -48,6 +54,19 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
       }
       checkButton.requestFocus();
       Scrollable.ensureVisible(checkButton.context!, alignment: 0.5);
+    });
+  }
+
+  void selectAction(String value) {
+    setState(() => action = value);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || action != value || reviewFocus.context?.mounted != true) return;
+      final focused = FocusManager.instance.primaryFocus;
+      if (focused != null && focused is! FocusScopeNode &&
+          focused.context?.mounted == true &&
+          focused.context?.findAncestorStateOfType<_QueueRequestPanelState>() != this) return;
+      reviewFocus.requestFocus();
+      Scrollable.ensureVisible(reviewFocus.context!, alignment: 0.5);
     });
   }
 
@@ -186,13 +205,22 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
           OutlinedButton(onPressed: inspect, child: const Text('Check queue ID'))
         else if (action == null)
           Wrap(children: [
-            OutlinedButton(onPressed: () => setState(() => action = 'retry'),
+            OutlinedButton(onPressed: () => selectAction('retry'),
                 child: const Text('Request retry review')),
-            OutlinedButton(onPressed: () => setState(() => action = 'delete'),
+            OutlinedButton(onPressed: () => selectAction('delete'),
                 child: const Text('Request deletion review')),
           ])
         else ...[
-          Text('Submit a $action review for ${input.text.trim().toUpperCase()}?'),
+          Semantics(container: true, explicitChildNodes: true, child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Focus(key: const ValueKey('queue-request-heading'), focusNode: reviewFocus,
+                child: Semantics(header: true, container: true, liveRegion: true,
+                  child: const Text('Check queue request details'))),
+              Semantics(container: true, excludeSemantics: true,
+                label: 'Queue request review: $action · ${input.text.trim().toUpperCase()}',
+                child: Text('Submit a $action review for ${input.text.trim().toUpperCase()}?')),
+            ])),
+          const Text('Keep the snapshot, queue ID and action for receipt recovery after sign-out.'),
           SelectableText('Snapshot · $snapshot'),
           FilledButton(onPressed: confirm, child: const Text('Confirm request')),
           TextButton(onPressed: () => setState(clear), child: const Text('Cancel request')),

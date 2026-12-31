@@ -13,6 +13,7 @@ class MailOperationsApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'mail_operations',
       title: 'Mail Operations',
+      fontFamily: 'Roboto',
       editor: ProductEditor(
         'queue', reviewPanel,
         path: ['reviews', 'decision'],

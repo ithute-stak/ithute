@@ -12,6 +12,7 @@ void main() {
     await tester.pumpWidget(const MailOperationsApp());
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Mail Operations'), findsOneWidget);
+    expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).fontFamily, 'Roboto');
   });
 
   const row = {
@@ -58,6 +59,16 @@ void main() {
       await press(tester, 'Cancel');
       expect(calls, isEmpty);
       await press(tester, choice);
+      final heading = tester.widget<Focus>(find.byKey(const ValueKey('queue-decision-heading')));
+      expect(heading.focusNode!.hasPrimaryFocus, isTrue);
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        expect(find.bySemanticsLabel('Queue decision review: $decision · $action · AB123'), findsOneWidget);
+      } finally {
+        semantics.dispose();
+      }
+      expect(calls, isEmpty);
       await press(tester, approve ? 'Confirm approval' : 'Confirm rejection');
       expect(calls.single, {...item, 'decision': decision});
       expect(find.textContaining('No queue action was sent'), findsOneWidget);
@@ -227,6 +238,16 @@ void main() {
     await tester.enterText(find.byType(TextField), 'AB123');
     await press(tester, 'Check queue ID');
     await press(tester, 'Request retry review');
+    final heading = tester.widget<Focus>(find.byKey(const ValueKey('queue-request-heading')));
+    expect(heading.focusNode!.hasPrimaryFocus, isTrue);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      expect(find.bySemanticsLabel('Queue request review: retry · AB123'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+    expect(requests, isEmpty);
     await press(tester, 'Confirm request');
     expect(requests.single, row);
     expect(find.textContaining('Review pending'), findsOneWidget);

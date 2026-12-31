@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException, Response
 from ithute_shared import ProductSession
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from . import storage as m
 from .service import QueueSnapshot, serialize, mailbox
 from .authentication import recommended_records, normalize_selector
@@ -215,13 +216,17 @@ def install(app, access, service):
         scope=scoped("mail.queue.review"),
     ):
         db, tenant, actor = scope
-        if reader.subject != str(actor.id):
+        if reader.subject != str(actor.id) or reader.tenant != str(tenant):
             raise HTTPException(403, "Queue session changed")
         existing = db.get(m.QueueReview, (tenant, payload.snapshot_id, payload.queue_id))
         if existing and existing.actor != actor.id:
             raise HTTPException(409, "Another operator requested this review")
         # The existing 202 contract remains intact. No queue operation is invoked.
-        result = review(payload, scope)
+        try:
+            result = review(payload, scope)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "Queue request could not be recorded") from None
         return {**payload.model_dump(), **result, "tenant_id": tenant}
 
     def prior_decision(db, tenant, request):
@@ -331,7 +336,11 @@ def install(app, access, service):
                 tenant_id=tenant, actor=actor.id, resource=resource,
                 action="queue." + state, created_at=decided_at,
             ))
-            db.commit()
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                raise HTTPException(409, "Queue decision could not be recorded") from None
         elif state != payload.decision:
             raise HTTPException(409, "Decision already recorded")
         return dict(status=state, dispatched=False)

@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from ithute_shared import ProductSession
 from ithute_domains import create_app
-from ithute_domains.storage import Base, Account, Domain, DomainVerificationAttempt
+from ithute_domains.storage import Base, Account, Domain, DomainVerificationAttempt, DomainOrder, Audit
 from ithute_domains.ownership import check_ownership, token_hash
 from ithute_domains.service import Domains, Package, Certificate
 
@@ -27,15 +27,17 @@ class Workflow(TestCase):
         with self.sessions.begin() as db:
             db.add_all([Account(tenant_id=t) for t in (self.first, self.second)])
 
+        observer = uuid4()
+
         async def verify(token):
             rights = {"dns.read"}
-            if token in ("owner", "other"):
+            if token in ("owner", "other", "observer"):
                 rights.add("dns.manage")
             if token == "manage-only":
                 rights = {"dns.manage"}
             return ProductSession(
                 "domains",
-                str(user),
+                str(observer if token == "observer" else user),
                 str(self.second if token == "other" else self.first),
                 frozenset(rights),
                 int(time()) + 120,
@@ -572,6 +574,58 @@ class Workflow(TestCase):
         with self.sessions.begin() as db:
             db.get(Domain, UUID(self.data["id"])).ownership_verified_at = None
         self.assertEqual(self.client.get(path, params=query).status_code, 409)
+
+    def test_reviewed_order_receipt_exact_replay_and_scope(self):
+        path = self.prefix + "/order-requests"
+        receipt_path = path + "/receipt"
+        intent = {"order_id": str(uuid4()), "domain_name": "reviewed.invalid",
+                  "operation": "register", "years": 2}
+        def count():
+            with self.sessions() as db:
+                return len(db.scalars(select(DomainOrder)).all()), len(db.scalars(select(Audit)).all())
+        baseline = count()
+        self.assertEqual(self.client.get(receipt_path, params=intent).status_code, 404)
+        for change in ({"years": True}, {"years": 1.0}, {"years": "2"},
+                       {"years": 11}, {"domain_name": "Reviewed.Invalid"},
+                       {"domain_name": "https://reviewed.invalid"},
+                       {"operation": "Transfer"}, {"order_id": str(UUID(int=1))},
+                       {"provider": "manual"}, {"status": "completed"}):
+            self.assertEqual(self.client.post(path, json={**intent, **change}).status_code, 422, change)
+        for token in ("reader", "manage-only", "other"):
+            headers = {"Authorization": "Bearer " + token}
+            self.assertEqual(self.client.post(path, json=intent, headers=headers).status_code, 403)
+            self.assertEqual(self.client.get(receipt_path, params=intent, headers=headers).status_code, 403)
+        self.assertEqual(self.client.post(path, json={**intent, "operation": "renew"}).status_code, 409)
+        self.assertEqual(count(), baseline)
+        result = self.client.post(path, json=intent)
+        self.assertEqual(result.status_code, 200, result.text)
+        expected = {**intent, "tenant_id": str(self.first), "status": "pending", "dispatch_attempted": False}
+        self.assertEqual(result.json(), expected)
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertEqual(count(), (baseline[0] + 1, baseline[1] + 1))
+        self.assertEqual(self.client.post(path, json={**intent, "order_id": str(uuid4())}).status_code, 409)
+        for method in ("get", "post"):
+            route = receipt_path if method == "get" else path
+            key = "params" if method == "get" else "json"
+            send = getattr(self.client, method)
+            self.assertEqual(send(route, **{key: {**intent, "years": 3}}).status_code, 409)
+        self.plan = Package(self.second, True, 1, 2)
+        self.assertEqual(self.client.get(receipt_path, params=intent).json(), expected)
+        self.assertEqual(self.client.post(path, json=intent).json(), expected)
+        observer = {"Authorization": "Bearer observer"}
+        self.assertEqual(self.client.get(receipt_path, params=intent, headers=observer).status_code, 404)
+        foreign = {"Authorization": "Bearer other"}
+        foreign_path = path.replace(str(self.first), str(self.second))
+        self.assertEqual(self.client.get(foreign_path + "/receipt", params=intent, headers=foreign).status_code, 404)
+        self.assertEqual(self.client.post(foreign_path, json=intent, headers=foreign).status_code, 409)
+        self.assertEqual(count(), (baseline[0] + 1, baseline[1] + 1))
+        # A matched ID cannot hide a changed local audit or imply provider proof.
+        with self.sessions.begin() as db:
+            event = db.scalar(select(Audit).where(Audit.resource == UUID(intent["order_id"])))
+            event.details = {**event.details, "years": 3}
+        self.assertEqual(self.client.get(receipt_path, params=intent).status_code, 409)
+        self.assertEqual(self.client.post(path, json=intent).status_code, 409)
+        self.assertEqual(count(), (baseline[0] + 1, baseline[1] + 1))
 
     def test_orders_and_certificates(self):
         self.verified()

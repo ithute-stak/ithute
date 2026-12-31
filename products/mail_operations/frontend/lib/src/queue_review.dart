@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
+import 'queue_history.dart';
 
 Widget reviewPanel(ProductRead read, ProductSave save) =>
-    QueueReviewPanel(read: read, save: save);
+    Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      QueueReviewPanel(read: read, save: save),
+      QueueHistoryLookup(read: read, reviewer: true),
+    ]);
 
 class QueueReviewPanel extends StatefulWidget {
   const QueueReviewPanel({super.key, required this.read, required this.save});
@@ -35,10 +39,12 @@ class _QueueReviewState extends State<QueueReviewPanel> {
   _Review? selected;
   _Review? uncertain;
   final checkButton = FocusNode();
+  final reviewFocus = FocusNode(debugLabel: "Queue decision review");
 
   @override
   void dispose() {
     checkButton.dispose();
+    reviewFocus.dispose();
     super.dispose();
   }
 
@@ -97,6 +103,20 @@ class _QueueReviewState extends State<QueueReviewPanel> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  void selectDecision(_Review entry, String outcome) {
+    setState(() { selected = entry; decision = outcome; });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || selected != entry || decision != outcome ||
+          reviewFocus.context?.mounted != true) return;
+      final focused = FocusManager.instance.primaryFocus;
+      if (focused != null && focused is! FocusScopeNode &&
+          focused.context?.mounted == true &&
+          focused.context?.findAncestorStateOfType<_QueueReviewState>() != this) return;
+      reviewFocus.requestFocus();
+      Scrollable.ensureVisible(reviewFocus.context!, alignment: 0.5);
+    });
   }
 
   Future<void> confirm() async {
@@ -191,16 +211,24 @@ class _QueueReviewState extends State<QueueReviewPanel> {
             children: [
               for (final approve in [true, false])
                 TextButton(
-                  onPressed: () => setState(() {
-                    selected = entry;
-                    decision = approve ? 'approved' : 'rejected';
-                  }),
+                  onPressed: () => selectDecision(entry, approve ? 'approved' : 'rejected'),
                   child: Text(approve ? 'Approve' : 'Reject',
                     semanticsLabel: '${approve ? "Approve" : "Reject"} $action for ${entry.key}'),
                 ),
             ],
           )
         else ...[
+          Semantics(container: true, explicitChildNodes: true, child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Focus(key: const ValueKey('queue-decision-heading'), focusNode: reviewFocus,
+                child: Semantics(container: true, header: true, liveRegion: true,
+                  child: const Text('Check queue decision details'))),
+              Semantics(container: true, excludeSemantics: true,
+                label: 'Queue decision review: $decision · ${entry.action} · ${entry.key}',
+                child: Text('$decision · ${entry.action} · ${entry.key}')),
+            ])),
+          SelectableText('Snapshot · ${entry.snapshot}'),
+          const Text('Keep the snapshot, queue ID and action for receipt recovery after sign-out.'),
           const Text('This records your decision only. No message will be sent or deleted.'),
           FilledButton(
             onPressed: confirm,

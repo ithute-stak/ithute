@@ -88,7 +88,7 @@ def _out(row) -> dict:
 
 
 def request_order(
-    db, tenant_id, current, payload, *, models, entitlement_decision, audit
+    db, tenant_id, current, payload, *, models, entitlement_decision, audit, request_id=None, commit=True
 ):
     domain_name = payload.domain_name
 
@@ -143,6 +143,8 @@ def request_order(
         ),
         created_by_user_id=current.id,
     )
+    if request_id is not None:
+        row.id = request_id
     db.add(row)
     db.flush()
     audit(
@@ -153,7 +155,10 @@ def request_order(
         row,
         {"operation": row.operation, "domain": row.domain_name, "years": row.years},
     )
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     db.refresh(row)
     return _out(row)
 
