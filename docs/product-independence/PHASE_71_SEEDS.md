@@ -499,6 +499,27 @@ Use `python -m scripts.independence.test_developer_client_seed` in the disposabl
 4. For a synthetic rehearsal only, pass `apply=True, operator=approved.operator`. Each inserted record is disabled. The audit UUID binds the complete ordered evidence and the operator to each original client. A changed role, cutoff or substituted operator invalidates the receipt even if all copies agree with each other. The receipt detects drift and cannot authenticate the reviewer. On any discrepancy roll back the caller transaction and preserve the original copies for investigation.
 5. Compare a fresh restore with the candidate and require matched = source, inserted = 0. The fixture covers two owners and three clients. Unavailable evidence includes completeness before extraction, historical changes between capture points, independent operator authority and provider access. Never infer any of them from the matching counts.
 
+## Signed logout receipts v1
+
+This rehearsal covers an optional product-local extension in isolated PostgreSQL copies. It uses the existing [Identity link and audit review](ISOLATED_OPERATIONS.md#identity-links-after-restore). It never restores credentials, starts a receiver or contacts an issuer.
+
+For each product, supply a complete `IdentityHistoryV1` and a private `LogoutReceiptsV1(product, issuer, cutoff, rows)` from a separate trusted review. Use the same product, approved issuer and cutoff in both. The source is the frozen product's `product_login.logout_receipts` table. Match every retained row, including any expired records still awaiting cleanup. Supply an explicit empty tuple only if the extension is installed and the reviewed inventory is empty.
+
+| Field | Required relationship |
+| --- | --- |
+| `digest` | Original primary key derived from the issuer, newline and unique event ID |
+| `content` | Digest of the same canonical signed claims accepted by the product |
+| `expires` | Original retention deadline in epoch seconds, set to issuance time plus 300 seconds |
+
+Keep both lowercase hexadecimal digests unchanged. Do not regenerate a missing digest from a guess or use the target itself as evidence. Membership, permissions and the session store are outside this insert path. An event may arrive without a current session, leaving a receipt without a matching logout audit entry. A matching account inventory alone therefore cannot establish replay protection.
+
+1. Keep the source and target isolated, frozen, named differently and free of sessions, devices and pending sign-ins. The caller supplies the target connection with parameter hiding, the original schema and a read-committed transaction. The source is read only. The optional security and receipt tables must already exist.
+2. Use `identity_recovery.stage_receipts(db, source, history, logout)` to preview the retained and missing counts. Investigate any unexpected count. Additional or changed rows, missing source evidence, unsafe table definitions or mismatched owners stop the operation.
+3. In a disposable rehearsal only, pass `apply=True` to insert missing rows. The caller owns commit or rollback. Target locks remain until that decision. On a busy store, roll back and wait for an isolated copy. Never clear a conflict or overwrite an existing receipt.
+4. Verify the exact target inventory and recheck the frozen source. Repeat the call and require zero inserts. After commit, use [the independent read-only comparison](ISOLATED_OPERATIONS.md#recover-signed-logout-receipts). Reject drift even when both copies agree with each other.
+
+This projection cannot prove the origin, completeness or approval of an external inventory. It covers neither out-of-order deliveries nor a change of issuer or signing key. Never include tokens, keys or private receipts in source control.
+
 ## Operator checks on retry
 
 Use `python -m scripts.independence.test_asset_seed` for retired Hardware and disabled Operations inventory. Also repeat `test_hosting_project_seed`, `test_domain_order_seed`, `test_customer_profile_seed`, `test_application_seed`, `test_rejected_application_seed` and `test_support_thread_seed` under the same module prefix. Each command creates a temporary cluster. Never supply a live endpoint or export real operator identities.
@@ -564,6 +585,6 @@ The directory rehearsal applies to 14 products. Hardware and Operations also cov
 | Operations | Shared or enabled servers, active allocations, linked nodes, historical reviews and provider records. The host infrastructure_servers model lacks a tenant identifier. Require independently verified ownership before any inventory, incident or linked review mapping. A creator or linked node alone is insufficient. |
 | Developer | Active or multi-product clients, non-UUID owners, multiple memberships, historical grants, revocations, key custody, linked webhooks and tenant or operator provenance remain outside the single-client and complete-owner rehearsals. Mixed or partially captured inventories remain blocked. |
 | Security | Independent source mapping for local role bindings, historical requester and reviewer authority, and changes with revised permissions or unresolved cancellations. The [retained assignment comparison](ISOLATED_OPERATIONS.md#retained-role-assignments-across-policies) covers unchanged roles only with an explicit reviewed inventory. The [multi-period comparison](ISOLATED_OPERATIONS.md#verify-roles-across-policy-changes) checks reviewed event boundaries on frozen copies. It does not import bindings or establish historical authority. |
-| Identity | The [offline comparison](ISOLATED_OPERATIONS.md#identity-links-after-restore) checks reviewed link state and terminal withdrawals. Authoritative account mappings, original consent, former external subjects, authenticated issuer events, old stores without security history, relinking and changes since capture still need independent evidence. |
+| Identity | The [offline comparison](ISOLATED_OPERATIONS.md#identity-links-after-restore) checks reviewed link state and terminal withdrawals. The [receipt exercise](#signed-logout-receipts-v1) adds retained signed logout evidence for reviewed security-enabled copies. Authoritative account mappings, original consent, former external subjects, authenticated issuer events, old stores without security history, relinking and changes since capture still need independent evidence. |
 
 No production export or production migration is authorised.

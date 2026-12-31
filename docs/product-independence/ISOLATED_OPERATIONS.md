@@ -135,7 +135,7 @@ Run `python -m scripts.independence.test_identity_recovery` in the isolated Post
 1. Keep both dedicated snapshots offline. This check requires the optional security schema and its append-only audit trigger. Use the original schema names, distinct databases, parameter hiding and explicit read-only transactions. An unexpected session, device or pending login flow blocks review. Never clear these records to make a mismatch disappear.
 2. Assemble a private `IdentityHistoryV1` independently of the suspect stores. Include the product, approved HTTPS issuer origin, capture cutoff in epoch seconds, complete account inventory and ordered logout and unlink events. Match each `BindingV1` by product-local account ID, tenant, subject and active state. Include an external subject only for a current link. Use `local` for a never-linked account and `withdrawn` for one with a reviewed terminal unlink. An issuer logout ends sessions but does not itself withdraw the link.
 3. Include each local event ID, tenant, local subject, action and timestamp in order. Only `identity.logout` and `identity.unlinked` are covered. This version refuses an additional decision following withdrawal. The local unlink record omits the former remote subject. Verify the original consent, issuer subject, policy and withdrawal authority separately. The projection cannot prove these.
-4. Call `identity_recovery.reconcile(source, restored, approved)`. Reconcile both against the retained evidence, even when the two stores agree. Record counts only. Isolate any discrepancy for investigation. The checker never imports credentials, replays a grant or changes a link. Keep the prior verified copy until independent acceptance. Run the role and policy comparison separately.
+4. If the signed logout extension is present, follow the [receipt review](#recover-signed-logout-receipts) below. Otherwise call `identity_recovery.reconcile(source, restored, approved)`. Reconcile both against the retained evidence, even when the two stores agree. Record counts only. Isolate any discrepancy for investigation. The checker never imports credentials, replays a grant or changes a link. Keep the prior verified copy until independent acceptance. Run the role and policy comparison separately.
 5. In the synthetic test the same issuer subject is bound in two tenants. A stale copy, matching unwanted links, a conflicting event, a filtered table and pending session material must all fail. A separate clean restored copy rejects SSO for the withdrawn owner, preserves the other tenant's link and denies a different issuer. Password sign-in is checked on the original fixture only. The restored fixture intentionally contains no password credential.
 
 Security-disabled deployments, old records without events, relinking, issuer changes and external consent verification remain outside this procedure.
@@ -159,6 +159,16 @@ Run `python -m scripts.independence.test_logout_events` for the receiver or `pyt
 5. This invalidates matching grants at processing time, including a newer login if the first delivery was delayed. It cannot revoke an exchange that creates a session later. After a restore, withhold event processing until the receipt history and newer session decisions have been reconciled. Never log the token, persist signing material, or expose the trusted hook publicly.
 
 Automated coverage uses a simulated issuer and local clients. Delivery authentication, key rotation, older restored receipt histories, provider ordering and end-to-end propagation still require independent review. Keep local sign-out available during an outage.
+
+## Recover signed logout receipts
+
+Run `python -m scripts.independence.test_identity_recovery` using the same disposable environment as the [signed logout exercise](#verify-signed-identity-logout-in-isolation). The test captures a copy after one accepted event and delivers a second event with no active session. Account links and audit events still match. A stale copy would accept a redelivery and revoke a subsequent sign-in.
+
+For stores with the extension, supply the [reviewed receipt inventory](PHASE_71_SEEDS.md#signed-logout-receipts-v1) and call `identity_recovery.reconcile(source, restored, history, logout=review)`. Require exact receipt, link and event counts against the independent inventory. Without that extension on either store, the existing three-argument review is unchanged. Use counts only in reports.
+
+Keep both copies offline on mismatch. The fixture exercises a missing row, changed content, filtered tables, competing writers, rollback, source changes during insertion and a repeated import. After successful reconciliation it verifies that a redelivery leaves both a pending exchange and a completed new session intact. A fresh deliberate revocation must still work.
+
+Recovery requires the security audit schema. Retain independent evidence of later authorizations, session invalidation and provider decisions. No check establishes that a provider delivered all prior events.
 
 ## Repeatable local measurements
 

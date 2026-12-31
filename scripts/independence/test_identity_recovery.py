@@ -206,6 +206,9 @@ def exercise(product, fresh, pg):
     # A separate clean restoration must preserve the actual product decisions.
     recovered = copy("reopen")
     assert reconcile(source, recovered, expected) == counts
+    from .test_logout_recovery import exercise_receipts
+
+    exercise_receipts(source, copy, expected)
     reopened = ProductLogin(
         product,
         recovered,
