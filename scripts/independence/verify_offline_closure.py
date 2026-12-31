@@ -1,0 +1,346 @@
+"""Disposable exact-SHA wheel dependency closure, including a fresh venv.
+
+The original first-party package gate remains separate. The CI staging step
+downloads only already-installed, exact public wheel versions (no source
+builds, credentials, production settings or publishing). From the verified
+archive onward pip has no index and a clean environment. The resulting proof
+is platform/interpreter-specific, not a signed release or live operation.
+"""
+
+from collections import deque
+from dataclasses import dataclass
+from email.parser import BytesParser
+from importlib.metadata import distribution
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import tomllib
+import venv
+from zipfile import ZipFile
+
+from packaging.requirements import Requirement
+from packaging.tags import sys_tags
+from packaging.utils import canonicalize_name, parse_wheel_filename
+from packaging.version import Version
+
+from verify_backend_wheels import build_wheels
+from verify_release_candidate import ROOT, build_candidate, install_candidate, digest_file
+
+
+@dataclass(frozen=True)
+class Metadata:
+    name: str
+    version: str
+    requires: tuple[str, ...]
+    extras: frozenset[str]
+
+
+def metadata(name, version, requires=(), extras=()):
+    return Metadata(canonicalize_name(name), str(Version(version)),
+                    tuple(requires or ()),
+                    frozenset(canonicalize_name(x) for x in extras or ()))
+
+
+def wheel_metadata(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular wheel")
+    name, version, _, tags = parse_wheel_filename(path.name)
+    if not tags.intersection(sys_tags()):
+        raise ValueError("Wheel is not compatible with this interpreter/platform")
+    with ZipFile(path) as archive:
+        entries = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA")]
+        if len(entries) != 1 or "/" in entries[0].removesuffix("/METADATA"):
+            raise ValueError("Expected exactly one top-level wheel metadata entry")
+        if archive.getinfo(entries[0]).file_size > 2 * 1024 * 1024:
+            raise ValueError("Oversized wheel metadata")
+        msg = BytesParser().parsebytes(archive.read(entries[0]))
+        if len(msg.get_all("Name", [])) != 1 or len(msg.get_all("Version", [])) != 1:
+            raise ValueError("Ambiguous wheel identity")
+        node = metadata(msg["Name"], msg["Version"], msg.get_all("Requires-Dist", []),
+                        msg.get_all("Provides-Extra", []))
+    if name != node.name or version != Version(node.version):
+        raise ValueError("Wheel filename/metadata identity mismatch")
+    return node
+
+
+def installed_metadata(name):
+    found = distribution(name)
+    node = metadata(found.metadata["Name"], found.version, found.requires,
+                    found.metadata.get_all("Provides-Extra", []))
+    if node.name != name:
+        raise ValueError("Installed distribution identity mismatch")
+    return node
+
+
+def dependency_graph(roots, lookup, *, environment=None):
+    """Resolve active requirements against an exact, already chosen inventory.
+
+    Every dependency constraint is checked, including a second edge to an
+    already-seen package. Extras accumulate and can expose new edges; marker
+    contexts always include the base package. Cycles terminate by processing
+    each (distribution, extra) at most once.
+    """
+    pending = deque((Requirement(root), frozenset({""})) for root in roots)
+    resolved, processed = {}, {}
+    while pending:
+        req, parent_extras = pending.popleft()
+        if req.marker and not any(req.marker.evaluate(
+                {**(environment or {}), "extra": extra}) for extra in parent_extras):
+            continue
+        if req.url:
+            raise ValueError("Unreviewed direct URL dependency")
+        name = canonicalize_name(req.name)
+        found = resolved.get(name)
+        if found is None:
+            found = lookup(name)
+            if found.name != name:
+                raise ValueError("Dependency identity mismatch: " + name)
+            resolved[name] = found
+        if not req.specifier.contains(found.version, prereleases=True):
+            raise ValueError("Dependency version mismatch: " + name)
+        extras = frozenset(canonicalize_name(extra) for extra in req.extras)
+        if not extras <= found.extras:
+            raise ValueError("Unknown requested extra: " + name)
+        contexts = extras | {""}
+        new_contexts = contexts - processed.get(name, frozenset())
+        if new_contexts:
+            processed[name] = processed.get(name, frozenset()) | new_contexts
+            pending.extend((Requirement(edge), new_contexts) for edge in found.requires)
+    return dict(sorted(resolved.items()))
+
+
+def wheel_inventory(paths):
+    result = {}
+    for path in paths:
+        node = wheel_metadata(path)
+        if node.name in result:
+            raise ValueError("Multiple wheels for " + node.name)
+        result[node.name] = (node, path)
+    return result
+
+
+def compare_closure(roots, planned, wheel_paths):
+    """No missing, surplus or substituted wheel; recompute from archive metadata."""
+    inventory = wheel_inventory(wheel_paths)
+    if set(inventory) != set(planned):
+        raise ValueError("Incomplete or surplus wheel inventory")
+    for name, (node, _) in inventory.items():
+        if Version(node.version) != Version(planned[name].version):
+            raise ValueError("Wheel version differs from the runner inventory")
+    def lookup(name):
+        if name not in inventory:
+            raise ValueError("Wheel declares an undeclared dependency: " + name)
+        return inventory[name][0]
+
+    actual = dependency_graph(roots, lookup)
+    if set(actual) != set(planned):
+        raise ValueError("Wheel dependency closure differs from installed inventory")
+    # The active graph and optional profiles must also be the same when
+    # replayed against the wheel metadata; do not silently accept drift.
+    for name, node in actual.items():
+        if node != planned[name]:
+            raise ValueError("Wheel metadata differs from inspected installed distribution: " + name)
+    return inventory
+
+
+def clean_env(temp):
+    # Do not inherit HOME, pip indexes, app configuration or service credentials.
+    return {"PATH": os.defpath, "HOME": str(temp), "PIP_CONFIG_FILE": os.devnull,
+            "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+
+
+def pip_command(python):
+    return [str(python), "-I", "-m", "pip", "--disable-pip-version-check",
+            "--no-cache-dir"]
+
+
+def stage_public_wheels(plan, first_party, destination, temp):
+    """CI-only network staging of pre-existing dependency names and versions.
+
+    The actual verification uses no index. No extra repository, package or
+    credential is accepted from configuration or the caller. Never download
+    a first-party Ithute package from a package index.
+    """
+    external = {name: node.version for name, node in plan.items() if name not in first_party}
+    if any(name.startswith("ithute-") for name in external):
+        raise ValueError("Undeclared first-party wheel")
+    destination.mkdir()
+    if external:
+        subprocess.run(
+            [*pip_command(sys.executable), "download", "-q", "--no-deps",
+             "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
+             "--dest", str(destination),
+             *(f"{name}=={version}" for name, version in sorted(external.items()))],
+            cwd=temp, env=clean_env(temp), check=True, timeout=150,
+        )
+    return sorted(destination.glob("*.whl"))
+
+
+def installed_versions(python, work, env):
+    data = subprocess.check_output(
+        [str(python), "-I", "-c",
+         "import json, sys; from importlib.metadata import distributions; "
+         "assert sys.prefix != sys.base_prefix; "
+         "print(json.dumps([(d.metadata['Name'], d.version) for d in distributions()]))"],
+        cwd=work, env=env, text=True, timeout=30,
+    )
+    pairs = json.loads(data)
+    canonical = {canonicalize_name(name): version for name, version in pairs}
+    if len(canonical) != len(pairs):
+        raise ValueError("Multiple installed distributions")
+    return canonical
+
+
+def install_venv(temp, wheels, expected):
+    """Actual fresh environment, no system packages and no package index."""
+    space = temp / "clean-runtime"
+    if space.exists():
+        raise ValueError("Candidate runtime must be new")
+    venv.EnvBuilder(with_pip=True, system_site_packages=False, symlinks=False).create(space)
+    python = space / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    work = temp / "empty-work"
+    work.mkdir()
+    env = clean_env(temp)
+    bootstrap = installed_versions(python, work, env)
+    if set(bootstrap) & expected.keys():
+        raise ValueError("Runtime overlaps bootstrap package; closure is ambiguous")
+    subprocess.run(
+        [*pip_command(python), "install", "-q", "--no-index", "--only-binary=:all:",
+         "--no-compile", "--find-links", str(wheels[0].parent),
+         *map(str, wheels)],
+        cwd=work, env=env, check=True, timeout=150,
+    )
+    actual = installed_versions(python, work, env)
+    want = {**bootstrap, **{name: node.version for name, node in expected.items()}}
+    if actual != want:
+        raise ValueError("Offline environment differs from exact dependency inventory")
+    subprocess.run([*pip_command(python), "check"], cwd=work, env=env,
+                   check=True, timeout=30)
+    site = subprocess.check_output(
+        [str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        cwd=work, env=env, text=True, timeout=30,
+    ).strip()
+    site = Path(site)
+    if not site.resolve().is_relative_to(space.resolve()):
+        raise ValueError("Runtime is not isolated")
+    return python, site, work, env, bootstrap
+
+
+def verify(root, temp, product, revision):
+    catalog = tomllib.loads((root / "products/catalog.toml").read_text())["products"]
+    if len(catalog) != 14 or product not in catalog:
+        raise ValueError("Unknown catalog product")
+    package = root / "products" / product / "backend"
+    declared = tomllib.loads((package / "pyproject.toml").read_text())["project"]["dependencies"]
+    folders = {}
+    for key, relative in (("shared", "shared/backend"),
+                          ("document_engine", "products/business_documents/engine")):
+        if any(req.startswith("ithute-" + key.replace("_", "-") + "==") for req in declared):
+            folders[key] = root / relative
+    folders[product] = package
+    built, _, dependencies, versions = build_wheels(temp, folders)
+    selected = [product, *dependencies[product]]
+    if set(selected) != set(folders):
+        raise ValueError("Declared first-party dependency mismatch")
+    first_party = wheel_inventory(built.glob("*.whl"))
+    root_name = "ithute-" + product.replace("_", "-")
+    runtime_roots = [root_name + "==" + versions[product]]
+    # This is the same explicit test-only HTTP transport already present
+    # in standalone CI. Identity's existing security extra is checked too.
+    roots = runtime_roots + ["httpx==0.28.1"]
+    if product == "identity":
+        roots.append("ithute-shared[security]==0.1.0")
+
+    def lookup(name):
+        if name in first_party:
+            return first_party[name][0]
+        if name.startswith("ithute-"):
+            raise ValueError("Undeclared first-party dependency")
+        return installed_metadata(name)
+
+    runtime = dependency_graph(runtime_roots, lookup)
+    plan = dependency_graph(roots, lookup)
+    if set(first_party) != {name for name in plan if name.startswith("ithute-")}:
+        raise ValueError("Incorrect first-party dependency closure")
+    artifacts = [path for _, path in first_party.values()] + stage_public_wheels(
+        plan, first_party, temp / "dependency-wheels", temp)
+    compare_closure(roots, plan, artifacts)
+    web = root / "products" / product / "frontend/build/web"
+    bundle = temp / "complete-candidate.zip"
+    manifest, digest = build_candidate(web, artifacts, product, revision, bundle)
+    extracted = temp / "verified-complete"
+    install_candidate(bundle, manifest, digest, extracted)
+    verified = sorted((extracted / "wheels").glob("*.whl"))
+    installed_plan = compare_closure(roots, plan, verified)
+    # First run the real default app and compiled assets without even the
+    # test-only HTTP transport or selected security extra (unless declared
+    # by the runtime itself). A test dependency must not mask a missing
+    # production import. Both targets are disposable and independent.
+    runtime_space = temp / "runtime-only"
+    runtime_space.mkdir()
+    runtime_wheels = [installed_plan[name][1] for name in sorted(runtime)]
+    python, site, work, env, runtime_bootstrap = install_venv(runtime_space, runtime_wheels, runtime)
+    subprocess.run(
+        [str(python), "-I", str(root / "scripts/independence/offline_runtime_probe.py"),
+         product, str(site), str(extracted / "web")],
+        cwd=work, env=env, check=True, timeout=60,
+    )
+    if set(runtime) != set(plan):
+        full_space = temp / "probe-and-tests"
+        full_space.mkdir()
+        python, site, work, env, bootstrap = install_venv(full_space, verified, plan)
+    else:
+        bootstrap = runtime_bootstrap
+    # Same installed artifact probe plus full product tests, now without
+    # the enclosing runner's third-party site-packages.
+    subprocess.run(
+        [str(python), "-I", str(root / "scripts/independence/verify_backend_wheels.py"),
+         "--probe-web-tests", product, str(site), str(extracted / "web"), str(package / "tests")],
+        cwd=work, env=env, check=True, timeout=240,
+    )
+    assert digest_file(bundle) == digest
+    print(json.dumps({
+        "product": product, "checkout": revision, "archive_sha256": digest,
+        "python": sys.version.split()[0], "platform": sys.platform,
+        "runtime": sorted(runtime), "probe_or_selected_extra_only": sorted(set(plan) - set(runtime)),
+        "runtime_bootstrap": runtime_bootstrap, "test_bootstrap": bootstrap,
+        "runtime_only_real_http": True, "wheel_count": len(verified),
+        "wheels": {name: {"version": node.version, "file": path.name,
+                          "sha256": manifest["files"]["wheels/" + path.name]["sha256"]}
+                   for name, (node, path) in installed_plan.items()},
+    }, sort_keys=True), flush=True)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("product")
+    args = parser.parse_args()
+    catalog = tomllib.loads((ROOT / "products/catalog.toml").read_text())["products"]
+    if args.product not in catalog:
+        raise ValueError("Unknown catalog product")
+    revision = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "HEAD^{commit}"], text=True,
+    ).strip()
+    product = "products/" + args.product
+    subprocess.run(
+        ["git", "-C", str(ROOT), "diff", "--quiet", "HEAD", "--",
+         product + "/backend/src", product + "/backend/pyproject.toml",
+         product + "/frontend/lib", product + "/frontend/web",
+         product + "/frontend/pubspec.yaml", product + "/frontend/fonts",
+         "shared/backend/src", "shared/backend/pyproject.toml", "shared/frontend/lib",
+         "shared/frontend/pubspec.yaml", "products/business_documents/engine/src",
+         "products/business_documents/engine/pyproject.toml"],
+        check=True,
+    )
+    with TemporaryDirectory(prefix="ithute-offline-closure-") as space:
+        verify(ROOT, Path(space), args.product, revision)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    main()

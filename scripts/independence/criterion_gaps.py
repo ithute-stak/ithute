@@ -126,6 +126,15 @@ def read_plan(review, catalog):
                 status, acceptance = "complete", "Retain existing evidence; rerun regressions."
             elif score == 9:
                 status, acceptance = "external", external_criterion
+            elif number == 11 and score == 8:
+                # The first-party compiled installation exercise is already
+                # earned at 8; do not propose repeating it as another point.
+                status = "mixed"
+                acceptance = (
+                    "Verify the full base wheel closure in a fresh offline environment, "
+                    "actual compiled asset and runtime checks, and repeatable version "
+                    "rollback in disposable targets. Also require " + external_criterion
+                )
             elif number == 14 or (number == 10 and score >= 7):
                 status, acceptance = "mixed", local + " Also require " + external_criterion
             else:

@@ -27,6 +27,10 @@ class CriterionGaps(unittest.TestCase):
                 self.assertEqual(cell["status"], "external")
             elif score == 10:
                 self.assertEqual(cell["status"], "complete")
+            elif number == 11 and score == 8:
+                self.assertEqual(cell["status"], "mixed")
+                self.assertIn("full base wheel closure", cell["acceptance"])
+                self.assertIn("independently accepted release artifact", cell["acceptance"])
         self.assertEqual(check(self.review, self.catalog), sorted(n for n, p in totals.items() if p < 159))
 
     def test_missing_workflow_is_rejected(self):

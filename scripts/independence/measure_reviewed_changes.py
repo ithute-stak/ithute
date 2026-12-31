@@ -27,6 +27,7 @@ from ithute_shared.licensing import ProductLicenses, Subscription
 from .measure import summarize
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, elapsed
+from .reviewed_workload import PROCESS_RSS_LIMIT_MIB, process_peak_rss_mib
 
 PRODUCTS = ("domains", "hardware", "hosting", "mail_operations")
 ROWS = 512
@@ -909,12 +910,23 @@ def run():
                     product + "_review_auth"
                 )
                 try:
-                    print(
-                        json.dumps(
-                            exercise(product, engine, auth, secured=args.security)
+                    report = exercise(product, engine, auth, secured=args.security)
+                    peak = process_peak_rss_mib()
+                    report.update(
+                        product_order="reverse" if args.reverse else "forward",
+                        python_process_peak_rss_mib=round(peak, 2),
+                        python_process_rss_limit_mib=PROCESS_RSS_LIMIT_MIB,
+                        python_process_rss_within_bound=peak <= PROCESS_RSS_LIMIT_MIB,
+                        within_declared_bounds=(
+                            peak <= PROCESS_RSS_LIMIT_MIB
+                            and all(report[name + "_over_two_seconds"] == 0
+                                    for name in ("reviewed_workflow", "read", "login"))
                         ),
-                        flush=True,
                     )
+                    # This process runs products in the documented order.
+                    # Peak RSS is a cumulative upper bound, not an attributed
+                    # per-product memory sample or total deployment capacity.
+                    print(json.dumps(report), flush=True)
                 finally:
                     engine.dispose()
                     auth.dispose()
