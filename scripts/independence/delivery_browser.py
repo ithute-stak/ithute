@@ -2,6 +2,9 @@
 
 import argparse
 from base64 import b64encode
+from hashlib import file_digest
+import json
+from urllib.parse import urlsplit
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from secrets import token_urlsafe
@@ -108,6 +111,23 @@ def run(browser=True):
 
         app = application(restored, lose=True)
         if browser:
+            # The real compiled app must carry its own licensed font assets.
+            # A successful Material button interaction is not visual proof:
+            # Chromium can expose action semantics while fontless static
+            # text has zero size and never enters the accessibility tree.
+            manifest = json.loads((BUILD / "assets/FontManifest.json").read_text())
+            family = next(item for item in manifest if item["family"] == "Roboto")
+            faces = {item["asset"] for item in family["fonts"]}
+            source = BUILD.parent.parent / "fonts"
+            font_names = ("Regular", "Medium", "Bold", "Italic")
+            for name in font_names:
+                relative = f"fonts/Roboto-{name}.ttf"
+                assert relative in faces, "Missing compiled Roboto face"
+                compiled = BUILD / "assets" / relative
+                with compiled.open("rb") as actual, (source / f"Roboto-{name}.ttf").open("rb") as expected:
+                    assert file_digest(actual, "sha256").digest() == file_digest(expected, "sha256").digest()
+            assert (BUILD / "assets/fonts/Roboto_LICENSE.txt").read_bytes() == (
+                source / "Roboto_LICENSE.txt").read_bytes()
             app.mount("/", StaticFiles(directory=BUILD, html=True))
         origin = stack.enter_context(_loopback(app))
 
@@ -139,7 +159,26 @@ def run(browser=True):
 
         def exercise(page, *_):
             page.set_viewport_size({"width": 360, "height": 1500})
+            served_fonts = set()
+            blocked_font_hosts = set()
+
+            def font_response(response):
+                if response.url.startswith(origin + "/assets/fonts/Roboto-") and response.status == 200:
+                    served_fonts.add(urlsplit(response.url).path.rsplit("/", 1)[-1])
+
+            def font_failure(request):
+                url = urlsplit(request.url)
+                if url.hostname in {"fonts.gstatic.com", "fonts.googleapis.com"} or (
+                    url.hostname and url.hostname != "127.0.0.1" and url.path.endswith((".ttf", ".woff", ".woff2"))
+                ):
+                    blocked_font_hosts.add(url.hostname)
+
+            page.on("response", font_response)
+            page.on("requestfailed", font_failure)
             token = sign_in(page, origin, ROOT, str(tenant), password, login)
+            print("Loopback compiled fonts:", sorted(served_fonts),
+                  "blocked external font hosts:", sorted(blocked_font_hosts), flush=True)
+            assert "Roboto-Regular.ttf" in served_fonts, "Bundled regular font not loaded from loopback"
             button = lambda label: page.get_by_role("button", name=label, exact=True)
             button("New delivery note").click()
             # Establish real editing focus with a user click, then traverse

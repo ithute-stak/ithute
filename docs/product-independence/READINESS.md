@@ -402,3 +402,8 @@ At [959250c](https://github.com/ithute-stak/ithute/commit/959250c50fd0799082377a
 ### Business Documents exact review gate — 31 December
 
 At exact head [755b564](https://github.com/ithute-stak/ithute/commit/755b5640b8fabaa62983ec235af7e481ff0968d9), standalone backend/native/Chrome/build and persistence passed, but the compiled Chromium delivery review check failed before a save. The reviewed accessibility boundary and actual browser diagnostics are awaiting corrected-head CI. No criterion has earned additional evidence or points; the original 152/160 milestone and 159/160 individual completion target are unchanged.
+
+
+### Business Documents font-rendering evidence
+
+The compiled diagnostic at [8c276e9](https://github.com/ithute-stak/ithute/actions/runs/52959730301/job/163969357565) shows real colored action controls without text, with no accessible review heading or exact item despite successful preparation. Local-font packaging is a corrective candidate, not passed compiled evidence. The original 224 scores and thresholds remain unchanged.

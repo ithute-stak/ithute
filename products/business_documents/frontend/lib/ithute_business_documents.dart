@@ -13,6 +13,7 @@ class BusinessDocumentsApp extends StatelessWidget {
       product: 'business_documents',
       integerResponses: {'delivery-notes', 'delivery-notes/receipt'},
       title: 'Business Documents',
+      fontFamily: 'Roboto',
       editor: ProductEditor('document-detail', documentPanel),
       additionalEditors: [
         ProductEditor('delivery-notes', createDeliveryPanel, permission: 'documents.write'),

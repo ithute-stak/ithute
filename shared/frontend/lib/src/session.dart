@@ -57,6 +57,9 @@ class ProductRejected implements Exception {
 class ProductSessionView extends StatefulWidget {
   final String product;
   final String title;
+  /// Optional font family bundled by a standalone product.
+  /// Other products retain their existing Material typography.
+  final String? fontFamily;
   final ProductOverview? overview;
   final Widget Function(ProductRead read)? workspace;
   final ProductEditor? editor;
@@ -69,6 +72,7 @@ class ProductSessionView extends StatefulWidget {
     super.key,
     required this.product,
     required this.title,
+    this.fontFamily,
     this.overview,
     this.workspace,
     this.editor,
@@ -431,6 +435,9 @@ class _ProductSessionState extends State<ProductSessionView> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    theme: widget.fontFamily == null
+        ? null
+        : ThemeData(fontFamily: widget.fontFamily),
     home: Scaffold(
       body: SafeArea(
         child: Center(
