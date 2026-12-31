@@ -221,22 +221,37 @@ def run(browser=True):
             print("Next to delivery field: Quantity 1", flush=True)
             page.keyboard.press("Enter")
             try:
-                page.wait_for_function("""() => {
+                # The generic empty-field helper is deliberately strict: it
+                # is not appropriate for an editor prefilled with one. Wait
+                # for the actual focused editor to settle on that value, then
+                # replace its selected text in one genuine keyboard action.
+                # Avoid an intermediate empty Flutter frame and reject focus
+                # on a different field (including the preceding description).
+                focused_quantity = """expected => {
                   let e = document.activeElement;
                   while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
                   return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)
-                    && !e.disabled && !e.readOnly;
-                }""")
+                    && !e.disabled && !e.readOnly && e.value === expected;
+                }"""
+                def settle_quantity(expected):
+                    page.wait_for_function(focused_quantity, arg=expected)
+                    page.evaluate(
+                        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+                    )
+                    page.wait_for_function(focused_quantity, arg=expected)
+
+                settle_quantity("1")
                 page.keyboard.press("Control+A")
-                page.keyboard.press("Backspace")
-                type_focused_field(page, str(FIELDS["items"][0]["quantity"]))
+                page.keyboard.insert_text(str(FIELDS["items"][0]["quantity"]))
+                settle_quantity(str(FIELDS["items"][0]["quantity"]))
             except Exception:
                 print("Quantity editing state:", page.evaluate("""() => {
                   let e = document.activeElement;
                   while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
                   return {tag: e?.tagName, type: e?.type, inputMode: e?.inputMode,
                     editable: e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement,
-                    empty: e?.value === '', disabled: e?.disabled === true,
+                    empty: e?.value === '', matchesInitial: e?.value === '1',
+                    matchesExpected: e?.value === '2', disabled: e?.disabled === true,
                     readOnly: e?.readOnly === true};
                 }"""), flush=True)
                 raise
