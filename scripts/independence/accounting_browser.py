@@ -222,7 +222,7 @@ def smoke(page, origin, tenant, enroll, seed, login):
     def press(name):
         page.get_by_role("button", name=name, exact=True).click()
 
-    def type_only_field(value):
+    def type_only_field(value, *, challenge=False):
         # On return the only field is the product's six-digit challenge.
         field = page.locator(
             'flt-semantics input, flt-semantics textarea, flt-semantics[role="textbox"], flt-semantics [role="textbox"]'
@@ -241,13 +241,44 @@ def smoke(page, origin, tenant, enroll, seed, login):
                    !input.readOnly && !input.disabled &&
                    input.value === expected;
         }"""
+
+        def rendered():
+            page.evaluate(
+                "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+            )
+
         page.wait_for_function(ready, arg="")
-        page.keyboard.type(value, delay=35)
-        page.wait_for_function(ready, arg=value)
-        page.evaluate(
-            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
-        )
-        page.wait_for_function(ready, arg=value)
+        rendered()
+        page.wait_for_function(ready, arg="")
+        if challenge:
+            # Flutter can replace the semantic field value with obscured text
+            # on the next frame. Verify a single paste at the input boundary.
+            # The handle retains only a boolean after the event.
+            observed = page.evaluate_handle(
+                """expected => {
+                let input = document.activeElement;
+                while (input?.shadowRoot?.activeElement) {
+                    input = input.shadowRoot.activeElement;
+                }
+                const result = {exact: false};
+                input.addEventListener("input", event => {
+                    result.exact = event.data === expected && input.value === expected;
+                }, {once: true, capture: true});
+                return result;
+            }""",
+                value,
+            )
+            try:
+                page.keyboard.insert_text(value)
+                assert observed.evaluate("result => result.exact")
+            finally:
+                observed.dispose()
+            rendered()
+        else:
+            page.keyboard.type(value, delay=35)
+            page.wait_for_function(ready, arg=value)
+            rendered()
+            page.wait_for_function(ready, arg=value)
 
     def is_reply(path, method):
         return (
@@ -275,9 +306,11 @@ def smoke(page, origin, tenant, enroll, seed, login):
             remaining = 30 - time() % 30
             if remaining < 5:
                 sleep(remaining + 0.5)
-            type_only_field(pyotp.TOTP(seed).now())
+            factor = pyotp.TOTP(seed).now()
+            type_only_field(factor, challenge=True)
             with page.expect_response(is_reply(SSO + "/finish", "POST")) as verified:
                 press("Verify code")
+            assert verified.value.request.header_value("x-product-otp") == factor
             assert verified.value.status == 200
         activate(page, "Sign out")
         # A second company exists in the fixture. The issued session is local to one.

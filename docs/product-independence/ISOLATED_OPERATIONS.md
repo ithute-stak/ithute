@@ -801,6 +801,8 @@ The fixture binds a fresh ephemeral IPv4 loopback socket before starting the ser
 
 Start at the compiled company's sign-in page. Require the exposed Identity button and company field, return to the same tab, check the company displayed and reject a second finish request. Require an empty pending-company entry, no browser-stored Accounting token and zero remaining sessions after sign-out. Enrol the local test authenticator, repeat the redirect, require a challenge, then provide a current code and sign out again. Do not record browser storage, fixture codes, cookies or tokens. The test logs paths and response status codes only for the relevant requests.
 
+For a synthetic authenticator challenge, compare the complete keyboard insertion at the input event, then compare the submitted header inside the isolated browser fixture. Never reveal an obscured field to confirm its value. Keep screenshots, traces and request dumps disabled. If the event differs, stop before submission. If a request differs, discard the disposable session and investigate the form.
+
 A 401 challenge must contain only the second-factor prompt. Inspect the disposable state in three stages.
 
 1. Require one short-lived pending handoff, zero active sessions and no device. Ask the product resolver to check the pending record and require refusal. Counting all rows as active would misclassify this state.
