@@ -1,9 +1,9 @@
 """Unit tests of acceptance accounting only; not real product performance proof."""
 
 import threading
-from unittest import TestCase, mock
+from unittest import TestCase, main, mock
 
-from .reviewed_workload import (
+from scripts.independence.reviewed_workload import (
     READS_PER_BATCH, ROUNDS, additions, evidence, measure_batches, metrics, reader_indices, rounds, unchanged_except,
 )
 
@@ -81,3 +81,7 @@ class ReviewedWorkloadTests(TestCase):
         for bad in ({archive: [a, b, c]}, after | {unrelated: [b]}):
             with self.assertRaises(ValueError):
                 unchanged_except(before, bad, {archive})
+
+
+if __name__ == "__main__":
+    main()
