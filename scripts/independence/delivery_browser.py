@@ -1,6 +1,7 @@
 """Compare a synthetic delivery note after a committed but unavailable reply."""
 
 import argparse
+from base64 import b64encode
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from secrets import token_urlsafe
@@ -211,45 +212,134 @@ def run(browser=True):
                 page.keyboard.press("Enter")
             assert prepare.value.status == 200
             request = {**prepare.value.json(), **FIELDS}
-            # The review heading receives actual Flutter focus so the
-            # operator starts at the summary, not below it at the buttons.
-            # The accessibility engine can expose static labels as text
-            # nodes or aria-labels; both must match the exact reviewed item.
-            heading = page.get_by_role("heading", name="Check delivery details", exact=True).or_(
-                page.get_by_text("Check delivery details", exact=True)).or_(
-                page.locator('[aria-label="Check delivery details"]'))
-            heading.first.wait_for(state="visible")
             expected_line = f"{FIELDS['items'][0]['quantity']} × {FIELDS['items'][0]['description']}"
-            line = page.get_by_text(expected_line, exact=True).or_(
-                page.locator(f'[aria-label="{expected_line}"]'))
-            # Locate the exact content in the accessibility tree before
-            # deliberately saving. Ordinary scrolling is allowed because
-            # Flutter only exposes semantic nodes in the visible viewport.
+            expected_heading = "Check delivery details"
+            old_line = "1 × Parcel"
+            save_button = button("Save delivery note")
+            # A 200 preparation response alone does not prove that the Flutter
+            # state has committed the review. First wait for the real action,
+            # then inspect the rendered summary *before* any save request.
+            # Chromium sometimes exposes Flutter static text through its AX
+            # tree rather than a standalone DOM text/aria-label locator.
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Accessibility.enable")
+
+            def inspect_review():
+                tree = cdp.send("Accessibility.getFullAXTree")["nodes"]
+                ax = []
+                all_ax = set()
+                for node in tree:
+                    if node.get("ignored"):
+                        continue
+                    labels = []
+                    for key in ("name", "value"):
+                        value = node.get(key, {}).get("value")
+                        if isinstance(value, str):
+                            labels.extend(part.strip() for part in value.splitlines())
+                    matches = {part for part in labels if part in (
+                        expected_heading, expected_line, old_line,
+                    )}
+                    all_ax.update(matches)
+                    # A real accessible, exact line must have a rendered box
+                    # on screen. Do not accept offscreen or ignored AX nodes.
+                    if matches and node.get("backendDOMNodeId"):
+                        try:
+                            quad = cdp.send("DOM.getBoxModel", {
+                                "backendNodeId": node["backendDOMNodeId"],
+                            })["model"]["border"]
+                            x, y = quad[0::2], quad[1::2]
+                            if (max(x) > max(0, min(x)) and max(y) > max(0, min(y))
+                                    and min(x) < page.viewport_size["width"]
+                                    and min(y) < page.viewport_size["height"]):
+                                ax.extend(matches)
+                        except Exception:
+                            pass
+                dom = {}
+                for label in (expected_heading, expected_line, old_line):
+                    locator = page.get_by_text(label, exact=True).or_(
+                        page.locator(f'[aria-label="{label}"]'))
+                    visible = False
+                    for i in range(locator.count()):
+                        element = locator.nth(i)
+                        r = element.bounding_box()
+                        if (r and element.is_visible()
+                                and r["x"] + r["width"] > 0 and r["y"] + r["height"] > 0
+                                and r["x"] < page.viewport_size["width"]
+                                and r["y"] < page.viewport_size["height"]):
+                            visible = True
+                    dom[label] = visible
+                    if label == old_line:
+                        assert not locator.count(), "Review retains old quantity"
+                assert old_line not in all_ax, "Old quantity in accessibility tree"
+                # This bounded diagnostic records fixture matches only, never
+                # arbitrary account identifiers, tokens or editing values.
+                report = page.locator("flt-semantics").evaluate_all(
+                    """(nodes, fields) => nodes.slice(0, 80).map(e => {
+                        const r = e.getBoundingClientRect();
+                        const s = e.getAttribute('aria-label') || e.textContent || '';
+                        return {role: e.getAttribute('role'), bounds: [
+                          Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)
+                        ], known: fields.filter(f => s.includes(f)),
+                          length: s.length};
+                    })""",
+                    [expected_heading, expected_line, old_line, "Parcel",
+                     FIELDS["company"], FIELDS["party"], FIELDS["detail"],
+                     FIELDS["issued"], "Edit details", "Save delivery note",
+                     "Unable to verify the document owner", "Review delivery note"],
+                )
+                print("Rendered review semantics:", {"DOM": dom, "AX": sorted(set(ax)),
+                    "AX exact including offscreen": sorted(all_ax),
+                    "nodes": report}, flush=True)
+                return {label for label, visible in dom.items() if visible} | set(ax)
+
             try:
-                line.first.wait_for(state="visible", timeout=2500)
+                save_button.wait_for(state="visible")
+                # Reconcile the actual scrollable viewport from a visible
+                # control in the product, not a scripted DOM mutation.
+                bounds = save_button.bounding_box()
+                assert bounds is not None
+                page.mouse.move(bounds["x"] + bounds["width"] / 2,
+                                bounds["y"] + bounds["height"] / 2)
+                observed = set()
+                for delta in (0, -350, -350, 350, 350):
+                    if delta:
+                        page.mouse.wheel(0, delta)
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                    visible = inspect_review()
+                    assert old_line not in visible, "Review displayed old quantity"
+                    observed.update(visible)
+                    if {expected_heading, expected_line} <= observed:
+                        break
+                assert expected_heading in observed, "Rendered review heading not accessible"
+                assert expected_line in observed, "Rendered exact reviewed item not accessible"
+                save_button.wait_for(state="visible")
             except Exception:
-                page.mouse.move(180, 750)
-                page.mouse.wheel(-600)
                 try:
-                    line.first.wait_for(state="visible", timeout=2500)
-                except Exception:
-                    page.mouse.wheel(500)
-                    try:
-                        line.first.wait_for(state="visible")
-                    except Exception:
-                        # The fixture strings are synthetic; report only whether
-                        # the exact text or label was present, never user data.
-                        nodes = page.locator("flt-semantics").evaluate_all(
-                            """(nodes, value) => ({
-                                count: nodes.length,
-                                text: nodes.some(e => e.textContent?.trim() === value),
-                                label: nodes.some(e => e.getAttribute('aria-label') === value)
-                            })""", expected_line)
-                        print("Reviewed-line semantic presence:", nodes, flush=True)
-                        raise
-            assert not page.get_by_text("1 × Parcel", exact=True).count()
-            assert not page.locator('[aria-label="1 × Parcel"]').count()
-            button("Save delivery note").wait_for()
+                    inspect_review()
+                except Exception as diagnostic_error:
+                    print("Review diagnostic:", type(diagnostic_error).__name__, flush=True)
+                # A bounded crop of the synthetic signed-in review, only when
+                # the actual save control exists. No credentials or input
+                # fields from the sign-in screen are captured.
+                if save_button.is_visible():
+                    bounds = save_button.bounding_box()
+                    if bounds:
+                        top = max(0, bounds["y"] - 440)
+                        height = min(page.viewport_size["height"] - top,
+                                     bounds["y"] + bounds["height"] - top)
+                        if height > 0:
+                            picture = page.screenshot(type="jpeg", quality=45, clip={
+                                "x": 0, "y": top, "width": page.viewport_size["width"],
+                                "height": height,
+                            })
+                            if len(picture) <= 45000:
+                                encoded = b64encode(picture).decode("ascii")
+                                for offset in range(0, len(encoded), 3000):
+                                    print("SYNTHETIC_REVIEW_JPEG", offset,
+                                          encoded[offset:offset+3000], flush=True)
+                raise
+            finally:
+                cdp.detach()
             with reply(page, origin, path, "POST") as save:
                 button("Save delivery note").click()
             assert save.value.status == 503

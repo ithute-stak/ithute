@@ -353,22 +353,36 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
             child: FocusTraversalGroup(
               policy: WidgetOrderTraversalPolicy(),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Focus(focusNode: reviewHeading, child: Semantics(
-                  header: true, liveRegion: true,
-                  child: const Text('Check delivery details'),
-                )),
-                Text('From ${note['company']} · ${note['issued']}'),
-                Text('Deliver to ${note['party']}'),
-                Text(note['detail'] as String),
-                for (final item in note['items'] as List)
-                  // Keep each reviewed line readable by accessibility tools
-                  // and from the same immutable values as the outgoing save.
-                  Semantics(
-                    container: true,
-                    excludeSemantics: true,
-                    label: "${item['quantity']} × ${item['description']}",
-                    child: Text("${item['quantity']} × ${item['description']}"),
+                // Establish an explicit accessibility boundary for the
+                // immutable review. A screen reader can navigate its heading
+                // and individual lines, independently of the action buttons.
+                Semantics(
+                  container: true,
+                  explicitChildNodes: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Focus(focusNode: reviewHeading, child: Semantics(
+                        container: true,
+                        header: true,
+                        liveRegion: true,
+                        child: const Text('Check delivery details'),
+                      )),
+                      Text('From ${note['company']} · ${note['issued']}'),
+                      Text('Deliver to ${note['party']}'),
+                      Text(note['detail'] as String),
+                      for (final item in note['items'] as List)
+                        // Keep each reviewed line readable by accessibility
+                        // tools and from the same values as the outgoing save.
+                        Semantics(
+                          container: true,
+                          excludeSemantics: true,
+                          label: "${item['quantity']} × ${item['description']}",
+                          child: Text("${item['quantity']} × ${item['description']}"),
+                        ),
+                    ],
                   ),
+                ),
                 const Text('Saving assigns a reference. No email or payment will be sent.'),
                 if (!attempted)
                   TextButton(focusNode: editButton, onPressed: correct, child: const Text('Edit details')),

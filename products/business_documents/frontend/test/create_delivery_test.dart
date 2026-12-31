@@ -120,6 +120,7 @@ void main() {
     try {
       await tester.pumpAndSettle();
       expect(find.text('2 × Parcel'), findsOneWidget);
+      expect(find.bySemanticsLabel('Check delivery details'), findsOneWidget);
       expect(find.bySemanticsLabel('2 × Parcel'), findsOneWidget);
       expect(find.bySemanticsLabel('1 × Parcel'), findsNothing);
     } finally {
