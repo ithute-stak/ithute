@@ -25,6 +25,8 @@ from playwright.sync_api import sync_playwright
 
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.login.oidc import Identity
+from ithute_shared.login.lifecycle import Lifecycle, initialize as enable_codes
+from ithute_shared.security.storage import factors
 from ithute_shared.login.storage import sessions
 from sqlalchemy import select
 from ithute_shared.security import ProductSecurity, devices, initialize as controls
@@ -124,15 +126,18 @@ def serve(engine):
             security=security,
             identity=Identity(issuer, "accounting", provider.public, origin),
         )
+        original = token_urlsafe(24)
         login.provision(
             str(tenant),
             subject,
             "viewer",
             ["accounting.read"],
             external_id=provider.user,
-            password=token_urlsafe(24),
+            password=original,
         )
         app = accounting_fixture(login, tenant, other, subject)
+        enable_codes(engine, "accounting")
+        Lifecycle(login).install(app)
         exchange = bind_provider(app, issuer, origin)
         app.mount("/", StaticFiles(directory=BUILD, html=True))
         server = uvicorn.Server(
@@ -161,7 +166,7 @@ def serve(engine):
                     sleep(0.03)
                 yield origin, issuer, str(tenant), lambda: security.enroll(
                     str(tenant), subject, "fixture"
-                ), seed, login
+                ), seed, login, subject, original
             finally:
                 server.should_exit = True
                 worker.join(timeout=10)
@@ -218,67 +223,179 @@ def verify_logout(login, previous):
     assert login.resolve_digest(previous) is None
 
 
+def enter_field(page, field, value, *, obscured):
+    field.click()
+    # The semantics node can be clickable one frame before Flutter
+    # attaches its editing control. Wait for real focus, including
+    # shadow roots, before typing. Never print the field or its value.
+    ready = """expected => {
+        let input = document.activeElement;
+        while (input?.shadowRoot?.activeElement) {
+            input = input.shadowRoot.activeElement;
+        }
+        return (input instanceof HTMLInputElement ||
+                input instanceof HTMLTextAreaElement) &&
+               !input.readOnly && !input.disabled &&
+               input.value === expected;
+    }"""
+
+    def rendered():
+        page.evaluate(
+            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+        )
+
+    page.wait_for_function(ready, arg="")
+    rendered()
+    page.wait_for_function(ready, arg="")
+    if obscured:
+        # Flutter can replace the semantic field value with obscured text
+        # on the next frame. Verify a single paste at the input boundary.
+        # The handle retains only a boolean after the event.
+        observed = page.evaluate_handle(
+            """expected => {
+            let input = document.activeElement;
+            while (input?.shadowRoot?.activeElement) {
+                input = input.shadowRoot.activeElement;
+            }
+            const result = {exact: false};
+            input.addEventListener("input", event => {
+                result.exact = event.data === expected && input.value === expected;
+            }, {once: true, capture: true});
+            return result;
+        }""",
+            value,
+        )
+        try:
+            page.keyboard.insert_text(value)
+            assert observed.evaluate("result => result.exact")
+        finally:
+            observed.dispose()
+        rendered()
+    else:
+        page.keyboard.type(value, delay=35)
+        page.wait_for_function(ready, arg=value)
+        rendered()
+        page.wait_for_function(ready, arg=value)
+
+
+def fresh_factor(login, seed):
+    """Use only a fresh authenticator period. Never reset replay protection."""
+    with login.engine.connect() as db:
+        last = db.scalars(select(factors.c.last_step)).one()
+    now = time()
+    wait = max((last + 1) * 30 - now, 0)
+    if wait == 0 and 30 - now % 30 < 8:
+        wait = 30 - now % 30
+    if wait > 31:
+        raise RuntimeError("Unexpected authenticator clock")
+    if wait:
+        sleep(wait + 0.5)
+    return pyotp.TOTP(seed).now()
+
+
+def verify_local(login, tenant, subject):
+    with login.engine.connect() as db:
+        row = db.execute(select(sessions)).one()
+        assert row.pending_until is None and row.issuer is None
+        device = db.execute(select(devices)).one()
+        assert device.account == row.account and device.fingerprint == row.fingerprint
+        assert device.method == "password" and device.verified == 1
+    access = login.resolve_digest(row.fingerprint)
+    assert access and access.tenant == tenant and access.subject == subject
+    assert access.permissions == frozenset({"accounting.read"})
+    return row.fingerprint
+
+
+def lifecycle_smoke(page, origin, tenant, seed, login, subject, original):
+    """Exercise actual Flutter forms with operator-issued disposable codes."""
+    lifecycle = Lifecycle(login)
+    redeem = AUTH + "/account/redeem"
+    page.set_viewport_size({"width": 920, "height": 1100})
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    def submit(name, path, expected):
+        with page.expect_response(
+            lambda r: r.url == origin + path and r.request.method == "POST"
+        ) as result:
+            button(name).click()
+        assert result.value.status == expected
+
+    def fill(values):
+        fields = page.locator("flt-semantics input, flt-semantics textarea")
+        fields.nth(3).wait_for(state="visible")
+        assert fields.count() == len(values) == 4
+        for index, value in enumerate(values):
+            enter_field(page, fields.nth(index), value, obscured=index > 0)
+
+    def claim(invitation, ticket, password):
+        purpose = "register" if invitation else "recover"
+        button("Use invitation" if invitation else "Use recovery code").click()
+        action = "Accept invitation" if invitation else "Reset password"
+        button(action).wait_for()
+        fill((tenant, ticket, password, password))
+        submit(action, redeem, 204)
+        button("Sign in").wait_for()
+        assert page.url == origin + "/"
+        with login.engine.connect() as db:
+            assert not db.execute(select(sessions.c.account)).first()
+            assert not db.execute(select(devices.c.id)).first()
+        # A second redemption must fail even with a different valid password.
+        try:
+            lifecycle.redeem(tenant, purpose, ticket, token_urlsafe(24))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Account code replayed")
+
+    invited = token_urlsafe(24)
+    claim(True, lifecycle.invite(tenant, "newcomer"), invited)
+    newcomer = login.local(tenant, "newcomer", invited)
+    assert newcomer and login.resolve(newcomer["token"]).permissions == frozenset()
+    login.logout(newcomer["token"])
+    print("Compiled Accounting invitation passed without a grant or automatic session")
+
+    # Leave a separate signed-in session outstanding before the reset.
+    assert login.local(tenant, "viewer", original, code=fresh_factor(login, seed))
+    previous = verify_local(login, tenant, subject)
+    replacement = token_urlsafe(24)
+    claim(False, lifecycle.recover(tenant, subject), replacement)
+    verify_logout(login, previous)
+    assert login.security.enrolled(tenant, subject)
+    assert login.local(tenant, "viewer", replacement) is None
+    factor = fresh_factor(login, seed)
+    assert login.local(tenant, "viewer", original, code=factor) is None
+    fill((tenant, "viewer", replacement, factor))
+    with page.expect_response(
+        lambda r: r.url == origin + COMPANIES and r.request.method == "GET"
+    ) as directory:
+        submit("Sign in", AUTH + "/login", 200)
+    assert directory.value.status == 200
+    assert [item["id"] for item in directory.value.json()] == [tenant]
+    button("Sign out").wait_for()
+    current = verify_local(login, tenant, subject)
+    assert current != previous and login.resolve_digest(previous) is None
+    assert page.evaluate(
+        "() => ![localStorage, sessionStorage].some(store => JSON.stringify(store).includes('local.accounting.'))"
+    )
+    submit("Sign out", AUTH + "/logout", 200)
+    verify_logout(login, current)
+    button("Sign in").wait_for()
+    print(
+        "Compiled Accounting recovery passed revocation, MFA, company scope and sign-out"
+    )
+
+
 def smoke(page, origin, tenant, enroll, seed, login):
     def press(name):
         page.get_by_role("button", name=name, exact=True).click()
 
     def type_only_field(value, *, challenge=False):
-        # On return the only field is the product's six-digit challenge.
         field = page.locator(
             'flt-semantics input, flt-semantics textarea, flt-semantics[role="textbox"], flt-semantics [role="textbox"]'
         ).first
-        field.click()
-        # The semantics node can be clickable one frame before Flutter
-        # attaches its editing control. Wait for real focus, including
-        # shadow roots, before typing. Never print the field or its value.
-        ready = """expected => {
-            let input = document.activeElement;
-            while (input?.shadowRoot?.activeElement) {
-                input = input.shadowRoot.activeElement;
-            }
-            return (input instanceof HTMLInputElement ||
-                    input instanceof HTMLTextAreaElement) &&
-                   !input.readOnly && !input.disabled &&
-                   input.value === expected;
-        }"""
-
-        def rendered():
-            page.evaluate(
-                "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
-            )
-
-        page.wait_for_function(ready, arg="")
-        rendered()
-        page.wait_for_function(ready, arg="")
-        if challenge:
-            # Flutter can replace the semantic field value with obscured text
-            # on the next frame. Verify a single paste at the input boundary.
-            # The handle retains only a boolean after the event.
-            observed = page.evaluate_handle(
-                """expected => {
-                let input = document.activeElement;
-                while (input?.shadowRoot?.activeElement) {
-                    input = input.shadowRoot.activeElement;
-                }
-                const result = {exact: false};
-                input.addEventListener("input", event => {
-                    result.exact = event.data === expected && input.value === expected;
-                }, {once: true, capture: true});
-                return result;
-            }""",
-                value,
-            )
-            try:
-                page.keyboard.insert_text(value)
-                assert observed.evaluate("result => result.exact")
-            finally:
-                observed.dispose()
-            rendered()
-        else:
-            page.keyboard.type(value, delay=35)
-            page.wait_for_function(ready, arg=value)
-            rendered()
-            page.wait_for_function(ready, arg=value)
+        enter_field(page, field, value, obscured=challenge)
 
     def is_reply(path, method):
         return (
@@ -353,6 +470,8 @@ def run():
                 enroll,
                 seed,
                 login,
+                subject,
+                original,
             ), sync_playwright() as driver:
                 browser = driver.chromium.launch(
                     args=[
@@ -394,6 +513,13 @@ def run():
                         assert sequence.count((SSO + "/callback", 303)) == 2
                         assert sequence.count((COMPANIES, 200)) == 2
                         assert sequence.count((AUTH + "/logout", 200)) == 2
+                        lifecycle_smoke(
+                            page, origin, tenant, seed, login, subject, original
+                        )
+                        assert sequence.count((AUTH + "/account/redeem", 204)) == 2
+                        assert sequence.count((AUTH + "/login", 200)) == 1
+                        assert sequence.count((COMPANIES, 200)) == 3
+                        assert sequence.count((AUTH + "/logout", 200)) == 3
                     finally:
                         # Never print request parameters, tokens or response bodies.
                         print("Synthetic requests", sequence)

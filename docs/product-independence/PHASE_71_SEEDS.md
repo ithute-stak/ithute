@@ -305,6 +305,8 @@ Run `python -m scripts.independence.test_hosting_project_seed`. The v1 and v2 ch
 
 ## Office retained versions v1
 
+**Storage isolation.** Check both snapshots and every candidate under the existing relation locks. Require an immediate, ready and valid primary index for the owner, document and revision. Stop on any incoming or outgoing foreign key, including an unvalidated link or a child in another schema. A matching version digest cannot prove that pruning would leave unrelated records intact. Preserve both copies on failure. Do not remove constraints or move dependent records to make the check pass.
+
 Run `python -m scripts.independence.test_office_seed` with Office, the shared backend, cryptography, psycopg and local PostgreSQL tools. The fixture creates dedicated disposable databases and generates its own encryption material. No account, key, credentials or file contents are exported. There is no startup import.
 
 1. The source contract comes from `apps/backend/alembic/versions/0107_office_cloud.py`. Use only a separately trusted, frozen, Office-only extract of public.imail_office_versions. Never pass a combined platform database. Hosted Office resolves an opaque scope from a mailbox identifier. See the host office_cloud API and iMail's identity/office.py and persistence/repositories.py. The version table does not contain a tenant or a foreign key establishing ownership. Identical address text is insufficient evidence.

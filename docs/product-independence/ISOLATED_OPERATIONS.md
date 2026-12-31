@@ -809,6 +809,13 @@ A 401 challenge must contain only the second-factor prompt. Inspect the disposab
 2. Following successful verification, require one active session with a new fingerprint and one SSO device with the correct verification flag. The pending reference must still fail. Verify the selected company through the resolved session.
 3. After sign-out, require zero session and device records and refusal of the previous active session. Never include identifiers or credentials in the log.
 
+After both simulated Identity passes, exercise the password forms in the same tab. The disposable fixture explicitly installs the local account lifecycle before mounting the web build. Issuance stays inside the operator process.
+
+1. Redeem the generated invitation in Flutter. Require no active session, no device and no company permission. Reject a second redemption.
+2. Leave a verified viewer session open in the service. Redeem a separate recovery code in Flutter. Check that the original session no longer resolves, its device was removed and the authenticator is still enrolled.
+3. Verify rejection of the previous password with a fresh factor and of the replacement password without one. Wait for a new authenticator period when needed. Never disable replay protection. Submit the replacement and current code through the form. Only the selected company and original viewer permissions should be available.
+4. Sign out, confirm removal of the new device and session and check for an empty browser token store. A failed recovery requires a fresh disposable fixture. Do not reuse or log codes.
+
 The HTTP-only transport rehearsal can verify redirects and cookies with a synthetic landing page but cannot verify the compiled app. Keep it separate from the browser result. A browser pass with the fixture would still leave live issuer verification and human accessibility review open.
 
 ## Retained role assignments across policies

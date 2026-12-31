@@ -105,6 +105,12 @@ def checked_versions(db):
         raise ValueError("Invalid Office revision identity")
     if not db.scalar(text("""
         SELECT c.relkind='r' AND NOT c.relrowsecurity AND NOT c.relhasrules
+          AND EXISTS (SELECT 1 FROM pg_catalog.pg_index i
+                      WHERE i.indrelid=c.oid AND i.indisprimary
+                        AND i.indimmediate AND i.indisready AND i.indisvalid)
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint f
+                          WHERE f.contype='f'
+                            AND (f.conrelid=c.oid OR f.confrelid=c.oid))
           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
                           WHERE t.tgrelid=c.oid AND NOT t.tgisinternal)
           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h

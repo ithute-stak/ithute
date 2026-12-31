@@ -104,6 +104,37 @@ def run():
                 reject(lambda: apply(db))
                 assert db.scalar(total) == 0
                 db.rollback()
+        # Cross-schema links are invisible to a public-table listing. A
+        # hidden child could lose records when old revisions are pruned.
+        for statements in (
+            (
+                """CREATE TABLE dependency.child (
+                   owner varchar(64), document varchar(32), revision integer,
+                   FOREIGN KEY(owner,document,revision) REFERENCES public.imail_office_versions
+                   ON DELETE CASCADE)""",
+            ),
+            (
+                "CREATE TABLE dependency.parent (owner varchar(64) PRIMARY KEY)",
+                """ALTER TABLE public.imail_office_versions ADD FOREIGN KEY(owner)
+                   REFERENCES dependency.parent(owner) NOT VALID""",
+            ),
+            (
+                """ALTER TABLE public.imail_office_versions
+                   DROP CONSTRAINT imail_office_versions_pkey,
+                   ADD PRIMARY KEY (owner, document, revision) DEFERRABLE INITIALLY DEFERRED""",
+            ),
+        ):
+            with target.begin() as db:
+                db.execute(text("CREATE SCHEMA dependency"))
+                for statement in statements:
+                    db.execute(text(statement))
+                calls.clear()
+                for write in (False, True):
+                    reject(
+                        lambda: stage(db, source, seal, bindings, watched, apply=write)
+                    )
+                    assert not calls and db.scalar(total) == 0
+                db.rollback()
         with target.begin() as db:
             db.execute(text("SET LOCAL lock_timeout = '2s'"))
             assert stage(db, source, approval, bindings, decrypt) == dict(
@@ -187,6 +218,30 @@ def run():
                         assert page["cells"] == {"A1": "Private"}
                     else:
                         assert page["text"] == str(rev - 1)
+        # A matching seal and ciphertext cannot justify a foreign cascade
+        # dependency on either side of the recovery comparison.
+        dependent = fresh("office_dependent")
+        pg("pg_restore", "-e", "-1", "-d", "office_dependent", "library.dump")
+        with dependent.begin() as db:
+            db.execute(text("CREATE SCHEMA dependency"))
+            db.execute(text("""CREATE TABLE dependency.child (
+                owner varchar(64), document varchar(32), revision integer,
+                FOREIGN KEY(owner,document,revision) REFERENCES public.imail_office_versions
+                ON DELETE CASCADE)"""))
+            db.execute(text("""INSERT INTO dependency.child
+                SELECT owner,document,revision FROM public.imail_office_versions"""))
+        reject(lambda: verify_restore(source, dependent, seal))
+        reject(lambda: verify_restore(dependent, restored, seal))
+        with restored.begin() as db:
+            calls.clear()
+            reject(lambda: stage(db, dependent, seal, bindings, watched, apply=True))
+            assert not calls and db.scalar(total) == 6
+        with dependent.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM dependency.child")) == 6
+        dependent.dispose()
+        print(
+            "Office recovery rejected foreign links and deferred identity before decryption"
+        )
         rotation(source, fresh, pg, seal, bindings, codec, table)
         # Replace one revision with valid ciphertext from the other owner
         # in both disposable snapshots. Identity and shape still match.
