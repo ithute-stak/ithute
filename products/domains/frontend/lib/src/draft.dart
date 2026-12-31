@@ -17,6 +17,7 @@ class _DraftState extends State<_DraftPanel> {
   final seconds = TextEditingController();
   List<Map<String, dynamic>>? records;
   Map<String, dynamic>? selected;
+  int? uncertainLifetime;
   String? message;
   int offset = 0;
   bool more = false;
@@ -31,6 +32,7 @@ class _DraftState extends State<_DraftPanel> {
   void reset(String? status) {
     seconds.clear();
     selected = null;
+    uncertainLifetime = null;
     records = null;
     offset = 0;
     more = false;
@@ -38,7 +40,7 @@ class _DraftState extends State<_DraftPanel> {
   }
 
   Future<void> load(int start) async {
-    if (busy) return;
+    if (busy || uncertainLifetime != null) return;
     setState(() {
       busy = true;
       message = null;
@@ -60,7 +62,7 @@ class _DraftState extends State<_DraftPanel> {
             !RegExp(r'^[a-z0-9_.-]+$').hasMatch(name) ||
             (name != domain && !name.endsWith('.$domain')) ||
             !allowed.contains(type) ||
-            !keys.add((id, name, type)) || ttl < 60 || ttl > 86400 || revision < 0) {
+            !keys.add((id, name, type)) || ttl < 60 || ttl > 86400 || revision < 0 || revision > 2147483647) {
           throw const FormatException();
         }
         rows.add({
@@ -84,7 +86,11 @@ class _DraftState extends State<_DraftPanel> {
 
   Future<void> save() async {
     final row = selected;
-    if (row == null || busy) return;
+    if (row == null || busy || uncertainLifetime != null) return;
+    if (row['revision'] == 2147483647) {
+      setState(() => message = 'Revision limit reached. Ask the operator to review this zone.');
+      return;
+    }
     final input = seconds.text.trim();
     final ttl = RegExp(r'^[0-9]{1,5}$').hasMatch(input) ? int.tryParse(input) : null;
     if (ttl == null || ttl < 60 || ttl > 86400 || ttl == row['previous']) {
@@ -108,11 +114,55 @@ class _DraftState extends State<_DraftPanel> {
     } catch (error) {
       if (!mounted) return;
       final code = error is ProductRejected ? error.status : null;
-      reset(switch (code) {
-        409 => 'The draft changed. Reload before editing again.',
-        402 || 403 => 'Editing requires an active package and permission.',
-        _ => 'Save unconfirmed. Reload the draft to check its current lifetime.',
+      if (code == 409 || code == 401 || code == 402 || code == 403) {
+        reset(code == 409
+            ? 'The draft changed. Reload before editing again.'
+            : 'Editing requires an active package and permission.');
+      } else {
+        uncertainLifetime = ttl;
+        message = 'Save unconfirmed. Check this draft before trying again.';
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> checkCurrent() async {
+    final row = selected;
+    final proposed = uncertainLifetime;
+    if (busy || row == null || proposed == null) return;
+    setState(() { busy = true; message = null; });
+    try {
+      final result = await widget.read(['draft-ttl', 'status'], {
+        'domain_id': row['domain_id'] as String,
+        'name': row['name'] as String,
+        'type': row['type'] as String,
       });
+      if (!mounted) return;
+      final current = result['ttl'];
+      final revision = result['revision'];
+      if (result.length != 7 || result['published'] != false ||
+          !const ['domain_id', 'domain', 'name', 'type'].every((k) => result[k] == row[k]) ||
+          current is! int || current < 60 || current > 86400 ||
+          revision is! int || revision < (row['revision'] as int) || revision > 2147483647 ||
+          (revision == row['revision'] && current != row['previous'])) {
+        throw const FormatException();
+      }
+      if (revision == (row['revision'] as int) + 1 && current == proposed) {
+        reset('Matching lifetime in draft revision $revision. Check the audit before attributing this change. DNS remains unpublished.');
+      } else if (revision == row['revision']) {
+        reset('The draft is still at the reviewed lifetime. Load a fresh review before editing.');
+      } else {
+        reset('Current draft revision $revision has lifetime $current seconds. Check the audit; load a fresh review before editing.');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final code = error is ProductRejected ? error.status : null;
+      if (code == 401 || code == 402 || code == 403 || code == 404) {
+        reset('The selected draft is no longer available. Check access before continuing.');
+      } else {
+        message = 'Current lifetime unconfirmed. Check this same draft again.';
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -149,22 +199,28 @@ class _DraftState extends State<_DraftPanel> {
         ] else ...[
           Semantics(header: true, child: Text('${row['name']} · ${row['type']}')),
           Text('Zone ${row['domain']} · Revision ${row['revision']}'),
-          Text('Current lifetime ${row['previous']} seconds. This edit stays in the draft.'),
-          TextField(
-            controller: seconds,
-            enabled: !busy,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Cache lifetime in seconds',
-              helperText: '60 to 86400 seconds',
+          Text('${uncertainLifetime == null ? "Current" : "Reviewed"} lifetime ${row['previous']} seconds. This edit stays in the draft.'),
+          if (uncertainLifetime != null) ...[
+            Text('Requested lifetime $uncertainLifetime seconds'),
+            OutlinedButton(onPressed: busy ? null : checkCurrent,
+              child: const Text('Check current lifetime')),
+          ] else ...[
+            TextField(
+              controller: seconds,
+              enabled: !busy,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Cache lifetime in seconds',
+                helperText: '60 to 86400 seconds',
+              ),
             ),
-          ),
-          FilledButton(onPressed: busy ? null : save, child: const Text('Save draft lifetime')),
-          TextButton(onPressed: busy ? null : () => setState(() {
-            selected = null;
-            seconds.clear();
-            message = null;
-          }), child: const Text('Cancel draft edit')),
+            FilledButton(onPressed: busy ? null : save, child: const Text('Save draft lifetime')),
+            TextButton(onPressed: busy ? null : () => setState(() {
+              selected = null;
+              seconds.clear();
+              message = null;
+            }), child: const Text('Cancel draft edit')),
+          ],
         ],
         if (busy) const LinearProgressIndicator(semanticsLabel: 'Updating draft records'),
         if (message != null) Semantics(liveRegion: true, child: Text(message!)),

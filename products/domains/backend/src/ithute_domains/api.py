@@ -170,12 +170,10 @@ def install(app, access, service):
         db.commit()
         return zone(db, row)
 
-    @app.get(prefix + "/draft-ttl")
-    def draft_times(offset: int = Query(0, ge=0, le=2147483647), scope=read):
-        db, tenant, _ = scope
-        # Use a single snapshot and never load record contents into this listing.
+    def draft_metadata(tenant):
+        # Use a single snapshot and never load record contents into these reads.
         d, r = m.Domain, m.Record
-        query = (
+        return (
             select(
                 d.id.label("domain_id"),
                 d.ascii_name.label("domain"),
@@ -192,12 +190,41 @@ def install(app, access, service):
                 d.zone_revision >= 0,
                 d.dns_mode == m.DomainDnsMode.platform,
             )
+        )
+
+    @app.get(prefix + "/draft-ttl")
+    def draft_times(offset: int = Query(0, ge=0, le=2147483647), scope=read):
+        db, tenant, _ = scope
+        d, r = m.Domain, m.Record
+        query = (
+            draft_metadata(tenant)
             .order_by(d.ascii_name, r.name, r.rtype)
             .offset(offset)
             .limit(26)
         )
         rows = db.execute(query).mappings().all()
         return {"items": [dict(row) for row in rows[:25]], "more": len(rows) > 25}
+
+    @app.get(prefix + "/draft-ttl/status")
+    def draft_time_status(
+        domain_id: UUID,
+        name: str = Query(min_length=1, max_length=253, pattern=r"^[a-z0-9_.-]+$"),
+        kind: str = Query(alias="type", pattern=r"^(A|AAAA|CNAME|MX|TXT|CAA|SRV)$"),
+        scope=read,
+    ):
+        db, tenant, _ = scope
+        # A current-state comparison, not proof of who performed a write.
+        d, r = m.Domain, m.Record
+        row = db.execute(
+            draft_metadata(tenant).where(
+                d.id == domain_id,
+                r.name == name,
+                r.rtype == kind,
+            )
+        ).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404, "Draft record not available")
+        return dict(row, published=False)
 
     @app.post(prefix + "/draft-ttl")
     def revise_time(

@@ -255,6 +255,10 @@ class Workflow(TestCase):
             revision=1,
         )
         self.assertEqual(listed.json(), {"items": [old], "more": False})
+        keys = {key: old[key] for key in ("domain_id", "name", "type")}
+        status = self.client.get(path + "/status", params=keys)
+        self.assertEqual(status.json(), dict(old, published=False))
+        self.assertNotIn("private-fixture", status.text)
         change = dict(old, previous=600, ttl=900)
         for token in ("reader", "manage-only", "other"):
             headers = {"Authorization": "Bearer " + token}
@@ -327,13 +331,44 @@ class Workflow(TestCase):
             [f"host{i:02d}.example.invalid" for i in range(26)],
         )
         self.assertEqual(self.client.get(path + "?offset=-1").status_code, 422)
-        change = dict(last["items"][0], previous=60, ttl=86400)
+        latest = last["items"][0]
+        keys = {key: latest[key] for key in ("domain_id", "name", "type")}
+        status = self.client.get(path + "/status", params=keys)
+        self.assertEqual(status.json(), dict(latest, published=False))
+        self.assertIn("no-store", status.headers["cache-control"])
+        for key, value, code in (
+            ("domain_id", str(uuid4()), 404),
+            ("name", "absent.example.invalid", 404),
+            ("type", "TXT", 404),
+            ("type", "not-a-type", 422),
+        ):
+            self.assertEqual(
+                self.client.get(path + "/status", params={**keys, key: value}).status_code,
+                code,
+            )
+        for token, code in (("reader", 200), ("manage-only", 403), ("other", 403)):
+            self.assertEqual(
+                self.client.get(path + "/status", params=keys,
+                                headers={"Authorization": "Bearer " + token}).status_code,
+                code,
+            )
+        foreign = path.replace(str(self.first), str(self.second)) + "/status"
+        self.assertEqual(
+            self.client.get(foreign, params=keys,
+                            headers={"Authorization": "Bearer other"}).status_code, 404
+        )
+        change = dict(latest, previous=60, ttl=86400)
         plan = self.plan
         for invalid in (True, "1", 1.5, None):
             self.plan = Package(self.first, True, invalid, 1)
             self.assertEqual(self.client.post(path, json=change).status_code, 503)
         self.plan = plan
         self.assertEqual(self.client.post(path, json=change).json()["revision"], 27)
+        # The exact comparison remains available when the plan is unavailable.
+        self.plan = None
+        result = self.client.get(path + "/status", params=keys)
+        self.assertEqual(result.json(), {**latest, "ttl": 86400, "revision": 27, "published": False})
+        self.assertEqual(self.client.get(path + "/status", params=keys).json(), result.json())
 
     def test_ttl_requires_verified_platform_claim(self):
         self.create()

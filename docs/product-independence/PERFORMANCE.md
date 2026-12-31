@@ -752,3 +752,21 @@ Local measurements use the product code at [2081192](https://github.com/ithute-s
 | mail_operations | on | 778.42 / 798.39 | 1092.39 / 1111.00 | 55.01 / 64.81 | 263.70 / 241.89 |
 
 None of 1,600 logins or 12,800 measured reads exceeded two seconds. These loopback observations use small synthetic datasets, a simulated queue and no external network. They cannot establish production capacity or isolate the cost of optional security on a shared executor. Keep the earlier contention flags and repeat with representative data sizes and sustained mixed activity on a separately assessed test environment.
+
+## Exact Domains draft lifetime comparison
+
+Run each command in a fresh local environment with the shared backend, Domains backend, PostgreSQL tools and Python 3.12.
+
+```sh
+python -m scripts.independence.measure_domain_ttl
+python -m scripts.independence.measure_domain_ttl --security
+```
+
+The fixture retains 512 unpublished synthetic records in each of two tenants, four independently authenticated readers, and an unusable external provider. Each invocation measures 100 serial and 400 concurrent exact metadata reads, including records outside the first listing page. Validate each result's domain ID, host, type, revision, lifetime and unpublished state. Reject a foreign record in the current tenant, reject the other tenant's route and confirm each reader is revoked after logout. Compare all product tables before and after. There is no real DNS query or publication.
+
+| Optional security | Serial median ms | Serial p95 ms | Serial max ms | Four-client median ms | Four-client p95 ms | Four-client max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off (repeat) | 9.06 | 14.56 | 32.67 | 29.93 | 46.98 | 146.81 |
+| On | 12.83 | 25.93 | 73.77 | 28.63 | 56.07 | 137.47 |
+
+None of the 1,000 measured requests exceeded two seconds. The initial security-off comparison (100 serial and 400 concurrent reads) peaked at 138.00 ms. No product table changed. The isolated loopback samples exclude sign-in timings, MFA enrolment, writes, browser rendering, TLS, external network and production volumes. Keep the historical performance deductions and repeat with representative workloads on a separately assessed environment. These results do not establish production capacity or ownership evidence.

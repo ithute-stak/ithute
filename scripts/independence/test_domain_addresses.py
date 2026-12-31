@@ -11,6 +11,7 @@ def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
     from fastapi.testclient import TestClient
+    from fastapi.responses import JSONResponse
     from sqlalchemy import select
     from sqlalchemy.orm import sessionmaker
     from ithute_domains import create_app, storage
@@ -34,7 +35,7 @@ def run():
             raise OSError("synthetic outage")
         return Package(tenant, True, 1, 0)
 
-    def connect(engine, active=True):
+    def connect(engine, active=True, *, drop_ttl=False):
         service = Domains(
             sessionmaker(engine), plan, challenge.__getitem__, "mail.invalid"
         )
@@ -53,6 +54,14 @@ def run():
             ],
             required={"dns.read": "edit", "dns.manage": "edit"},
         ).install(app)
+        if drop_ttl:
+            @app.middleware("http")
+            async def unavailable_ttl_reply(request, call_next):
+                response = await call_next(request)
+                if request.method == "POST" and request.url.path == prefix + "/draft-ttl":
+                    assert response.status_code == 200
+                    return JSONResponse({"detail": "Synthetic reply unavailable"}, 503)
+                return response
         return TestClient(app, follow_redirects=False)
 
     with disposable() as (fresh, pg):
@@ -175,6 +184,10 @@ def run():
                 assert stamp is not None
                 ttl = prefix + "/draft-ttl"
                 assert len(client.get(ttl).json()["items"]) == 1
+                ttl_record = dict(domain_id=data["id"], name=query["name"], type="A")
+                assert client.get(ttl + "/status", params=ttl_record).json() == {
+                    **ttl_record, "domain": zone, "ttl": 600, "revision": 1, "published": False,
+                }
                 for verification, revision in ((None, 1), (stamp, -1)):
                     with sessionmaker(restored).begin() as db:
                         claim = db.scalars(select(storage.Domain)).one()
@@ -185,6 +198,7 @@ def run():
                     assert client.get(url + "/zone").status_code == 409
                     assert client.get(url + "/mail-preview").status_code == 409
                     assert client.get(ttl).json() == {"items": [], "more": False}
+                    assert client.get(ttl + "/status", params=ttl_record).status_code == 404
                     edit = dict(
                         **query,
                         domain_id=data["id"],
@@ -231,11 +245,43 @@ def run():
                     count=len(winner["addresses"]),
                 )
             assert before == snapshot(source) == snapshot(restored)
+            # An actual committed TTL change survives a lost HTTP reply on the
+            # restored copy. No second write is needed to read current metadata.
+            with connect(restored, drop_ttl=True) as client:
+                reply = client.post(
+                    root + "/auth/login",
+                    json=dict(tenant=str(tenant), username="editor", password=password),
+                )
+                assert reply.status_code == 200
+                client.headers["Authorization"] = "Bearer " + reply.json()["token"]
+                edit = dict(**ttl_record, domain=zone, revision=1, previous=600, ttl=900)
+                assert client.post(ttl, json=edit).status_code == 503
+                after = snapshot(restored)
+                unavailable = True
+                observed = {**ttl_record, "domain": zone, "ttl": 900, "revision": 2, "published": False}
+                for _ in range(2):
+                    status = client.get(ttl + "/status", params=ttl_record)
+                    assert status.status_code == 200 and status.json() == observed
+                    assert "no-store" in status.headers["cache-control"]
+                assert client.get(url + "/zone").json()["rrsets"] == [
+                    dict(name=query["name"], type="A", ttl=900,
+                         records=[dict(content=v, disabled=False) for v in winner["addresses"]])
+                ]
+                assert after == snapshot(restored)
+                with sessionmaker(restored)() as db:
+                    event = db.scalars(
+                        select(storage.Audit).where(storage.Audit.action == "dns.draft.ttl")
+                    ).one()
+                    assert event.actor == operator and event.tenant_id == tenant
+                    assert event.details == dict(name=query["name"], type="A", previous=600, ttl=900, revision=2)
+                assert before == snapshot(source)
+                assert client.post(root + "/auth/logout").status_code == 200
+                assert client.get(ttl + "/status", params=ttl_record).status_code == 401
         finally:
             for engine in (source, restored, auth):
                 engine.dispose()
     print(
-        "Domains draft address race, outage, licence, lost reply, audit and restore passed"
+        "Domains draft address race, outage, licence, lost reply, audit and restore passed; restored TTL comparison after lost reply passed"
     )
 
 

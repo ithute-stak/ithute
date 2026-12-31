@@ -12,7 +12,7 @@ class DomainsApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ProductSessionView(
       product: 'domains',
-      integerResponses: {'order-review', 'draft-address'},
+      integerResponses: {'order-review', 'draft-address', 'draft-ttl', 'draft-ttl/status'},
       title: 'Domains',
       workspace: orderPanel,
       editor: ProductEditor('draft-ttl', draftPanel, permission: 'dns.manage'),

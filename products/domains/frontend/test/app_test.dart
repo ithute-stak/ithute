@@ -13,7 +13,7 @@ void main() {
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Domains'), findsOneWidget);
     expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).integerResponses,
-        contains('order-review'));
+        containsAll(['order-review', 'draft-ttl', 'draft-ttl/status']));
   });
 
   const order = {
@@ -143,14 +143,33 @@ void main() {
     'domain_id': 'one', 'domain': 'example.invalid',
     'name': 'www.example.invalid', 'type': 'A', 'ttl': 600, 'revision': 3,
   };
-  for (final outcome in ['saved', 'conflict', 'outage', 'mismatch', 'published', 'denied']) {
+  for (final outcome in ['saved', 'conflict', 'outage', 'mismatch', 'published', 'denied', 'unchanged', 'later', 'removed']) {
     testWidgets('draft cache lifetime at 320px $outcome', (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 640));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final writes = <Map<String, dynamic>>[];
+      var checks = 0;
       await tester.pumpWidget(MaterialApp(home: Scaffold(
         body: SingleChildScrollView(child: draftPanel(
           (path, query) async {
+            if (path.length == 2) {
+              expect(path, ['draft-ttl', 'status']);
+              expect(query, {
+                'domain_id': 'one', 'name': 'www.example.invalid', 'type': 'A',
+              });
+              checks++;
+              if (checks == 1) return {...record, 'domain_id': 'two', 'published': false};
+              if (checks == 2) throw const ProductRejected(503);
+              if (checks == 3) return {...record, 'revision': 2, 'published': false};
+              if (checks == 4) return decodeIntegerObject(
+                jsonEncode({...record, 'published': false}).replaceFirst('"ttl":600', '"ttl":600.0'),
+              );
+              if (outcome == 'removed') throw const ProductRejected(404);
+              return {...record, 'published': false,
+                'revision': outcome == 'unchanged' ? 3 : outcome == 'later' ? 5 : 4,
+                'ttl': outcome == 'unchanged' ? 600 : outcome == 'later' ? 1200 : 900,
+              };
+            }
             expect(path, ['draft-ttl']);
             expect(query, {'offset': '0'});
             return {
@@ -161,7 +180,7 @@ void main() {
           (change) async {
             writes.add(change);
             if (outcome == 'conflict') throw const ProductRejected(409);
-            if (outcome == 'outage') throw const ProductRejected(503);
+            if (const ['outage', 'unchanged', 'later', 'removed'].contains(outcome)) throw const ProductRejected(503);
             if (outcome == 'denied') throw const ProductRejected(402);
             return {
               ...change, 'revision': 4, 'published': outcome == 'published',
@@ -198,6 +217,31 @@ void main() {
       };
       expect(find.textContaining(expected), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
+      if (expected == 'Save unconfirmed') {
+        expect(find.text('Load draft records'), findsNothing);
+        expect(find.text('Save draft lifetime'), findsNothing);
+        expect(find.text('Requested lifetime 900 seconds'), findsOneWidget);
+        for (var attempt = 0; attempt < 4; attempt++) {
+          await press('Check current lifetime');
+          expect(find.textContaining('Current lifetime unconfirmed'), findsOneWidget);
+          expect(find.text('Load draft records'), findsNothing);
+          expect(writes.length, 1);
+        }
+        await press('Check current lifetime');
+        final status = switch (outcome) {
+          'unchanged' => 'still at the reviewed lifetime',
+          'later' => 'Current draft revision 5 has lifetime 1200',
+          'removed' => 'no longer available',
+          _ => 'Matching lifetime in draft revision 4',
+        };
+        expect(find.textContaining(status), findsOneWidget);
+        expect(checks, 5);
+        expect(find.text('Check current lifetime'), findsNothing);
+      } else {
+        expect(checks, 0);
+      }
+      expect(find.text('Load draft records'), findsOneWidget);
+      expect(writes.length, 1);
       expect(tester.takeException(), isNull);
     });
   }
