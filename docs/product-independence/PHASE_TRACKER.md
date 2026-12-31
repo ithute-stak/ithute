@@ -1056,3 +1056,7 @@ The disposable Accounting restore script exercises five temporary changes under 
 ## Verification and continuation
 
 Run the installed shared package tests with `python -I -m unittest discover -s shared/backend/tests`. Use the disposable PostgreSQL setup in the Product architecture workflow for `python -I scripts/regression/product_login.py --security`. Check all PR jobs against the exact SHA. Record any failures before continuing Phase 70 gap remediation. The final audit must distinguish tested isolation from deployment readiness.
+
+## Resume checkpoint — 31 December 2026
+
+- Parent `2d347a7`: 16 workflows and 20 architecture jobs verified. In a reconstructed, blob-verified isolated Hosting workspace, four direct-service invalid-setting cases failed before the correction. All 15 Hosting backend tests and 19 subtests passed after it with two dependency deprecation warnings. The HTTP rejection contract and repository clearing remain unchanged. Five readiness-checker cases passed, and the strict per-product threshold correctly remains unsatisfied for all 14. Current change awaits exact-head CI; no score increase or production action.

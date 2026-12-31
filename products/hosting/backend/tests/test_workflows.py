@@ -549,6 +549,72 @@ class HostingCases(TestCase):
         self.assertTrue(self.call(preview, image).json()["preview_only"])
         self.place.assert_not_called()
 
+    def test_direct_project_update_rejects_missing_required_settings(self):
+        from uuid import UUID
+
+        from fastapi import HTTPException
+        from ithute_hosting.projects import HostingProjectUpdate
+
+        path = "projects/" + self.create()
+        # Exercise the product service itself as well as its HTTP adapter.
+        project_id = UUID(path.split("/")[-1])
+        for field in ("source_branch", "health_path", "container_port", "status"):
+            with self.subTest(field=field):
+                with self.sessions() as db:
+                    with self.assertRaises(HTTPException) as denied:
+                        self.service.projects().update(
+                            db,
+                            self.first,
+                            project_id,
+                            HostingProjectUpdate(**{field: None}),
+                            Actor(self.user),
+                        )
+                    self.assertEqual(denied.exception.status_code, 422)
+                    db.rollback()
+                self.assertEqual(
+                    self.call(path, {field: None}, method="PATCH").status_code, 422
+                )
+        with self.sessions() as db:
+            stored = db.get(HostingProject, project_id)
+            self.assertEqual(
+                (
+                    stored.source_branch,
+                    stored.health_path,
+                    stored.container_port,
+                    stored.status,
+                ),
+                ("main", "/", 8080, "configured"),
+            )
+            self.assertEqual(
+                list(db.scalars(select(Audit.action))), ["hosting.project.create"]
+            )
+
+        # Explicitly clearing the optional repository remains supported.
+        with self.sessions() as db:
+            result = self.service.projects().update(
+                db,
+                self.first,
+                project_id,
+                HostingProjectUpdate(
+                    source_repository="https://example.invalid/project.git"
+                ),
+                Actor(self.user),
+            )
+            self.assertEqual(
+                result["source_repository"], "https://example.invalid/project.git"
+            )
+        with self.sessions() as db:
+            result = self.service.projects().update(
+                db,
+                self.first,
+                project_id,
+                HostingProjectUpdate(source_repository=None, health_path="/health"),
+                Actor(self.user),
+            )
+            self.assertIsNone(result["source_repository"])
+            self.assertEqual(result["health_path"], "/health")
+            self.assertEqual(result["container_port"], 8080)
+
     def test_resume_provider_outages_keep_project_suspended(self):
         path = "projects/" + self.create()
         response = self.call(path, {"status": "suspended"}, method="PATCH")

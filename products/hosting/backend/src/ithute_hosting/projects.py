@@ -325,6 +325,13 @@ class Projects:
         if project is None:
             raise HTTPException(status_code=404, detail="Hosted project not found")
         changes = payload.model_dump(exclude_unset=True)
+        # Omitted settings retain their values; only the optional repository
+        # may be explicitly cleared. Apply the HTTP contract to service callers.
+        if any(
+            value is None and key != "source_repository"
+            for key, value in changes.items()
+        ):
+            raise HTTPException(status_code=422, detail="Missing setting")
         if self.validate_update is not None:
             self.validate_update(db, tenant_id, project, changes)
         if "health_path" in changes and (
