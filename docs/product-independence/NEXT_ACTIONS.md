@@ -155,3 +155,6 @@ After the corrected Hosting gate is terminal green, reconcile the Domains manual
   constraint with an equivalent literal prefix test. Both red jobs must
   succeed, including actual compiled staged client and exact receipt before
   scoring; the later compiled browser steps must run rather than being skipped.
+
+
+- Exact `2bfdd6650073e045aabfa0e3ce9d6c8520a79c37` ended 15/16 workflows and 19/20 architecture jobs. Hardware and Developer compiled staging/receipt both passed, but Developer standalone analyzer failed `equal_keys_in_const_map` (164282384103), so native/Chrome/build were not run. The focused correction separates the reusable binding from the two scope lists without changing test assertions. Verify the exact new full gate; only then review Developer/Hardware criteria 6 and 8 and reconcile the independent Billing proposal package. No scores awarded from the incomplete gate.

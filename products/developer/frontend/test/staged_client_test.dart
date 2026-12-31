@@ -7,12 +7,15 @@ void main() {
   const request = '029d633b-235c-4c8a-a29c-983b39d50813';
   const tenant = '129d633b-235c-4c8a-a29c-983b39d50813';
   const owner = '229d633b-235c-4c8a-a29c-983b39d50813';
-  const approval = <String, dynamic>{
+  const binding = <String, dynamic>{
     'request_id': request, 'tenant_id': tenant, 'owner_user_id': owner,
-    'requested_product': 'email', 'scopes': ['events:mail.received', 'mail.read'],
+    'requested_product': 'email',
+  };
+  const approval = <String, dynamic>{
+    ...binding, 'scopes': ['events:mail.received', 'mail.read'],
   };
   const intent = <String, dynamic>{
-    ...approval, 'client_id': 'fixture.stage', 'name': 'Synthetic stage',
+    ...binding, 'client_id': 'fixture.stage', 'name': 'Synthetic stage',
     'scopes': ['mail.read'],
   };
   const receipt = <String, dynamic>{
