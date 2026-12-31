@@ -3,12 +3,13 @@ import re
 from types import SimpleNamespace
 from uuid import UUID
 from typing import Annotated, Literal
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
 from pydantic import BaseModel, Field, ConfigDict, HttpUrl, model_validator
 from sqlalchemy import select, update
 from . import storage as m
 from .client_review import DisableClient, disable_reviewed, preview
+from .staged_registration import stage_client, staged_receipt
 from .service import (
     owned,
     save,
@@ -219,7 +220,7 @@ def install(app, access, service):
         db, tenant, actor = scope
         revoke_key(key, db, actor, m.ApiKey, m.AuditLog, tenant)
 
-    def approved_client(scope, request_id):
+    def approved_request(scope, request_id):
         db, tenant, actor = scope
         request = db.scalar(
             select(m.Request).where(
@@ -254,7 +255,11 @@ def install(app, access, service):
             ("access.approved", request.reviewer),
         }:
             raise HTTPException(409, "Approval history requires reconciliation")
-        grant = service.grant(tenant, request.owner_user_id, request.product)
+        return request
+
+    def approved_client(scope, request_id):
+        request = approved_request(scope, request_id)
+        grant = service.grant(scope[1], request.owner_user_id, request.product)
         if (
             not isinstance(grant.scopes, frozenset)
             or not grant.scopes
@@ -339,6 +344,31 @@ def install(app, access, service):
             scopes=scopes,
             credential_issued=False,
         )
+
+    def check_stage_reader(scope, reader):
+        _, tenant, actor = scope
+        if reader.tenant != str(tenant) or reader.subject != str(actor.id):
+            raise HTTPException(403, "Client session changed")
+
+    @app.post(root + "/clients/staged-registrations")
+    def stage_disabled_client(
+        payload: Registration, scope=clients,
+        reader: ProductSession = Depends(access.require("developer.read")),
+    ):
+        check_stage_reader(scope, reader)
+        request = approved_request(scope, payload.request_id)
+        return stage_client(scope, request, payload, approved_client)
+
+    @app.get(root + "/clients/staged-registrations/receipt")
+    def read_staged_client(
+        request_id: UUID,
+        client_id: str = Query(pattern=r"^[a-z0-9][a-z0-9_.-]{1,159}$"),
+        scope=clients,
+        reader: ProductSession = Depends(access.require("developer.read")),
+    ):
+        check_stage_reader(scope, reader)
+        request = approved_request(scope, request_id)
+        return staged_receipt(scope, request, client_id)
 
     @app.post(root + "/clients", status_code=201)
     def register(payload: Client, scope=clients):

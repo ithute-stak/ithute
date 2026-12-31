@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'src/incident.dart';
 import 'src/maintenance.dart';
 import 'src/retirement.dart';
+import 'src/registration.dart';
 
 class HardwareApp extends StatelessWidget {
   const HardwareApp({super.key});
@@ -13,12 +14,14 @@ class HardwareApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'hardware',
       title: 'Hardware',
+      fontFamily: 'Roboto',
       integerResponses: {'maintenance-review'},
       editor: ProductEditor('maintenance-review', reviewedMaintenancePanel,
         permission: 'hardware.manage'),
       additionalEditors: [
         ProductEditor('incident-review', incidentPanel, permission: 'hardware.manage'),
         ProductEditor('retirement', retirementPanel, permission: 'hardware.manage'),
+        ProductEditor('registration-review', registrationPanel, permission: 'hardware.manage'),
       ],
       overview: ProductOverview('Equipment', 'equipment', {
         'name': 'Name',

@@ -192,6 +192,59 @@ class DeveloperCases(TestCase):
             self.assertIsNone(db.scalar(select(ApiKey)))
             self.assertIsNone(db.scalar(select(Subscription)))
 
+    def test_disabled_stage_and_read_only_receipt_during_unavailability(self):
+        path = self.submit()
+        request_id = path.split("/")[-2]
+        self.login("owner")
+        self.assertEqual(self.c.post(path, json={"decision": "approved"}).status_code, 200)
+        approval = self.c.get(self.root + "/clients/approval", params={"request_id": request_id}).json()
+        data = dict(approval, name="Synthetic stage", client_id="stage.one", scopes=["mail.read"])
+        stage = self.root + "/clients/staged-registrations"
+        url = stage + "/receipt"
+        query = {"request_id": request_id, "client_id": data["client_id"]}
+        self.assertEqual(self.c.get(url, params=query).status_code, 404)
+        for token in ("reader", "low", "user", "self", "other"):
+            self.login(token)
+            self.assertEqual(self.c.post(stage, json=data).status_code, 403)
+            self.assertEqual(self.c.get(url, params=query).status_code, 403)
+        self.login("owner")
+        for change, code in (
+            ({"tenant_id": str(self.other)}, 409), ({"owner_user_id": str(self.owner)}, 409),
+            ({"scopes": ["mail.write"]}, 403), ({"scopes": ["mail.read", "mail.read"]}, 422),
+            ({"active": True}, 422),
+        ):
+            self.assertEqual(self.c.post(stage, json=data | change).status_code, code)
+        saved = self.c.post(stage, json=data)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        expected = dict(data, id=saved.json()["id"], active=False, credential_issued=False)
+        self.assertEqual(saved.json(), expected)
+        initial = self.grant
+        self.grant = replace(initial, active=False)
+        self.assertEqual(self.c.get(url, params=query).json(), expected)
+        self.assertIn("no-store", self.c.get(url, params=query).headers["Cache-Control"])
+        self.assertEqual(self.c.post(stage, json=data).json(), expected)
+        self.assertEqual(self.c.post(stage, json=data | {"name": "Changed"}).status_code, 409)
+        self.assertEqual(self.c.post(stage, json=data | {"client_id": "new.stage"}).status_code, 403)
+        self.grant = initial
+        # Legacy registration cannot activate or replace an already staged
+        # client; even the elevated webhook role cannot subscribe while disabled.
+        self.assertEqual(self.c.post(self.root + "/clients/registration", json=data).status_code, 409)
+        self.assertEqual(self.c.post(self.root + "/webhooks", json={
+            "client": expected["id"], "event": "mail.received",
+            "target": "https://fixture.invalid/event", "reference_id": str(self.ref.id),
+        }).status_code, 404)
+        with self.sessions() as db:
+            row = db.scalar(select(Client))
+            self.assertFalse(row.active)
+            self.assertEqual(row.client_id, data["client_id"])
+            self.assertEqual(len(db.scalars(select(AuditLog)).all()), 3)
+            self.assertIsNone(db.scalar(select(ApiKey)))
+            self.assertIsNone(db.scalar(select(Subscription)))
+        with self.sessions.begin() as db:
+            db.scalar(select(Client)).name = "Different"
+        self.assertEqual(self.c.get(url, params=query).status_code, 409)
+        self.assertEqual(self.c.post(stage, json=data).status_code, 409)
+
     def prepare_impact(self):
         self.login("owner")
         with self.sessions.begin() as db:

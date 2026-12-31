@@ -616,6 +616,13 @@ jobs:
           )
           python -m scripts.independence.hardware_browser
 
+      - name: Verify Hardware reviewed registration and restored receipt in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_hardware_registration_delta
+          python -m scripts.independence.hardware_registration_browser
+
       - name: Verify Billing draft recovery in isolated Chromium
         timeout-minutes: 6
         env:
@@ -699,6 +706,21 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m unittest discover -s scripts/independence -p test_mail_queue_review_delta.py
           python -m scripts.independence.mail_queue_recovery_browser
+
+      - name: Verify Developer disabled staging and exact fresh-session recovery in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/developer/backend
+          (
+            cd products/developer/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m unittest discover -s scripts/independence -p test_developer_stage_delta.py
+          python -m scripts.independence.developer_stage_browser
 
       - name: Verify delivery note receipt after an unavailable reply in isolated Chromium
         timeout-minutes: 6

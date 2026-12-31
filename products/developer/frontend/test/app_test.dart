@@ -9,6 +9,7 @@ void main() {
     await tester.pumpWidget(const DeveloperApp());
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Developer'), findsOneWidget);
+    expect(tester.widget<ProductSessionView>(find.byType(ProductSessionView)).fontFamily, 'Roboto');
   });
 
   const row = {

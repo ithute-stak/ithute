@@ -27,6 +27,40 @@ Under the tenant prefix, GET /clients/approval?request_id=UUID checks the reques
 
 If the response is lost, verify the client record. The same operator can repeat the exact approved submission to recover the receipt. A changed request, different operator, changed client fields, disabled client or inconsistent history cannot reuse that ID. Resolve conflicts before creating another client. Do not paste credentials into client fields.
 
+## Stage a disabled client and recover its receipt
+
+Use **Stage a disabled developer client** when the local registration must
+remain inactive. This is separate from the legacy active-registration workflow.
+The operator requires the elevated owner session, `developer.clients`,
+`developer.read`, and current product entitlement/feature access for staging.
+The persisted approval must identify another applicant and a separate reviewer.
+
+1. Enter the original approved request ID and intended client ID. Check the
+   approval, choose a name and only the granted product scopes.
+2. Review the exact applicant, organisation, product, client ID, name and
+   scopes. Edit before confirmation if needed. Confirm the disabled staging
+   once. Keep the original request and client IDs.
+3. If the response is unavailable, use **Check staged client receipt**; it
+   performs a read-only lookup, not another submission. On a later sign-in,
+   enter the original two IDs and choose **Find staged client receipt**.
+   A different operator, conflicting state or unknown record must be
+   reconciled rather than treated as a confirmed stage.
+
+Under the tenant prefix, `POST /clients/staged-registrations` accepts the same
+reviewed registration fields as the existing active-registration route, but
+adds a disabled client and one audit binding the exact reviewed content.
+`GET /clients/staged-registrations/receipt?request_id=UUID&client_id=ID` resolves
+only the original actor's matching history and current product access. It
+does not require the entitlement adapter to be available and never changes
+the staged record. Historical active or disabled legacy clients are not
+staging receipts. No credentials, webhook subscriptions, activation or provider
+calls are performed. Do not use this workflow as proof of externally approved
+integration or historical ownership.
+
+For isolated regression and restore checks, use the
+[disabled staging rehearsal](../../docs/product-independence/ISOLATED_OPERATIONS.md#disabled-developer-client-staging-and-exact-receipt).
+No production record, provider or real credential is required.
+
 ## Review and disable a local client
 
 Use the Developer client status panel with an elevated, independent platform owner who has `developer.clients` and `developer.step_up`. Enter the public client ID to check registration after a lost reply. Keep keys, tokens and webhook addresses out of the entry field. The review shows the organisation, owner, product, permissions and number of active webhooks.

@@ -1025,3 +1025,46 @@ Acceptance: `python -m scripts.independence.mail_queue_recovery_browser` require
 
 
 Exact ec56371 acceptance: [frontend 164224012200](https://github.com/ithute-stak/ithute/actions/runs/53036095829/job/164224012200) and [standalone 164224719684](https://github.com/ithute-stak/ithute/actions/runs/53036095829/job/164224719684) passed. All four fonts served from loopback; review and receipt labels exact; POST 503 occurred only after the synthetic durable create; subsequent GET 200 confirmed exact state with no credentials and no repeat creation. Full exact regression run 53036095829 (16/16 workflows, 20/20 architecture jobs) completed successfully. No real provider calls or production action. See the readiness review for the two supported cell changes.
+
+### Disabled Developer client staging and exact receipt
+
+The standalone Developer operator can explicitly stage a **disabled** client
+from an independently approved access request. The original request ID, tenant,
+applicant, product, client ID, name and reviewed exact scopes are confirmed
+before saving. Stage and readback both require the existing elevated owner
+session, Developer clients and read permissions, and any configured licence.
+The transaction preserves the existing tenant account lock. It adds one disabled
+client and one bound audit only; the existing registration and disable APIs are
+unchanged. Existing legacy client records cannot become staging receipts.
+A lost reply leaves the reviewed intent fixed, exposes only an exact read-only
+receipt check, and permits recovery of the same request/client reference in a
+fresh signed-in session. Receipt reconciliation checks persisted independent
+approval and exact actor-bound history, without contacting the entitlement
+adapter or mutating the record. A no-longer-current entitlement still blocks a
+new stage; current product access and licence are required for receipt reads.
+
+For a disposable fixture only, with the Developer wheel, shared package, PostgreSQL
+binaries, and Playwright installed, run:
+
+```sh
+python -m unittest discover -s scripts/independence -p test_developer_stage_delta.py
+python -m scripts.independence.developer_stage_browser --http-only
+# After compiling Developer web locally with --no-web-resources-cdn:
+python -m scripts.independence.developer_stage_browser
+```
+
+The rehearsal requires two tenant fixtures, independent approval, historical
+active/disabled client preservation, missing-role and expired-licence rejection,
+provider outage, late audit rollback, exact concurrent replay under a separate
+non-superuser restore role, and every-table comparison with exactly the new
+disabled rows and corresponding audits. The compiled test requires actual local
+font resources and the visible accessible reviewed client and scopes, one real
+synthetic committed save returning 503, exact GET recovery, repeat GET after
+sign-out and local sign-in, and no credential or webhook creation. It is not a
+real onboarding, activation, provider dispatch, historical authority or
+production migration test. Local pure delta tests and syntax checks are not
+a substitute for the pending native PostgreSQL, widget and compiled CI gates.
+
+### Hardware reviewed registration receipt after an unavailable response
+
+Run the source-free Hardware API/widget suites and offline compiled browser build, then `python -m unittest scripts.independence.test_hardware_registration_delta` and `python -m scripts.independence.hardware_registration_browser`. The latter uses only the repository's disposable cluster helper. Its optional `--http-only` mode is diagnostic and cannot satisfy compiled-browser acceptance. The runtime role has product schema SELECT, equipment/audit INSERT and the account lock's column UPDATE, no historical equipment/audit changes or source/auth database connectivity. The synthetic source contains existing active and retired inventory; full source and restore contents must match before confirmation. A targeted constraint rejects only a newly proposed registration event so rollback is tested after insert, without excluding valid original history. Check exact preview/name/source/asset/tag, deliberate keyboard/mouse confirmation, one committed registration with a synthetic 503, a matching read-only receipt after directory outage, later sign-in with no cache of the old preview, exact tenant/actor/audit checks and no other changed tables. Two independent concurrent foreign sessions must obtain one matching receipt and one insert/audit, not two. Legacy registrations are not retroactively attributed to a reviewed receipt. Stop on any inconsistent receipt. No real device, telemetry, source mapping, production data or provider acceptance is claimed; the evidence remains pending until the exact gate passes.

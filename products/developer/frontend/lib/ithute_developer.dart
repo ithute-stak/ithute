@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'src/access_review.dart';
 import 'src/client_registration.dart';
 import 'src/client_review.dart';
+import 'src/staged_client.dart';
 
 class DeveloperApp extends StatelessWidget {
   const DeveloperApp({super.key});
@@ -12,10 +13,13 @@ class DeveloperApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ProductSessionView(
       product: 'developer',
+      fontFamily: 'Roboto',
       title: 'Developer',
       editor: ProductEditor('reviews', accessPanel,
         path: ['decision'], permission: 'developer.review'),
       additionalEditors: [
+        ProductEditor('clients', stagedClientPanel,
+          path: ['staged-registrations'], permission: 'developer.clients'),
         ProductEditor('clients', registrationPanel,
           path: ['registration'], permission: 'developer.clients'),
         ProductEditor('clients', clientReviewPanel,

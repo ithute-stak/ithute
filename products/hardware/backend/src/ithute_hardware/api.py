@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from ithute_shared import ProductSession
 from . import storage as m
 from .service import open_incident
+from .reviewed_registration import install_registration
 
 
 class Registration(BaseModel):
@@ -141,6 +142,7 @@ def install(app, access, service):
 
     read = scoped("hardware.read")
     manage = scoped("hardware.manage")
+    install_registration(app, read, scoped("hardware.manage", require_read=True), service)
 
     @app.get(prefix)
     def listing(scope=read):

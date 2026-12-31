@@ -1286,3 +1286,19 @@ audit failure, exact 409 and absent receipt/full-table rollback assertions.
 Previous same-name terminal order and foreign history remain intact. No
 score change; rerun all required gates including previously skipped downstream
 compiled Mail Operations, Business Documents, Identity and Operations.
+
+### Developer independent disabled client workflow candidate
+
+Prepared a product-local reviewed disabled client workflow, independent
+approval and scoped audit-bound receipt, explicit licence and elevated role
+checks, recoverable lost reply with fresh signed-in GET-only lookup, with
+installed backend, narrow widget and restricted PostgreSQL/compiled browser
+acceptance. Legacy registration and disable APIs remain compatible; no active
+client, key, webhook or provider request is created. Local pure comparison
+covers all restored tables and rejects contradictory histories. The exact
+native and compiled gate and independent criterion review are required before
+changing any scores. The 224-cell matrix and threshold are unchanged.
+
+- Hardware criterion-closure candidate: owner-reviewed standalone inventory registration, single atomic append-only audit receipt, conflict and same-operator replay, fresh read-only recovery during directory outage, and a synthetic restricted restored PostgreSQL plus compiled browser gate. Existing legacy registration remains unchanged. Exact acceptance and criterion 6/8 review pending; no provisional credit.
+
+- Exact a718fa0 full terminal validation: run 53043266553, 16/16 workflows and 20/20 architecture jobs; Domains and Mail Operations criteria 6 (7→8), 8 (6→7) accepted against exact compiled and restored evidence. 122→124 each, 220 remaining cells unchanged. New Developer and Hardware registration candidates remain independently unscored pending their exact gates.
