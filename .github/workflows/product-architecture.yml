@@ -503,3 +503,17 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
           bash scripts/regression/frontend.sh
+
+      - name: Verify Accounting browser redirects with a disposable HTTPS issuer
+        timeout-minutes: 8
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install './shared/backend[sso,security]' ./products/accounting/backend
+          (
+            cd products/accounting/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.accounting_browser

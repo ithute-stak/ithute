@@ -777,3 +777,33 @@ Use only the synthetic issuer in `python -m scripts.independence.test_accounting
 Run the [Accounting Flutter checks](../../products/accounting/README.md#company-password-access) on native and Chrome. The browser adapter requires a matching HTTPS origin and a same-tab, unexpired company ID. Check the session against the sole company returned by the directory. Revoke an unexpected session without showing its company details. Check that rejected codes permit a fresh attempt and that codes are sent only to the local finish endpoint. Never put a session token in a URL or in tab storage.
 
 The widget tests substitute browser navigation, storage and HTTP. The separate API drill signs synthetic assertions locally. A full browser redirect with cookies, real provider operation, historical account consent and independent operator assessment remain unverified.
+
+## Accounting compiled browser check
+
+In a disposable Linux workspace with Python 3.12, Flutter 3.32.8, PostgreSQL tools, OpenSSL and Playwright Chromium installed, run the following from the repository root. Keep the output directory local. Use the same dependency versions as the architecture workflow.
+
+```sh
+export PATH="$(pg_config --bindir):$PATH"
+python -m pip install './shared/backend[sso,security]' ./products/accounting/backend playwright
+(
+  cd products/accounting/frontend
+  flutter pub get
+  flutter build web --release --no-pub --no-web-resources-cdn
+)
+python -m scripts.independence.accounting_browser
+```
+
+The fixture binds a fresh ephemeral IPv4 loopback socket before starting the server. The two HTTPS origins use 127.0.0.1 and localhost with the same temporary certificate. The test browser context accepts this synthetic certificate and restricts requests to the two local origins. The issuer simulates the authorization page and signs test assertions. The product checks them with its own verifier. No customer account, registered provider, published artifact or external delivery is needed.
+
+Start at the compiled company's sign-in page. Require the exposed Identity button and company field, return to the same tab, check the company displayed and reject a second finish request. Require an empty pending-company entry, no browser-stored Accounting token and zero remaining sessions after sign-out. Enrol the local test authenticator, repeat the redirect, require a challenge, then provide a current code and sign out again. Do not record browser storage, fixture codes, cookies or tokens. The test logs paths and response status codes only for the relevant requests.
+
+The HTTP-only transport rehearsal can verify redirects and cookies with a synthetic landing page but cannot verify the compiled app. Keep it separate from the browser result. A browser pass with the fixture would still leave live issuer verification and human accessibility review open.
+
+## Retained role assignments across policies
+
+The [version 3 review](#verify-roles-across-policy-changes) still stops at every surviving grant. Version 4 is an explicit, read-only comparison of unchanged assignments against independent evidence. Run `python -m scripts.independence.test_role_recovery --catalog` in the same disposable environment. Keep each policy, boundary and authority roster outside the two frozen databases under review.
+
+1. Supply the complete version 3 policy periods. At each boundary list every assignment that survives from the previous period, sorted by tenant and subject. Concatenate these lists in policy order into an immutable tuple of `RetainedGrantV4` records. For a grant crossing two boundaries, include it twice with the respective revision pairs. With no surviving assignments use the existing version 3 review.
+2. Each record binds the previous and following revisions to the tenant, subject, account ID, original approval event ID, membership version, role and ordered rights. An approval must have an independent reviewer under the original policy. The role and all its permissions must still match exactly in the next period. A removed or changed role, an intervening open request, a missing entry or a duplicate stops the review. Do not infer any missing approval from present membership.
+3. Capture `review_continuity(policy, revision, periods, retained)` on a frozen, separately approved reference. Obtain independent review before using its result. Run `reconcile_continuity` with the same arguments as the version 3 comparison plus `source_grants` and `restored_grants`. Pass only a version 4 proof. Keep all names, evidence and digests private. The check returns counts and never updates a policy or grants access.
+4. On a mismatch, isolate the copies and review the original events, prior authority and terms. Do not grant the current role to recover an older state. Direct permission changes, unexplained cancellations, missing historical authority and live revocation remain separate work.

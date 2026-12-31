@@ -74,7 +74,7 @@ def _check_role(product, role, rights):
     ProductSession(product, "role", "local", frozenset(rights), 0)
 
 
-def _capture(engine, product, *, catalog=None, periods=None):
+def _capture(engine, product, *, catalog=None, periods=None, retained=None):
     if type(product) is not str or not re.fullmatch("[a-z][a-z0-9_]*", product):
         raise ValueError("Expected a product identifier")
     digest = sha256(b"ithute.role-review.v1\0")
@@ -172,7 +172,7 @@ def _capture(engine, product, *, catalog=None, periods=None):
         if set(history) != set(proposals):
             raise ValueError("Missing request audit")
         if periods is not None:
-            _check_periods(product, periods, owners, proposals, history)
+            _check_periods(product, periods, owners, proposals, history, retained)
         approvals = sorted(
             (r for r in proposals.values() if r.status == "approved"),
             key=lambda r: history[r.id][-1].id,
@@ -369,14 +369,36 @@ def _period_catalog(product, period, owners):
     return catalog
 
 
-def _check_periods(product, periods, owners, proposals, history):
+@dataclass(frozen=True, repr=False)
+class RetainedGrantV4:
+    """An independently reviewed existing grant at a particular policy boundary."""
+
+    previous: str
+    following: str
+    tenant: str
+    subject: str
+    account: str
+    approval_event: int
+    version: int
+    role: str
+    permissions: tuple[str, ...]
+
+
+@dataclass(frozen=True, repr=False)
+class ContinuityReviewV4(TimelineReviewV3):
+    pass
+
+
+def _check_periods(product, periods, owners, proposals, history, retained=None):
     """Check an externally supplied event partition. Never infer policy from a grant."""
     ordered = sorted(
         (e for group in history.values() for e in group), key=lambda e: e.id
     )
     revisions = set()
     versions = defaultdict(int)
-    granted = set()
+    granted = {}
+    expected = []
+    previous = None
     index = 0
     last_time = 0
     for period in periods:
@@ -385,11 +407,29 @@ def _check_periods(product, periods, owners, proposals, history):
             index == len(ordered)
             or ordered[index].id != period.first_event
             or period.revision in revisions
-            or granted
+            or (granted and retained is None)
         ):
             raise ValueError(
                 "Uncovered events, repeated revision or grant crossing a policy change"
             )
+        # The original v3 path still requires withdrawal before every boundary.
+        # For v4, compare every live grant, including its originating decision.
+        for target, (approval, role, rights) in sorted(granted.items()):
+            if catalog.get(role) != rights:
+                raise ValueError("Changed or removed role crosses a policy boundary")
+            expected.append(
+                RetainedGrantV4(
+                    previous,
+                    period.revision,
+                    *target,
+                    owners[target],
+                    approval,
+                    versions[target],
+                    role,
+                    rights,
+                )
+            )
+        previous = period.revision
         revisions.add(period.revision)
         pending = {}
         by_principal = defaultdict(set)
@@ -427,9 +467,9 @@ def _check_periods(product, periods, owners, proposals, history):
             if event.action == "role.approved":
                 versions[target] += 1
                 if row.role:
-                    granted.add(target)
+                    granted[target] = (event.id, row.role, tuple(row.permissions))
                 else:
-                    granted.discard(target)
+                    granted.pop(target, None)
                 # ProductSecurity.invalidate cancels pending requests involving
                 # the changed account. Other cancellation causes need separate evidence.
                 for key in tuple(by_principal[target]):
@@ -440,13 +480,41 @@ def _check_periods(product, periods, owners, proposals, history):
     if index != len(ordered):
         raise ValueError("Role history continues beyond the reviewed periods")
 
+    if retained is not None and tuple(expected) != retained:
+        raise ValueError("Retained assignments differ from the independent review")
 
-def _with_timeline(policy, revision, periods):
+
+def _with_timeline(policy, revision, periods, retained=None):
     catalog = _policy_snapshot(policy, revision)
     product, engine = policy.product, policy.engine
     if type(periods) is not tuple or len(periods) < 2:
         raise ValueError("Multiple frozen policy periods required")
-    name, history = _capture(engine, product, periods=periods)
+    if retained is not None:
+        if type(retained) is not tuple or not retained:
+            raise ValueError("Explicit surviving grants required")
+        for grant in retained:
+            if (
+                type(grant) is not RetainedGrantV4
+                or type(grant.version) is not int
+                or grant.version < 1
+                or type(grant.approval_event) is not int
+                or grant.approval_event < 1
+                or type(grant.permissions) is not tuple
+                or not all(
+                    type(k) is str and k
+                    for k in (
+                        grant.previous,
+                        grant.following,
+                        grant.tenant,
+                        grant.subject,
+                        grant.account,
+                        grant.role,
+                        *grant.permissions,
+                    )
+                )
+            ):
+                raise ValueError("Invalid grant evidence")
+    name, history = _capture(engine, product, periods=periods, retained=retained)
     if (
         periods[-1].revision != revision
         or dict(periods[-1].roles) != {k: tuple(v) for k, v in catalog.items()}
@@ -455,6 +523,19 @@ def _with_timeline(policy, revision, periods):
         or _policy_snapshot(policy, revision) != catalog
     ):
         raise ValueError("Current policy differs from the reviewed timeline")
+    if retained is not None:
+        material = json.dumps(
+            [
+                "ithute.role-policy.v4",
+                history.digest,
+                [astuple(p) for p in periods],
+                [astuple(g) for g in retained],
+            ],
+            separators=(",", ":"),
+        ).encode("ascii")
+        return name, ContinuityReviewV4(
+            history, len(periods), sha256(material).hexdigest()
+        )
     material = json.dumps(
         ["ithute.role-policy.v3", history.digest, [astuple(p) for p in periods]],
         separators=(",", ":"),
@@ -478,8 +559,70 @@ def reconcile_timeline(
     restored_periods
 ):
     """Read two isolated copies. No role, permission or session changes."""
+    return _compare_timelines(
+        source,
+        restored,
+        approved,
+        source_revision,
+        restored_revision,
+        source_periods,
+        restored_periods,
+        TimelineReviewV3,
+        None,
+        None,
+    )
+
+
+def review_continuity(policy, revision, periods, retained):
+    """Read one frozen reference against a separately authorised grant inventory."""
+    if retained is None:
+        raise ValueError("Explicit boundary review required")
+    return _with_timeline(policy, revision, periods, retained)[1]
+
+
+def reconcile_continuity(
+    source,
+    restored,
+    approved,
+    *,
+    source_revision,
+    restored_revision,
+    source_periods,
+    restored_periods,
+    source_grants,
+    restored_grants
+):
+    """Read-only v4 review, with a distinct inventory for each copy."""
+    if source_grants is None or restored_grants is None:
+        raise ValueError("Grant inventories required for both copies")
+    return _compare_timelines(
+        source,
+        restored,
+        approved,
+        source_revision,
+        restored_revision,
+        source_periods,
+        restored_periods,
+        ContinuityReviewV4,
+        source_grants,
+        restored_grants,
+    )
+
+
+def _compare_timelines(
+    source,
+    restored,
+    approved,
+    source_revision,
+    restored_revision,
+    source_periods,
+    restored_periods,
+    proof_type,
+    left,
+    right,
+):
     if (
-        type(approved) is not TimelineReviewV3
+        type(approved) is not proof_type
         or source is restored
         or type(approved.periods) is not int
         or approved.periods < 2
@@ -489,8 +632,10 @@ def reconcile_timeline(
         raise ValueError("Independent policy timeline review required")
     _validate_history(approved.history)
     original_engine = getattr(source, "engine", None)
-    origin, current = _with_timeline(source, source_revision, source_periods)
-    copy, recovered = _with_timeline(restored, restored_revision, restored_periods)
+    origin, current = _with_timeline(source, source_revision, source_periods, left)
+    copy, recovered = _with_timeline(
+        restored, restored_revision, restored_periods, right
+    )
     if (
         origin == copy
         or current != approved

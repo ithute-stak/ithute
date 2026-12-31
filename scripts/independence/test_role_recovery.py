@@ -577,10 +577,110 @@ def exercise(product):
             reject(lambda: verify_periods(right=changed))
             reject(lambda: verify_periods(left=changed, right=changed))
         assert verify_periods()["periods"] == 2
+        # Reuse the original decisions and both stores. The new reviewed
+        # boundary changes an unrelated definition while the member is active.
+        stable = (
+            replace(prior, last_event=ids[2]),
+            replace(
+                prior,
+                revision="fixture.1a",
+                first_event=ids[3],
+                roles=(("observer", (product + ".read",)),) + prior.roles,
+            ),
+            present,
+        )
+        grant = role_recovery.RetainedGrantV4(
+            revision,
+            "fixture.1a",
+            "a",
+            "member",
+            account,
+            ids[2],
+            1,
+            "operator",
+            (product + ".collect",),
+        )
+        held = (grant,)
+        reject(lambda: role_recovery.review_timeline(policy, next_revision, stable))
+        confirmed = role_recovery.review_continuity(policy, next_revision, stable, held)
+        assert confirmed.history == evidence.history and confirmed.periods == 3
+        assert confirmed.timeline_digest not in repr(confirmed)
+        assert account not in repr(grant)
+
+        def compare(
+            left=held,
+            right=held,
+            proof=confirmed,
+            changes=stable,
+            restored_policy=backup,
+        ):
+            return role_recovery.reconcile_continuity(
+                policy,
+                restored_policy,
+                proof,
+                source_revision=next_revision,
+                restored_revision=next_revision,
+                source_periods=changes,
+                restored_periods=changes,
+                source_grants=left,
+                restored_grants=right,
+            )
+
+        for _ in range(2):
+            assert compare() == dict(accounts=4, requests=5, decisions=4, periods=3)
+        for malformed in (
+            None,
+            (),
+            (grant, grant),
+            [grant],
+            (replace(grant, tenant="b"),),
+            (replace(grant, account="unrelated"),),
+            (replace(grant, role="observer"),),
+            (replace(grant, permissions=(product + ".read",)),),
+            (replace(grant, approval_event=ids[0]),),
+            (replace(grant, version=True),),
+            (replace(grant, version=2),),
+            (replace(grant, following=next_revision),),
+        ):
+            reject(lambda: compare(right=malformed))
+            reject(lambda: compare(left=malformed, right=malformed))
+        reject(lambda: compare(proof=evidence))
+        reject(lambda: verify_periods(proof=confirmed))
+        reject(lambda: compare(restored_policy=policy))
+        reject(
+            lambda: compare(
+                restored_policy=ProductSecurity(product, granted, roles=policy.roles)
+            )
+        )
+        reject(lambda: compare(changes=timeline))
+        for wrong_roles in ((), present.roles):
+            changed = (stable[0], replace(stable[1], roles=wrong_roles), present)
+            reject(
+                lambda: role_recovery.review_continuity(
+                    policy, next_revision, changed, held
+                )
+            )
+        # A pending request cannot cross a boundary even with grant evidence.
+        split = (
+            replace(stable[0], last_event=ids[3]),
+            replace(stable[1], first_event=ids[4]),
+            present,
+        )
+        reject(
+            lambda: role_recovery.review_continuity(policy, next_revision, split, held)
+        )
+        # An identically altered intermediate catalog still fails the outside proof.
+        altered = (stable[0], replace(stable[1], roles=prior.roles), present)
+        assert (
+            role_recovery.review_continuity(policy, next_revision, altered, held)
+            != confirmed
+        )
+        reject(lambda: compare(changes=altered))
+        assert review(source, product) == review(evolved, product) == evidence.history
         for engine in (source, old, granted, new, evolved):
             engine.dispose()
     print(
-        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks, policy v2 and catalog drift, two policy periods and authority drift (v3), pending receipt isolation",
+        f"{product} role recovery passed MFA, independent approval, rejection, cancellation, withdrawal, stale and cross-tenant checks, policy v2 and catalog drift, two policy periods and authority drift (v3), retained grant review (v4), pending receipt isolation",
         flush=True,
     )
 
