@@ -15,12 +15,18 @@ class _CreateDelivery extends StatefulWidget {
 }
 
 class _Parcel {
+  _Parcel(FocusNode Function() createFocus)
+      : descriptionFocus = createFocus(), quantityFocus = createFocus();
+  final FocusNode descriptionFocus;
+  final FocusNode quantityFocus;
   final description = TextEditingController();
   final quantity = TextEditingController(text: '1');
 
   void dispose() {
     description.dispose();
     quantity.dispose();
+    descriptionFocus.dispose();
+    quantityFocus.dispose();
   }
 }
 
@@ -30,6 +36,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
   final form = GlobalKey<FormState>();
   final start = FocusNode();
   final heading = FocusNode();
+  final addItemButton = FocusNode();
   final reviewButton = FocusNode();
   final editButton = FocusNode();
   final warning = FocusNode();
@@ -47,6 +54,27 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
       Scrollable.ensureVisible(node.context!, alignment: 0.5);
     });
   }
+
+  FocusNode fieldFocus() {
+    final node = FocusNode();
+    node.addListener(() {
+      if (!node.hasPrimaryFocus) return;
+      // Browser Tab traversal can change layout/scroll position before an
+      // editor receives its editing surface. Retain the chosen field in the
+      // visible Flutter scroll area after layout, not the semantics overlay.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && node.hasPrimaryFocus && node.context?.mounted == true) {
+          Scrollable.ensureVisible(node.context!, alignment: 0.5);
+        }
+      });
+    });
+    return node;
+  }
+
+  late final companyFocus = fieldFocus();
+  late final partyFocus = fieldFocus();
+  late final addressFocus = fieldFocus();
+  late final issuedFocus = fieldFocus();
 
   void correct() {
     if (busy || attempted || pending == null) return;
@@ -85,7 +113,8 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
 
   @override
   void dispose() {
-    for (final node in [start, heading, reviewButton, editButton, warning]) {
+    for (final node in [start, heading, addItemButton, reviewButton, editButton, warning,
+        companyFocus, partyFocus, addressFocus, issuedFocus]) {
       node.dispose();
     }
     for (final parcel in parcels) {
@@ -226,10 +255,11 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
     }
   }
 
-  Widget input(TextEditingController controller, String label,
+  Widget input(TextEditingController controller, FocusNode focus, String label,
       {bool day = false, bool count = false}) {
     return TextFormField(
       controller: controller,
+      focusNode: focus,
       keyboardType: count ? TextInputType.number : TextInputType.text,
       decoration: InputDecoration(labelText: label, hintText: day ? 'YYYY-MM-DD' : null,
           errorMaxLines: 3),
@@ -247,31 +277,39 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
     );
   }
 
-  Widget edit() => Form(
-    key: form,
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Focus(focusNode: heading, child: Semantics(
-        header: true,
-        child: Text('Delivery note details', style: Theme.of(context).textTheme.titleMedium),
-      )),
-      input(company, 'Issuing company'),
-      input(party, 'Recipient'),
-      input(address, 'Delivery address'),
-      input(issued, 'Issue date', day: true),
-      for (final (i, parcel) in parcels.indexed)
-        Column(key: ObjectKey(parcel), children: [
-          input(parcel.description, 'Item ${i + 1}'),
-          input(parcel.quantity, 'Quantity ${i + 1}', count: true),
-          if (parcels.length > 1)
-            TextButton(onPressed: () => setState(() {
-              parcels.removeAt(i).dispose();
-            }), child: Text('Remove item ${i + 1}')),
-        ]),
-      if (parcels.length < 50)
-        TextButton(onPressed: () => setState(() => parcels.add(_Parcel())), child: const Text('Add item')),
-      FilledButton(focusNode: reviewButton, onPressed: review, child: const Text('Review delivery note')),
-      TextButton(onPressed: close, child: const Text('Cancel')),
-    ]),
+  // Use document order, independent of a geometry change during scroll.
+  // Keep the form's traversal members together before the surrounding
+  // session controls, including the date and dynamically added parcels.
+  Widget edit() => FocusTraversalGroup(
+    policy: WidgetOrderTraversalPolicy(),
+    child: Form(
+      key: form,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Focus(focusNode: heading, child: Semantics(
+          header: true,
+          child: Text('Delivery note details', style: Theme.of(context).textTheme.titleMedium),
+        )),
+        input(company, companyFocus, 'Issuing company'),
+        input(party, partyFocus, 'Recipient'),
+        input(address, addressFocus, 'Delivery address'),
+        input(issued, issuedFocus, 'Issue date', day: true),
+        for (final (i, parcel) in parcels.indexed)
+          Column(key: ObjectKey(parcel), children: [
+            input(parcel.description, parcel.descriptionFocus, 'Item ${i + 1}'),
+            input(parcel.quantity, parcel.quantityFocus, 'Quantity ${i + 1}', count: true),
+            if (parcels.length > 1)
+              TextButton(onPressed: () => setState(() {
+                parcels.removeAt(i).dispose();
+              }), child: Text('Remove item ${i + 1}')),
+          ]),
+        if (parcels.length < 50)
+          TextButton(focusNode: addItemButton,
+              onPressed: () => setState(() => parcels.add(_Parcel(fieldFocus))),
+              child: const Text('Add item')),
+        FilledButton(focusNode: reviewButton, onPressed: review, child: const Text('Review delivery note')),
+        TextButton(onPressed: close, child: const Text('Cancel')),
+      ]),
+    ),
   );
 
   @override
@@ -292,7 +330,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
           OutlinedButton(focusNode: start, onPressed: () {
             setState(() {
               notice = null;
-              parcels.add(_Parcel());
+              parcels.add(_Parcel(fieldFocus));
             });
             // Focus the form heading, not an editing control. On the web,
             // the first reachable field then receives focus through a real

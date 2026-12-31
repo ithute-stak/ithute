@@ -160,9 +160,31 @@ def run(browser=True):
             for label, value in entries[1:]:
                 print("Tab to delivery field:", label, flush=True)
                 page.keyboard.press("Tab")
-                type_focused_field(page, value)
+                try:
+                    type_focused_field(page, value)
+                except Exception:
+                    # Only non-sensitive focus state, never the actual value.
+                    print("Delivery focus state:", page.evaluate("""() => {
+                      let e = document.activeElement;
+                      while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+                      return { tag: e?.tagName, editable: e instanceof HTMLInputElement ||
+                        e instanceof HTMLTextAreaElement, empty: e?.value === '',
+                        disabled: e?.disabled === true, readOnly: e?.readOnly === true };
+                    }"""), flush=True)
+                    raise
+            # Continue the same real keyboard path through the default
+            # quantity, Add item and the deliberate Review action.
+            page.keyboard.press("Tab")
+            page.wait_for_function("""() => {
+              let e = document.activeElement;
+              while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+              return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)
+                && e.value === '1' && !e.disabled && !e.readOnly;
+            }""")
+            page.keyboard.press("Tab")
+            page.keyboard.press("Tab")
             with reply(page, origin, path, "GET") as prepare:
-                button("Review delivery note").click()
+                page.keyboard.press("Enter")
             assert prepare.value.status == 200
             request = {**prepare.value.json(), **FIELDS}
             with reply(page, origin, path, "POST") as save:

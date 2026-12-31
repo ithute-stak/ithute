@@ -84,7 +84,27 @@ void main() {
     final quantity = tester.widget<EditableText>(find.byType(EditableText).at(5));
     expect(quantity.focusNode.hasPrimaryFocus, isTrue);
     expect(quantity.controller.text, '1');
-    await press(tester, 'Review delivery note');
+    // Re-enter the prior field after the scroll geometry has changed.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    final item = tester.widget<EditableText>(find.byType(EditableText).at(4));
+    expect(item.focusNode.hasPrimaryFocus, isTrue);
+    expect(item.controller.text, 'Parcel');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(quantity.focusNode.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    final add = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Add item'));
+    expect(add.focusNode!.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    final review = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Review delivery note'));
+    expect(review.focusNode!.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
     expect(calls, isEmpty);
     await press(tester, 'Save delivery note');
     expect(calls.single, {
