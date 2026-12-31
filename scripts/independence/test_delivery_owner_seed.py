@@ -6,26 +6,27 @@ from dataclasses import replace
 from threading import Barrier
 from uuid import uuid4
 
-from cryptography.fernet import Fernet
-from sqlalchemy import event, select, text
-from sqlalchemy.orm import sessionmaker
-
-from ithute_business_documents import storage
-from ithute_business_documents.service import BusinessDocuments
-from ithute_document_engine.archive import Save
-from ithute_document_engine.documents import Document
-from ithute_shared.login import initialize
-from ithute_shared.login.organisations import initialize as registry, organisations
-from ithute_shared.login.storage import accounts
-
-from .delivery_seed import DeliveryV1, DeliveryYearsV2, DeliveryOwnersV3, fingerprint, stage, _read
-from .rehearse import disposable, snapshot
-from .test_customer_profile_seed import reject
-
 
 def run():
     if not __debug__:
         raise RuntimeError("Assertions required")
+    # The lightweight architecture discovery job does not install product or database dependencies.
+    from cryptography.fernet import Fernet
+    from sqlalchemy import event, select, text
+    from sqlalchemy.orm import sessionmaker
+
+    from ithute_business_documents import storage
+    from ithute_business_documents.service import BusinessDocuments
+    from ithute_document_engine.archive import Save
+    from ithute_document_engine.documents import Document
+    from ithute_shared.login import initialize
+    from ithute_shared.login.organisations import initialize as registry, organisations
+    from ithute_shared.login.storage import accounts
+
+    from .delivery_seed import DeliveryV1, DeliveryYearsV2, DeliveryOwnersV3, fingerprint, stage, _read
+    from .rehearse import disposable, snapshot
+    from .test_customer_profile_seed import reject
+
     tenant = uuid4()
     company = "Synthetic multi-issuer"
     owners = [(uuid4(), str(uuid4()), f"issuer{i}@example.invalid") for i in range(2)]
