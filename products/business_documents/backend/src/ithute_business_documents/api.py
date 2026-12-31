@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from typing import Literal
 from uuid import UUID, uuid4, uuid5
@@ -156,6 +157,42 @@ def install(app, access, service):
             id=key,
             revision=1,
             reference=document.reference,
+        )
+
+    @app.get(prefix + "/delivery-notes/receipt")
+    def delivery_receipt(request_id: UUID, scope=read):
+        """Compare the original saved note without reserving a new reference."""
+        db, owner = scope
+        if request_id.version != 4:
+            raise HTTPException(422, "Invalid delivery request")
+        key = uuid5(owner.id, "delivery:" + request_id.hex)
+        current = get(key, scope)
+        document = current["data"]
+        if document.kind != "delivery" or current["tracked"] or current["revision"] != 1:
+            raise HTTPException(409, "Review the current document")
+        fields = dict(
+            company=document.company,
+            party=document.party,
+            issued=document.issued,
+            detail=document.detail,
+            items=[dict(description=line.description, quantity=line.quantity)
+                   for line in document.items],
+        )
+        # A projected import or other nonstandard document must not masquerade
+        # as the first saved quantity-only note. Compare the complete model.
+        expected = documents.Document(kind="delivery", reference=document.reference, **fields)
+        if document != expected or not re.fullmatch(
+            rf"DLV-{document.issued.year}-[0-9]{{6,}}", document.reference
+        ) or int(document.reference.rsplit("-", 1)[-1]) < 1:
+            raise HTTPException(409, "Review the current document")
+        return dict(
+            tenant_id=owner.tenant_id,
+            owner_id=owner.id,
+            request_id=request_id,
+            id=key,
+            revision=1,
+            reference=document.reference,
+            **fields,
         )
 
     @app.post(prefix + "/delivery-detail")

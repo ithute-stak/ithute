@@ -1,0 +1,182 @@
+"""Compare a synthetic delivery note after a committed but unavailable reply."""
+
+import argparse
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from secrets import token_urlsafe
+from time import time
+from unittest.mock import patch
+from uuid import UUID, uuid4, uuid5
+
+from cryptography.fernet import Fernet
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from httpx import Client, Response
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from ithute_business_documents import create_app, storage
+from ithute_business_documents.service import BusinessDocuments
+from ithute_shared.licensing import ProductLicenses, Subscription
+from ithute_shared.login import ProductLogin, initialize
+
+from .browser_controls import enter_field, reply, run_local, sign_in, sign_out
+from .measure_tenant_sessions import _loopback
+from .rehearse import disposable, snapshot
+
+PRODUCT = "business_documents"
+ROOT = "/api/v1/" + PRODUCT
+BUILD = Path(__file__).resolve().parents[2] / "products/business_documents/frontend/build/web"
+FIELDS = dict(company="Synthetic Logistics", party="Synthetic Recipient",
+              detail="Example warehouse", issued="2026-12-30",
+              items=[dict(description="Parcel", quantity=1)])
+
+
+def run(browser=True):
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    with disposable() as (fresh, pg), ExitStack() as stack:
+        source, restored, auth = (fresh("delivery_browser_" + x) for x in ("source", "restore", "auth"))
+        for engine in (source, restored, auth):
+            stack.callback(engine.dispose)
+        tenant, subject, other, owner, other_owner = (uuid4() for _ in range(5))
+        storage.initialize(source)
+        initialize(auth, PRODUCT)
+        with source.begin() as db:
+            db.execute(storage.Owner.__table__.insert(), [
+                dict(id=oid, tenant_id=tenant, subject=str(actor),
+                     address=f"{actor}@example.invalid", status="active")
+                for oid, actor in ((owner, subject), (other_owner, other))
+            ])
+        login = ProductLogin(PRODUCT, auth)
+        password, alternate = token_urlsafe(24), token_urlsafe(24)
+        login.provision(str(tenant), str(subject), "operator",
+                        ["documents.read", "documents.write"], password=password)
+        login.provision(str(tenant), str(other), "observer",
+                        ["documents.read"], password=alternate)
+
+        cipher = Fernet(Fernet.generate_key())
+        path = f"{ROOT}/tenants/{tenant}/delivery-notes"
+        saves = []
+
+        def unused(*_args, **_kwargs):
+            raise AssertionError("Unexpected external document provider")
+
+        stack.enter_context(patch("ithute_document_engine.documents.httpx.post", side_effect=unused))
+
+        def application(engine, *, lose=False):
+            service = BusinessDocuments(sessions=sessionmaker(engine),
+                                        encrypt=lambda v: cipher.encrypt(v.encode()).decode(),
+                                        decrypt=lambda v: cipher.decrypt(v.encode()).decode(),
+                                        digest=None, worker_url="http://unused.invalid")
+            app = create_app(verify=login, service=service)
+            ProductLicenses(PRODUCT, {"local": {PRODUCT: ["documents"]}},
+                            [Subscription(str(tenant), "local", "active", 0, int(time()) + 900)],
+                            required={"documents.read": "documents", "documents.write": "documents"}).install(app)
+            if lose:
+                @app.middleware("http")
+                async def unavailable_reply(request, call_next):
+                    response = await call_next(request)
+                    if request.method == "POST" and request.url.path == path:
+                        saves.append(response.status_code)
+                        if response.status_code == 200:
+                            return JSONResponse({"detail": "Synthetic lost reply"}, 503)
+                    return response
+            return app
+
+        @contextmanager
+        def acting(origin, name="operator", secret=password):
+            token = login.local(str(tenant), name, secret)["token"]
+            try:
+                with Client(base_url=origin, trust_env=False, follow_redirects=False,
+                            headers={"Authorization": "Bearer " + token}) as client:
+                    yield client
+            finally:
+                login.logout(token)
+                assert login.resolve(token) is None
+
+        with _loopback(application(source)) as origin, acting(origin) as client:
+            prepared = client.get(path)
+            assert prepared.status_code == 200
+            first = client.post(path, json={**prepared.json(), **FIELDS, "detail": "Earlier note"})
+            assert first.status_code == 200 and first.json()["reference"] == "DLV-2026-000001"
+        pg("pg_dump", "-Fc", "--schema=business_documents", "-f", "delivery-browser.dump", "delivery_browser_source")
+        pg("pg_restore", "-e", "-1", "-d", "delivery_browser_restore", "delivery-browser.dump")
+        before = snapshot(source)
+        assert before == snapshot(restored)
+
+        app = application(restored, lose=True)
+        if browser:
+            app.mount("/", StaticFiles(directory=BUILD, html=True))
+        origin = stack.enter_context(_loopback(app))
+
+        def receipt_path(request):
+            return path + "/receipt?request_id=" + request["request_id"]
+
+        def check(result, request):
+            expected = {**request, "revision": 1, "reference": "DLV-2026-000002"}
+            status = result.status_code if isinstance(result, Response) else result.status
+            assert status == 200 and "no-store" in result.headers["cache-control"]
+            key = uuid5(UUID(request["owner_id"]), "delivery:" + UUID(request["request_id"]).hex)
+            assert result.json() == {**expected, "id": str(key)}
+
+        def verify(request, committed):
+            assert saves == [200]
+            with acting(origin, "observer", alternate) as client:
+                assert client.get(receipt_path(request)).status_code == 404
+            with acting(origin) as client:
+                check(client.get(receipt_path(request)), request)
+                listing = client.get(f"{ROOT}/tenants/{tenant}/documents").json()["items"]
+                assert len(listing) == 2
+                assert {entry["revision"] for entry in listing} == {1}
+            assert before == snapshot(source) and committed == snapshot(restored)
+            archive, series, _, activity, _ = storage.tables
+            with restored.connect() as db:
+                assert len(db.execute(select(archive)).all()) == 2
+                assert db.scalar(select(series.c.number)) == 2
+                assert len(db.execute(select(activity)).all()) == 2
+
+        def exercise(page, *_):
+            page.set_viewport_size({"width": 360, "height": 1050})
+            token = sign_in(page, origin, ROOT, str(tenant), password, login)
+            button = lambda label: page.get_by_role("button", name=label, exact=True)
+            button("New delivery note").click()
+            fields = page.locator("flt-semantics input, flt-semantics textarea")
+            for i, value in enumerate((FIELDS["company"], FIELDS["party"], FIELDS["detail"],
+                                       FIELDS["issued"], FIELDS["items"][0]["description"])):
+                enter_field(page, fields.nth(i), value, obscured=False)
+            with reply(page, origin, path, "GET") as prepare:
+                button("Review delivery note").click()
+            assert prepare.value.status == 200
+            request = {**prepare.value.json(), **FIELDS}
+            with reply(page, origin, path, "POST") as save:
+                button("Save delivery note").click()
+            assert save.value.status == 503
+            committed = snapshot(restored)
+            button("Check saved note").wait_for()
+            with reply(page, origin, receipt_path(request), "GET") as found:
+                button("Check saved note").click()
+            check(found.value, request)
+            button("New delivery note").wait_for()
+            assert not button("Retry same request").count()
+            sign_out(page, origin, ROOT, token, login)
+            verify(request, committed)
+
+        if browser:
+            run_local(ROOT, (origin,), exercise, [200, 503, 200])
+        else:
+            with acting(origin) as client:
+                request = {**client.get(path).json(), **FIELDS}
+                assert client.get(receipt_path(request)).status_code == 404
+                assert client.post(path, json=request).status_code == 503
+                committed = snapshot(restored)
+                check(client.get(receipt_path(request)), request)
+            verify(request, committed)
+    print("Reviewed delivery note matched after committed lost reply and restore;",
+          "compiled Chromium" if browser else "local HTTP")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--http-only", action="store_true")
+    run(browser=not parser.parse_args().http_only)

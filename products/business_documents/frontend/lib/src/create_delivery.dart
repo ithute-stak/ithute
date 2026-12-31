@@ -141,16 +141,12 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
       attempted = true;
       notice = null;
     });
-    const unknown = 'Save unconfirmed. Check saved documents or retry this same request.';
+    const unknown = 'Save unconfirmed. Check the saved note or retry this same request.';
     try {
       final result = await widget.save(request);
       if (!mounted) return;
-      final year = int.parse((request['issued'] as String).substring(0, 4));
       final reference = result['reference'] as String;
-      if (!identifiers.every((key) => request[key] == result[key]) ||
-          !uuid.hasMatch(result['id'] as String) ||
-          result['revision'] is! int || result['revision'] != 1 ||
-          !RegExp('^DLV-$year-[0-9]{6,}' + r'$').hasMatch(reference)) {
+      if (!receiptMatches(request, result)) {
         throw const FormatException();
       }
       clear();
@@ -163,6 +159,65 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
       };
     } catch (_) {
       notice = unknown;
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(pending == null ? start : warning);
+      }
+    }
+  }
+
+  bool receiptMatches(Map<String, dynamic> request, Map<String, dynamic> result) {
+    final year = int.parse((request['issued'] as String).substring(0, 4));
+    return identifiers.every((key) => request[key] == result[key]) &&
+        uuid.hasMatch(result['id'] as String) &&
+        result['revision'] is int && result['revision'] == 1 &&
+        RegExp('^DLV-$year-[0-9]{6,}' + r'$').hasMatch(result['reference'] as String);
+  }
+
+  bool detailsMatch(Map<String, dynamic> request, Map<String, dynamic> result) {
+    if (!['company', 'party', 'issued', 'detail'].every((key) => request[key] == result[key])) {
+      return false;
+    }
+    final expected = request['items'] as List;
+    final actual = result['items'] as List;
+    if (expected.length != actual.length) return false;
+    for (var i = 0; i < expected.length; i++) {
+      final row = actual[i] as Map;
+      if (row.length != 2 || row['description'] != expected[i]['description'] ||
+          row['quantity'] is! int || row['quantity'] != expected[i]['quantity']) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> checkSaved() async {
+    final request = pending;
+    if (busy || !attempted || request == null) return;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    try {
+      final result = await widget.read(['delivery-notes', 'receipt'],
+          {'request_id': request['request_id'] as String});
+      if (!mounted) return;
+      if (!receiptMatches(request, result) || !detailsMatch(request, result)) {
+        throw const FormatException();
+      }
+      final reference = result['reference'];
+      clear();
+      notice = 'Saved note $reference matches your reviewed details. Reload the document list to open it.';
+    } on ProductRejected catch (e) {
+      notice = switch (e.status) {
+        404 => 'No matching saved note is available. Check again or retry the same request.',
+        409 => 'The note has changed. Check the document list before creating another note.',
+        401 || 403 => 'Saved note is unavailable to this account.',
+        _ => 'Unable to check the saved note. Try checking again.',
+      };
+    } catch (_) {
+      notice = 'Unable to match the reviewed details. Check the document list.';
     } finally {
       if (mounted) {
         setState(() => busy = false);
@@ -256,6 +311,8 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
               if (!attempted)
                 TextButton(focusNode: editButton, onPressed: correct, child: const Text('Edit details')),
               FilledButton(onPressed: confirm, child: Text(attempted ? 'Retry same request' : 'Save delivery note')),
+              if (attempted)
+                OutlinedButton(onPressed: checkSaved, child: const Text('Check saved note')),
               if (attempted)
                 TextButton(onPressed: close, child: const Text('Close and check saved notes')),
             ]),

@@ -770,3 +770,14 @@ The fixture retains 512 unpublished synthetic records in each of two tenants, fo
 | On | 12.83 | 25.93 | 73.77 | 28.63 | 56.07 | 137.47 |
 
 None of the 1,000 measured requests exceeded two seconds. The initial security-off comparison (100 serial and 400 concurrent reads) peaked at 138.00 ms. No product table changed. The isolated loopback samples exclude sign-in timings, MFA enrolment, writes, browser rendering, TLS, external network and production volumes. Keep the historical performance deductions and repeat with representative workloads on a separately assessed environment. These results do not establish production capacity or ownership evidence.
+
+## Exact delivery receipt comparison
+
+Run `python -m scripts.independence.measure_delivery_receipt` and again with `--security` on a dedicated non-production runner. Each local sample retained 512 encrypted quantity-only notes across four owners in two tenants, with 100 serial reads and 400 reads on four concurrent signed-in clients. The product provider is disabled; a second owner in the same tenant receives 404 and another tenant receives 403. Independent logout is verified and all product tables remain unchanged during reads.
+
+| Optional local security | Serial p95 (ms) | Four-client p95 (ms) | Four-client max (ms) | Over 2 seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 17.99 | 66.93 | 189.76 | 0 |
+| On | 21.94 | 97.97 | 210.84 | 0 |
+
+These are 1,000 bounded synthetic receipt reads, not sustained write capacity, live customer load, an authentication timing sample or production throughput. Retain the earlier timing exceptions and independent performance acceptance gaps.

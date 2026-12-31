@@ -6,7 +6,7 @@ import time
 import unittest
 from datetime import date, datetime
 from unittest.mock import Mock, patch
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -82,6 +82,8 @@ class Workflows(unittest.TestCase):
                 rights.clear()
             if token == "writer":
                 rights.add("documents.write")
+            if token == "read-only":
+                token = "writer"
             return ProductSession(
                 "business_documents",
                 token,
@@ -184,6 +186,54 @@ class Workflows(unittest.TestCase):
         self.assertEqual(second["reference"], "DLV-2026-000002")
         self.worker.assert_not_called()
         self.assertEqual(self.service.reminders.transactional_mail.mock_calls, [])
+
+    def test_delivery_receipt_reads_exact_owner_and_never_reserves_a_number(self):
+        body = self.delivery()
+        path = "delivery-notes/receipt?request_id=" + body["request_id"]
+
+        def snapshot():
+            with self.sessions() as db:
+                return [list(db.execute(select(table))) for table in tables]
+
+        before = snapshot()
+        self.assertEqual(self.call(path).status_code, 404)
+        self.assertEqual(snapshot(), before)
+        saved = self.call("delivery-notes", body).json()
+        after = snapshot()
+        for token in ("writer", "read-only"):
+            response = self.call(path, token=token)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(response.json(), saved | body)
+        for token, code in (("other", 404), ("write-only", 403), ("inactive", 403)):
+            self.assertEqual(self.call(path, token=token).status_code, code)
+        self.assertEqual(self.call(path, tenant=uuid4()).status_code, 403)
+        self.assertEqual(self.call("delivery-notes/receipt?request_id=" + str(uuid4())).status_code, 404)
+        self.assertEqual(self.call("delivery-notes/receipt?request_id=00000000-0000-0000-0000-000000000000").status_code, 422)
+        self.assertEqual(snapshot(), after)
+        self.assertEqual(self.call("delivery-detail", dict(id=saved["id"], revision=1, detail="Changed")).status_code, 200)
+        changed = snapshot()
+        self.assertEqual(self.call(path).status_code, 409)
+        self.assertEqual(snapshot(), changed)
+        self.assertEqual(self.call("delivery-notes", self.delivery()).json()["reference"], "DLV-2026-000002")
+        self.worker.assert_not_called()
+        self.assertEqual(self.service.reminders.transactional_mail.mock_calls, [])
+
+    def test_delivery_receipt_rejects_nonstandard_initial_note(self):
+        body = self.delivery()
+        key = uuid5(UUID(body["owner_id"]), "delivery:" + UUID(body["request_id"]).hex)
+        document = {k: v for k, v in body.items() if k not in ("tenant_id", "owner_id", "request_id")}
+        with self.sessions() as db:
+            # A synthetic import preserves this ID but has additional content.
+            # The receipt must not present only a matching projection as proof.
+            self.service.store.save(db, UUID(body["owner_id"]), archive.Save(
+                data=dict(document, kind="delivery", reference="DLV-2026-000001", notes="Different history")
+            ), create_id=key)
+            before = [list(db.execute(select(table))) for table in tables]
+        self.assertEqual(self.call("delivery-notes/receipt?request_id=" + body["request_id"]).status_code, 409)
+        with self.sessions() as db:
+            self.assertEqual([list(db.execute(select(table))) for table in tables], before)
+        self.worker.assert_not_called()
 
     def test_delivery_requires_current_scope_and_nonfinancial_items(self):
         body = self.delivery()

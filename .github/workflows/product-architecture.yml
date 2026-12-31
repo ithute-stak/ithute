@@ -355,6 +355,7 @@ jobs:
           python -m scripts.independence.test_office_hosted_seed
           python -m scripts.independence.test_maildir_group_seed
           python -m scripts.independence.test_delivery_seed
+          python -m scripts.independence.test_delivery_owner_seed
           python -m scripts.independence.test_queue_recovery
           python -m scripts.independence.test_queue_session
           python -m scripts.independence.test_domain_order_seed
@@ -598,3 +599,17 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.mail_queue_browser
+
+      - name: Verify delivery note receipt after an unavailable reply in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/business_documents/engine ./products/business_documents/backend
+          (
+            cd products/business_documents/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.delivery_browser

@@ -33,11 +33,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester, ProductSave save, {bool denied = false}) async {
+  Future<void> open(WidgetTester tester, ProductSave save, {bool denied = false,
+      ProductRead? lookup}) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: Scaffold(
       body: SingleChildScrollView(child: createDeliveryPanel((path, query) async {
+        if (lookup != null && path.length == 2) return lookup(path, query);
         expect(path, ['delivery-notes']);
         expect(query, isEmpty);
         if (denied) throw const ProductRejected(403);
@@ -122,6 +124,66 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('saved note can be checked after a lost reply without another write', (tester) async {
+    final calls = <Map<String, dynamic>>[];
+    var reads = 0;
+    await open(tester, (request) async {
+      calls.add(request);
+      throw const ProductRejected(503);
+    }, lookup: (path, query) async {
+      expect(path, ['delivery-notes', 'receipt']);
+      expect(query, {'request_id': scope['request_id']});
+      reads++;
+      return {...receipt, ...calls.single};
+    });
+    await press(tester, 'Review delivery note');
+    await press(tester, 'Save delivery note');
+    expect(calls, hasLength(1));
+    await press(tester, 'Check saved note');
+    expect(reads, 1);
+    expect(calls, hasLength(1));
+    expect(find.textContaining('matches your reviewed details'), findsOneWidget);
+    expect(find.text('Retry same request'), findsNothing);
+    expect(find.text('New delivery note'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final field in ['missing', 'changed', 'denied', 'tenant_id', 'owner_id',
+      'request_id', 'revision', 'company', 'items', 'quantity']) {
+    testWidgets('receipt $field does not discard the original reviewed note', (tester) async {
+      final calls = <Map<String, dynamic>>[];
+      var reads = 0;
+      await open(tester, (request) async {
+        calls.add(request);
+        throw const ProductRejected(503);
+      }, lookup: (path, query) async {
+        expect(path, ['delivery-notes', 'receipt']);
+        expect(query, {'request_id': scope['request_id']});
+        final result = {...receipt, ...calls.single};
+        if (++reads > 1) return result;
+        if (field == 'missing') throw const ProductRejected(404);
+        if (field == 'changed') throw const ProductRejected(409);
+        if (field == 'denied') throw const ProductRejected(403);
+        if (field == 'quantity') {
+          return decodeIntegerObject(jsonEncode(result).replaceFirst('"quantity":3', '"quantity":3.0'));
+        }
+        return {...result, field: 'different'};
+      });
+      await press(tester, 'Review delivery note');
+      await press(tester, 'Save delivery note');
+      await press(tester, 'Check saved note');
+      expect(find.text('3 × Parcel'), findsOneWidget);
+      expect(find.text('Retry same request'), findsOneWidget);
+      expect(find.textContaining('matches your reviewed details'), findsNothing);
+      expect(calls, hasLength(1));
+      await press(tester, 'Check saved note');
+      expect(reads, 2);
+      expect(calls, hasLength(1));
+      expect(find.textContaining('matches your reviewed details'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('invalid date and quantity prevent review and cancel clears fields', (tester) async {
     await open(tester, (_) async => receipt);

@@ -11,7 +11,7 @@ class BusinessDocumentsApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ProductSessionView(
       product: 'business_documents',
-      integerResponses: {'delivery-notes'},
+      integerResponses: {'delivery-notes', 'delivery-notes/receipt'},
       title: 'Business Documents',
       editor: ProductEditor('document-detail', documentPanel),
       additionalEditors: [
