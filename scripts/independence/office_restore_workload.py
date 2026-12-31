@@ -9,7 +9,7 @@ import secrets
 from statistics import median
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Lock
 from time import perf_counter, time
 from uuid import uuid4
 
@@ -22,6 +22,9 @@ from sqlalchemy.orm import sessionmaker
 from ithute_office import create_app
 from ithute_office.cloud import KEEP, VersionStore, endpoints, register_versions
 from ithute_shared.login import ProductLogin, initialize
+
+from .office_revision_delta import verify_revision_delta
+from .reviewed_workload import ROUNDS, evidence, measure_batches, reader_indices
 
 ROOT = "/api/v1/office/documents/"
 KINDS = ("docx", "xlsx", "pptx")
@@ -51,7 +54,7 @@ def encrypted_rows(table, engine):
             table.c.owner, table.c.document, table.c.revision)))
 
 
-def exercise(source, restored, auth, restore):
+def exercise(source, restored, auth, restore, *, mixed=False, reverse=False, secured=False):
     """All engines are created by the two disposable entry points below."""
     cipher = Fernet(Fernet.generate_key())
     table = register_versions(MetaData())
@@ -60,8 +63,10 @@ def exercise(source, restored, auth, restore):
     subject = str(uuid4())
     owners = (secrets.token_hex(32), secrets.token_hex(32))
     bindings = {(tenant, subject): (ADDRESS, owners[i]) for i, tenant in enumerate(tenants)}
-    docs = [(kind, number, uuid4().hex) for kind in KINDS
-            for number in range(DOCUMENTS_PER_FORMAT)]
+    docs = ([(kind, number, uuid4().hex) for number in range(12) for kind in KINDS]
+            if mixed else [(kind, number, uuid4().hex) for kind in KINDS
+                           for number in range(DOCUMENTS_PER_FORMAT)])
+    assert not mixed or (auth is not None and len(docs) > ROUNDS)
     store = VersionStore(table, lambda value: cipher.encrypt(value.encode()).decode(),
                          lambda value: cipher.decrypt(value.encode()).decode())
     tokens = []
@@ -91,13 +96,19 @@ def exercise(source, restored, auth, restore):
                 frozenset({"office.documents"}), int(time()) + 1800)
     else:
         initialize(auth, "office")
-        login = ProductLogin("office", auth)
+        policy = None
+        if secured:
+            from ithute_shared.security import ProductSecurity, initialize as controls
+            controls(auth, "office")
+            policy = ProductSecurity("office", auth)
+        login = ProductLogin("office", auth, security=policy)
         for tenant in tenants:
             password = secrets.token_urlsafe(24)
             login.provision(tenant, subject, ADDRESS, ["office.documents"], password=password)
             tokens.append(login.local(tenant, ADDRESS, password)["token"])
 
     lost = []
+    lost_guard = Lock()
     def application(engine, lose=False):
         sessions = sessionmaker(engine)
         def session():
@@ -112,9 +123,13 @@ def exercise(source, restored, auth, restore):
             @app.middleware("http")
             async def unavailable(request, call_next):
                 response = await call_next(request)
-                if request.url.path == ROOT + "save" and response.status_code == 200 and not lost:
-                    lost.append(response.status_code)
-                    return JSONResponse({"detail": "Synthetic lost reply"}, status_code=503)
+                if request.url.path == ROOT + "save" and response.status_code == 200:
+                    with lost_guard:
+                        lose_this = (request.headers.get("x-fixture-lost-reply") == "1"
+                                     if mixed else not lost)
+                        if lose_this:
+                            lost.append(response.status_code)
+                            return JSONResponse({"detail": "Synthetic lost reply"}, status_code=503)
                 return response
         return app
 
@@ -166,6 +181,145 @@ def exercise(source, restored, auth, restore):
         assert encrypted_rows(table, restored) == before
 
         recovered = application(restored, lose=True)
+        if mixed:
+            # Each lane has a separate HTTP client. The initial two owner
+            # sessions deliberately share subject/address but not tenant.
+            # Reads use unchanged documents while saves rotate exactly one
+            # revision on different documents for each owner.
+            from httpx import Client
+            from ithute_shared.licensing import ProductLicenses, Subscription
+            from .measure_tenant_sessions import _loopback
+            expired_tenant, expired_subject = str(uuid4()), str(uuid4())
+            expired_owner = secrets.token_hex(32)
+            bindings[expired_tenant, expired_subject] = (ADDRESS, expired_owner)
+            expired_password = secrets.token_urlsafe(24)
+            login.provision(expired_tenant, expired_subject, ADDRESS, ["office.documents"],
+                            password=expired_password)
+            expired_token = login.local(expired_tenant, ADDRESS, expired_password)["token"]
+            now = int(time())
+            ProductLicenses(
+                "office", {"local": {"office": ["documents"]}},
+                [Subscription(t, "local", "active", 0, now + 1800) for t in tenants]
+                + [Subscription(expired_tenant, "local", "active", 0, now - 1)],
+                required={"office.documents": "documents"},
+            ).install(recovered)
+            with ExitStack() as stack:
+                origin = stack.enter_context(_loopback(recovered))
+                def signed(token=None):
+                    headers = {"Authorization": "Bearer " + token} if token else {}
+                    return stack.enter_context(Client(base_url=origin, headers=headers,
+                        trust_env=False, follow_redirects=False, timeout=15))
+                clients = [signed(tokens[i % 2]) for i in range(4)]
+                # Real signed-in account without the document permission.
+                denied_subject = str(uuid4())
+                denied_password = secrets.token_urlsafe(24)
+                login.provision(tenants[0], denied_subject, "denied@example.invalid",
+                                [], password=denied_password)
+                denied_token = login.local(tenants[0], "denied@example.invalid",
+                                           denied_password)["token"]
+                denied = signed(denied_token)
+                anonymous = signed()
+                expired = signed(expired_token)
+                try:
+                    expired_response = expired.post(ROOT + "save", json={
+                        **body(0, docs[0], 1), "scope": expired_owner})
+                    assert expired_response.status_code == 403
+                    assert expired_response.json()["detail"] == "Feature unavailable"
+                    assert expired_response.headers["cache-control"] == "no-store"
+                    assert denied.post(ROOT + "save", json=body(0, docs[0], KEEP + 1)).status_code == 403
+                    assert anonymous.post(ROOT + "history", json=fields(0, docs[0])).status_code == 401
+                    assert encrypted_rows(table, restored) == before
+
+                    def write(lane, index):
+                        doc, c = docs[index], clients[lane]
+                        request = body(lane, doc, KEEP + 1)
+                        started = perf_counter()
+                        assert exact_open(c, lane, doc, KEEP) == receipts[lane, doc, KEEP]
+                        saved = c.post(ROOT + "save", json=request,
+                                       headers={"x-fixture-lost-reply": "1"})
+                        assert saved.status_code == 503
+                        receipt = exact_open(c, lane, doc, KEEP + 1)
+                        history = c.post(ROOT + "history", json=fields(lane, doc))
+                        assert history.status_code == 200
+                        assert [r["revision"] for r in history.json()["items"]] == list(range(KEEP+1, 1, -1))
+                        assert [r["title"] for r in history.json()["items"]] == [
+                            body(lane, doc, rev)["title"] for rev in range(KEEP+1, 1, -1)]
+                        duration = (perf_counter() - started) * 1000
+                        assert c.post(ROOT + "save", json=request).status_code == 200
+                        assert exact_open(c, lane, doc, KEEP + 1) == receipt
+                        assert c.post(ROOT + "save", json={**request,
+                                      "title": "Conflicting synthetic edit"}).status_code == 409
+                        assert c.post(ROOT + "open", json=dict(**fields(lane, doc),
+                                                             revision=1)).status_code == 404
+                        assert c.post(ROOT + "save", json=body(1-lane, doc, KEEP+2)).status_code == 403
+                        return duration
+
+                    def read(lane, index):
+                        c = clients[lane + 2]
+                        durations = []
+                        for n in reader_indices(index, lane, len(docs)):
+                            doc = docs[n]
+                            revision = 1 + (index + n) % KEEP
+                            started = perf_counter()
+                            assert exact_open(c, lane, doc, revision) == receipts[lane, doc, revision]
+                            history = c.post(ROOT + "history", json=fields(lane, doc))
+                            assert history.status_code == 200
+                            entries = history.json()["items"]
+                            assert [r["revision"] for r in entries] == list(range(KEEP, 0, -1))
+                            assert [r["title"] for r in entries] == [
+                                body(lane, doc, rev)["title"] for rev in range(KEEP, 0, -1)]
+                            durations.append((perf_counter() - started) * 1000)
+                            assert c.post(ROOT + "open", json=dict(**fields(1-lane, doc),
+                                                                 revision=revision)).status_code == 403
+                        return durations
+
+                    writes, reads = measure_batches(write, read, reverse=reverse)
+                    assert len(lost) == 2 * ROUNDS and all(status == 200 for status in lost)
+                    expected = {(owners[lane], doc[2]): doc[0]
+                                for lane in (0, 1) for doc in docs[:ROUNDS]}
+                    changed = verify_revision_delta(before, encrypted_rows(table, restored),
+                                                    expected, keep=KEEP)
+                    assert len(changed) == 2 * ROUNDS
+                    # Inspect all new ciphertexts with the fixture-only key,
+                    # and independently re-open every retained version from
+                    # both owners, including all the untouched documents.
+                    for lane in (0, 1):
+                        c = clients[lane]
+                        for index, doc in enumerate(docs):
+                            first = 2 if index < ROUNDS else 1
+                            for rev in range(first, first + KEEP):
+                                actual = exact_open(c, lane, doc, rev)
+                                if rev <= KEEP:
+                                    assert actual == receipts[lane, doc, rev]
+                                else:
+                                    row = changed[owners[lane], doc[2], rev]
+                                    assert cipher.decrypt(row[-2].encode()).decode() == actual["title"]
+                                    assert json.loads(cipher.decrypt(row[-1].encode())) == actual["pages"]
+                        for kind in KINDS:
+                            library = c.post(ROOT + "list", json=dict(address=ADDRESS, kind=kind))
+                            assert library.status_code == 200
+                            assert {r["document"]: r["revision"] for r in library.json()["items"]} == {
+                                doc[2]: KEEP + (index < ROUNDS) for index, doc in enumerate(docs)
+                                if doc[0] == kind}
+                    assert encrypted_rows(table, source) == before
+                    assert clients[0].post("/api/v1/office/auth/logout").status_code == 200
+                    assert login.resolve(tokens[0]) is None
+                    assert clients[0].post(ROOT + "history", json=fields(0, docs[0])).status_code == 401
+                    assert exact_open(clients[1], 1, docs[-1], KEEP) == receipts[1, docs[-1], KEEP]
+                    assert clients[1].post("/api/v1/office/auth/logout").status_code == 200
+                    assert login.resolve(tokens[1]) is None
+                    assert clients[1].post(ROOT + "history", json=fields(1, docs[0])).status_code == 401
+                finally:
+                    login.logout(denied_token)
+                    login.logout(expired_token)
+            report = evidence(writes, reads, reverse=reverse, secured=secured)
+            report.update(product="office", owners=2, formats=len(KINDS), documents=2*len(docs),
+                          exact_retained_rows=len(before), lost_committed_replies=len(lost),
+                          reconciled_new_revisions=len(changed), replay_conflicts=2*ROUNDS,
+                          actual_loopback_http=True, expired_license_denial=True)
+            print(json.dumps(report), flush=True)
+            assert report["within_bounds"], "Office mixed restore workload exceeded declared bounds"
+            return
         orders = [(lane, doc, revision) for lane in (0, 1) for doc in docs
                   for revision in range(1, KEEP + 1)]
         timings = []
@@ -255,7 +409,11 @@ def main():
         raise RuntimeError("Assertions required")
     parser = argparse.ArgumentParser()
     parser.add_argument("--sqlite-fixture", action="store_true")
+    parser.add_argument("--mixed", action="store_true",
+                        help="Complete both write/read orders and security modes on disposable PostgreSQL")
     args = parser.parse_args()
+    if args.sqlite_fixture and args.mixed:
+        parser.error("Mixed acceptance requires native PostgreSQL login and storage")
     if args.sqlite_fixture:
         with TemporaryDirectory(prefix="office-restore-fixture-") as tmp:
             root = Path(tmp)
@@ -271,18 +429,22 @@ def main():
                     engine.dispose()
     else:
         from .rehearse import disposable
-        with disposable() as (fresh, pg):
-            source, restored, auth = (fresh("office_content_" + x)
-                    for x in ("source", "restore", "auth"))
-            def backup():
-                pg("pg_dump", "-Fc", "--table=imail_office_versions", "-f", "office-content.dump",
-                   "office_content_source")
-                pg("pg_restore", "-e", "-1", "-d", "office_content_restore", "office-content.dump")
-            try:
-                exercise(source, restored, auth, backup)
-            finally:
-                for engine in (source, restored, auth):
-                    engine.dispose()
+        configurations = [(secured, reverse) for secured in (False, True)
+                          for reverse in (False, True)] if args.mixed else [(False, False)]
+        for secured, reverse in configurations:
+            with disposable() as (fresh, pg):
+                source, restored, auth = (fresh("office_content_" + x)
+                        for x in ("source", "restore", "auth"))
+                def backup():
+                    pg("pg_dump", "-Fc", "--table=imail_office_versions", "-f", "office-content.dump",
+                       "office_content_source")
+                    pg("pg_restore", "-e", "-1", "-d", "office_content_restore", "office-content.dump")
+                try:
+                    exercise(source, restored, auth, backup, mixed=args.mixed,
+                             reverse=reverse, secured=secured)
+                finally:
+                    for engine in (source, restored, auth):
+                        engine.dispose()
 
 
 if __name__ == "__main__":

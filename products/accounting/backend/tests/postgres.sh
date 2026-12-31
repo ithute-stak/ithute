@@ -518,3 +518,7 @@ print("Accounting inventory rejected an unlisted grant and reconciled revocation
 assert read("recovery_tmp") == expected == read("books_tmp", clerk)
 print("Clerk statements, role and company isolation and both revocation boundaries passed")
 PY
+
+# Separate restored books: every former test and the original restore remain
+# untouched. Uses the same freshly-created disposable cluster and roles only.
+(cd ../../.. && python -m scripts.independence.accounting_mixed_restore)

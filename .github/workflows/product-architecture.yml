@@ -444,6 +444,13 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.office_restore_workload
 
+      - name: Reconcile mixed encrypted Office edits and reader workloads after restore
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_office_revision_delta
+          python -m scripts.independence.office_restore_workload --mixed
+
       - name: Compare reviewed role definitions and restored decisions in all product stores
         timeout-minutes: 12
         run: |
