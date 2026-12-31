@@ -13,6 +13,7 @@ class HostingApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'hosting',
       title: 'Hosting',
+      fontFamily: 'Roboto',
       integerResponses: {'databases', 'databases/cancel', 'databases/cancel/status',
         'databases/reservations', 'databases/reservations/receipt'},
       editor: ProductEditor('databases', cancelPanel,

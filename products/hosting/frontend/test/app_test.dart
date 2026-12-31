@@ -12,6 +12,7 @@ void main() {
     expect(find.text('Hosting'), findsOneWidget);
     final view = tester.widget<ProductSessionView>(find.byType(ProductSessionView));
     expect(view.integerResponses, containsAll(['databases', 'databases/cancel', 'databases/cancel/status']));
+    expect(view.fontFamily, 'Roboto');
   });
 
   testWidgets('reservation status never displays credentials or raw failures', (tester) async {

@@ -29,6 +29,7 @@ from ithute_shared.login import ProductLogin, initialize as initialize_login
 
 from .browser_controls import (
     enter_field, reply, require_visible_review, run_local, sign_in, sign_out,
+    track_compiled_fonts, verify_compiled_fonts,
 )
 from .measure_tenant_sessions import _loopback
 from .hosting_reservation_delta import reservation_delta
@@ -161,6 +162,7 @@ def fixture(source, restored, auth, pg, *, browser):
 
     instance = app(restored, lose=True)
     if browser:
+        verify_compiled_fonts(BUILD)
         instance.mount("/", StaticFiles(directory=BUILD, html=True))
     with _loopback(instance) as origin:
         # An active real product licence does not grant either missing role.
@@ -271,7 +273,9 @@ def fixture(source, restored, auth, pg, *, browser):
 def exercise(page, origin, tenant, password, login, verify, acting):
     path = f"{ROOT}/tenants/{tenant}/databases/reservations"
     page.set_viewport_size({"width": 360, "height": 1200})
+    fonts_loaded = track_compiled_fonts(page, origin)
     token = sign_in(page, origin, ROOT, tenant, password, login)
+    fonts_loaded()
 
     def button(label):
         return page.get_by_role("button", name=label, exact=True)
@@ -289,6 +293,7 @@ def exercise(page, origin, tenant, password, login, verify, acting):
     with page.expect_response(receipt_response) as preflight:
         button("Review new reservation").click()
     assert preflight.value.status == 404
+    fonts_loaded()
     require_visible_review(page, button("Confirm new reservation"), (
         "Check reservation details", "reviewed · postgresql · 512 MB",
     ))
@@ -306,6 +311,7 @@ def exercise(page, origin, tenant, password, login, verify, acting):
     require_visible_review(page, button("Clear reservation receipt"), (
         "Check reservation receipt", "Reservation receipt: reviewed · postgresql · 512 MB",
     ))
+    fonts_loaded()
     assert not button("Show one-time credential").count()
     assert not button("Confirm new reservation").count()
     sign_out(page, origin, ROOT, token, login)

@@ -144,17 +144,25 @@ def require_visible_review(page, anchor, labels):
                     pass
         for label in expected:
             aria = page.locator(f"[aria-label={json.dumps(label, ensure_ascii=False)}]")
-            locators = [aria]
-            if label in all_ax:
-                locators.append(page.get_by_text(label, exact=True))
+            # Static Flutter text can be the exact text of a real semantics
+            # element even when Chromium folds its name into a parent.
+            # Match only within the accessibility DOM, as well as an exact
+            # aria-label, never a partial string or an action-button proxy.
+            locators = [aria, page.locator("flt-semantics").get_by_text(
+                label, exact=True,
+            )]
             for locator in locators:
                 for index in range(locator.count()):
                     element = locator.nth(index)
                     box = element.bounding_box()
-                    if (box and element.is_visible() and intersects(
-                        box["x"], box["y"], box["x"] + box["width"],
-                        box["y"] + box["height"],
-                    )):
+                    if (box and element.is_visible()
+                            and element.evaluate(
+                                "e => !e.closest('[aria-hidden=true]')"
+                            )
+                            and intersects(
+                                box["x"], box["y"], box["x"] + box["width"],
+                                box["y"] + box["height"],
+                            )):
                         visible.add(label)
         return visible, all_ax
 
