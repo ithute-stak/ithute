@@ -724,3 +724,31 @@ Run `python -m scripts.independence.measure_tenant_sessions --loopback --backlog
 | mail_operations | 613.40 | 864.88 | 1354.87 |
 
 The separate [CI run](https://github.com/ithute-stak/ithute/actions/runs/52862860880) peaked at 541.26 ms over 1,400 in-process sign-ins, 331.35 ms for the short in-process run and 345.23 ms for the short reverse HTTP run. The short runs each covered 84 requests. These samples retain the earlier exceptions. The two-client HTTP test measures synthetic product login traffic on loopback. It excludes TLS, provider delays, browser rendering and business workflow load. A representative workload review is still required.
+
+## Concurrent operator reads during sign-in
+
+The four products with historical two-second flags now have a mixed workload. Use the shared backend with its security dependencies, the four product backends, PostgreSQL tools and Python 3.12. From the repository root run each command separately. The persistence job runs the last command. Each invocation creates fresh stores.
+
+```sh
+python -m scripts.independence.measure_mixed_sessions
+python -m scripts.independence.measure_mixed_sessions --reverse
+python -m scripts.independence.measure_mixed_sessions --security
+python -m scripts.independence.measure_mixed_sessions --security --reverse
+```
+
+Two tenants use the same synthetic username and subject with separate passwords. Two clients sign in at each barrier while two existing sessions request eight reads apiece. They read Hosting usage, Domains draft record lifetimes, Hardware inventory or the Mail Operations queue. Validate the returned tenant-specific data on each read. Verify 403 for foreign reads, 401 after each logout, and that disabling one account leaves the other tenant usable. The first 64 timed logins clear 8,192 expired sessions. Another 36 follow. With optional security enabled, check device ownership after every round, then require no devices and reconcile each actor’s password and logout events. No second factors are enrolled in this timing exercise.
+
+Local measurements use the product code at [2081192](https://github.com/ithute-stak/ithute/commit/2081192e9ed8af23ab88d3a72fe31edf7e11cf95). Each pair below shows forward and reverse runs, in milliseconds. Each individual run measures 100 logins and 800 reads for each product. It excludes session setup, denial checks and revocation.
+
+| Product | Security | Login p95 | Login max | Read p95 | Read max |
+| --- | --- | ---: | ---: | ---: | ---: |
+| hosting | off | 1176.80 / 1028.83 | 1319.73 / 1220.76 | 97.10 / 79.22 | 308.09 / 355.52 |
+| domains | off | 871.05 / 1116.97 | 1055.55 / 1559.18 | 74.98 / 98.53 | 243.06 / 302.70 |
+| hardware | off | 889.53 / 783.20 | 1236.50 / 897.03 | 71.62 / 47.88 | 223.76 / 251.74 |
+| mail_operations | off | 699.86 / 851.86 | 849.73 / 1209.37 | 40.07 / 44.34 | 219.95 / 178.21 |
+| hosting | on | 805.52 / 687.37 | 931.83 / 1286.54 | 52.56 / 50.70 | 173.47 / 220.09 |
+| domains | on | 859.22 / 723.01 | 1080.65 / 1047.58 | 67.32 / 62.73 | 297.87 / 263.69 |
+| hardware | on | 992.69 / 722.26 | 1138.93 / 1012.45 | 91.37 / 50.39 | 372.94 / 194.45 |
+| mail_operations | on | 778.42 / 798.39 | 1092.39 / 1111.00 | 55.01 / 64.81 | 263.70 / 241.89 |
+
+None of 1,600 logins or 12,800 measured reads exceeded two seconds. These loopback observations use small synthetic datasets, a simulated queue and no external network. They cannot establish production capacity or isolate the cost of optional security on a shared executor. Keep the earlier contention flags and repeat with representative data sizes and sustained mixed activity on a separately assessed test environment.

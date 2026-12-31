@@ -429,6 +429,12 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.measure_tenant_sessions --backlog
 
+      - name: Check signed-in business reads during paired logins and audited logout
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.measure_mixed_sessions --security --reverse
+
       - name: Verify isolated backend wheels and disposable HTTP sign-ins
         timeout-minutes: 8
         run: |
