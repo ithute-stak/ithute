@@ -53,6 +53,46 @@ void main() {
     }
   }
 
+  testWidgets('opening a narrow note focuses the issuer and Tab follows the input order', (tester) async {
+    final calls = <Map<String, dynamic>>[];
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: createDeliveryPanel((path, query) async {
+        expect(path, ['delivery-notes']);
+        expect(query, isEmpty);
+        return scope;
+      }, (request) async { calls.add(request); return receipt; })),
+    )));
+    await press(tester, 'New delivery note');
+    final entries = ['Fixture', 'Recipient', 'Warehouse', '2026-12-30', 'Parcel'];
+    for (final (index, value) in entries.indexed) {
+      if (index != 0) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      final field = tester.widget<EditableText>(find.byType(EditableText).at(index));
+      expect(field.focusNode.hasPrimaryFocus, isTrue, reason: 'Field $index');
+      expect(field.controller.text, isEmpty);
+      tester.testTextInput.enterText(value);
+      await tester.pumpAndSettle();
+      expect(field.controller.text, value);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    final quantity = tester.widget<EditableText>(find.byType(EditableText).at(5));
+    expect(quantity.focusNode.hasPrimaryFocus, isTrue);
+    expect(quantity.controller.text, '1');
+    await press(tester, 'Review delivery note');
+    expect(calls, isEmpty);
+    await press(tester, 'Save delivery note');
+    expect(calls.single, {
+      ...scope, 'issued': '2026-12-30', 'company': 'Fixture', 'party': 'Recipient',
+      'detail': 'Warehouse', 'items': [{'description': 'Parcel', 'quantity': 1}],
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('narrow multi-item review and correction before save', (tester) async {
     final calls = <Map<String, dynamic>>[];
     await open(tester, (request) async { calls.add(request); return receipt; });

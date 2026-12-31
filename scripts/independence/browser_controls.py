@@ -16,6 +16,11 @@ def activate(page, label):
 
 def enter_field(page, field, value, *, obscured):
     field.click()
+    type_focused_field(page, value, obscured=obscured)
+
+
+def type_focused_field(page, value, *, obscured=False):
+    """Type into the actual editing control after click or keyboard focus."""
     # The semantics node can be clickable one frame before Flutter
     # attaches its editing control. Wait for real focus, including
     # shadow roots, before typing. Never print the field or its value.
