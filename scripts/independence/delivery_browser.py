@@ -118,16 +118,16 @@ def run(browser=True):
             manifest = json.loads((BUILD / "assets/FontManifest.json").read_text())
             family = next(item for item in manifest if item["family"] == "Roboto")
             faces = {item["asset"] for item in family["fonts"]}
-            source = BUILD.parent.parent / "fonts"
+            font_source = BUILD.parent.parent / "fonts"
             font_names = ("Regular", "Medium", "Bold", "Italic")
             for name in font_names:
                 relative = f"fonts/Roboto-{name}.ttf"
                 assert relative in faces, "Missing compiled Roboto face"
                 compiled = BUILD / "assets" / relative
-                with compiled.open("rb") as actual, (source / f"Roboto-{name}.ttf").open("rb") as expected:
+                with compiled.open("rb") as actual, (font_source / f"Roboto-{name}.ttf").open("rb") as expected:
                     assert file_digest(actual, "sha256").digest() == file_digest(expected, "sha256").digest()
             assert (BUILD / "assets/fonts/Roboto_LICENSE.txt").read_bytes() == (
-                source / "Roboto_LICENSE.txt").read_bytes()
+                font_source / "Roboto_LICENSE.txt").read_bytes()
             app.mount("/", StaticFiles(directory=BUILD, html=True))
         origin = stack.enter_context(_loopback(app))
 
