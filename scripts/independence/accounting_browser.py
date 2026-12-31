@@ -26,8 +26,8 @@ from playwright.sync_api import sync_playwright
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.login.oidc import Identity
 from ithute_shared.login.storage import sessions
-from sqlalchemy import func, select
-from ithute_shared.security import ProductSecurity, initialize as controls
+from sqlalchemy import select
+from ithute_shared.security import ProductSecurity, devices, initialize as controls
 from scripts.regression import product_login as provider
 from .measure_workflows import accounting_fixture
 from .rehearse import disposable
@@ -161,7 +161,7 @@ def serve(engine):
                     sleep(0.03)
                 yield origin, issuer, str(tenant), lambda: security.enroll(
                     str(tenant), subject, "fixture"
-                ), seed
+                ), seed, login
             finally:
                 server.should_exit = True
                 worker.join(timeout=10)
@@ -180,11 +180,45 @@ def activate(page, label):
     return button.first
 
 
-def smoke(page, origin, tenant, enroll, seed, engine):
-    def session_count():
-        with engine.connect() as db:
-            return db.scalar(select(func.count()).select_from(sessions))
+def verify_challenge(login):
+    """One short-lived handoff, no authenticated session and no device."""
+    with login.engine.connect() as db:
+        handoff = db.execute(select(sessions)).one()
+        assert handoff.pending_until is not None
+        assert int(time()) < handoff.pending_until <= int(time()) + 60
+        assert not db.execute(
+            select(sessions.c.account).where(sessions.c.pending_until.is_(None))
+        ).first()
+        assert not db.execute(select(devices.c.id)).first()
+    assert login.resolve_digest(handoff.fingerprint) is None
+    return handoff.fingerprint
 
+
+def verify_session(login, tenant, pending):
+    """Only the rotated session can resolve after a code challenge."""
+    with login.engine.connect() as db:
+        active = db.execute(select(sessions)).one()
+        assert active.pending_until is None
+        device = db.execute(select(devices)).one()
+        assert device.account == active.account
+        assert device.fingerprint == active.fingerprint
+        assert device.method == "sso" and device.verified == int(pending is not None)
+    if pending is not None:
+        assert pending != active.fingerprint
+        assert login.resolve_digest(pending) is None
+    access = login.resolve_digest(active.fingerprint)
+    assert access is not None and access.tenant == tenant
+    return active.fingerprint
+
+
+def verify_logout(login, previous):
+    with login.engine.connect() as db:
+        assert not db.execute(select(sessions.c.account)).first()
+        assert not db.execute(select(devices.c.id)).first()
+    assert login.resolve_digest(previous) is None
+
+
+def smoke(page, origin, tenant, enroll, seed, login):
     def press(name):
         page.get_by_role("button", name=name, exact=True).click()
 
@@ -233,9 +267,11 @@ def smoke(page, origin, tenant, enroll, seed, engine):
                 press("Continue to Identity")
             assert methods.value.status == 200
         assert reply.value.status == (401 if secured else 200)
+        pending = None
         if secured:
             activate(page, "Verify code")
-            assert session_count() == 0
+            assert reply.value.json() == {"mfa_required": True}
+            pending = verify_challenge(login)
             remaining = 30 - time() % 30
             if remaining < 5:
                 sleep(remaining + 0.5)
@@ -248,7 +284,7 @@ def smoke(page, origin, tenant, enroll, seed, engine):
         page.locator("flt-semantics").filter(has_text=tenant).first.or_(
             page.locator('flt-semantics[aria-label*="' + tenant + '"]').first
         ).first.wait_for(state="attached")
-        assert session_count() == 1
+        previous = verify_session(login, tenant, pending)
         assert page.url == origin + "/"
         assert (
             page.evaluate("sessionStorage.getItem('ithute.accounting.pending-company')")
@@ -268,7 +304,7 @@ def smoke(page, origin, tenant, enroll, seed, engine):
         with page.expect_response(is_reply(AUTH + "/logout", "POST")) as logout:
             press("Sign out")
         assert logout.value.status == 200
-        assert session_count() == 0
+        verify_logout(login, previous)
         page.get_by_role("button", name="Sign in", exact=True).wait_for()
         print("Compiled Accounting browser redirect and logout passed", secured)
 
@@ -283,6 +319,7 @@ def run():
                 tenant,
                 enroll,
                 seed,
+                login,
             ), sync_playwright() as driver:
                 browser = driver.chromium.launch(
                     args=[
@@ -318,7 +355,7 @@ def run():
 
                     page.on("response", capture)
                     try:
-                        smoke(page, origin, tenant, enroll, seed, engine)
+                        smoke(page, origin, tenant, enroll, seed, login)
                         assert sequence.count((AUTH + "/methods", 200)) == 2
                         assert sequence.count((SSO + "/start", 303)) == 2
                         assert sequence.count((SSO + "/callback", 303)) == 2

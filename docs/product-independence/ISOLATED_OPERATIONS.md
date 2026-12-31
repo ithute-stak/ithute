@@ -801,6 +801,12 @@ The fixture binds a fresh ephemeral IPv4 loopback socket before starting the ser
 
 Start at the compiled company's sign-in page. Require the exposed Identity button and company field, return to the same tab, check the company displayed and reject a second finish request. Require an empty pending-company entry, no browser-stored Accounting token and zero remaining sessions after sign-out. Enrol the local test authenticator, repeat the redirect, require a challenge, then provide a current code and sign out again. Do not record browser storage, fixture codes, cookies or tokens. The test logs paths and response status codes only for the relevant requests.
 
+A 401 challenge must contain only the second-factor prompt. Inspect the disposable state in three stages.
+
+1. Require one short-lived pending handoff, zero active sessions and no device. Ask the product resolver to check the pending record and require refusal. Counting all rows as active would misclassify this state.
+2. Following successful verification, require one active session with a new fingerprint and one SSO device with the correct verification flag. The pending reference must still fail. Verify the selected company through the resolved session.
+3. After sign-out, require zero session and device records and refusal of the previous active session. Never include identifiers or credentials in the log.
+
 The HTTP-only transport rehearsal can verify redirects and cookies with a synthetic landing page but cannot verify the compiled app. Keep it separate from the browser result. A browser pass with the fixture would still leave live issuer verification and human accessibility review open.
 
 ## Retained role assignments across policies
