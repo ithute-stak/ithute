@@ -224,10 +224,15 @@ def fixture(source, restored, auth, pg, *, browser):
             assert snapshot(restored) == original
 
             # Real late transaction failure after request row insertion.
+            # The restored database deliberately retains an earlier create
+            # event in the same tenant. Reject only the new fixture reference,
+            # not that valid prior event, while validating existing rows.
+            rejected_id = UUID(sample["order_id"])
             with restored.begin() as db:
                 db.exec_driver_sql(
                     "ALTER TABLE domains.audit ADD CONSTRAINT fixture_reject_order "
-                    f"CHECK (action <> 'domain.order.create' OR tenant_id <> '{tenant}'::uuid)"
+                    f"CHECK (action <> 'domain.order.create' OR tenant_id <> '{tenant}'::uuid "
+                    f"OR resource <> '{rejected_id}'::uuid)"
                 )
             try:
                 with acting(origin, "operator") as client:

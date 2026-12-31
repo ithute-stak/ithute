@@ -1272,3 +1272,17 @@ Prepared a complete independent manual order request, immutable reference and ex
 
 
 - Exact ec56371 Hosting acceptance review: run 53036095829 all 16 workflow and 20 architecture jobs passed; standalone 164224719684, browser 164224012200 (real four offline fonts, exact visible review and receipt, 404→committed 503→GET 200, no repeat creation) and the actual restored data/rollback/concurrency/permissions fixture meet criteria 6 7→8 and 8 6→7. Hosting 122→124, 222 other cells unchanged; preserve earlier failure/skips. Domains and Mail Operations independent candidates require their own hosted native/compiled acceptance before review. No external acceptance or production actions.
+
+### Domains restored rollback acceptance correction
+
+Exact `15cf42ece73e51854effc5aa584518c316a7b3e5` architecture run 53039762945,
+frontend job 164236081260: the Domains wheel, compiled standalone web bundle and
+five comparator tests succeeded. The new PostgreSQL fixture reached its late
+audit failure setup but validated an overly broad CHECK against already
+restored same-tenant history. It therefore failed before any compiled domain
+order POST. Narrow the test's deliberately injected CHECK to the new synthetic
+order UUID, still validating all existing rows, preserving the actual late
+audit failure, exact 409 and absent receipt/full-table rollback assertions.
+Previous same-name terminal order and foreign history remain intact. No
+score change; rerun all required gates including previously skipped downstream
+compiled Mail Operations, Business Documents, Identity and Operations.
