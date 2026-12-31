@@ -139,6 +139,9 @@ class _QueueRequestPanelState extends State<QueueRequestPanel> {
           !const {'pending', 'approved', 'rejected'}.contains(status)) {
         throw const FormatException();
       }
+      // A confirmed pending request still needs a separate review. Keep its
+      // immutable identity available for the same read-only receipt workflow.
+      if (status == 'pending') outstanding = request;
       message = 'Review $status. No queue action was sent.';
     } on ProductRejected catch (e) {
       if (!const {403, 409}.contains(e.status)) outstanding = request;

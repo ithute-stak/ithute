@@ -584,3 +584,17 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.hosting_browser
+
+      - name: Verify Mail Operations pending review in isolated narrow Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/mail_operations/backend
+          (
+            cd products/mail_operations/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.mail_queue_browser

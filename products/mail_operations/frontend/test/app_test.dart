@@ -255,34 +255,38 @@ void main() {
     });
   }
 
-  testWidgets('requester checks the original review by keyboard without replay', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(320, 480));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    var writes = 0;
-    final reads = <List<String>>[];
-    await prepare(tester, (_) async {
-      writes++;
-      throw StateError('private transport detail');
-    }, lookup: (path, query) async {
-      reads.add(path);
-      if (reads.length == 1) return {...receipt, 'status': 'pending'};
-      return receipt;
+  for (final lost in [false, true]) {
+    testWidgets('requester checks the original review by keyboard without replay: lost reply $lost', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 480));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var writes = 0;
+      final reads = <List<String>>[];
+      await prepare(tester, (payload) async {
+        writes++;
+        if (lost) throw StateError('private transport detail');
+        return {...payload, 'status': 'pending', 'dispatched': false};
+      }, lookup: (path, query) async {
+        reads.add(path);
+        if (reads.length == 1) return {...receipt, 'status': 'pending'};
+        return receipt;
+      });
+      await press(tester, 'Request retry review');
+      await press(tester, 'Confirm request');
+      expect(find.textContaining('private transport'), findsNothing);
+      if (!lost) expect(find.textContaining('Review pending'), findsOneWidget);
+      expect(find.text('Check queue ID'), findsNothing);
+      for (var i = 0; i < 2; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(reads[i], ['queue', 'reviews', row['snapshot_id'], 'AB123', 'retry', 'receipt']);
+        expect(find.textContaining(i == 0 ? 'AB123 is pending' : 'AB123 is rejected'), findsOneWidget);
+      }
+      expect(find.text('Check saved request'), findsNothing);
+      expect(find.text('Check queue ID'), findsOneWidget);
+      expect(writes, 1);
+      expect(tester.takeException(), isNull);
     });
-    await press(tester, 'Request retry review');
-    await press(tester, 'Confirm request');
-    expect(find.textContaining('private transport'), findsNothing);
-    expect(find.text('Check queue ID'), findsNothing);
-    for (var i = 0; i < 2; i++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(reads[i], ['queue', 'reviews', row['snapshot_id'], 'AB123', 'retry', 'receipt']);
-      expect(find.textContaining(i == 0 ? 'AB123 is pending' : 'AB123 is rejected'), findsOneWidget);
-    }
-    expect(find.text('Check saved request'), findsNothing);
-    expect(find.text('Check queue ID'), findsOneWidget);
-    expect(writes, 1);
-    expect(tester.takeException(), isNull);
-  });
+  }
 
   testWidgets('receipt scope, dispatch and history conflicts cannot confirm a request', (tester) async {
     final wrong = [
