@@ -10,6 +10,8 @@ void main() {
     await tester.pumpWidget(const HostingApp());
     expect(find.text('Verify session'), findsOneWidget);
     expect(find.text('Hosting'), findsOneWidget);
+    final view = tester.widget<ProductSessionView>(find.byType(ProductSessionView));
+    expect(view.integerResponses, containsAll(['databases', 'databases/cancel', 'databases/cancel/status']));
   });
 
   testWidgets('reservation status never displays credentials or raw failures', (tester) async {
@@ -145,4 +147,60 @@ void main() {
       expect(calls, 1);
     });
   }
+
+  testWidgets('recover a lost cancellation reply without saving again', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var saves = 0;
+    final reads = <List<String>>[];
+    final queries = <Map<String, String>>[];
+    final expected = {
+      for (final field in ['id', 'tenant_id', 'project_id', 'node_id', 'database_name', 'engine', 'storage_mb'])
+        field: request[field],
+      'status': 'cancelled',
+    };
+    final results = <Map<String, dynamic>>[
+      {...expected, 'status': 'queued'},
+      {...expected, 'node_id': request['id']},
+      {...expected, 'tenant_id': request['id']},
+      {...expected, 'storage_mb': 512},
+      {...expected, 'username': 'private-fixture'},
+      expected,
+    ];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: cancelPanel((path, query) async {
+        reads.add(path);
+        if (path.length == 1) return {'items': [path.single == 'databases' ? request : {
+          'id': request['project_id'], 'node_id': request['node_id'], 'tenant_id': request['tenant_id'],
+        }]};
+        queries.add(query);
+        if (queries.length == 1) throw const ProductRejected(409);
+        return results.removeAt(0);
+      }, (fields) async {
+        saves++;
+        throw StateError('lost response');
+      }),
+    ))));
+    await tester.enterText(find.byType(TextField), request['id'] as String);
+    await press(tester, 'Review cancellation');
+    await press(tester, 'Confirm cancellation');
+    await press(tester, 'Check cancellation receipt');
+    expect(find.textContaining('independent review'), findsOneWidget);
+    await press(tester, 'Check cancellation receipt');
+    expect(find.textContaining('still queued'), findsOneWidget);
+    for (var i = 0; i < 4; i++) {
+      await press(tester, 'Check cancellation receipt');
+      expect(find.textContaining('did not match'), findsOneWidget);
+      expect(find.textContaining('private-fixture'), findsNothing);
+      expect(find.text('Confirm cancellation'), findsNothing);
+    }
+    await press(tester, 'Check cancellation receipt');
+    expect(find.textContaining('Both audit events match'), findsOneWidget);
+    expect(find.text('Check cancellation receipt'), findsNothing);
+    expect(reads.skip(2), everyElement(equals(['databases', 'cancel', 'status'])));
+    expect(queries, everyElement(equals({'id': request['id']})));
+    expect(queries, hasLength(7));
+    expect(saves, 1);
+    expect(tester.takeException(), isNull);
+  });
 }

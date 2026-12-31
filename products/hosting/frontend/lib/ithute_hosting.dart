@@ -12,6 +12,7 @@ class HostingApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'hosting',
       title: 'Hosting',
+      integerResponses: {'databases', 'databases/cancel', 'databases/cancel/status'},
       editor: ProductEditor('databases', cancelPanel,
         path: ['cancel'], permission: 'hosting.manage'),
       workspace: reservationPanel,

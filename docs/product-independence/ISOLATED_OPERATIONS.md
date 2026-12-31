@@ -649,11 +649,21 @@ From `products/domains/frontend` run `flutter test test/address_test.dart` and `
 
 ## Hosting cancellation after restore
 
+If the reply to **Confirm cancellation** is lost, stay in the same session and use **Check cancellation receipt**. The general reservation search can display the recorded state. The receipt also checks the original requester, current placement, creation evidence, cancellation event, quota amount and event times. It requires both `hosting.read` and `hosting.manage` with a current local licence. The lookup does not contact Billing or any provisioning agent.
+
+- A queued request still counts toward usage. Check again before acting. A receipt never resubmits the cancellation.
+- A cancelled result must match the original tenant, request ID, project, node, engine, name and size. Check the usage totals separately. The name stays reserved.
+- If history conflicts or the request has already been claimed, stop and reconcile independently. Editing the request ID or beginning another review discards the prior comparison. Never use another operator's session to confirm it.
+
+The tenant-relative GET route is `databases/cancel/status?id={request_id}`. The original POST contract is unchanged. The Flutter test exercises mismatched evidence, queued status and recovery without repeating a write. Run it in `products/hosting/frontend` with `flutter test test/app_test.dart` and `flutter test --platform chrome test/app_test.dart`.
+
 Run `python -m scripts.independence.test_hosting_cancellation` with the shared and Hosting backends installed and local PostgreSQL tools available. Run the [Hosting regressions](../../products/hosting/README.md#regression-checks) in a separate empty loopback database. Both exercises prohibit agent calls. The restore test uses a generated reservation, a constant test storage placeholder and a separate authentication database. It discards the creation response body. No real database is provisioned.
 
 Compare the complete Hosting schema with two disposable restores. On the first copy change only the synthetic creation actor. The original owner must receive a conflict, the second manager must not find the reservation, and the audit, usage and queued state must remain unchanged. Keep a conflicting restore isolated. Never edit its audit to force acceptance.
 
 Use the second, untouched copy for recovery. Verify disabled licensing, ineligible package and different manager denials. Cancel as the original requester and discard the response body. In a fresh client verify the same record, released database count and bytes, one creation and one cancellation event and a rejected replay. Sign out and confirm the old token cannot read the reservation. Compare the original and conflicting stores again. No placement or credential callback may run on either restore.
+
+Take a third disposable copy after cancellation and compare it with the committed snapshot. Four parallel receipt reads must match without calling the plan service. A second manager gets 404. Compare every product table before and after the reads. An inconsistent cancellation actor in the disposable copy must produce 409 without changing the copy.
 
 ## Queue request evidence
 

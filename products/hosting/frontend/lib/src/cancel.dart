@@ -18,6 +18,7 @@ class _CancelPanelState extends State<CancelPanel> {
   bool busy = false;
   String? message;
   Map<String, dynamic>? pending;
+  Map<String, dynamic>? unresolved;
 
   @override
   void dispose() {
@@ -26,7 +27,7 @@ class _CancelPanelState extends State<CancelPanel> {
   }
 
   void reset() {
-    pending = null;
+    pending = unresolved = null;
     message = null;
   }
 
@@ -71,11 +72,52 @@ class _CancelPanelState extends State<CancelPanel> {
             parent['tenant_id'] != row['tenant_id']) throw const FormatException();
       }
       pending = {
-        for (final key in ['id', 'project_id', 'node_id', 'database_name', 'engine', 'storage_mb'])
+        for (final key in ['id', 'tenant_id', 'project_id', 'node_id', 'database_name', 'engine', 'storage_mb'])
           key: row[key],
       };
     } catch (_) {
       message = 'Unable to verify this request. Check the ID and your access.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> checkReceipt() async {
+    final expected = unresolved;
+    if (busy || expected == null) return;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      final result = await widget.read(
+        ['databases', 'cancel', 'status'], {'id': expected['id'] as String},
+      );
+      if (!mounted) return;
+      if (result.length != expected.length + 1 ||
+          !expected.keys.every((k) => result.containsKey(k) && result[k] == expected[k]) ||
+          result['storage_mb'] is! int) {
+        throw const FormatException();
+      }
+      switch (result['status']) {
+        case 'cancelled':
+          unresolved = null;
+          message = 'Reservation cancelled. Both audit events match. The name stays reserved.';
+        case 'queued':
+          message = 'Request still queued. Check again before reviewing a new cancellation.';
+        default:
+          throw const FormatException();
+      }
+    } on ProductRejected catch (e) {
+      if (const {401, 402, 403, 404}.contains(e.status)) {
+        unresolved = null;
+        message = 'Cancellation history is unavailable to this account.';
+      } else {
+        message = e.status == 409 ? 'Reservation history needs independent review.'
+            : 'Receipt unavailable. Check again before retrying.';
+      }
+    } catch (_) {
+      message = 'Receipt did not match. Verify the original request before retrying.';
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -90,19 +132,24 @@ class _CancelPanelState extends State<CancelPanel> {
     });
     const uncertain = 'Cancellation unconfirmed. Check reservation status before retrying.';
     try {
-      final receipt = await widget.save(change);
+      final payload = Map<String, dynamic>.of(change)..remove('tenant_id');
+      final receipt = await widget.save(payload);
+      if (!mounted) return;
       if (receipt['status'] != 'cancelled' ||
+          !change.keys.every((k) => !receipt.containsKey(k) || receipt[k] == change[k]) ||
           !['id', 'database_name', 'storage_mb'].every((k) => receipt[k] == change[k])) {
         throw const FormatException();
       }
       message = 'Reservation cancelled. The name stays reserved for its history.';
     } on ProductRejected catch (e) {
+      if (!const {401, 402, 403, 404, 422}.contains(e.status)) unresolved = change;
       message = switch (e.status) {
         402 || 403 => 'Check your hosting package and management permission.',
         404 || 409 => 'Request unavailable or changed. Check reservation status.',
         _ => uncertain,
       };
     } catch (_) {
+      unresolved = change;
       message = uncertain;
     } finally {
       if (mounted) setState(() => busy = false);
@@ -129,8 +176,11 @@ class _CancelPanelState extends State<CancelPanel> {
           Text('Release ${row['storage_mb']} MB of quota? The history and name stay reserved.'),
           FilledButton(onPressed: confirm, child: const Text('Confirm cancellation')),
           TextButton(onPressed: () => setState(reset), child: const Text('Keep reservation')),
-        ] else
+        ] else ...[
+          if (unresolved != null)
+            FilledButton(onPressed: checkReceipt, child: const Text('Check cancellation receipt')),
           OutlinedButton(onPressed: review, child: const Text('Review cancellation')),
+        ],
         if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       ]),
     ),

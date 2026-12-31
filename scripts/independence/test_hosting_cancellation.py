@@ -1,5 +1,6 @@
 """Recover queued Hosting reservations without contacting a provisioning agent."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from secrets import token_urlsafe
@@ -32,10 +33,10 @@ def run():
     def unavailable(*args, **kwargs):
         raise AssertionError("Restore tried to allocate a resource")
 
-    def connect(engine, *, provision=False, active=True):
+    def connect(engine, *, provision=False, active=True, offline=False):
         service = Hosting(
             sessionmaker(engine),
-            lambda scope: plan,
+            unavailable if offline else lambda scope: plan,
             unavailable,
             (
                 (lambda **kwargs: Placement(tenant, node, "local", 1))
@@ -120,6 +121,8 @@ def run():
                     == review["storage_mb"] * 1024**2
                 )
 
+            receipt = cancel + "/status?id=" + review["id"]
+            expected = dict(review, tenant_id=str(tenant))
             before = snapshot(source)
             pg(
                 "pg_dump",
@@ -170,9 +173,11 @@ def run():
                     client.post(cancel, headers=other, json=review).status_code == 404
                 )
                 assert client.get(prefix + "/usage", headers=headers).json() == usage
+                assert client.get(receipt, headers=headers).status_code == 409
             assert conflict != before and snapshot(damaged) == conflict
 
             with connect(clean, active=False) as client:
+                assert client.get(receipt, headers=headers).status_code == 403
                 assert (
                     client.post(cancel, headers=headers, json=review).status_code == 403
                 )
@@ -185,8 +190,39 @@ def run():
                 assert client.post(cancel, json=review).status_code == 402
                 assert snapshot(clean) == before
                 plan = replace(plan, hosting_enabled=True)
+                assert client.get(receipt).json() == dict(expected, status="queued")
                 # Ignore the body. A fresh reader must reconcile status and quota.
                 assert client.post(cancel, json=review).status_code == 200
+            committed = snapshot(clean)
+            recovered = fresh("cancel_recovered")
+            try:
+                pg("pg_dump", "-Fc", "--schema=hosting", "-f", "saved.dump", "cancel_clean")
+                pg("pg_restore", "-e", "-1", "-d", "cancel_recovered", "saved.dump")
+                assert snapshot(recovered) == committed
+
+                def observe(_):
+                    with connect(recovered, offline=True) as reader:
+                        result = reader.get(receipt, headers=headers)
+                        assert result.status_code == 200
+                        assert "no-store" in result.headers["cache-control"]
+                        assert result.json() == dict(expected, status="cancelled")
+                        assert reader.get(receipt, headers=other).status_code == 404
+                        return True
+
+                with ThreadPoolExecutor(4) as readers:
+                    assert list(readers.map(observe, range(4))) == [True] * 4
+                assert snapshot(recovered) == committed
+                with sessionmaker(recovered).begin() as db:
+                    db.scalar(select(Audit).where(
+                        Audit.action == "hosting.database.cancelled"
+                    )).actor = reviewer
+                changed = snapshot(recovered)
+                with connect(recovered, offline=True) as reader:
+                    assert reader.get(receipt, headers=headers).status_code == 409
+                assert changed != committed and snapshot(recovered) == changed
+            finally:
+                recovered.dispose()
+
             with connect(clean) as client:
                 client.headers.update(headers)
                 (current,) = client.get(path).json()["items"]
@@ -200,6 +236,8 @@ def run():
                 assert client.post(cancel, json=review).status_code == 409
                 assert client.post(root + "/auth/logout").status_code == 200
                 assert client.get(path).status_code == 401
+                assert client.get(receipt).status_code == 401
+                assert snapshot(clean) == committed
 
             with sessionmaker(clean)() as db:
                 final = db.scalars(select(HostingDatabase)).one()
@@ -222,6 +260,7 @@ def run():
         finally:
             for engine in (source, clean, damaged, auth):
                 engine.dispose()
+    print("Four offline requester receipts matched after restore and refused audit drift")
     print(
         "Hosting restored cancellation, conflicting owner, quota, licence and replay passed"
     )

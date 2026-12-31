@@ -59,9 +59,9 @@ class HostingCases(TestCase):
         )
 
         async def verify(token):
-            if token not in {"reader", "owner", "second"}:
+            if token not in {"reader", "owner", "second", "manager_only"}:
                 return None
-            rights = {"hosting.read"}
+            rights = set() if token == "manager_only" else {"hosting.read"}
             if token != "reader":
                 rights.add("hosting.manage")
             tenant = self.other if token == "second" else self.first
@@ -353,6 +353,75 @@ class HostingCases(TestCase):
         unchanged()
         self.assertEqual(self.call("databases/cancel", change).status_code, 200)
         self.assertEqual(self.call("usage").json()["hosting_database_count"], 0)
+
+    def test_cancel_receipt_requires_owner_grants_history_and_no_external_plan(self):
+        from datetime import timedelta
+
+        result = self.call("databases", dict(engine="postgresql", name="waiting"))
+        self.assertEqual(result.status_code, 201)
+        row = self.call("databases").json()["items"][0]
+        change = {k: row[k] for k in (
+            "id", "node_id", "project_id", "engine", "database_name", "storage_mb"
+        )}
+        path = "databases/cancel/status?id=" + row["id"]
+        for token in ("reader", "manager_only"):
+            self.assertEqual(self.call(path, token=token).status_code, 403)
+        self.assertEqual(self.call(path, token="second", tenant=self.other).status_code, 404)
+        self.assertEqual(self.call(path, token="owner", tenant=self.other).status_code, 403)
+        for omitted in ("hosting.read", "hosting.manage"):
+            self.client.app.state.access.licenses = Mock(
+                permits=Mock(side_effect=lambda tenant, permission: permission != omitted)
+            )
+            self.assertEqual(self.call(path).status_code, 403)
+        self.client.app.state.access.licenses = None
+        expected = dict(change, tenant_id=str(self.first))
+        self.assertEqual(self.call(path).json(), dict(expected, status="queued"))
+        with self.sessions.begin() as db:
+            queued = db.scalars(select(HostingDatabase)).one()
+            queued.node_id = None
+        self.assertEqual(self.call(path).status_code, 409)
+        with self.sessions.begin() as db:
+            db.scalars(select(HostingDatabase)).one().node_id = self.node
+        self.assertEqual(self.call("databases/cancel", change).status_code, 200)
+        offline = Mock(side_effect=AssertionError("Receipt called provider"))
+        with TestClient(create_app(
+            verify=self.verify, service=replace(self.service, billing=offline),
+        )) as client:
+            for _ in range(2):
+                receipt = client.get(
+                    f"/api/v1/hosting/tenants/{self.first}/" + path,
+                    headers={"Authorization": "Bearer owner"},
+                )
+                self.assertEqual(receipt.status_code, 200)
+                self.assertIn("no-store", receipt.headers["cache-control"])
+                self.assertEqual(receipt.json(), dict(expected, status="cancelled"))
+        offline.assert_not_called()
+        original = self.user
+        self.user = uuid4()
+        self.assertEqual(self.call(path).status_code, 404)
+        self.user = original
+        event = select(Audit).where(Audit.action == "hosting.database.cancelled")
+        with self.sessions() as db:
+            recorded = db.scalars(event).one()
+            changes = [
+                ("actor", uuid4()), ("details", "{}"),
+                ("action", "hosting.database.ready"),
+                ("recorded_at", recorded.recorded_at + timedelta(seconds=1)),
+            ]
+        for field, value in changes:
+            with self.subTest(field=field):
+                with self.sessions.begin() as db:
+                    saved = db.scalars(event).one()
+                    key, previous = saved.id, getattr(saved, field)
+                    setattr(saved, field, value)
+                self.assertEqual(self.call(path).status_code, 409)
+                with self.sessions.begin() as db:
+                    setattr(db.get(Audit, key), field, previous)
+        self.assertEqual(self.call(path).json(), dict(expected, status="cancelled"))
+        with self.sessions.begin() as db:
+            self.assertEqual(len(db.scalars(select(Audit)).all()), 2)
+            db.delete(db.scalars(event).one())
+        self.assertEqual(self.call(path).status_code, 409)
 
     def test_cancel_unclaimed_request_only(self):
         request = dict(engine="postgresql", project_id=self.create(), name="pending")

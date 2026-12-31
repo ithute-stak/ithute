@@ -274,6 +274,43 @@ class Hosting:
         )
 
 
+def cancellation_status(db, tenant, actor, key):
+    """Read the requester's local evidence without calling a placement or plan service."""
+    row = db.scalar(
+        select(HostingDatabase)
+        .where(
+            HostingDatabase.tenant_id == tenant,
+            HostingDatabase.id == key,
+            HostingDatabase.created_by_user_id == actor.id,
+        )
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(404, "Unknown reservation")
+    if (
+        row.operation != "provision"
+        or row.node_id is None
+        or row.storage_mb <= 0
+        or row.status not in ("queued", "cancelled")
+        or row.claimed_at is not None
+        or row.internal_host is not None
+        or row.failure_message is not None
+    ):
+        raise HTTPException(409, "Reservation requires reconciliation")
+    _check_provision_history(db, row, outcome=None)
+    return {
+        "id": row.id,
+        "tenant_id": tenant,
+        "node_id": row.node_id,
+        "project_id": row.project_id,
+        "engine": row.engine,
+        "database_name": row.database_name,
+        "storage_mb": row.storage_mb,
+        "status": row.status,
+    }
+
+
 def cancel_reservation(db, tenant, actor, change):
     """Cancel a local, unclaimed initial request under the account and row locks."""
     row = db.scalar(
@@ -319,8 +356,9 @@ class ProvisionReceipt:
 def _check_provision_history(db, row, outcome):
     """Verify the creation audit and placement before releasing or consuming quota.
 
-    Cancellation has no provision outcome. It requires an unclaimed queued
-    reservation and exact current placement, including on older projects.
+    Cancellation has no provision outcome. A write requires an unclaimed queue
+    entry. A read can also verify both events after cancellation. Both require
+    exact current placement, including on older projects.
     """
     conflict = HTTPException(409, "Reservation history requires reconciliation")
     events = db.scalars(
@@ -400,7 +438,21 @@ def _check_provision_history(db, row, outcome):
             raise conflict
         return observed
     if outcome is None:
-        raise conflict
+        cancelled = [e for e in events if e.action == "hosting.database.cancelled"]
+        if (
+            row.status != "cancelled"
+            or len(events) != 2
+            or len(cancelled) != 1
+            or cancelled[0].actor != row.created_by_user_id
+            or row.completed_at is None
+            or not created[0].recorded_at <= row.completed_at <= observed
+            or cancelled[0].recorded_at != row.completed_at
+            or cancelled[0].details != json.dumps(
+                {"storage_mb": row.storage_mb, "engine": row.engine}, sort_keys=True
+            )
+        ):
+            raise conflict
+        return observed
     results = [
         event for event in events if event.action == "hosting.database." + outcome
     ]

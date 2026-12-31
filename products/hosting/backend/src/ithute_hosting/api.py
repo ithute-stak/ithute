@@ -8,7 +8,14 @@ from sqlalchemy import select
 from .databases import HostingDatabaseCreate, _db_out
 from .deployments import _validate_image_ref, _validate_source_commit
 from .projects import HostingProjectCreate, HostingProjectUpdate
-from .service import Actor, cancel_reservation, check_source, project, usage
+from .service import (
+    Actor,
+    cancel_reservation,
+    cancellation_status,
+    check_source,
+    project,
+    usage,
+)
 from .storage import Account, HostingDatabase
 
 
@@ -29,12 +36,20 @@ class DeploymentPreview(BaseModel):
 def install(app, access, service):
     prefix = "/api/v1/hosting/tenants/{tenant_id}"
 
-    def scoped(permission):
+    def scoped(permission, *, require_read=False):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
         ):
             response.headers["Cache-Control"] = "private, no-store"
+            if require_read and (
+                "hosting.read" not in grant.permissions
+                or (
+                    access.licenses is not None
+                    and not access.licenses.permits(grant.tenant, "hosting.read")
+                )
+            ):
+                raise HTTPException(403, "Hosting read access required")
             try:
                 tenant = UUID(grant.tenant)
                 actor = Actor(UUID(grant.subject))
@@ -94,6 +109,10 @@ def install(app, access, service):
         result = cancel_reservation(db, tenant, actor, payload)
         db.commit()
         return result
+
+    @app.get(prefix + "/databases/cancel/status")
+    def receipt(id: UUID, scope=scoped("hosting.manage", require_read=True)):
+        return cancellation_status(*scope, id)
 
     @app.get(prefix + "/databases")
     def databases(scope=read):
