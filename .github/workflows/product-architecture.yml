@@ -356,6 +356,12 @@ jobs:
           createdb -h 127.0.0.1 -U postgres platform_tmp
           python -I -m unittest discover -s products/imail/backend/tests -p test_persistence.py
 
+      - name: Restore and reconcile approved iMail queue batches under restricted roles
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.imail_batch_restore
+
       - name: Check independent authentication and account isolation
         env:
           PGPASSWORD: disposable

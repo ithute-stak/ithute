@@ -169,3 +169,40 @@ class RecoveryContent(unittest.TestCase):
             proof.digest,
             "a85d20ac3a21c2aa8dd864336bef08181e4e0be5ee5b8d04f31c7ffd71c36cad",
         )
+
+
+class ApprovalBatchShape(unittest.TestCase):
+    """No database is needed to reject malformed immutable review batches."""
+
+    def test_batch_scope_bounds_and_deterministic_order(self):
+        from dataclasses import replace
+        from datetime import UTC, datetime
+        from uuid import UUID
+        from ithute_imail.workers.content import ContentV1
+        from ithute_imail.workers.recovery import (
+            AcceptanceV1, DeliveryReviewV1, SenderV1, _approval_batch,
+        )
+
+        stamp = datetime(2027, 1, 1, tzinfo=UTC)
+        tenant, other = UUID(int=1), UUID(int=2)
+        sender = SenderV1(UUID(int=3), UUID(int=4), "fixture@example.invalid",
+                          stamp, stamp, stamp, None)
+
+        def approved(box, job):
+            return DeliveryReviewV1(
+                AcceptanceV1(tenant, UUID(int=box), None, UUID(int=job), stamp),
+                sender, ContentV1(UUID(int=job), "0" * 64, (1,)),
+            )
+
+        first, second, third = approved(10, 20), approved(10, 21), approved(11, 19)
+        self.assertEqual(_approval_batch(tenant, (third, second, first)), (first, second, third))
+        foreign = replace(second, receipt=replace(second.receipt, tenant=other))
+        bad_job = replace(first, content=replace(first.content, job=second.receipt.job))
+        for reviews in ((), [first], (first, first), (first, foreign), (bad_job,),
+                        tuple(approved(10, n) for n in range(100, 229))):
+            with self.subTest(size=len(reviews)), self.assertRaises(ValueError):
+                _approval_batch(tenant, reviews)
+        with self.assertRaises(ValueError):
+            _approval_batch(UUID(int=0), (first,))
+        with self.assertRaises(ValueError):
+            _approval_batch(tenant, (replace(first, receipt=replace(first.receipt, sent_at=stamp.replace(tzinfo=None))),))

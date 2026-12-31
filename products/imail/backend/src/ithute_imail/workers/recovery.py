@@ -314,8 +314,7 @@ def reconcile_reviewed_acceptance(
     return _reconcile(db, newer, receipt, authority, evidence, apply)
 
 
-def reconcile_approved_delivery(db, newer, review, authority, *, apply=False):
-    """Require independent sender, content and acceptance evidence on both sides."""
+def _approved(review):
     if (
         type(review) is not DeliveryReviewV1
         or type(review.content) is not ContentV1
@@ -325,16 +324,21 @@ def reconcile_approved_delivery(db, newer, review, authority, *, apply=False):
     ):
         raise ValueError("Complete delivery approval required")
     review.content.validate()
+    _acceptance(review.receipt)
+    return review
+
+
+def reconcile_approved_delivery(db, newer, review, authority, *, apply=False):
+    """Require independent sender, content and acceptance evidence on both sides."""
+    _approved(review)
     return _reconcile(
         db, newer, review.receipt, authority, review.content, apply, review.sender
     )
 
 
-def _reconcile(db, newer, receipt, authority, evidence, apply, sender=None):
+def _acceptance(receipt):
     if (
-        not db.in_transaction()
-        or type(apply) is not bool
-        or type(receipt) is not AcceptanceV1
+        type(receipt) is not AcceptanceV1
         or any(
             type(key) is not UUID or not key.int
             for key in (receipt.tenant, receipt.mailbox, receipt.job)
@@ -347,7 +351,17 @@ def _reconcile(db, newer, receipt, authority, evidence, apply, sender=None):
         or receipt.sent_at.utcoffset() is None
     ):
         raise ValueError("Explicit transaction and scoped acceptance required")
+
+
+def _transaction(db, apply):
+    if not db.in_transaction() or type(apply) is not bool:
+        raise ValueError("Explicit transaction and scoped acceptance required")
     _require_transaction(db.connection(), snapshot=False)
+
+
+def _reconcile(db, newer, receipt, authority, evidence, apply, sender=None):
+    _acceptance(receipt)
+    _transaction(db, apply)
     expected = ("sent", receipt.sent_at, False)
     with Session(newer) as source, source.begin():
         _require_transaction(source.connection(), snapshot=True)
@@ -357,35 +371,104 @@ def _reconcile(db, newer, receipt, authority, evidence, apply, sender=None):
         if state != expected:
             raise ValueError("Missing authoritative sent record")
     with db.begin_nested():
-        if db.scalar(text("SELECT current_database()")) == origin:
-            raise ValueError("Separately named frozen mail stores required")
-        # Block new write hooks until the caller finishes. Separate workers
-        # can still compete on the same job under its ordinary row lock.
-        db.execute(
-            text("LOCK TABLE ONLY public.scheduled_mail IN ROW EXCLUSIVE MODE NOWAIT")
+        _target(db, origin)
+        return _apply_approved(
+            db, receipt, authority, evidence, apply, sender, original, expected
         )
-        _require_queue_schema(db)
-        fields, state = _message(db, receipt, evidence, lock=True, sender=sender)
-        if fields != original:
-            raise ValueError("Message content or sender changed")
-        if state == expected:
-            return "matched"
-        if state not in (("queued", None, True), ("sending", None, True)):
-            raise ValueError("Conflicting local delivery state")
-        row = db.get(m.ScheduledMail, receipt.job, populate_existing=True)
-        owner = db.get(m.Mailbox, receipt.mailbox, populate_existing=True)
-        if not row.auth_secret_encrypted.startswith(authority.prefix):
-            raise ValueError("Missing local authority")
-        authority.verify(db, row, owner)
-        if not apply:
-            return "would_reconcile"
-        row.status = "sent"
-        row.sent_at = receipt.sent_at
-        row.auth_secret_encrypted = None
-        db.flush()
-        if _message(db, receipt, evidence, lock=True, sender=sender) != (
-            original,
-            expected,
-        ):
-            raise ValueError("Receipt reconciliation failed")
-        return "reconciled"
+
+
+def _target(db, origin):
+    if db.scalar(text("SELECT current_database()")) == origin:
+        raise ValueError("Separately named frozen mail stores required")
+    # Block new write hooks until the caller finishes. Separate workers
+    # can still compete on the same job under its ordinary row lock.
+    db.execute(
+        text("LOCK TABLE ONLY public.scheduled_mail IN ROW EXCLUSIVE MODE NOWAIT")
+    )
+    _require_queue_schema(db)
+
+
+def _apply_approved(db, receipt, authority, evidence, apply, sender, original, expected):
+    fields, state = _message(db, receipt, evidence, lock=True, sender=sender)
+    if fields != original:
+        raise ValueError("Message content or sender changed")
+    if state == expected:
+        return "matched"
+    if state not in (("queued", None, True), ("sending", None, True)):
+        raise ValueError("Conflicting local delivery state")
+    row = db.get(m.ScheduledMail, receipt.job, populate_existing=True)
+    owner = db.get(m.Mailbox, receipt.mailbox, populate_existing=True)
+    if not row.auth_secret_encrypted.startswith(authority.prefix):
+        raise ValueError("Missing local authority")
+    authority.verify(db, row, owner)
+    if not apply:
+        return "would_reconcile"
+    row.status = "sent"
+    row.sent_at = receipt.sent_at
+    row.auth_secret_encrypted = None
+    db.flush()
+    if _message(db, receipt, evidence, lock=True, sender=sender) != (
+        original,
+        expected,
+    ):
+        raise ValueError("Receipt reconciliation failed")
+    return "reconciled"
+
+
+def _approval_batch(tenant, approvals):
+    """Validate the bounded v1 batch before looking up any source records."""
+    if (type(tenant) is not UUID or not tenant.int
+            or type(approvals) is not tuple or not 1 <= len(approvals) <= 128):
+        raise ValueError("Bounded immutable tenant approvals required")
+    seen = set()
+    for item in approvals:
+        _approved(item)
+        receipt = item.receipt
+        if receipt.tenant != tenant or receipt.job in seen:
+            raise ValueError("Mixed tenant or duplicate delivery approval")
+        seen.add(receipt.job)
+    # All callers acquire mailbox and job row locks in the same order,
+    # independent of the order in which approved receipts were submitted.
+    return tuple(sorted(approvals, key=lambda item: (
+        item.receipt.mailbox.int,
+        item.receipt.job.int,
+    )))
+
+
+def reconcile_approved_deliveries(db, newer, tenant, approvals, authority, *, apply=False):
+    """Offline v1 batch; no dispatch, implicit commit or permission to restart.
+
+    Keep workers stopped and supply a separately frozen, independently approved
+    newer snapshot. Each receipt already binds sender, content and accepted time.
+    One read-only repeatable-read snapshot and one target savepoint cover the
+    entire explicitly approved batch. A late failure cannot leave earlier rows
+    updated even if the caller catches the error and commits its transaction.
+    Unlisted, uncertain jobs remain untouched; the counts are not a queue-wide
+    delivery claim. Input size is deliberately bounded; no contents are logged.
+    """
+    ordered = _approval_batch(tenant, approvals)
+    _transaction(db, apply)
+    # begin_nested() flushes pending ORM work. Never sweep unrelated caller
+    # changes into a recovery batch or let a failed batch conceal that flush.
+    if db.new or db.dirty or db.deleted:
+        raise ValueError("Clean recovery transaction required")
+    counts = {"matched": 0, "would_reconcile": 0, "reconciled": 0}
+    with db.begin_nested(), Session(newer) as source, source.begin():
+        _require_transaction(source.connection(), snapshot=True)
+        _require_queue_schema(source)
+        origin = source.scalar(text("SELECT current_database()"))
+        _target(db, origin)
+        for item in ordered:
+            receipt = item.receipt
+            expected = ("sent", receipt.sent_at, False)
+            original, state = _message(
+                source, receipt, item.content, lock=False, sender=item.sender
+            )
+            if state != expected:
+                raise ValueError("Missing authoritative sent record")
+            result = _apply_approved(
+                db, receipt, authority, item.content, apply, item.sender,
+                original, expected,
+            )
+            counts[result] += 1
+    return {key: count for key, count in counts.items() if count}
