@@ -486,6 +486,8 @@ On a frozen disposable restore run `products/accounting/backend/tests/postgres.s
 
 ## Verify a Customer Operations decision after an interrupted reply
 
+The reviewed GET, POST and status endpoints each require licensed read and owner access at request time. An identical replay by the recorded reviewer is idempotent. A second reviewer gets 409 even when submitting the same choice. A missing or contradictory application event blocks the reviewed path before a trial or notification is added. This check uses local records and cannot establish the historic authority of imported staff.
+
 Use **Check recorded decision** after an uncertain reply, conflicting review or plan outage. The panel compares the original tenant, applicant, company, submission time and plan with a fresh local read. The current account must be an independent reviewer with both `customer.read` and `platform.owner`, including their licence checks. The read never resubmits a decision or invokes the plan service.
 
 - A pending result can still change. Recheck or load the application before making a new decision. An approved result shows the recorded trial request duration. Verify actual subscription state separately.
@@ -845,3 +847,11 @@ Use only the disposable fixture and generated accounts. Install the standalone B
 The loopback server uses separate login and Billing stores. A synthetic licensed manager signs in, cancels one review and saves the next. The fixture replaces the first committed response with 503. It then takes the meter offline. **Check last decision** must read the matching receipt without another write or meter call. **Reload draft** must show no new choices. Confirm withdrawal, check the stored revision and sign out. Compare all Billing tables before and after. Only two rows of draft history may change. Never log request payloads, session tokens or review values.
 
 For keyboard review, open a second choice, press Escape and check that focus returns to the same choice. Reopen the confirmation. Focus starts on **Cancel**. Tab moves to the explicit save action. On an uncertain response, check the last decision before requesting another review. A delayed result must leave focus in another active panel. These automated checks leave manual assistive technology and device testing open.
+
+## Competing Customer Operations reviewers in Chromium
+
+Use a disposable workstation with local PostgreSQL tools, Flutter, Playwright Chromium, the shared and Customer Operations packages and the same isolated test dependencies as the other browser fixtures. In `products/customer_operations/frontend` run `flutter pub get` and `flutter build web --release --no-pub --no-web-resources-cdn`. From the repository root run `python -m scripts.independence.customer_browser`.
+
+For a keyboard check at 320 logical pixels, load the proposal and select **Approve** or **Reject**. Focus should start on **Cancel**. Escape should restore focus to the original choice. A confirmed request with an uncertain outcome should move focus to **Check recorded decision** without sending a second request. Confirm the operator can distinguish another reviewer’s approval from their own. Automated key events leave manual assistive technology testing open.
+
+The first reviewer signs in locally, opens the pending 21-day proposal, cancels, then opens it again. Another licensed reviewer approves first on loopback. The fixture then takes the simulated plan adapter offline. Confirm that the original window receives 409 and can check the decision without another write. A closed review shows only its status and tenant. Verify one trial, one notice, the applicant and actual reviewer on two events, unchanged product tables after the competing attempt and an invalid session after sign-out. If the history is inconsistent, stop and reconcile the original events independently. No external plan, delivery or account is required.

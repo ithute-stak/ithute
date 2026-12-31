@@ -13,7 +13,15 @@ from .storage import (
     ServiceIncidentImpact,
     ServiceIncidentStatus,
 )
-from .service import submit, application, decide, link, scoped_row, audit, reviewed_status
+from .service import (
+    submit,
+    application,
+    decide,
+    link,
+    scoped_row,
+    audit,
+    reviewed_status,
+)
 from .profiles import ProfileUpdate
 from .desk import CustomerDesk, _profile_out
 
@@ -155,37 +163,28 @@ def install(app, access, service):
     def decision(payload: Decision, scope=owner):
         return decide(service, scope, payload)
 
+    review_read = scoped("platform.owner", require_read=True, consistent=True)
+    review_write = scoped("platform.owner", True, require_read=True)
+
     @app.get(root + "/application/review")
-    def review(scope=read):
-        if not scope[2].is_platform_owner:
-            raise HTTPException(403, "Owner review required")
-        row = application(scope)
-        if row.applicant == scope[2].id:
-            raise HTTPException(403, "Independent reviewer required")
-        if row.status != "pending":
-            return {"status": row.status, "tenant_id": scope[1]}
+    def review(scope=review_read):
+        receipt = reviewed_status(scope)
+        if receipt["status"] != "pending":
+            return {"status": receipt["status"], "tenant_id": scope[1]}
+        receipt.pop("reviewed_by_me")
         try:
-            days = service.available(scope[1], row.plan_code)
+            receipt["trial_days"] = service.available(scope[1], receipt["plan_code"])
         except HTTPException as exc:
             if exc.status_code not in (409, 503):
                 raise
-            days = None
-        return dict(
-            status=row.status,
-            tenant_id=scope[1],
-            applicant=row.applicant,
-            company_name=row.company_name,
-            plan_code=row.plan_code,
-            created_at=row.created_at,
-            trial_days=days,
-        )
+        return receipt
 
     @app.get(root + "/application/review/status")
-    def review_status(scope=scoped("platform.owner", require_read=True, consistent=True)):
+    def review_status(scope=review_read):
         return reviewed_status(scope)
 
     @app.post(root + "/application/review")
-    def reviewed(payload: ReviewedDecision, scope=owner):
+    def reviewed(payload: ReviewedDecision, scope=review_write):
         result = decide(service, scope, payload, expected=payload)
         return dict(
             **result,

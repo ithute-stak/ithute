@@ -556,3 +556,17 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.billing_browser
+
+      - name: Verify Customer Operations conflicting approvals in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/customer_operations/backend
+          (
+            cd products/customer_operations/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.customer_browser

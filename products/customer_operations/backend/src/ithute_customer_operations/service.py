@@ -177,6 +177,11 @@ def decide(service, scope, payload, *, expected=None):
     row = application(scope)
     if row.applicant == actor.id:
         raise HTTPException(403, "Independent reviewer required")
+    if expected is not None:
+        # Validate the same receipt as the read path under the account write lock.
+        receipt = reviewed_status(scope)
+        if receipt["status"] != "pending" and not receipt["reviewed_by_me"]:
+            raise HTTPException(409, "Application already decided")
     if expected is not None and (
         tenant,
         row.applicant,

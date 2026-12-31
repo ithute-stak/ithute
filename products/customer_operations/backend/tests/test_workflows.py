@@ -8,7 +8,14 @@ from sqlalchemy.pool import StaticPool
 from ithute_shared import ProductSession
 from ithute_customer_operations import create_app
 from ithute_customer_operations.service import Customers, Plan, ProductReference
-from ithute_customer_operations.storage import Base, Account, TrialRequest, AuditLog
+from ithute_customer_operations.storage import (
+    Base,
+    Account,
+    TrialRequest,
+    AuditLog,
+    Notification,
+    Application,
+)
 
 
 class CustomerCases(TestCase):
@@ -48,7 +55,7 @@ class CustomerCases(TestCase):
             }:
                 return None
             tenant = self.other if token == "other" else self.tenant
-            actor = self.staff if token in {"owner", "other"} else user
+            actor = self.staff if token in {"owner", "other", "owner_only"} else user
             rights = {"customer.read"}
             if token == "alternate":
                 actor = self.alternate
@@ -334,6 +341,90 @@ class CustomerCases(TestCase):
             for row in db.scalars(event):
                 db.delete(row)
         self.assertEqual(self.c.get(status).status_code, 409)
+
+    def test_review_rechecks_licensed_access_on_read_write_and_retry(self):
+        from unittest.mock import Mock
+
+        self.login("applicant")
+        self.assertEqual(self.c.post(self.app, json=self.data).status_code, 201)
+        self.login("owner")
+        path = self.app + "/review"
+        decision = dict(self.c.get(path).json(), status="approved")
+        access = self.c.app.state.access
+
+        def denied():
+            self.assertEqual(self.c.get(path).status_code, 403)
+            self.assertEqual(self.c.post(path, json=decision).status_code, 403)
+            self.assertEqual(self.c.get(path + "/status").status_code, 403)
+
+        self.login("owner_only")
+        denied()
+        self.login("owner")
+        for permission in ("platform.owner", "customer.read"):
+            access.licenses = Mock(
+                permits=Mock(side_effect=lambda tenant, key: key != permission)
+            )
+            denied()
+        access.licenses = None
+        with self.sessions() as db:
+            self.assertEqual(db.get(Application, self.tenant).status, "pending")
+            self.assertIsNone(db.scalar(select(TrialRequest)))
+            self.assertEqual(len(db.scalars(select(AuditLog)).all()), 1)
+        self.assertEqual(self.c.post(path, json=decision).status_code, 200)
+        self.login("owner_only")
+        denied()
+
+    def test_review_refuses_inconsistent_history_before_writing_or_replaying(self):
+        self.login("applicant")
+        self.assertEqual(self.c.post(self.app, json=self.data).status_code, 201)
+        self.login("owner")
+        path = self.app + "/review"
+        decision = dict(self.c.get(path).json(), status="approved")
+        with self.sessions.begin() as db:
+            event = db.scalars(select(AuditLog)).one()
+            original = event.actor_user_id
+            event.actor_user_id = self.alternate
+        self.assertEqual(self.c.post(path, json=decision).status_code, 409)
+        self.assertEqual(self.c.get(path).status_code, 409)
+        with self.sessions.begin() as db:
+            self.assertEqual(db.get(Application, self.tenant).status, "pending")
+            self.assertIsNone(db.scalar(select(TrialRequest)))
+            db.scalars(select(AuditLog)).one().actor_user_id = original
+        self.assertEqual(self.c.post(path, json=decision).status_code, 200)
+        with self.sessions.begin() as db:
+            event = db.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "customer.application.approved"
+                )
+            ).one()
+            event.actor_user_id = self.alternate
+        self.assertEqual(self.c.post(path, json=decision).status_code, 409)
+        self.assertEqual(self.c.get(path).status_code, 409)
+
+    def test_only_recorded_reviewer_can_replay_rejection(self):
+        self.login("applicant")
+        self.assertEqual(self.c.post(self.app, json=self.data).status_code, 201)
+        self.login("owner")
+        path = self.app + "/review"
+        decision = dict(
+            self.c.get(path).json(),
+            status="rejected",
+            trial_days=None,
+            reason="Synthetic reason",
+        )
+        for _ in range(2):
+            self.assertEqual(self.c.post(path, json=decision).status_code, 200)
+        self.login("alternate")
+        denied = self.c.post(path, json=decision)
+        self.assertEqual(denied.status_code, 409)
+        self.assertNotIn(decision["reason"], denied.text)
+        self.assertFalse(self.c.get(path + "/status").json()["reviewed_by_me"])
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(TrialRequest)))
+            self.assertEqual(db.get(Application, self.tenant).reviewer, self.staff)
+            self.assertEqual(len(db.scalars(select(AuditLog)).all()), 2)
+            notice = db.scalars(select(Notification)).one()
+            self.assertEqual(notice.title, "Application reviewed")
 
     def test_reviewed_terms_and_owner_match(self):
         self.login("applicant")

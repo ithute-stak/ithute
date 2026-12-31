@@ -126,12 +126,22 @@ def fixture(product, engine, tenant, other, subject):
             )
             permissions = ["platform.owner", "customer.read"]
             for org in (tenant, other):
+                applicant = uuid4()
                 db.add(
                     m.Application(
                         tenant_id=org,
-                        applicant=uuid4(),
+                        applicant=applicant,
                         company_name=str(org),
                         plan_code="test",
+                    )
+                )
+                db.add(
+                    m.AuditLog(
+                        tenant_id=org,
+                        actor_user_id=applicant,
+                        action="customer.application.create",
+                        resource_type="application",
+                        resource_id=str(org),
                     )
                 )
         elif product == "hardware":

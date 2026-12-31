@@ -35,6 +35,8 @@ def run():
     with sessions.begin() as db:
         db.add_all(Account(tenant_id=t) for t in (tenant, other))
 
+    alternate = uuid4()
+
     async def verify(token):
         staff = token not in ("customer", "second_customer")
         rights = (
@@ -44,8 +46,10 @@ def run():
         )
         return ProductSession(
             "customer_operations",
-            str(owner if staff else user),
-            str(other if token in ("other", "second_customer") else tenant),
+            str(alternate if token == "alternate" else owner if staff else user),
+            str(
+                other if token in ("other", "second_customer", "alternate") else tenant
+            ),
             frozenset(rights),
             int(time.time()) + 120,
         )
@@ -172,6 +176,19 @@ def run():
         assert race(lambda i: client.post(review, json=decision)) == [200, 200]
         assert client.get(review).json()["status"] == "approved"
         offline = True
+
+        def replay(index):
+            actor = "other" if index == 0 else "alternate"
+            return client.post(
+                review, json=decision, headers={"Authorization": "Bearer " + actor}
+            )
+
+        assert race(replay) == [200, 409]
+        assert replay(0).status_code == 200
+        assert replay(1).status_code == 409
+        assert client.get(
+            review + "/status", headers={"Authorization": "Bearer alternate"}
+        ).json() == dict(decision, reviewed_by_me=False)
         for _ in range(2):
             observed = client.get(review + "/status")
             assert (

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:ithute_customer_operations/src/review.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,10 +95,27 @@ void main() {
       await press(tester, 'Approve');
       await press(tester, 'Confirm approval');
       expect(find.textContaining(hint), findsOneWidget);
+      if (writes == 2) {
+        expect(find.textContaining('Check the recorded decision before retrying'), findsOneWidget);
+      }
       expect(find.text('Check recorded decision'), findsOneWidget);
       expect(find.text('Confirm approval'), findsNothing);
     }
     expect(writes, 3);
+  });
+
+  testWidgets('inconsistent history needs a separate review before any action', (tester) async {
+    var writes = 0;
+    await tester.pumpWidget(panel((_, query) async => throw const ProductRejected(409),
+        (payload) async {
+          writes++;
+          return payload;
+        }));
+    await press(tester, 'Load application');
+    expect(find.text('Application history needs independent review.'), findsOneWidget);
+    expect(find.text('Approve'), findsNothing);
+    expect(find.text('Reject'), findsNothing);
+    expect(writes, 0);
   });
 
   testWidgets('closed and malformed applications never offer a decision', (tester) async {
@@ -206,5 +224,49 @@ void main() {
     expect(find.text('Check recorded decision'), findsNothing);
     expect(find.text('Confirm rejection'), findsNothing);
     expect(writes, 1);
+  });
+
+  testWidgets('keyboard cancels either choice and checks a competing approval', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var writes = 0;
+    await tester.pumpWidget(panel((path, query) async {
+      if (path.last == 'review') return row;
+      expect(path, ['application', 'review', 'status']);
+      return {...row, 'status': 'approved', 'reviewed_by_me': false};
+    }, (payload) async {
+      writes++;
+      throw const ProductRejected(409);
+    }));
+
+    Future<void> key(LogicalKeyboardKey value) async {
+      await tester.sendKeyEvent(value);
+      await tester.pumpAndSettle();
+    }
+
+    await key(LogicalKeyboardKey.tab);
+    await key(LogicalKeyboardKey.enter);
+    for (final label in ['Approve', 'Reject']) {
+      if (label == 'Reject') await key(LogicalKeyboardKey.tab);
+      await key(LogicalKeyboardKey.enter);
+      final cancel = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Cancel'));
+      expect(cancel.focusNode!.hasPrimaryFocus, isTrue);
+      await key(LogicalKeyboardKey.escape);
+      final choice = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, label));
+      expect(choice.focusNode!.hasPrimaryFocus, isTrue);
+      expect(writes, 0);
+    }
+    await press(tester, 'Approve');
+    await key(LogicalKeyboardKey.tab);
+    await key(LogicalKeyboardKey.enter);
+    final check = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Check recorded decision'),
+    );
+    expect(check.focusNode!.hasPrimaryFocus, isTrue);
+    await key(LogicalKeyboardKey.enter);
+    expect(find.textContaining('Another reviewer approved'), findsOneWidget);
+    expect(find.text('Confirm approval'), findsNothing);
+    expect(writes, 1);
+    expect(tester.takeException(), isNull);
   });
 }

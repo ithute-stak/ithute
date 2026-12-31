@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 Widget reviewApplication(ProductRead read, ProductSave save) =>
@@ -15,6 +16,11 @@ class ApplicationReview extends StatefulWidget {
 
 class _ApplicationReviewState extends State<ApplicationReview> {
   final reason = TextEditingController();
+  final approveFocus = FocusNode();
+  final rejectFocus = FocusNode();
+  final cancelFocus = FocusNode();
+  final checkFocus = FocusNode();
+  final loadFocus = FocusNode();
   Map<String, dynamic>? application;
   // Keep only the comparison fields for this signed-in review. In particular,
   // discard the rejection text and do not retain a replayable decision.
@@ -25,8 +31,42 @@ class _ApplicationReviewState extends State<ApplicationReview> {
 
   @override
   void dispose() {
+    approveFocus.dispose();
+    rejectFocus.dispose();
+    cancelFocus.dispose();
+    checkFocus.dispose();
+    loadFocus.dispose();
     reason.dispose();
     super.dispose();
+  }
+
+  void focusAfterLayout(FocusNode target) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || target.context?.mounted != true) return;
+      final active = FocusManager.instance.primaryFocus;
+      if (active != null && active is! FocusScopeNode && active.context?.mounted == true &&
+          active.context?.findAncestorStateOfType<_ApplicationReviewState>() != this) {
+        return;
+      }
+      target.requestFocus();
+      Scrollable.ensureVisible(target.context!, alignment: 0.5);
+    });
+  }
+
+  void choose(String status) {
+    if (busy || choice != null || application == null) return;
+    setState(() => choice = status);
+    focusAfterLayout(cancelFocus);
+  }
+
+  void cancel() {
+    if (busy || choice == null) return;
+    final target = choice == 'approved' ? approveFocus : rejectFocus;
+    setState(() {
+      reason.clear();
+      choice = feedback = null;
+    });
+    focusAfterLayout(target);
   }
 
   void start() {
@@ -42,6 +82,7 @@ class _ApplicationReviewState extends State<ApplicationReview> {
     setState(start);
     try {
       final row = await widget.read(['application', 'review'], {});
+      if (!mounted) return;
       final status = row['status'];
       if (status == 'approved' || status == 'rejected') {
         feedback = 'Application already $status.';
@@ -66,12 +107,18 @@ class _ApplicationReviewState extends State<ApplicationReview> {
       feedback = switch (e.status) {
         403 => 'A separate authorised reviewer is required.',
         404 => 'No application found for this organisation.',
+        409 => 'Application history needs independent review.',
         _ => 'Review unavailable. Try again later.',
       };
     } catch (_) {
       feedback = 'Review unavailable. Try again later.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        if (application != null) {
+          focusAfterLayout(application!['trial_days'] == null ? rejectFocus : approveFocus);
+        }
+      }
     }
   }
 
@@ -120,7 +167,10 @@ class _ApplicationReviewState extends State<ApplicationReview> {
     } catch (_) {
       if (mounted) feedback = failure;
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(unresolved == null ? loadFocus : checkFocus);
+      }
     }
   }
 
@@ -155,7 +205,7 @@ class _ApplicationReviewState extends State<ApplicationReview> {
         422 => 'Reload the application and check the decision details.',
         403 => 'A separate authorised reviewer is required.',
         409 => 'Application or plan changed. Check the decision or reload to review the latest terms.',
-        503 => 'The plan service is unavailable. Reload later.',
+        503 => 'The service is unavailable. Check the recorded decision before retrying.',
         _ => unknown,
       };
     } catch (_) {
@@ -171,6 +221,7 @@ class _ApplicationReviewState extends State<ApplicationReview> {
             };
           }
         });
+        focusAfterLayout(unresolved == null ? loadFocus : checkFocus);
       }
     }
   }
@@ -187,29 +238,32 @@ class _ApplicationReviewState extends State<ApplicationReview> {
       if (choice == null)
         Wrap(spacing: 8, children: [
           OutlinedButton(
-            onPressed: days == null ? null : () => setState(() => choice = 'approved'),
+            focusNode: approveFocus,
+            onPressed: days == null ? null : () => choose('approved'),
             child: const Text('Approve'),
           ),
           OutlinedButton(
-            onPressed: () => setState(() => choice = 'rejected'),
+            focusNode: rejectFocus,
+            onPressed: () => choose('rejected'),
             child: const Text('Reject'),
           ),
         ])
-      else ...[
-        if (choice == 'rejected')
-          TextField(
-            controller: reason, maxLength: 500, maxLines: 3,
-            decoration: const InputDecoration(labelText: 'Reason for rejection'),
-          ),
-        FilledButton(
-          onPressed: confirm,
-          child: Text(choice == 'approved' ? 'Confirm approval' : 'Confirm rejection'),
+      else
+        CallbackShortcuts(
+          bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancel},
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextButton(focusNode: cancelFocus, onPressed: cancel, child: const Text('Cancel')),
+            if (choice == 'rejected')
+              TextField(
+                controller: reason, maxLength: 500, maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Reason for rejection'),
+              ),
+            FilledButton(
+              onPressed: confirm,
+              child: Text(choice == 'approved' ? 'Confirm approval' : 'Confirm rejection'),
+            ),
+          ]),
         ),
-        TextButton(onPressed: () => setState(() {
-          reason.clear();
-          choice = feedback = null;
-        }), child: const Text('Cancel')),
-      ],
     ]);
   }
 
@@ -223,8 +277,8 @@ class _ApplicationReviewState extends State<ApplicationReview> {
           const LinearProgressIndicator(semanticsLabel: 'Checking application')
         else if (choice == null) ...[
           if (unresolved != null)
-            FilledButton(onPressed: checkDecision, child: const Text('Check recorded decision')),
-          OutlinedButton(onPressed: load, child: const Text('Load application')),
+            FilledButton(focusNode: checkFocus, onPressed: checkDecision, child: const Text('Check recorded decision')),
+          OutlinedButton(focusNode: loadFocus, onPressed: load, child: const Text('Load application')),
         ],
         if (feedback != null) Semantics(liveRegion: true, child: Text(feedback!)),
         if (application != null) details(application!),
