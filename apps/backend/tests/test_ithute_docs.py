@@ -903,6 +903,7 @@ def test_automatic_reminder_delivery_and_balance(monkeypatch):
 
 
 def test_monthly_employee_payslips(monkeypatch):
+    from datetime import datetime
     from uuid import uuid4, UUID
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
@@ -915,7 +916,8 @@ def test_monthly_employee_payslips(monkeypatch):
     app = FastAPI()
     app.include_router(webmail.router)
     client = TestClient(app)
-    box, other = uuid4(), uuid4()
+    # This synthetic mailbox yields an employee UUID containing the salary's digits.
+    box, other = UUID("00000000-0000-0000-0000-000000003968"), uuid4()
     monkeypatch.setattr(webmail, "_scoped_credentials", lambda *a: ("staff@example.org", ""))
     monkeypatch.setattr(store, "owner", lambda *a: box)
     smtp = Mock(side_effect=AssertionError)
@@ -931,7 +933,19 @@ def test_monthly_employee_payslips(monkeypatch):
     profile = client.post(archive, json=dict(data=employee)).json()
     assert client.post(archive, json=dict(data=dict(employee, number="e-1"))).status_code == 409
     assert client.post(archive, json=dict(data=dict(employee, email="bad", number="E2"))).status_code == 422
-    assert "6000" not in client.get(archive, params=dict(category="employee")).text
+    listing = client.get(archive, params=dict(category="employee"))
+    assert listing.status_code == 200
+    # The full serialized response may contain salary digits in an opaque ID.
+    # Require the exact public metadata shape and values instead: no salary,
+    # payload, email, position or other employee fields can enter the listing.
+    listed = listing.json()
+    assert set(listed) == {"more", "items"} and listed["more"] is False
+    (row,) = listed["items"]
+    assert set(row) == {"id", "revision", "updated", "caption"}
+    assert row["id"] == profile["id"] == "0298f011-e6b7-5be2-bc43-b88d6000179e"
+    assert row["revision"] == 1 and row["caption"] == "E-1 · Employee One"
+    assert isinstance(row["updated"], str)
+    datetime.fromisoformat(row["updated"])
     request = dict(employee_id=profile["id"], revision=1, month="2026-12", salary="6000.00",
                    adjustments=[dict(description="Bonus", price="200.00"),
                                 dict(description="Insurance", price="100.00", deduction=True)])

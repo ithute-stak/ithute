@@ -6,8 +6,10 @@ import time
 import unittest
 from datetime import date, datetime
 from unittest.mock import Mock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -106,6 +108,40 @@ class Workflows(unittest.TestCase):
             json=body,
             headers={"Authorization": "Bearer " + token},
         )
+
+    def test_employee_list_only_exposes_public_metadata_even_when_id_matches_salary(self):
+        # A deterministic synthetic owner creates an employee ID containing 6000.
+        # This is not a payroll field, and must not cause a false-positive privacy failure.
+        owner_id = UUID("00000000-0000-0000-0000-000000003968")
+        with self.sessions.begin() as db:
+            db.add(Owner(id=owner_id, subject="payroll-test", tenant_id=self.tenant,
+                         address="payroll@example.invalid", status="active"))
+        with self.sessions() as db:
+            other = db.scalar(select(Owner.id).where(Owner.subject == "other"))
+            store = self.service.store
+            saved = jsonable_encoder(store.save(db, owner_id, archive.Save(data=dict(
+                category="employee", number="E-1", company="Example", name="Employee One",
+                email="employee@example.org", position="Manager", salary="6000.00",
+            ))))
+            result = jsonable_encoder(store.listing(db, owner_id, "employee", 0))
+            self.assertEqual(set(result), {"more", "items"})
+            self.assertIs(result["more"], False)
+            (row,) = result["items"]
+            self.assertEqual(set(row), {"id", "revision", "updated", "caption"})
+            self.assertEqual(row["id"], saved["id"])
+            self.assertEqual(row["id"], "0298f011-e6b7-5be2-bc43-b88d6000179e")
+            self.assertIn("6000", row["id"])
+            self.assertEqual(row["revision"], 1)
+            self.assertEqual(row["caption"], "E-1 · Employee One")
+            datetime.fromisoformat(row["updated"])
+            self.assertEqual(store.listing(db, other, "employee", 0),
+                             {"more": False, "items": []})
+            with self.assertRaises(HTTPException) as denied:
+                store.read(db, other, UUID(row["id"]))
+            self.assertEqual(denied.exception.status_code, 404)
+            detail = jsonable_encoder(store.read(db, owner_id, UUID(row["id"])))
+            self.assertEqual(detail["data"]["salary"], "6000.00")
+            self.assertEqual(jsonable_encoder(store.listing(db, owner_id, "employee", 0)), result)
 
     def delivery(self):
         response = self.call("delivery-notes")
