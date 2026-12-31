@@ -449,6 +449,52 @@ class Workflows(unittest.TestCase):
                 list(db.scalars(select(Audit.action))).count("maintenance"), 2
             )
 
+    def test_reviewed_maintenance_cannot_reuse_a_superseded_deadline(self):
+        path = self.base.removesuffix("/equipment") + "/maintenance-review"
+        response = self.client.get(path, params={"tag": "ABC"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        preview = response.json()
+        self.assertEqual(preview["revision"], 1)
+        self.assertIsNone(preview["previous"])
+        deadline = int(time()) + 600
+        change = dict(preview, until=deadline)
+        for fields, expected in [
+            (dict(revision=True), 422), (dict(revision=0), 422),
+            (dict(until=True), 422), (dict(until=0), 422),
+            (dict(until=None), 409), (dict(previous=deadline), 409),
+            (dict(name="Other"), 409), (dict(server_id=str(uuid4())), 409),
+            (dict(equipment_id=str(uuid4())), 409),
+            (dict(tenant_id=str(self.other)), 403),
+        ]:
+            self.assertEqual(self.client.post(path, json=change | fields).status_code, expected)
+        for permission in ("platform.owner", "hardware.manage", "hardware.read"):
+            self.rights.remove(permission)
+            self.assertEqual(self.client.post(path, json=change).status_code, 403)
+            self.rights.add(permission)
+        with self.sessions() as db:
+            self.assertEqual(list(db.scalars(select(Audit.action))), ["register"])
+        # The old value alone cannot distinguish this sequence from no change.
+        for value in (deadline, None):
+            self.assertEqual(self.client.put(self.item + "/maintenance", json={"until": value}).status_code, 200)
+        self.assertEqual(self.client.post(path, json=change).status_code, 409)
+        current = self.client.get(path, params={"tag": "ABC"}).json()
+        self.assertEqual(current, dict(preview, revision=3))
+        update = dict(current, until=deadline)
+        result = self.client.post(path, json=update)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.client.post(path, json=update).status_code, 409)
+        with self.sessions() as db:
+            events = list(db.scalars(select(Audit).filter_by(action="maintenance")))
+            self.assertEqual(len(events), 3)
+            self.assertIn(result.json()["audit_id"], {str(e.id) for e in events})
+        self.assertEqual(result.json(), update | {"audit_id": result.json()["audit_id"]})
+        current = self.client.get(path, params={"tag": "ABC"}).json()
+        self.assertEqual(current, dict(preview, revision=4, previous=deadline))
+        self.assertEqual(self.client.post(self.collect).status_code, 200)
+        self.assertEqual(self.client.post(path, json=dict(current, until=None)).status_code, 409)
+        self.assertEqual(self.client.get(self.item).json()["maintenance_until"], deadline)
+
     def test_reviewed_retirement_is_scoped_and_audited(self):
         path = self.base.removesuffix("/equipment") + "/retirement"
         preview = self.client.get(path, params={"tag": "ABC"})

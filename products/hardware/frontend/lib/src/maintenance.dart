@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 Widget maintenancePanel(ProductRead read, ProductSave save) =>
     MaintenancePanel(read: read, save: save);
 
+Widget reviewedMaintenancePanel(ProductRead read, ProductSave save) =>
+    MaintenancePanel(read: read, save: save, reviewed: true);
+
 class MaintenancePanel extends StatefulWidget {
-  const MaintenancePanel({super.key, required this.read, required this.save});
+  const MaintenancePanel({super.key, required this.read, required this.save, this.reviewed = false});
+  final bool reviewed;
   final ProductRead read;
   final ProductSave save;
 
@@ -14,8 +19,14 @@ class MaintenancePanel extends StatefulWidget {
 }
 
 class _MaintenancePanelState extends State<MaintenancePanel> {
+  static final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
+  static const reviewKeys = {
+    'tenant_id', 'equipment_id', 'server_id', 'tag', 'name', 'revision', 'previous',
+  };
   final tag = TextEditingController();
   final deadline = TextEditingController();
+  final deadlineFocus = FocusNode();
+  final cancelFocus = FocusNode();
   bool busy = false;
   String? message;
   Map<String, dynamic>? current;
@@ -23,6 +34,8 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
 
   @override
   void dispose() {
+    deadlineFocus.dispose();
+    cancelFocus.dispose();
     tag.dispose();
     deadline.dispose();
     super.dispose();
@@ -38,6 +51,26 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     message = null;
   }
 
+  void focusAfterLayout(FocusNode target) {
+    if (!widget.reviewed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || target.context?.mounted != true) return;
+      final active = FocusManager.instance.primaryFocus;
+      if (active != null && active is! FocusScopeNode && active.context?.mounted == true &&
+          active.context?.findAncestorStateOfType<_MaintenancePanelState>() != this) {
+        return;
+      }
+      target.requestFocus();
+      Scrollable.ensureVisible(target.context!, alignment: 0.5);
+    });
+  }
+
+  void cancelReview() {
+    if (busy || pending == null) return;
+    setState(() => pending = null);
+    focusAfterLayout(deadlineFocus);
+  }
+
   Future<void> lookup() async {
     if (busy) return;
     final requested = tag.text.trim().toUpperCase();
@@ -46,15 +79,33 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
       busy = true;
     });
     try {
-      final result = await widget.read(['equipment'], {});
-      final matches = (result['items'] as List).cast<Map<String, dynamic>>()
-          .where((row) => row['tag'] == requested).toList();
-      if (matches.isEmpty) {
-        message = 'No equipment matches that tag.';
-        return;
+      final Map<String, dynamic> row;
+      if (widget.reviewed) {
+        if (!RegExp(r'^[A-Z0-9._-]{1,80}$').hasMatch(requested)) {
+          message = 'Enter a valid equipment tag.';
+          return;
+        }
+        final snapshot = await widget.read(['maintenance-review'], {'tag': requested});
+        if (snapshot.length != reviewKeys.length || !reviewKeys.every(snapshot.containsKey) ||
+            snapshot['tag'] != requested || (snapshot['name'] as String).trim().isEmpty ||
+            !uuid.hasMatch(snapshot['tenant_id'] as String) ||
+            snapshot['revision'] is! int || (snapshot['revision'] as int) < 1) {
+          throw const FormatException();
+        }
+        row = {
+          ...snapshot, 'id': snapshot['equipment_id'],
+          'maintenance_until': snapshot['previous'], 'retired': false,
+        };
+      } else {
+        final result = await widget.read(['equipment'], {});
+        final matches = (result['items'] as List).cast<Map<String, dynamic>>()
+            .where((item) => item['tag'] == requested).toList();
+        if (matches.isEmpty) {
+          message = 'No equipment matches that tag.';
+          return;
+        }
+        row = matches.single;
       }
-      final row = matches.single;
-      final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
       final until = row['maintenance_until'];
       if (!uuid.hasMatch(row['id'] as String) || !uuid.hasMatch(row['server_id'] as String) ||
           !row.containsKey('maintenance_until') || row['name'] is! String ||
@@ -66,6 +117,14 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
         return;
       }
       current = row;
+      focusAfterLayout(deadlineFocus);
+    } on ProductRejected catch (error) {
+      message = switch (error.status) {
+        403 => 'Equipment read access and owner permission required.',
+        404 => 'No equipment matches that tag.',
+        409 => 'Maintenance unavailable. Check equipment status.',
+        _ => 'Unable to verify equipment. Check your access and reload.',
+      };
     } catch (_) {
       message = 'Unable to verify equipment. Check your access and reload.';
     } finally {
@@ -94,11 +153,15 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     }
     setState(() {
       message = null;
-      pending = {
+      pending = Map<String, dynamic>.unmodifiable({
+        if (widget.reviewed) ...{
+          'tenant_id': row['tenant_id'], 'revision': row['revision'], 'name': row['name'],
+        },
         'equipment_id': row['id'], 'server_id': row['server_id'], 'tag': row['tag'],
         'previous': row['maintenance_until'], 'until': until,
-      };
+      });
     });
+    focusAfterLayout(cancelFocus);
   }
 
   Future<void> confirm() async {
@@ -111,12 +174,15 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     const uncertain = 'Change unconfirmed. Check the equipment again before retrying.';
     try {
       final receipt = await widget.save(change);
-      final matched = ['equipment_id', 'server_id', 'tag', 'until']
-          .every((field) => receipt.containsKey(field) && receipt[field] == change[field]);
+      final expected = widget.reviewed ? change.keys : ['equipment_id', 'server_id', 'tag', 'until'];
+      final matched = expected.every((key) => receipt.containsKey(key) && receipt[key] == change[key]) &&
+          (!widget.reviewed || (receipt.length == change.length + 1 &&
+              uuid.hasMatch(receipt['audit_id'] as String) &&
+              receipt['audit_id'] != '00000000-0000-0000-0000-000000000000'));
       message = matched ? 'Maintenance window updated for ${change['tag']}.' : uncertain;
     } on ProductRejected catch (e) {
       message = switch (e.status) {
-        403 => 'Equipment management permission required.',
+        403 => 'Equipment read and management permissions required.',
         404 || 409 => 'Equipment or deadline changed. Check the tag again.',
         422 => 'Deadline rejected. Check UTC time and reload.',
         _ => uncertain,
@@ -134,10 +200,13 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('${row['name']} · ${row['tag']}'),
       SelectableText('Server · ${row['server_id']}'),
+      if (widget.reviewed) Text('Equipment revision · ${row['revision']}'),
       Text(previous == null ? 'No maintenance deadline.' : 'Recorded deadline · ${stamp(previous)} UTC'),
       if (pending == null) ...[
         TextField(
           controller: deadline,
+          focusNode: deadlineFocus,
+          onSubmitted: (_) => review(false),
           decoration: const InputDecoration(labelText: 'End time in UTC', hintText: 'YYYY-MM-DD HH:mm'),
         ),
         Wrap(children: [
@@ -146,10 +215,18 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
             TextButton(onPressed: () => review(true), child: const Text('Clear window')),
         ]),
       ] else ...[
-        Text(next == null ? 'End maintenance now?' :
-            'Suppress open incident alerts until ${stamp(next)} UTC? Readings continue.'),
-        FilledButton(onPressed: confirm, child: const Text('Confirm change')),
-        TextButton(onPressed: () => setState(() => pending = null), child: const Text('Cancel')),
+        Semantics(
+          liveRegion: true,
+          child: Text(next == null ? 'End maintenance now?' :
+              'Suppress open incident alerts until ${stamp(next)} UTC? Readings continue.'),
+        ),
+        CallbackShortcuts(
+          bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancelReview},
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextButton(focusNode: cancelFocus, onPressed: cancelReview, child: const Text('Cancel')),
+            FilledButton(onPressed: confirm, child: const Text('Confirm change')),
+          ]),
+        ),
       ],
     ]);
   }
@@ -163,6 +240,7 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
         TextField(
           controller: tag,
           enabled: !busy,
+          onSubmitted: (_) { if (!busy && pending == null) lookup(); },
           onChanged: (_) => setState(reset),
           decoration: const InputDecoration(labelText: 'Equipment tag'),
         ),

@@ -41,6 +41,14 @@ class Maintenance(BaseModel):
     until: int | None = Field(strict=True)
 
 
+class WindowReview(AssetReview):
+    previous: int | None = Field(strict=True)
+
+
+class WindowChange(WindowReview):
+    until: int | None = Field(strict=True)
+
+
 class Window(Maintenance):
     equipment_id: UUID
     server_id: UUID
@@ -263,9 +271,7 @@ def install(app, access, service):
         save(scope, row, "acknowledge", incident_id)
         return {"acknowledged": True}
 
-    @app.put(item + "/maintenance")
-    def maintenance(equipment_id: UUID, payload: Maintenance, scope=manage):
-        row = equipment(scope, equipment_id, True)
+    def apply_window(scope, row, payload):
         service.verify_equipment(row)
         if payload.until is not None and not int(time()) < payload.until <= 2147483647:
             raise HTTPException(422, "Invalid maintenance deadline")
@@ -273,8 +279,54 @@ def install(app, access, service):
         incident = open_incident(scope[0], row)
         if incident is not None:
             incident.suppressed = payload.until is not None
-        save(scope, row, "maintenance", equipment_id)
+        return save(scope, row, "maintenance", row.id)
+
+    @app.put(item + "/maintenance")
+    def maintenance(equipment_id: UUID, payload: Maintenance, scope=manage):
+        apply_window(scope, equipment(scope, equipment_id, True), payload)
         return {"until": payload.until}
+
+    window_path = "/api/v1/hardware/tenants/{tenant_id}/maintenance-review"
+
+    def window_snapshot(scope, tag):
+        db, tenant, _ = scope
+        result = db.execute(
+            select(m.Equipment, equipment_revision()).where(
+                m.Equipment.tenant_id == tenant, m.Equipment.tag == tag
+            )
+        ).one_or_none()
+        if result is None:
+            raise HTTPException(404, "Unknown equipment")
+        row, revision = result
+        if row.retired or not revision:
+            raise HTTPException(409, "Equipment unavailable for maintenance")
+        return row, WindowReview(
+            tenant_id=tenant, equipment_id=row.id, server_id=row.server_id,
+            tag=row.tag, name=row.name, previous=row.maintenance_until,
+            revision=revision,
+        )
+
+    @app.get(window_path)
+    def preview_window(tag: str = Query(pattern="^[A-Z0-9._-]{1,80}$"), scope=read):
+        row, snapshot = window_snapshot(scope, tag)
+        service.verify_equipment(row)
+        return snapshot
+
+    @app.post(window_path)
+    def confirm_window(
+        payload: WindowChange, scope=scoped("hardware.manage", require_read=True)
+    ):
+        if payload.tenant_id != scope[1]:
+            raise HTTPException(403, "Invalid tenant")
+        # Reconstruct the read model while holding the tenant write lock.
+        # A start and clear, or a fresh incident, invalidates an older review.
+        row, snapshot = window_snapshot(scope, payload.tag)
+        if payload.model_dump(exclude={"until"}) != snapshot.model_dump():
+            raise HTTPException(409, "Equipment or maintenance review changed")
+        if payload.previous == payload.until:
+            raise HTTPException(409, "Window unchanged")
+        audit_id = apply_window(scope, row, payload)
+        return dict(**payload.model_dump(), audit_id=audit_id)
 
     @app.post(prefix + "/maintenance")
     def review_window(payload: Window, scope=manage):

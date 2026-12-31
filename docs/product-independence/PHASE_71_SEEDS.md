@@ -402,6 +402,8 @@ The separate `maildir_group_seed.ReviewV1` path covers an exact set of active in
 
 ## Accounting corporate chart v1
 
+The source must still match the five account columns in [migration 0107](../../apps/backend/alembic/versions/0107_general_ledger.py). Check their types, lengths, required values and ordinary storage before reading any account. Require the original immediate posting link with no cascading actions. An additional company, parent or account identifier cannot be discarded by selecting fewer columns. Stop and review a separate mapping for a changed schema. The disposable drift cases also cover a nullable name, a wider text type and a cascading deletion link. Each case restores the test definition and compares the full original review again.
+
 The host model in `apps/backend/app/models/general_ledger.py` uses a global chart keyed by code. No company column or source account UUID exists. A matching name or currency cannot establish ownership. Require an independently approved assignment of the complete source to one existing company, a stable UUID for each unchanged code, a review reference and a separately retained chart digest. Keep these materials private. Never generate new IDs on retry.
 
 1. Rehearse with `python -m scripts.independence.test_accounting_chart_seed` from the repository root. Use the Accounting package, SQLAlchemy, psycopg and disposable PostgreSQL. This checks the frozen source and a restored projection of the account and audit tables. The configured company is a fixture reference only.

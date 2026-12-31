@@ -95,6 +95,32 @@ def run():
         reject(lambda: snapshot(source, mapping, replace(approval, digest="0" * 64)))
         for change, undo in (
             (
+                "ALTER TABLE gl_accounts ADD COLUMN company_id uuid DEFAULT gen_random_uuid()",
+                "ALTER TABLE gl_accounts DROP COLUMN company_id",
+            ),
+            (
+                "ALTER TABLE gl_accounts ADD COLUMN parent_code varchar(48)",
+                "ALTER TABLE gl_accounts DROP COLUMN parent_code",
+            ),
+            (
+                "ALTER TABLE gl_accounts ADD COLUMN id uuid DEFAULT gen_random_uuid()",
+                "ALTER TABLE gl_accounts DROP COLUMN id",
+            ),
+            (
+                "ALTER TABLE gl_accounts ALTER COLUMN name DROP NOT NULL",
+                "ALTER TABLE gl_accounts ALTER COLUMN name SET NOT NULL",
+            ),
+            (
+                "ALTER TABLE gl_accounts ALTER COLUMN name TYPE text",
+                "ALTER TABLE gl_accounts ALTER COLUMN name TYPE varchar(160)",
+            ),
+            (
+                "ALTER TABLE gl_postings DROP CONSTRAINT gl_postings_account_fkey; "
+                "ALTER TABLE gl_postings ADD FOREIGN KEY(account) REFERENCES gl_accounts ON DELETE CASCADE",
+                "ALTER TABLE gl_postings DROP CONSTRAINT gl_postings_account_fkey; "
+                "ALTER TABLE gl_postings ADD FOREIGN KEY(account) REFERENCES gl_accounts",
+            ),
+            (
                 "ALTER TABLE gl_accounts ENABLE ROW LEVEL SECURITY",
                 "ALTER TABLE gl_accounts DISABLE ROW LEVEL SECURITY",
             ),
@@ -221,7 +247,7 @@ def run():
         assert capture() == mapping
         source.dispose()
     print(
-        "Reviewed corporate chart v1 passed code mapping, conflicts, history vetoes and projected restore"
+        "Reviewed corporate chart v1 passed schema drift checks, code mapping, conflicts, history vetoes and projected restore"
     )
 
 

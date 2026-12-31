@@ -108,6 +108,16 @@ def run():
                 )
                 assert registered.status_code == 201
                 item = prefix + "/equipment/" + registered.json()["id"]
+                window_path = prefix + "/maintenance-review"
+                candidate = client.get(window_path, params=tag, headers=viewer)
+                assert candidate.status_code == 200
+                window = dict(candidate.json(), until=int(time()) + 600)
+                assert restricted.get(window_path, params=tag, headers=owner).status_code == 403
+                assert restricted.post(window_path, json=window, headers=owner).status_code == 403
+                assert client.post(window_path, json=window, headers=viewer).status_code == 403
+                assert client.post(
+                    window_path.replace(str(tenant), str(other)), json=window, headers=owner
+                ).status_code == 403
                 proposal = client.get(retirement, params=tag, headers=owner).json()
                 retirement_state = item + "/retirement/status"
                 assert (
@@ -123,6 +133,9 @@ def run():
                     == 403
                 )
                 assert client.post(item + "/collect", headers=owner).status_code == 200
+                assert client.post(window_path, json=window, headers=owner).status_code == 409
+                current = client.get(window_path, params=tag, headers=owner).json()
+                window = dict(current, until=int(time()) + 600)
                 preview = client.get(incident, params=tag, headers=owner).json()
                 status = item + "/incidents/" + preview["incident_id"] + "/status"
                 assert restricted.get(status, headers=owner).status_code == 403
@@ -140,6 +153,7 @@ def run():
                 online = False
                 before = client.get(item, headers=viewer).json()
                 for response in (
+                    client.post(window_path, json=window, headers=owner),
                     client.post(item + "/collect", headers=owner),
                     client.put(
                         item + "/maintenance",
@@ -177,6 +191,7 @@ def run():
                 assert (
                     client.post(root + "/auth/logout", headers=owner).status_code == 200
                 )
+                assert client.post(window_path, json=window, headers=owner).status_code == 401
                 assert client.get(status, headers=owner).status_code == 401
                 assert client.get(retirement_state, headers=owner).status_code == 401
                 assert client.get(retirement_state, headers=viewer).json() == dict(

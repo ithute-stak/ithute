@@ -13,8 +13,9 @@ class HardwareApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'hardware',
       title: 'Hardware',
-      editor: ProductEditor('equipment', maintenancePanel,
-        path: ['maintenance'], permission: 'hardware.manage'),
+      integerResponses: {'maintenance-review'},
+      editor: ProductEditor('maintenance-review', reviewedMaintenancePanel,
+        permission: 'hardware.manage'),
       additionalEditors: [
         ProductEditor('incident-review', incidentPanel, permission: 'hardware.manage'),
         ProductEditor('retirement', retirementPanel, permission: 'hardware.manage'),

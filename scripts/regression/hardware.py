@@ -279,6 +279,33 @@ def run():
     with sessions() as db:
         assert list(db.scalars(select(Audit.action))).count("retire") == 1
     print("Hardware retirement outage, review race and audit passed")
+    window_path = url.removesuffix("/equipment") + "/maintenance-review"
+    source = Binding(tenant, server, "Synthetic")
+    with TestClient(app, headers=headers) as client:
+        assert client.get(window_path, params={"tag": "TEST"}).status_code == 409
+        server = uuid4()
+        source = Binding(tenant, server, "Second")
+        assert client.post(url, json={"tag": "SECOND", "server_id": str(server)}).status_code == 201
+        initial = client.get(window_path, params={"tag": "SECOND"}).json()
+        assert initial["revision"] == 1 and initial["previous"] is None
+        change = dict(initial, until=int(time()) + 600)
+        require_read_licence(window_path, change)
+        receipt = race(window_path, 200, json=change)
+        assert receipt == dict(change, audit_id=receipt["audit_id"])
+        active = client.get(window_path, params={"tag": "SECOND"}).json()
+        assert active["revision"] == 2 and active["previous"] == change["until"]
+        cleared = race(window_path, 200, json=dict(active, until=None))
+        assert client.post(window_path, json=change).status_code == 409
+        final = client.get(window_path, params={"tag": "SECOND"}).json()
+        assert final == dict(initial, revision=3)
+    with sessions() as db:
+        asset = db.scalars(select(Equipment).filter_by(tag="SECOND")).one()
+        assert asset.maintenance_until is None
+        audits = db.scalars(select(Audit).filter_by(equipment_id=asset.id, action="maintenance")).all()
+        assert len(audits) == 2
+        assert {str(a.id) for a in audits} == {receipt["audit_id"], cleared["audit_id"]}
+        assert all(a.actor == actor and a.reference == asset.id for a in audits)
+    print("Hardware reviewed window race, licence withdrawal and stale replay passed")
     engine.dispose()
     print("Hardware inventory, reading races and schema preservation passed")
 

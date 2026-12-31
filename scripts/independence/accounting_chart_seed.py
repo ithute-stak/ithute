@@ -35,6 +35,23 @@ def snapshot(source, mapping, approved):
                   SELECT FROM pg_catalog.pg_inherits WHERE inhrelid=c.oid OR inhparent=c.oid)
         """)) != 5:
             raise ValueError("Incomplete corporate ledger visibility")
+        # The v1 source is the global, flat, code-keyed chart in 0107.
+        # Selecting only known columns could erase ownership or a source ID.
+        columns = db.execute(text("""
+            SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+                   a.attnotnull AND a.attgenerated = '' AND a.attidentity = ''
+            FROM pg_catalog.pg_attribute a
+            WHERE a.attrelid='public.gl_accounts'::regclass
+              AND a.attnum > 0 AND NOT a.attisdropped
+        """)).all()
+        if set(columns) != {
+            ("code", "character varying(48)", True),
+            ("name", "character varying(160)", True),
+            ("kind", "character varying(16)", True),
+            ("currency", "character varying(3)", True),
+            ("active", "boolean", True),
+        }:
+            raise ValueError("Unreviewed corporate account schema")
         if not db.scalar(text("""
             SELECT EXISTS(
                 SELECT FROM pg_catalog.pg_index i
@@ -47,6 +64,7 @@ def snapshot(source, mapping, approved):
         links = db.execute(text("""
             SELECT f.conrelid='public.gl_postings'::regclass AND f.convalidated
                 AND NOT f.condeferrable AND cardinality(f.conkey)=1
+                AND f.confdeltype='a' AND f.confupdtype='a' AND f.confmatchtype='s'
                 AND src.attname='account' AND dst.attname='code'
             FROM pg_catalog.pg_constraint f
             JOIN pg_catalog.pg_attribute src ON src.attrelid=f.conrelid AND src.attnum=f.conkey[1]
