@@ -20,7 +20,7 @@ from ithute_business_documents.service import BusinessDocuments
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize
 
-from .browser_controls import reply, run_local, sign_in, sign_out, type_focused_field
+from .browser_controls import enter_field, reply, run_local, sign_in, sign_out
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 
@@ -137,18 +137,22 @@ def run(browser=True):
                 assert len(db.execute(select(activity)).all()) == 2
 
         def exercise(page, *_):
-            page.set_viewport_size({"width": 360, "height": 1050})
+            page.set_viewport_size({"width": 360, "height": 1500})
             token = sign_in(page, origin, ROOT, str(tenant), password, login)
             button = lambda label: page.get_by_role("button", name=label, exact=True)
             button("New delivery note").click()
-            # Opening the form focuses Issuing company and attaches Flutter's
-            # real editor. Its mirrored semantics input can then be hidden.
-            # Navigate by keyboard rather than clicking that inactive mirror.
-            for i, value in enumerate((FIELDS["company"], FIELDS["party"], FIELDS["detail"],
-                                       FIELDS["issued"], FIELDS["items"][0]["description"])):
-                if i:
-                    page.keyboard.press("Tab")
-                type_focused_field(page, value)
+            # The form announces its heading without opening an editor.
+            # Exercise each labelled control through the same real input
+            # action used during sign-in. Report only the current field
+            # label; no values or credentials are written to the log.
+            for label, value in (
+                ("Issuing company", FIELDS["company"]), ("Recipient", FIELDS["party"]),
+                ("Delivery address", FIELDS["detail"]), ("Issue date", FIELDS["issued"]),
+                ("Item 1", FIELDS["items"][0]["description"]),
+            ):
+                print("Entering delivery field:", label, flush=True)
+                field = page.locator(f'flt-semantics input[aria-label^="{label}"]')
+                enter_field(page, field, value, obscured=False)
             with reply(page, origin, path, "GET") as prepare:
                 button("Review delivery note").click()
             assert prepare.value.status == 200

@@ -53,7 +53,7 @@ void main() {
     }
   }
 
-  testWidgets('opening a narrow note focuses the issuer and Tab follows the input order', (tester) async {
+  testWidgets('opening a narrow note focuses its heading and Tab follows the input order', (tester) async {
     final calls = <Map<String, dynamic>>[];
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -65,12 +65,13 @@ void main() {
       }, (request) async { calls.add(request); return receipt; })),
     )));
     await press(tester, 'New delivery note');
+    expect(Focus.of(tester.element(find.text('Delivery note details'))).hasPrimaryFocus, isTrue);
+    final first = tester.widget<EditableText>(find.byType(EditableText).first);
+    expect(first.focusNode.hasPrimaryFocus, isFalse);
     final entries = ['Fixture', 'Recipient', 'Warehouse', '2026-12-30', 'Parcel'];
     for (final (index, value) in entries.indexed) {
-      if (index != 0) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await tester.pumpAndSettle();
-      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
       final field = tester.widget<EditableText>(find.byType(EditableText).at(index));
       expect(field.focusNode.hasPrimaryFocus, isTrue, reason: 'Field $index');
       expect(field.controller.text, isEmpty);

@@ -29,7 +29,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
   static const identifiers = ['tenant_id', 'owner_id', 'request_id'];
   final form = GlobalKey<FormState>();
   final start = FocusNode();
-  final issuer = FocusNode();
+  final heading = FocusNode();
   final reviewButton = FocusNode();
   final editButton = FocusNode();
   final warning = FocusNode();
@@ -85,7 +85,7 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
 
   @override
   void dispose() {
-    for (final node in [start, issuer, reviewButton, editButton, warning]) {
+    for (final node in [start, heading, reviewButton, editButton, warning]) {
       node.dispose();
     }
     for (final parcel in parcels) {
@@ -230,7 +230,6 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
       {bool day = false, bool count = false}) {
     return TextFormField(
       controller: controller,
-      focusNode: identical(controller, company) ? issuer : null,
       keyboardType: count ? TextInputType.number : TextInputType.text,
       decoration: InputDecoration(labelText: label, hintText: day ? 'YYYY-MM-DD' : null,
           errorMaxLines: 3),
@@ -251,6 +250,10 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
   Widget edit() => Form(
     key: form,
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Focus(focusNode: heading, child: Semantics(
+        header: true,
+        child: Text('Delivery note details', style: Theme.of(context).textTheme.titleMedium),
+      )),
       input(company, 'Issuing company'),
       input(party, 'Recipient'),
       input(address, 'Delivery address'),
@@ -291,7 +294,11 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
               notice = null;
               parcels.add(_Parcel());
             });
-            focusAfterLayout(issuer);
+            // Focus the form heading, not an editing control. On the web,
+            // the first reachable field then receives focus through a real
+            // keyboard or pointer action; on mobile this avoids opening the
+            // soft keyboard before the operator chooses a field.
+            focusAfterLayout(heading);
           }, child: const Text('New delivery note'))
         else if (note == null)
           edit()
