@@ -655,3 +655,32 @@ The registration review, exact operator-bound receipt, preserved legacy IDs, and
 - Mail Operations criterion 6 **7 → 8**: complete standalone request/independent decision/recovery UI, actual visible “retry · AB123” and “approved · retry · AB123,” exact fresh-session recorded receipt, stale/malformed/corrected values and keyboard recovery tests. Criterion 8 **6 → 7**: product-owned partial queue request/decision workflow with authorization and separate actors, both committed synthetic unavailable responses, complete receipt/history comparison on restored restricted store, no dispatch or actual transport approval.
 - **Domains 122 → 124/160; Mail Operations 122 → 124/160.** Other 220 cells unchanged; 152 milestone and 159 target unchanged. The point review uses actual tested workflows and the existing criterion-closure definitions, not successful-build counts. Real registrar/provider/commercial acceptance, independently approved historical mappings, physical device and human accessibility acceptance remain open.
 - Business Documents standalone 15 backend, 37 native and 37 Chrome tests; compiled browser proves exact visible and AX “2 × Parcel,” not prefilled “1 × Parcel,” one committed 503, exact read-only restored receipt and sign-out. Host regression 1,168 passed with three warnings, plus seven additional tests. Fourteen offline source-free installed suites each repeated; count one repeat only: 410 cases, 306 passed and 104 explicit service skips (Accounting 71; iMail 33). All 121 Accounting tests also ran with disposable PostgreSQL. No new score from these build/regression counts.
+
+### Exact ebce0cb registration boundary correction
+
+Product architecture run 53051738460 boundary job 164275531753 rejected the
+new Hardware test module's cross-test import `test_workflows` under the
+existing product import policy. The approved fix consolidates the two
+registration cases into the original Hardware workflow fixture class, rather
+than weakening or bypassing that policy. The old 17 and new two test bodies
+are identical by AST comparison, with the original shared fixture retained.
+The exact local Python architecture import scanner accepted all Hardware and
+Developer backend files after consolidation. No Developer or Hardware point
+is assigned; all exact gates, standalone native/Chrome tests and actual
+database/browser evidence must pass. The prior reviewed Domains and Mail
+Operations evidence remains intact.
+
+The same exact run ended with 15/16 workflows passing. Frontend job
+164275531658 failed during the Developer late-rollback fixture before the
+compiled Developer browser could perform a write: psycopg interpreted the
+literal SQL LIKE percent character as an invalid driver placeholder. The
+fixture now uses an exact prefix comparison with PostgreSQL left/length,
+retaining the tenant scope, earlier foreign staging audit, injected late
+rejection, 409/404 and complete state assertions. The real Hardware compiled
+registration step passed, including exact accessible reviewed station/tag,
+one committed unavailable reply, restored receipt and fresh sign-in. The
+boundary failure prevented standalone and persistence expansion; the frontend
+failure skipped the subsequent Business Documents, Identity and Operations
+browser checks. Exact architecture 2 successful of 20 expected (2 failed,
+16 dependent jobs not run). Re-run the complete corrective SHA and review
+both product criteria only on actual terminal evidence. No score change.

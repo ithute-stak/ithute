@@ -216,7 +216,7 @@ def fixture(source, restored, auth, pg, *, browser):
             assert snapshot(restored) == original
             with restored.begin() as db:
                 db.exec_driver_sql("ALTER TABLE developer.audit ADD CONSTRAINT fixture_reject_stage "
-                                   f"CHECK (action NOT LIKE 'client.stage.%' OR tenant_id <> '{tenant}'::uuid)")
+                                   f"CHECK (left(action, length('client.stage.')) <> 'client.stage.' OR tenant_id <> '{tenant}'::uuid)")
             try:
                 with acting(origin, "operator") as client:
                     assert client.post(path, json=intent).status_code == 409

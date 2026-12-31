@@ -141,3 +141,17 @@ After the corrected Hosting gate is terminal green, reconcile the Domains manual
 - Verify Hardware reviewed registration on exact draft CI: native/Chrome widgets, real compiled offline review and receipt with original source/tag/name, one committed unavailable response, PostgreSQL restore with append-only runtime, exact replay and late rollback, operator/tenant/licence isolation, all prior workflow and architecture checks. Review criteria 6 and 8 under unchanged rubric only after proof. Physical/source-owner acceptance and independently reconciled historical mappings remain separate.
 
 - Exact a718fa0 closed four reviewed local points, Domains and Mail Operations each 124/160. Do not repeat those completed acceptance packages. Continue Developer/Hardware registration on the next exact revision and keep unresolved provider, real operator and independently approved historical evidence separate.
+
+- Correct the actual Hardware test import boundary before integrating another
+  package: both registration test bodies stay intact in the original native
+  workflow fixture. Recheck the current architecture and downstream matrix on
+  the corrective exact SHA, including both Developer and Hardware compiled
+  registration workflows and all 16/20 required results. Never claim a score
+  from the partial ebce0cb run; continue the independent Billing proposal
+  candidate only after the corrective gate is verified.
+
+- Also correct the exact Developer fixture's psycopg percent placeholder error
+  from frontend 164275531658; preserve the real tenant-bound late-rollback
+  constraint with an equivalent literal prefix test. Both red jobs must
+  succeed, including actual compiled staged client and exact receipt before
+  scoring; the later compiled browser steps must run rather than being skipped.

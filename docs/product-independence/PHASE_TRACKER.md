@@ -1302,3 +1302,19 @@ changing any scores. The 224-cell matrix and threshold are unchanged.
 - Hardware criterion-closure candidate: owner-reviewed standalone inventory registration, single atomic append-only audit receipt, conflict and same-operator replay, fresh read-only recovery during directory outage, and a synthetic restricted restored PostgreSQL plus compiled browser gate. Existing legacy registration remains unchanged. Exact acceptance and criterion 6/8 review pending; no provisional credit.
 
 - Exact a718fa0 full terminal validation: run 53043266553, 16/16 workflows and 20/20 architecture jobs; Domains and Mail Operations criteria 6 (7→8), 8 (6→7) accepted against exact compiled and restored evidence. 122→124 each, 220 remaining cells unchanged. New Developer and Hardware registration candidates remain independently unscored pending their exact gates.
+
+- Exact ebce0cb boundary failure (53051738460 / 164275531753):
+  forbidden `test_workflows` import in new Hardware test module before
+  downstream standalone/persistence matrix expansion. Move the two unchanged
+  test cases into the existing Hardware Workflows class and rerun the full
+  existing import/architecture and all dependent gates. No rule exceptions,
+  test removal or score changes.
+
+- Exact ebce0cb frontend 164275531658 additionally failed on psycopg's literal
+  LIKE percent parsing in the Developer rollback constraint before browser
+  staging. Replace only the prefix predicate with equivalent left/length
+  equality, retain exact tenant-specific rollback and prior foreign audit.
+  Hardware compiled registration passed. Current terminal 15/16 workflows,
+  2/20 expected architecture jobs successful, 2 failed, 16 dependent not run.
+  Delivery note, Identity and Operations later browser steps skipped; repeat
+  on the corrective SHA. No points awarded for either newly implemented workflow.
