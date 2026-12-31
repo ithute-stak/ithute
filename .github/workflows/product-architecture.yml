@@ -542,3 +542,17 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.hardware_browser
+
+      - name: Verify Billing draft recovery in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/billing/backend
+          (
+            cd products/billing/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.billing_browser

@@ -27,7 +27,7 @@ def run():
     from ithute_shared.login import initialize
     from ithute_shared.login.organisations import initialize as registry, organisations
     from ithute_shared.login.storage import accounts, deployment
-    from .delivery_seed import DeliveryV1, stage, fingerprint, _read
+    from .delivery_seed import DeliveryV1, DeliveryYearsV2, stage, fingerprint, _read
     from .rehearse import disposable
     from .test_customer_profile_seed import reject
 
@@ -56,9 +56,8 @@ def run():
         source, target, copy = [
             fresh("notes_" + suffix) for suffix in ("source", "target", "copy")
         ]
-        initialize(target, "business_documents")
-        registry(target, "business_documents")
-        for engine, status in ((source, "active"), (target, "inactive")):
+
+        def directory(engine, status):
             storage.initialize(engine)
             with engine.begin() as db:
                 db.execute(
@@ -70,22 +69,30 @@ def run():
                         status=status,
                     )
                 )
-        with target.begin() as db:
-            db.execute(
-                organisations.insert().values(
-                    tenant=str(tenant), name=company, active=False
+
+        def inactive(target):
+            initialize(target, "business_documents")
+            registry(target, "business_documents")
+            directory(target, "inactive")
+            with target.begin() as db:
+                db.execute(
+                    organisations.insert().values(
+                        tenant=str(tenant), name=company, active=False
+                    )
                 )
-            )
-            db.execute(
-                accounts.insert().values(
-                    id=str(uuid4()),
-                    tenant=str(tenant),
-                    subject=subject,
-                    username="fixture",
-                    active=False,
-                    permissions=[],
+                db.execute(
+                    accounts.insert().values(
+                        id=str(uuid4()),
+                        tenant=str(tenant),
+                        subject=subject,
+                        username="fixture",
+                        active=False,
+                        permissions=[],
+                    )
                 )
-            )
+
+        directory(source, "active")
+        inactive(target)
         original = service(source)
         notes = []
         with original.sessions.begin() as db:
@@ -194,6 +201,16 @@ def run():
             assert _read(db, 2) == rows
             db.rollback()
         for mutation in (
+            text(
+                "ALTER TABLE business_documents.imail_series "
+                "DROP CONSTRAINT imail_series_pkey, "
+                "ADD PRIMARY KEY (mailbox_id, series) DEFERRABLE INITIALLY DEFERRED"
+            ),
+            text(
+                "ALTER TABLE business_documents.mailboxes "
+                "DROP CONSTRAINT mailboxes_tenant_id_subject_key, "
+                "ADD UNIQUE (tenant_id, subject) DEFERRABLE"
+            ),
             text(
                 "CREATE TABLE public.unreviewed (note uuid REFERENCES "
                 "business_documents.imail_archive(id))"
@@ -373,26 +390,187 @@ def run():
             with engine.begin() as db:
                 assert _read(db, 2) == rows
         with source.begin() as db:
-            db.execute(text(
-                "ALTER TABLE business_documents.imail_activity ALTER CONSTRAINT "
-                "imail_activity_mailbox_id_fkey DEFERRABLE"
-            ))
+            db.execute(
+                text(
+                    "ALTER TABLE business_documents.imail_activity ALTER CONSTRAINT "
+                    "imail_activity_mailbox_id_fkey DEFERRABLE"
+                )
+            )
         with target.begin() as db:
             reject(lambda: stage(db, source, approval, decrypt))
             reject(lambda: apply(db))
             assert _read(db, 2) == rows
         with source.begin() as db:
-            db.execute(text(
-                "ALTER TABLE business_documents.imail_activity ALTER CONSTRAINT "
-                "imail_activity_mailbox_id_fkey NOT DEFERRABLE"
-            ))
+            db.execute(
+                text(
+                    "ALTER TABLE business_documents.imail_activity ALTER CONSTRAINT "
+                    "imail_activity_mailbox_id_fkey NOT DEFERRABLE"
+                )
+            )
         with target.begin() as db:
             assert apply(db)["matched"] == 2
+
         with source.begin() as db:
             db.execute(text("CREATE TABLE public.unrelated (id uuid PRIMARY KEY)"))
         with target.begin() as db:
             reject(lambda: apply(db))
             assert _read(db, 2) == rows
+        with source.begin() as db:
+            db.execute(text("DROP TABLE public.unrelated"))
+        with target.begin() as db:
+            assert apply(db)["matched"] == 2
+
+        # A previous issuer year repeats sequence 1. A third year only
+        # contains reservations. Neither can be inferred from the v1 rows.
+        multi = fresh("multi_target")
+        recovered = fresh("multi_copy")
+        inactive(multi)
+        with original.sessions.begin() as db:
+            prior = doc.model_copy(update={"issued": doc.issued.replace(year=2024)})
+            prior.reference = original.store.next_reference(db, owner, prior)
+            saved = original.store.save(db, owner, Save(data=prior), commit=False)
+            for year in (2024, 2025):
+                placeholder = doc.model_copy(
+                    update={"issued": doc.issued.replace(year=year)}
+                )
+                original.store.next_reference(db, owner, placeholder)
+            full = _read(db, 3, 3)
+        (saved_event,) = [
+            row["id"]
+            for row in full[2]
+            if json.loads(decrypt(row["event"]))["document"] == str(saved["id"])
+        ]
+        years = ((2024, 2), (2025, 1), (2026, 4))
+        bindings = ((saved["id"], saved_event, 2024, 1),) + tuple(
+            (key, action, 2026, sequence) for key, action, sequence in notes
+        )
+        annual = DeliveryYearsV2(
+            tenant, company, subject, owner, address, years, bindings, fingerprint(full)
+        )
+
+        def stage_years(db, reviewed=annual, *, write=True):
+            return stage(db, source, reviewed, decrypt, apply=write)
+
+        with multi.begin() as db:
+            reject(lambda: apply(db))
+            assert stage_years(db, write=False) == dict(source=3, matched=0, inserted=0)
+            first_note, repeated, last = bindings
+            for invalid in (
+                dict(counters=years[::2]),
+                dict(counters=years[::-1]),
+                dict(counters=(years[0], years[0], years[2])),
+                dict(counters=(years[0], (2025, True), years[2])),
+                dict(counters=(years[0], (2025, 2), years[2])),
+                dict(counters=(*years[:2], (2026, 3))),
+                dict(counters=(*years[:2], (2026, 999999))),
+                dict(notes=bindings[:2]),
+                # Both numbers are 1. A year swap keeps counts and digest valid.
+                dict(
+                    notes=((*first_note[:2], 2026, 1), (*repeated[:2], 2024, 1), last)
+                ),
+                dict(notes=((*first_note[:2], 2025, 1), repeated, last)),
+                dict(notes=(first_note, (*repeated[:2], 2024, 1), last)),
+                dict(notes=(first_note, (first_note[0], *repeated[1:]), last)),
+                dict(notes=(first_note, (repeated[0], first_note[1], 2026, 1), last)),
+                dict(
+                    notes=(
+                        (first_note[0], repeated[1], 2024, 1),
+                        (repeated[0], first_note[1], 2026, 1),
+                        last,
+                    )
+                ),
+                dict(notes=((*first_note[:2], 2024, 3), repeated, last)),
+                dict(fingerprint=approval.fingerprint),
+                dict(subject="different-operator"),
+                dict(mailbox=uuid4()),
+            ):
+                reject(lambda: stage_years(db, replace(annual, **invalid)))
+                assert not any(_read(db, 3, 3))
+            assert stage_years(db)["inserted"] == 3
+            assert _read(db, 3, 3) == full
+            db.rollback()
+
+        with multi.begin() as db:
+            assert not any(_read(db, 3, 3))
+            db.execute(
+                text(
+                    "ALTER TABLE business_documents.imail_activity "
+                    "ADD CONSTRAINT fail_annual_activity CHECK(false)"
+                )
+            )
+            try:
+                stage_years(db)
+            except IntegrityError:
+                pass
+            else:
+                raise AssertionError("A partial annual import was accepted")
+            assert not any(_read(db, 3, 3))
+            db.rollback()
+
+        # A deferred key in the frozen source must fail before any decryption.
+        with source.begin() as db:
+            db.execute(
+                text(
+                    "ALTER TABLE business_documents.imail_series "
+                    "DROP CONSTRAINT imail_series_pkey, "
+                    "ADD PRIMARY KEY (mailbox_id, series) DEFERRABLE"
+                )
+            )
+        calls = []
+        with multi.begin() as db:
+            reject(lambda: stage(db, source, annual, lambda value: calls.append(1)))
+            assert not calls and not any(_read(db, 3, 3))
+        with source.begin() as db:
+            db.execute(
+                text(
+                    "ALTER TABLE business_documents.imail_series "
+                    "DROP CONSTRAINT imail_series_pkey, "
+                    "ADD PRIMARY KEY (mailbox_id, series)"
+                )
+            )
+
+        gate_years = Barrier(2)
+
+        def race_years(_):
+            with multi.begin() as db:
+                gate_years.wait(timeout=10)
+                return stage_years(db)["inserted"]
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(race_years, range(2))) == [0, 3]
+        pg("pg_dump", "-Fc", "-f", "annual.dump", "multi_target")
+        pg("pg_restore", "-e", "-1", "-d", "multi_copy", "annual.dump")
+        for engine in (multi, recovered):
+            with engine.begin() as db:
+                assert stage_years(db) == dict(source=3, matched=3, inserted=0)
+                assert _read(db, 3, 3) == full
+                assert db.scalar(select(storage.Owner.status)) == "inactive"
+                assert db.scalar(select(accounts.c.active)) is False
+                assert db.scalar(select(organisations.c.active)) is False
+                db.execute(series.delete().where(series.c.series == "DLV-2025"))
+                reject(lambda: stage_years(db))
+                db.rollback()
+            opened = service(engine)
+            with opened.sessions() as db:
+                for key, _, year, number in bindings:
+                    note = opened.store.read(db, owner, key)["data"]
+                    assert note.reference == f"DLV-{year}-{number:06d}"
+                for year, counter in years:
+                    sample = doc.model_copy(
+                        update={"issued": doc.issued.replace(year=year)}
+                    )
+                    assert (
+                        opened.store.next_reference(db, owner, sample)
+                        == f"DLV-{year}-{counter+1:06d}"
+                    )
+                db.rollback()
+            with engine.begin() as db:
+                assert _read(db, 3, 3) == full
+            engine.dispose()
+        print(
+            "Delivery v2 passed three annual counters, cross-year replay, race, rollback and restore"
+        )
+
         for engine in (source, target, copy):
             engine.dispose()
     print(

@@ -1,5 +1,7 @@
 """Drive compiled Flutter accessibility controls without reading secret values."""
 
+from urllib.parse import urlsplit
+
 
 def activate(page, label):
     """Use Flutter's accessible controls in the compiled app, without coordinate taps."""
@@ -65,3 +67,86 @@ def enter_field(page, field, value, *, obscured):
         page.wait_for_function(ready, arg=value)
         rendered()
         page.wait_for_function(ready, arg=value)
+
+
+def reply(page, origin, endpoint, method):
+    return page.expect_response(
+        lambda r: r.url == origin + endpoint and r.request.method == method
+    )
+
+
+def sign_in(page, origin, root, tenant, password, login):
+    page.goto(origin)
+    activate(page, "Sign in to this product").click()
+    fields = page.locator("flt-semantics input, flt-semantics textarea")
+    fields.nth(2).wait_for(state="visible")
+    for index, value in enumerate((tenant, "operator", password)):
+        enter_field(page, fields.nth(index), value, obscured=index == 2)
+    with reply(page, origin, root + "/session", "GET") as session:
+        with reply(page, origin, root + "/auth/login", "POST") as signin:
+            page.get_by_role("button", name="Sign in", exact=True).click()
+        assert signin.value.status == 200
+    assert session.value.status == 200 and session.value.json()["tenant"] == tenant
+    token = signin.value.json()["token"]
+    assert login.resolve(token).tenant == tenant
+    return token
+
+
+def sign_out(page, origin, root, token, login):
+    with reply(page, origin, root + "/auth/logout", "POST") as logout:
+        page.get_by_role("button", name="Sign out", exact=True).click()
+    assert logout.value.status == 200 and login.resolve(token) is None
+    page.get_by_role("button", name="Verify session", exact=True).wait_for()
+
+
+def run_local(root, args, exercise, expected_posts):
+    """Limit this browser to one disposable server and record no request bodies."""
+    from playwright.sync_api import sync_playwright
+
+    origin = args[0]
+    url = urlsplit(origin)
+    if (
+        url.hostname != "127.0.0.1"
+        or not url.port
+        or origin != f"http://127.0.0.1:{url.port}"
+    ):
+        raise ValueError("A loopback fixture is required")
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(
+            args=[
+                "--disable-background-networking",
+                "--no-proxy-server",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            ]
+        )
+        try:
+            context = browser.new_context(
+                service_workers="block", viewport={"width": 900, "height": 2100}
+            )
+            context.route(
+                "**/*",
+                lambda route: (
+                    route.continue_()
+                    if route.request.url.startswith(origin + "/")
+                    else route.abort()
+                ),
+            )
+            page = context.new_page()
+            page.set_default_timeout(15000)
+            statuses = []
+
+            def record(response):
+                request = response.request
+                if urlsplit(response.url).path.startswith(root + "/"):
+                    statuses.append((request.method, response.status))
+
+            page.on("response", record)
+            try:
+                exercise(page, *args)
+                assert [
+                    s for method, s in statuses if method == "POST"
+                ] == expected_posts
+            finally:
+                print(root, "synthetic request methods and statuses", statuses)
+        finally:
+            browser.close()

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 
 Widget draftPanel(ProductRead read, ProductSave save) =>
@@ -32,6 +33,55 @@ class _PlanDraftState extends State<PlanDraft> {
   List<_Choice> choices = const [];
   _Choice? selected;
   _Choice? unconfirmed;
+  _Choice? returnTo;
+  final optionFocus = FocusNode();
+  final cancelFocus = FocusNode();
+  final reloadFocus = FocusNode();
+  final checkFocus = FocusNode();
+
+  @override
+  void dispose() {
+    optionFocus.dispose();
+    cancelFocus.dispose();
+    reloadFocus.dispose();
+    checkFocus.dispose();
+    super.dispose();
+  }
+
+  void focusAfterLayout(FocusNode target) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || target.context?.mounted != true) return;
+      final active = FocusManager.instance.primaryFocus;
+      if (active != null && active is! FocusScopeNode && active.context?.mounted == true &&
+          active.context?.findAncestorStateOfType<_PlanDraftState>() != this) {
+        return;
+      }
+      target.requestFocus();
+      Scrollable.ensureVisible(target.context!, alignment: 0.5);
+    });
+  }
+
+  void choose(_Choice option) {
+    if (busy || selected != null || !choices.contains(option)) return;
+    setState(() {
+      returnTo = option;
+      selected = option;
+    });
+    focusAfterLayout(cancelFocus);
+  }
+
+  void cancelReview() {
+    if (busy || selected == null) return;
+    setState(() => selected = null);
+    focusAfterLayout(optionFocus);
+  }
+
+  void finish() {
+    if (!mounted) return;
+    setState(() => busy = false);
+    focusAfterLayout(unconfirmed != null ? checkFocus :
+        choices.isEmpty ? reloadFocus : optionFocus);
+  }
 
   String label(Map<String, dynamic> row) {
     final name = row['name'] as String;
@@ -47,6 +97,7 @@ class _PlanDraftState extends State<PlanDraft> {
       status = 'Loading plan draft…';
       unconfirmed = null;
       choices = const [];
+      returnTo = null;
       selected = null;
     });
     try {
@@ -109,6 +160,7 @@ class _PlanDraftState extends State<PlanDraft> {
       tenant = scope;
       revision = version;
       choices = next;
+      returnTo = next.firstOrNull;
       status = summary;
     } on ProductRejected catch (error) {
       status = switch (error.status) {
@@ -119,12 +171,12 @@ class _PlanDraftState extends State<PlanDraft> {
     } catch (_) {
       status = 'Unable to verify plan details. Reload the draft.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      finish();
     }
   }
 
   bool matches(Map<String, dynamic> result, _Choice choice) =>
-      result['product'] == 'billing' && result['tenant_id'] == tenant &&
+      result.length == 5 && result['product'] == 'billing' && result['tenant_id'] == tenant &&
       result['revision'] is int && result['revision'] == revision + 1 &&
       result['review'] == choice.review && result.containsKey('plan_id') &&
       result['plan_id'] == choice.id;
@@ -160,7 +212,7 @@ class _PlanDraftState extends State<PlanDraft> {
     } catch (_) {
       if (mounted) status = unknown;
     } finally {
-      if (mounted) setState(() => busy = false);
+      finish();
     }
   }
 
@@ -195,7 +247,7 @@ class _PlanDraftState extends State<PlanDraft> {
       unconfirmed = choice;
       status = unknown;
     } finally {
-      if (mounted) setState(() => busy = false);
+      finish();
     }
   }
 
@@ -214,24 +266,31 @@ class _PlanDraftState extends State<PlanDraft> {
           const LinearProgressIndicator(semanticsLabel: 'Checking plan draft')
         else if (selected case final choice?) ...[
           const Divider(),
-          Text(choice.label, style: Theme.of(context).textTheme.titleMedium),
+          Semantics(liveRegion: true, child: Text(choice.label,
+              style: Theme.of(context).textTheme.titleMedium)),
           Text(choice.details),
           if (choice.id != null)
             const Text('Saving replaces any previous draft for this organisation.'),
-          FilledButton(onPressed: confirm,
-            child: Text(choice.id == null ? 'Confirm withdrawal' : 'Save draft')),
-          TextButton(onPressed: () => setState(() => selected = null),
-              child: const Text('Cancel')),
+          CallbackShortcuts(
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancelReview},
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextButton(focusNode: cancelFocus, onPressed: cancelReview,
+                  child: const Text('Cancel')),
+              FilledButton(onPressed: confirm,
+                  child: Text(choice.id == null ? 'Confirm withdrawal' : 'Save draft')),
+            ]),
+          ),
         ] else ...[
           if (unconfirmed != null)
-            FilledButton(onPressed: checkDecision, child: const Text('Check last decision')),
+            FilledButton(focusNode: checkFocus, onPressed: checkDecision, child: const Text('Check last decision')),
           for (final option in choices) ...[
             const Divider(),
             if (option.id != null) Text(option.details),
-            OutlinedButton(onPressed: () => setState(() => selected = option),
+            OutlinedButton(focusNode: identical(option, returnTo) ? optionFocus : null,
+                onPressed: () => choose(option),
                 child: Text(option.id == null ? option.label : 'Review ${option.label}')),
           ],
-          TextButton(onPressed: load,
+          TextButton(focusNode: reloadFocus, onPressed: load,
               child: Text(status == null ? 'Review plan draft' : 'Reload draft')),
         ],
       ]),

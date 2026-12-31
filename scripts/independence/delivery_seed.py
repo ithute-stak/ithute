@@ -1,4 +1,4 @@
-"""Offline delivery-only v1 rehearsal for a frozen Business Documents extract."""
+"""Offline delivery-only rehearsal for a frozen Business Documents extract."""
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -13,7 +13,7 @@ from ithute_business_documents.storage import Base, Owner, tables
 from ithute_document_engine.documents import Document, KINDS
 from ithute_shared.login.organisations import organisations
 from ithute_shared.login.storage import accounts
-from .target_contract import require_product_store
+from .target_contract import _require_tables, require_product_store
 
 from .source_contract import freeze_source, require_current_target
 
@@ -35,37 +35,98 @@ class DeliveryV1:
     fingerprint: str
 
     def validate(self):
+        self._bindings()
+
+    def _bindings(self):
         if (
-            any(type(v) is not UUID or not v.int for v in (self.tenant, self.mailbox))
-            or any(
-                type(v) is not str or not v or v.strip() != v
-                for v in (self.company, self.subject, self.address)
-            )
-            or type(self.year) is not int
-            or not 1000 <= self.year <= 9999
-            or type(self.counter) is not int
-            or not 1 <= self.counter < 999999
-            or type(self.fingerprint) is not str
-            or not re.fullmatch("[0-9a-f]{64}", self.fingerprint)
-            or type(self.notes) is not tuple
+            type(self.notes) is not tuple
             or not 1 <= len(self.notes) <= 100
+            or any(type(row) is not tuple or len(row) != 3 for row in self.notes)
         ):
-            raise ValueError("Invalid delivery approval")
-        for row in self.notes:
-            if (
-                type(row) is not tuple
-                or len(row) != 3
-                or any(type(v) is not UUID or not v.int for v in row[:2])
-                or type(row[2]) is not int
-                or not 1 <= row[2] <= self.counter
-            ):
-                raise ValueError("Invalid delivery dependency")
-        if any(len(set(col)) != len(self.notes) for col in zip(*self.notes)):
-            raise ValueError("Duplicate document, activity or number")
+            raise ValueError("Invalid delivery dependencies")
+        return _validate(
+            self,
+            ((self.year, self.counter),),
+            tuple(
+                (key, event, self.year, sequence) for key, event, sequence in self.notes
+            ),
+        )
+
+
+@dataclass(frozen=True, repr=False)
+class DeliveryYearsV2:
+    """One independently reviewed issuer, including years with only reservations."""
+
+    tenant: UUID
+    company: str
+    subject: str
+    mailbox: UUID
+    address: str
+    # Strict ascending year order. Never infer a counter from surviving documents.
+    counters: tuple[tuple[int, int], ...]
+    notes: tuple[tuple[UUID, UUID, int, int], ...]
+    fingerprint: str
+
+    def validate(self):
+        self._bindings()
+
+    def _bindings(self):
+        if type(self.counters) is not tuple or not 2 <= len(self.counters) <= 100:
+            raise ValueError("Expected multiple annual counters")
+        return _validate(self, self.counters, self.notes)
+
+
+def _validate(approved, counters, notes):
+    if (
+        any(
+            type(v) is not UUID or not v.int
+            for v in (approved.tenant, approved.mailbox)
+        )
+        or any(
+            type(v) is not str or not v or v.strip() != v
+            for v in (approved.company, approved.subject, approved.address)
+        )
+        or type(approved.fingerprint) is not str
+        or not re.fullmatch("[0-9a-f]{64}", approved.fingerprint)
+        or type(notes) is not tuple
+        or not 1 <= len(notes) <= 100
+    ):
+        raise ValueError("Invalid delivery approval")
+    limits = {}
+    previous = 999
+    for pair in counters:
+        if (
+            type(pair) is not tuple
+            or len(pair) != 2
+            or type(pair[0]) is not int
+            or not previous < pair[0] <= 9999
+            or type(pair[1]) is not int
+            or not 1 <= pair[1] < 999999
+        ):
+            raise ValueError("Invalid annual delivery counter")
+        previous, counter = pair
+        limits[previous] = counter
+    for row in notes:
+        if (
+            type(row) is not tuple
+            or len(row) != 4
+            or any(type(v) is not UUID or not v.int for v in row[:2])
+            or type(row[2]) is not int
+            or type(row[3]) is not int
+            or not 1 <= row[3] <= limits.get(row[2], 0)
+        ):
+            raise ValueError("Invalid delivery dependency")
+    if (
+        len({row[0] for row in notes}) != len(notes)
+        or len({row[1] for row in notes}) != len(notes)
+        or len({row[2:] for row in notes}) != len(notes)
+    ):
+        raise ValueError("Duplicate document, activity or annual number")
+    return counters, notes
 
 
 def fingerprint(rows):
-    """Canonical v1 digest over ordered, encrypted rows including timestamps."""
+    """Canonical digest over ordered, encrypted rows including timestamps."""
 
     def encode(value):
         if isinstance(value, datetime):
@@ -80,11 +141,9 @@ def fingerprint(rows):
 
 
 def _check_store(db, manifest, status, *, writing=False):
-    mode = "SHARE ROW EXCLUSIVE" if writing else "ACCESS SHARE"
-    db.execute(text("SET LOCAL lock_timeout = '5s'"))
     expected = {t.name: t for t in Base.metadata.tables.values()}
-    names = ", ".join("ONLY " + expected[name].fullname for name in sorted(expected))
-    db.execute(text(f"LOCK TABLE {names} IN {mode} MODE"))
+    # A deferred key cannot protect an allocation or issuer lookup at statement time.
+    _require_tables(db, tuple(expected.values()), apply=writing)
     actual = db.execute(text("""
         SELECT relname, relkind='r' AND NOT relispartition AND NOT relhassubclass
             AND NOT relrowsecurity AND NOT relhasrules
@@ -98,8 +157,7 @@ def _check_store(db, manifest, status, *, writing=False):
         raise ValueError("Unexpected or filtered document store")
     # Also inspect dependencies of the empty related tables and incoming
     # references from outside the archive. Never attach unrelated history.
-    links = db.execute(
-        text("""
+    links = db.execute(text("""
         SELECT cn.nspname || '.' || child.relname, pn.nspname || '.' || parent.relname,
                fk.attname, pk.attname, f.confdeltype,
                f.convalidated AND NOT f.condeferrable AND f.confupdtype='a'
@@ -113,8 +171,7 @@ def _check_store(db, manifest, status, *, writing=False):
         JOIN pg_catalog.pg_attribute pk ON pk.attrelid=parent.oid AND pk.attnum=f.confkey[1]
         WHERE f.contype='f' AND (child.relnamespace='business_documents'::regnamespace
                              OR parent.relnamespace='business_documents'::regnamespace)
-    """)
-    )
+    """))
     delete_modes = {None: "a", "RESTRICT": "r", "CASCADE": "c"}
     declared = [
         (
@@ -161,7 +218,7 @@ def _check_store(db, manifest, status, *, writing=False):
         raise ValueError("Unapproved document directory")
 
 
-def _read(db, count):
+def _read(db, count, years=1):
     return [
         [
             dict(r)
@@ -169,18 +226,21 @@ def _read(db, count):
                 select(table).order_by(*table.primary_key.columns).limit(limit + 1)
             ).mappings()
         ]
-        for table, limit in zip(history, (1, count, count))
+        for table, limit in zip(history, (years, count, count))
     ]
 
 
-def _verify(rows, approved, decrypt):
+def _verify(rows, approved, decrypt, limits, notes):
     counters, documents, events = rows
-    prefix = f"{KINDS['delivery'][1]}-{approved.year}"
+    prefix = KINDS["delivery"][1]
     if (
         len(documents) != len(approved.notes)
         or len(events) != len(approved.notes)
         or counters
-        != [dict(mailbox_id=approved.mailbox, series=prefix, number=approved.counter)]
+        != [
+            dict(mailbox_id=approved.mailbox, series=f"{prefix}-{year}", number=counter)
+            for year, counter in limits
+        ]
         or fingerprint(rows) != approved.fingerprint
     ):
         raise ValueError("Unreconciled delivery history")
@@ -194,7 +254,7 @@ def _verify(rows, approved, decrypt):
         return value
 
     try:
-        for key, event_id, sequence in approved.notes:
+        for key, event_id, year, sequence in notes:
             row = docs[key]
             event = actions[event_id]
             payload = reopen(row["payload"])
@@ -214,8 +274,8 @@ def _verify(rows, approved, decrypt):
                 or doc.model_dump_json() != payload
                 or doc.kind != "delivery"
                 or doc.company != approved.company
-                or doc.issued.year != approved.year
-                or doc.reference != f"{prefix}-{sequence:06d}"
+                or doc.issued.year != year
+                or doc.reference != f"{prefix}-{year}-{sequence:06d}"
                 or doc.customer_id
                 or doc.employee_id
                 or doc.logo
@@ -233,7 +293,7 @@ def _verify(rows, approved, decrypt):
 def stage(db, source, approved, decrypt, *, apply=False):
     """Never create or activate an issuer. The caller owns the target transaction."""
     if (
-        type(approved) is not DeliveryV1
+        type(approved) not in (DeliveryV1, DeliveryYearsV2)
         or type(apply) is not bool
         or not callable(decrypt)
         or not db.in_transaction()
@@ -242,10 +302,12 @@ def stage(db, source, approved, decrypt, *, apply=False):
         or not source.hide_parameters
         or not db.engine.hide_parameters
     ):
-        raise ValueError("Expected protected rehearsal connections and v1 approval")
+        raise ValueError(
+            "Expected protected rehearsal connections and delivery approval"
+        )
     require_current_target(db)
-    approved.validate()
-    count = len(approved.notes)
+    limits, notes = approved._bindings()
+    count, years = len(notes), len(limits)
     with source.begin() as origin:
         freeze_source(origin)
         if origin.scalar(text("SELECT current_database()")) == db.scalar(
@@ -262,8 +324,8 @@ def stage(db, source, approved, decrypt, *, apply=False):
         """)):
             raise ValueError("Use only a dedicated delivery extract")
         _check_store(origin, approved, "active")
-        rows = _read(origin, count)
-        _verify(rows, approved, decrypt)
+        rows = _read(origin, count, years)
+        _verify(rows, approved, decrypt, limits, notes)
 
     def check(query, expected):
         if db.execute(query.with_for_update() if apply else query).all() != [expected]:
@@ -288,14 +350,14 @@ def stage(db, source, approved, decrypt, *, apply=False):
             ),
             (False, []),
         )
-        existing = _read(db, count)
+        existing = _read(db, count, years)
         if any(existing) and existing != rows:
             raise ValueError("Conflicting or incomplete delivery target")
         inserted = apply and not any(existing)
         if inserted:
             for table, records in zip(history, rows):
                 db.execute(table.insert(), records)
-            if _read(db, count) != rows:
+            if _read(db, count, years) != rows:
                 raise ValueError("Delivery reconciliation failed")
         db.execute(
             text("SELECT set_config('lock_timeout', :value, true)"), {"value": timeout}

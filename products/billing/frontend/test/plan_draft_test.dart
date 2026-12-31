@@ -172,7 +172,7 @@ void main() {
     });
   }
 
-  for (final fault in ['tenant', 'plan', 'later', 'review', 'peer', 'denied', 'decimal']) {
+  for (final fault in ['tenant', 'plan', 'later', 'review', 'extra', 'peer', 'denied', 'decimal']) {
     testWidgets('a $fault response cannot confirm a draft save', (tester) async {
       var writes = 0;
       await tester.pumpWidget(MaterialApp(
@@ -187,6 +187,7 @@ void main() {
             ...receipt,
             if (fault == 'tenant') 'tenant_id': plan,
             if (fault == 'plan') 'plan_id': tenant,
+            if (fault == 'extra') 'unconfirmed': true,
             if (fault == 'later') 'revision': 2,
             if (fault == 'review') 'review': List.filled(64, 'c').join(),
           };
@@ -208,6 +209,74 @@ void main() {
       expect(writes, 1);
     });
   }
+
+  testWidgets('keyboard review returns to the same option and checks an uncertain save', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final calls = <Map<String, dynamic>>[];
+    final second = {...item, 'plan_id': tenant, 'code': 'other', 'name': 'Second',
+      'review': List.filled(64, 'd').join()};
+    final reads = <List<String>>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: draftPanel((path, query) async {
+        reads.add(path);
+        if (path.length == 1) return {...data, 'items': [item, second]};
+        return {...receipt, 'plan_id': tenant, 'review': second['review']};
+      }, (request) async {
+        calls.add(request);
+        throw StateError('simulated lost response');
+      }),
+    ))));
+    Future<void> key(LogicalKeyboardKey value) async {
+      await tester.sendKeyEvent(value);
+      await tester.pumpAndSettle();
+    }
+    await key(LogicalKeyboardKey.tab);
+    await key(LogicalKeyboardKey.enter);
+    await key(LogicalKeyboardKey.tab);
+    await key(LogicalKeyboardKey.enter);
+    expect(find.text('Second (other)'), findsOneWidget);
+    final cancel = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Cancel'));
+    expect(cancel.focusNode!.hasPrimaryFocus, isTrue);
+    await key(LogicalKeyboardKey.escape);
+    expect(find.text('Save draft'), findsNothing);
+    final choice = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, 'Review Second (other)'));
+    expect(choice.focusNode!.hasPrimaryFocus, isTrue);
+    await key(LogicalKeyboardKey.enter);
+    await key(LogicalKeyboardKey.tab);
+    expect(calls, isEmpty);
+    await key(LogicalKeyboardKey.enter);
+    expect(calls.single, {'revision': 0, 'plan_id': tenant, 'review': second['review']});
+    final checkButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Check last decision'));
+    expect(checkButton.focusNode!.hasPrimaryFocus, isTrue);
+    await key(LogicalKeyboardKey.enter);
+    expect(reads, [['plan-draft'], ['plan-draft', 'status']]);
+    expect(find.textContaining('Saved Second'), findsOneWidget);
+    expect(calls, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a slow draft does not steal focus from another panel', (tester) async {
+    final response = Completer<Map<String, dynamic>>();
+    final other = FocusNode();
+    addTearDown(other.dispose);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: Column(children: [
+        draftPanel((_, _) => response.future, (_) => throw StateError('unexpected')),
+        TextField(focusNode: other),
+      ]),
+    ))));
+    await tester.tap(find.text('Review plan draft'));
+    await tester.pump();
+    other.requestFocus();
+    await tester.pump();
+    response.complete(data);
+    await tester.pumpAndSettle();
+    expect(find.text('Review Grow (grow)'), findsOneWidget);
+    expect(other.hasPrimaryFocus, isTrue);
+  });
 
   testWidgets('reject ambiguous catalog before choosing a plan', (tester) async {
     await tester.pumpWidget(screen({...data, 'items': [item, item]},

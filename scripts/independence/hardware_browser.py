@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from secrets import token_urlsafe
 from time import time
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -16,7 +15,7 @@ from ithute_hardware import create_app, storage
 from ithute_hardware.service import Binding, Hardware
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize
-from .browser_controls import activate, enter_field
+from .browser_controls import enter_field, reply, run_local, sign_in, sign_out
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable
 
@@ -117,27 +116,11 @@ def exercise(page, origin, tenant, password, intervene, check, login):
     def press(label):
         page.get_by_role("button", name=label, exact=True).click()
 
-    def reply(endpoint, method):
-        return page.expect_response(
-            lambda r: r.url == origin + endpoint and r.request.method == method
-        )
-
-    page.goto(origin)
-    activate(page, "Sign in to this product").click()
+    token = sign_in(page, origin, ROOT, tenant, password, login)
     fields = page.locator("flt-semantics input, flt-semantics textarea")
-    fields.nth(2).wait_for(state="visible")
-    for index, value in enumerate((tenant, "operator", password)):
-        enter_field(page, fields.nth(index), value, obscured=index == 2)
-    with reply(ROOT + "/session", "GET") as session:
-        with reply(ROOT + "/auth/login", "POST") as signin:
-            press("Sign in")
-        assert signin.value.status == 200
-    assert session.value.status == 200 and session.value.json()["tenant"] == tenant
-    token = signin.value.json()["token"]
-    assert login.resolve(token).tenant == tenant
 
     def review(revision):
-        with reply(path + "?tag=LAB", "GET") as preview:
+        with reply(page, origin, path + "?tag=LAB", "GET") as preview:
             press("Check equipment")
         assert preview.value.status == 200
         assert preview.value.json()["revision"] == revision
@@ -150,73 +133,25 @@ def exercise(page, origin, tenant, password, intervene, check, login):
     press("Clear window")
     page.get_by_role("button", name="Confirm change", exact=True).wait_for()
     intervene()
-    with reply(path, "POST") as stale:
+    with reply(page, origin, path, "POST") as stale:
         press("Confirm change")
     assert stale.value.status == 409
     review(4)
-    with reply(path, "POST") as accepted:
+    with reply(page, origin, path, "POST") as accepted:
         press("Confirm change")
     assert accepted.value.status == 200
     check(accepted.value.json())
     page.get_by_role("button", name="Check equipment", exact=True).wait_for()
-    with reply(ROOT + "/auth/logout", "POST") as logout:
-        press("Sign out")
-    assert logout.value.status == 200 and login.resolve(token) is None
-    page.get_by_role("button", name="Verify session", exact=True).wait_for()
+    sign_out(page, origin, ROOT, token, login)
     assert not page.get_by_role("button", name="Check equipment", exact=True).count()
 
 
 def run():
-    from playwright.sync_api import sync_playwright
-
     with disposable() as (fresh, _):
         engine = fresh("hardware_browser")
         try:
-            with fixture(engine) as args, sync_playwright() as driver:
-                browser = driver.chromium.launch(
-                    args=[
-                        "--disable-background-networking",
-                        "--no-proxy-server",
-                        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    ]
-                )
-                try:
-                    context = browser.new_context(
-                        service_workers="block", viewport={"width": 900, "height": 2100}
-                    )
-                    origin = args[0]
-                    context.route(
-                        "**/*",
-                        lambda route: (
-                            route.continue_()
-                            if route.request.url.startswith(origin + "/")
-                            else route.abort()
-                        ),
-                    )
-                    page = context.new_page()
-                    page.set_default_timeout(15000)
-                    statuses = []
-
-                    def record(response):
-                        request = response.request
-                        if urlsplit(response.url).path.startswith(ROOT + "/"):
-                            statuses.append((request.method, response.status))
-
-                    page.on("response", record)
-                    try:
-                        exercise(page, *args)
-                        assert [s for method, s in statuses if method == "POST"] == [
-                            200,
-                            409,
-                            200,
-                            200,
-                        ]
-                    finally:
-                        print(
-                            "Hardware synthetic request methods and statuses", statuses
-                        )
-                finally:
-                    browser.close()
+            with fixture(engine) as args:
+                run_local(ROOT, args, exercise, [200, 409, 200, 200])
         finally:
             engine.dispose()
     print(

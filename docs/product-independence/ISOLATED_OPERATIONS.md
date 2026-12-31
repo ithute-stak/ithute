@@ -837,3 +837,11 @@ Use a disposable PostgreSQL cluster, the local Hardware and shared packages, Pla
 4. On a conflict or uncertain response, reload the exact equipment and check its current window and audit trail before deciding what to do. Never resend the earlier confirmation automatically. The revision comes from retained product audit history. Require separate review if the history has been restored or its continuity is in doubt. Older API calls preserve their original behaviour and cannot supply this stronger guarantee.
 
 This browser exercise covers a synthetic signed-in path. Manual keyboard, assistive technology, real site ownership and historical telemetry reviews remain separate.
+
+## Compiled Billing draft recovery
+
+Use only the disposable fixture and generated accounts. Install the standalone Billing and shared backends, the PostgreSQL tools, Playwright Chromium and Flutter 3.32.8. From `products/billing/frontend` run `flutter pub get`, `flutter analyze --no-pub`, `flutter test --no-pub`, `flutter test --no-pub --platform chrome` and `flutter build web --release --no-pub --no-web-resources-cdn`. From the repository root run `python -m scripts.independence.billing_browser`.
+
+The loopback server uses separate login and Billing stores. A synthetic licensed manager signs in, cancels one review and saves the next. The fixture replaces the first committed response with 503. It then takes the meter offline. **Check last decision** must read the matching receipt without another write or meter call. **Reload draft** must show no new choices. Confirm withdrawal, check the stored revision and sign out. Compare all Billing tables before and after. Only two rows of draft history may change. Never log request payloads, session tokens or review values.
+
+For keyboard review, open a second choice, press Escape and check that focus returns to the same choice. Reopen the confirmation. Focus starts on **Cancel**. Tab moves to the explicit save action. On an uncertain response, check the last decision before requesting another review. A delayed result must leave focus in another active panel. These automated checks leave manual assistive technology and device testing open.
