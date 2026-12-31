@@ -370,6 +370,19 @@ Use `SplitAuthorityV2` only with different creators and separate `CreatorV2` rec
 
 The fixture combines a DNS administrator and a mail administrator on one tenant with the original single administrator on another. It exercises invalid subjects, insufficient roles, grant drift before decryption, rollback, two competing imports and comparison against the restored ciphertext. It does not prove historical permission changes, delegated reseller rights, past entitlements or custody of the encryption key.
 
+### Hosted creation evidence v3
+
+For an independently approved rehearsal, wrap each single or split authority record in `CreationV3(authority, domain_event, mailbox_event, verification_method)`. Supply all records at this level or retain the earlier five-table format throughout. Use the original nonzero audit IDs. Supply the exact `txt` or `nameserver` method. Pass these records to Office `stage_authorized` or `rotate_authorized`, or in iMail `ReviewV1.records`. No grants are imported.
+
+Add only `public.audit_logs` to the dedicated, frozen authority projection. Preserve the original primary key `id`, `tenant_id`, `actor_user_id`, `action`, `resource_type`, `resource_id`, `metadata_json` and `created_at` from the host AuditLog model. Do not copy the full audit stream. Restrict the set to the reviewed creation records. Compare all fields, including the canonical JSON text written by the host routes under `apps/backend/app/api/v1/`. The resource ID is the original UUID rendered as text. Each event must match its resource's tenant and PostgreSQL transaction creation time.
+
+| Route and action | Creator and resource | Exact metadata from the product |
+| --- | --- | --- |
+| `domains.py` · `domain.create` | DNS creator, `domain` and domain ID | `ascii_name` from the reviewed address and `verification_method` from the reviewed claim |
+| `mailboxes.py` · `mailbox.create` | Mailbox creator, `mailbox` and mailbox ID | Exact `address`, `storage_type` of `internal` and null `mail_node_id` |
+
+A shared domain has one creation event across every mailbox in the group. Reject missing, extra, duplicate or conflicting events. Stop on differences and obtain a newly approved projection. Never reconstruct an original event from the expected values. A match corroborates the supplied snapshot only. Independent capture, intervening permission changes, reassignment and key custody require separate evidence.
+
 ## Business Documents delivery notes v1
 
 Run `python -m scripts.independence.test_delivery_seed` with the shared and Business Documents packages, document engine, cryptography, httpx, psycopg and PostgreSQL tools. The fixture generates its own keys and data. No provider, startup hook, export utility or external database configuration is involved.

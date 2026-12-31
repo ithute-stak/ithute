@@ -25,3 +25,32 @@ DIRECTORY_SCHEMA = """
             address varchar(320) NOT NULL UNIQUE, status text NOT NULL,
             storage_type text NOT NULL, UNIQUE(domain_id,local_part))
 """
+
+# Only these two event types are provided in the synthetic audit projection.
+CREATION_SCHEMA = """
+    CREATE TABLE audit_logs(
+        id uuid PRIMARY KEY, tenant_id uuid, actor_user_id uuid,
+        action varchar(100) NOT NULL, resource_type varchar(100) NOT NULL,
+        resource_id varchar(100), metadata_json text, created_at timestamptz NOT NULL
+    )
+"""
+
+
+def create_event(db, key, tenant, actor, resource, identifier, metadata, created):
+    import json
+    from sqlalchemy import text
+
+    db.execute(
+        text("""INSERT INTO audit_logs VALUES
+             (:key,:tenant,:actor,:action,:kind,:identifier,:metadata,:created)"""),
+        dict(
+            key=key,
+            tenant=tenant,
+            actor=actor,
+            action=resource + ".create",
+            kind=resource,
+            identifier=str(identifier),
+            metadata=json.dumps(metadata, sort_keys=True),
+            created=created,
+        ),
+    )

@@ -4,21 +4,19 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import text
-
-from ithute_office.cloud.recovery import SealedLibraryV1, frozen_library
-from .mailbox_projection import checked_directory
+from ithute_office.cloud.recovery import SealedLibraryV1
 from .office_hosted_seed import (
     HostedOwnerV1 as HostedOwnerV1,
     _review,
+    _stable_evidence,
     stage_hosted as stage_hosted,
 )
 from .office_seed import stage
 from .mailbox_authority import (
     AuthorityV1 as AuthorityV1,
     CreatorV2 as CreatorV2,
+    CreationV3 as CreationV3,
     SplitAuthorityV2 as SplitAuthorityV2,
-    verify_projection as _verify_projection,
 )
 from .source_contract import require_current_target
 
@@ -34,8 +32,6 @@ def _approved_bindings(
     authority,
     captured,
     apply,
-    *,
-    rotation=False,
 ):
     require_current_target(db)
     if (
@@ -51,35 +47,23 @@ def _approved_bindings(
     ):
         raise ValueError("Expected private Office approval inputs")
     for record in records:
-        if type(record) not in (AuthorityV1, SplitAuthorityV2):
-            raise ValueError("Expected Office authority v1 or split v2")
+        if type(record) not in (AuthorityV1, SplitAuthorityV2, CreationV3):
+            raise ValueError("Expected a reviewed Office creator record")
         record.validate(captured)
     approved = tuple(record.owner for record in records)
     reviewed, bindings = _review(seal, approved)
-    starts = {record.owner.scope(): record.mailbox_created for record in records}
-    with authority.connect() as proof, proof.begin():
-        _verify_projection(proof, records)
-        # Both passes verify the same independently retained seal. A replacement
-        # of even one version between passes must fail before decryption.
-        with frozen_library(source, seal=seal) as (library_name, rows):
-            previous = {}
-            for row in rows:
-                key = row.owner, row.document
-                if not previous.get(key, starts[row.owner]) <= row.created <= captured:
-                    raise ValueError("Office version outside approved lifetime")
-                previous[key] = row.created
-        # Keep the three ownership snapshots open through both staging and
-        # rotation. Each operation verifies the source seal on its second read.
-        with checked_directory(before, reviewed) as origin, checked_directory(
-            after, reviewed
-        ) as target:
-            current = text("SELECT current_database()")
-            names = {origin, target, db.scalar(current)}
-            if len(names) != 3:
-                raise ValueError("Use distinct frozen databases")
-            if rotation and len(names | {library_name, proof.scalar(current)}) != 5:
-                raise ValueError("Expected five distinct Office snapshots")
-            yield bindings
+    with _stable_evidence(
+        db,
+        source,
+        seal,
+        reviewed,
+        before,
+        after,
+        authority=authority,
+        records=records,
+        captured=captured,
+    ):
+        yield bindings
 
 
 def stage_authorized(
@@ -110,7 +94,7 @@ class HostedRotationV1:
 
     original: SealedLibraryV1
     replacement: SealedLibraryV1
-    records: tuple[AuthorityV1 | SplitAuthorityV2, ...]
+    records: tuple[AuthorityV1 | SplitAuthorityV2 | CreationV3, ...]
     captured: datetime
 
 
@@ -150,7 +134,6 @@ def rotate_authorized(
         authority,
         captured,
         apply,
-        rotation=True,
     ) as bindings:
         replacement = None
         if replay is not None:

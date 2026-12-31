@@ -21,8 +21,13 @@ def run():
     from sqlalchemy import text
     from ithute_imail.standalone.maildir_recovery import FileV1, MaildirV1, OwnerV1
     from ithute_imail.standalone.runtime import MailboxArchive
-    from .mailbox_authority import AuthorityV1, HostedOwnerV1
-    from .mailbox_fixtures import AUTHORITY_SCHEMA, DIRECTORY_SCHEMA
+    from .mailbox_authority import AuthorityV1, CreationV3, HostedOwnerV1
+    from .mailbox_fixtures import (
+        AUTHORITY_SCHEMA,
+        CREATION_SCHEMA,
+        DIRECTORY_SCHEMA,
+        create_event,
+    )
     from .maildir_seed import ApprovalV1
     from .maildir_group_seed import ArchiveV1, ReviewV1, rehearsal
     from .rehearse import disposable
@@ -281,6 +286,99 @@ def run():
             assert earlier.stat().st_mtime_ns == timestamp
         assert all(not Path(path).exists() for path in homes.values())
         reject(lambda: stage(inputs, apply=True))
+        # One domain event serves two mailboxes. Pin each original audit UUID
+        # separately and reject a partial approval before opening either archive.
+        domain_event = uuid4()
+        records_v3 = tuple(
+            CreationV3(record, domain_event, uuid4(), "txt") for record in records
+        )
+        reviewed = replace(evidence, records=records_v3)
+        reject(lambda: denied(reviewed))
+        with authority.begin() as db:
+            db.execute(text(CREATION_SCHEMA))
+            create_event(
+                db,
+                domain_event,
+                tenant,
+                creator,
+                "domain",
+                domain,
+                dict(ascii_name="example.invalid", verification_method="txt"),
+                times[3],
+            )
+            for a, record in zip(approvals, records_v3, strict=True):
+                create_event(
+                    db,
+                    record.mailbox_event,
+                    tenant,
+                    creator,
+                    "mailbox",
+                    a.mailbox,
+                    dict(address=a.address, mail_node_id=None, storage_type="internal"),
+                    times[5],
+                )
+
+        left, right = records_v3
+        reject(lambda: denied(evidence))
+        for partial in (
+            (left, records[1]),
+            (left, replace(right, domain_event=uuid4())),
+            (left, replace(right, mailbox_event=left.mailbox_event)),
+            (left, replace(right, verification_method="nameserver")),
+            (left, replace(right, mailbox_event=domain_event)),
+            (left, replace(right, verification_method="unexpected")),
+        ):
+            reject(lambda: denied(replace(reviewed, records=partial)))
+
+        def actor_drift(actor):
+            with authority.begin() as db:
+                assert (
+                    db.execute(
+                        text(
+                            "UPDATE audit_logs SET actor_user_id=:actor WHERE id=:event"
+                        ),
+                        dict(actor=actor, event=right.mailbox_event),
+                    ).rowcount
+                    == 1
+                )
+
+        with rehearsal(reviewed, before, after, authority) as stage:
+
+            def lost_authority():
+                yield from two.entries
+                actor_drift(uuid4())
+
+            reject(
+                lambda: stage((one, replace(two, entries=lost_authority())), apply=True)
+            )
+            actor_drift(creator)
+            counts, recovered = stage(inputs, apply=True)
+            assert counts == dict(
+                mailboxes=2, messages=4, files=8, matched=0, inserted=8
+            )
+            assert set(recovered) == {one.mailbox, two.mailbox}
+            actor_drift(uuid4())
+            reject(lambda: stage(inputs, apply=True))
+            actor_drift(creator)
+            assert stage(inputs, apply=True)[0]["matched"] == 8
+        assert all(not Path(path).exists() for path in recovered.values())
+        # A duplicate original action under a fresh ID cannot be ignored, even
+        # when the rest of the source is identical to the approved projection.
+        with authority.begin() as db:
+            create_event(
+                db,
+                uuid4(),
+                tenant,
+                creator,
+                "domain",
+                domain,
+                dict(ascii_name="example.invalid", verification_method="txt"),
+                times[3],
+            )
+        reject(lambda: denied(reviewed))
+        print(
+            "iMail creation v3 verified one domain and two mailbox events, drift and replay"
+        )
         for engine in before, after, authority:
             engine.dispose()
     print(

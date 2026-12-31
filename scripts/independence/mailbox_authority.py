@@ -1,5 +1,6 @@
 """Offline mailbox provenance for iMail and Office. No product service required."""
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -158,6 +159,38 @@ class SplitAuthorityV2:
         self.mailbox_admin.validate(self.approved, self.mailbox_created, "mail.manage")
 
 
+@dataclass(frozen=True, repr=False)
+class CreationV3:
+    """Pin both original host events as well as the creator relationships."""
+
+    authority: AuthorityV1 | SplitAuthorityV2
+    domain_event: UUID
+    mailbox_event: UUID
+    verification_method: str
+
+    @property
+    def owner(self):
+        return self.authority.owner
+
+    @property
+    def mailbox_created(self):
+        return self.authority.mailbox_created
+
+    def validate(self, captured):
+        if (
+            type(self.authority) not in (AuthorityV1, SplitAuthorityV2)
+            or any(
+                type(key) is not UUID or not key.int
+                for key in (self.domain_event, self.mailbox_event)
+            )
+            or self.domain_event == self.mailbox_event
+            or type(self.verification_method) is not str
+            or self.verification_method not in ("txt", "nameserver")
+        ):
+            raise ValueError("Invalid mailbox creation evidence")
+        self.authority.validate(captured)
+
+
 # Exact, purpose-limited columns. Do not accept a full host or a credentials store.
 _FIELDS = {
     "users": "id is_active created_at",
@@ -177,14 +210,16 @@ _LINKS = {
 }
 
 
-def _expected(records):
-    tables = {name: {} for name in _FIELDS}
+def _expected(records, fields, audited):
+    tables = {name: {} for name in fields}
+    domain_events = {}
 
     def add(table, key, *fields):
         if tables[table].setdefault(key, fields) != fields:
             raise ValueError("Contradictory mailbox parent evidence")
 
-    for record in records:
+    for item in records:
+        record = item.authority if audited else item
         o = record.owner
         add("tenants", o.tenant, "active", record.approved, None)
         if type(record) is SplitAuthorityV2:
@@ -230,6 +265,50 @@ def _expected(records):
             o.address,
             record.mailbox_created,
         )
+        if audited:
+            # The host writes each audit row in the resource creation
+            # transaction. Both timestamps use PostgreSQL's transaction time.
+            name = o.address.split("@")[1]
+            if (
+                domain_events.setdefault(o.domain, item.domain_event)
+                != item.domain_event
+            ):
+                raise ValueError("Multiple creation events for the same domain")
+            add(
+                "audit_logs",
+                item.domain_event,
+                o.tenant,
+                creators[0].user,
+                "domain.create",
+                "domain",
+                str(o.domain),
+                json.dumps(
+                    {
+                        "ascii_name": name,
+                        "verification_method": item.verification_method,
+                    },
+                    sort_keys=True,
+                ),
+                record.domain_created,
+            )
+            add(
+                "audit_logs",
+                item.mailbox_event,
+                o.tenant,
+                o.creator,
+                "mailbox.create",
+                "mailbox",
+                str(o.mailbox),
+                json.dumps(
+                    {
+                        "address": o.address,
+                        "storage_type": "internal",
+                        "mail_node_id": None,
+                    },
+                    sort_keys=True,
+                ),
+                record.mailbox_created,
+            )
     return tables
 
 
@@ -239,12 +318,25 @@ def verify_projection(db, records):
     db.execute(text("""LOCK TABLE ONLY public.tenants, ONLY public.users,
         ONLY public.tenant_memberships, ONLY public.domains, ONLY public.mailboxes
         IN ACCESS SHARE MODE NOWAIT"""))
+    audited = any(type(item) is CreationV3 for item in records)
+    fields_by_table = _FIELDS.copy()
+    if audited:
+        if not all(type(item) is CreationV3 for item in records):
+            raise ValueError("Incomplete creation evidence")
+        if db.scalar(text("SELECT to_regclass('public.audit_logs')")) is None:
+            raise ValueError("Missing mailbox creation history")
+        db.execute(
+            text("LOCK TABLE ONLY public.audit_logs IN ACCESS SHARE MODE NOWAIT")
+        )
+        fields_by_table["audit_logs"] = (
+            "id tenant_id actor_user_id action resource_type resource_id metadata_json created_at"
+        )
     schema = inspect(db)
-    if set(schema.get_table_names(schema="public")) != set(_FIELDS):
+    if set(schema.get_table_names(schema="public")) != set(fields_by_table):
         raise ValueError("Dedicated authority projection required")
     require_keys(
         db,
-        set(_FIELDS),
+        set(fields_by_table),
         {
             ("tenant_memberships", ("tenant_id", "user_id")),
             ("domains", ("ascii_name",)),
@@ -252,8 +344,8 @@ def verify_projection(db, records):
         },
         _LINKS,
     )
-    expected = _expected(records)
-    for name, fields in _FIELDS.items():
+    expected = _expected(records, fields_by_table, audited)
+    for name, fields in fields_by_table.items():
         columns = schema.get_columns(name, schema="public")
         if {c["name"] for c in columns} != set(fields.split()) or any(
             c.get("computed") or c.get("identity") for c in columns

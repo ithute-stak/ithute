@@ -12,7 +12,12 @@ from sqlalchemy import text
 
 from ithute_imail.standalone.maildir_recovery import MaildirV1, rehearse
 from ithute_imail.standalone.runtime import MailboxArchive
-from .mailbox_authority import AuthorityV1, SplitAuthorityV2, verify_projection
+from .mailbox_authority import (
+    AuthorityV1,
+    CreationV3,
+    SplitAuthorityV2,
+    verify_projection,
+)
 from .mailbox_projection import checked_directory
 from .maildir_seed import ApprovalV1
 
@@ -23,7 +28,7 @@ class ReviewV1:
     captured: datetime
     approvals: tuple[ApprovalV1, ...]
     inventories: tuple[MaildirV1, ...]
-    records: tuple[AuthorityV1 | SplitAuthorityV2, ...]
+    records: tuple[AuthorityV1 | SplitAuthorityV2 | CreationV3, ...]
 
     def check(self):
         if type(self.tenant) is not UUID or not self.tenant.int:
@@ -35,7 +40,7 @@ class ReviewV1:
             raise ValueError("Complete independent evidence required")
         owners, names, domains, addresses = {}, {}, {}, set()
         for record in self.records:
-            if type(record) not in (AuthorityV1, SplitAuthorityV2):
+            if type(record) not in (AuthorityV1, SplitAuthorityV2, CreationV3):
                 raise ValueError("Unreviewed domain or mailbox creator")
             record.validate(self.captured)
             o = record.owner

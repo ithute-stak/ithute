@@ -865,3 +865,19 @@ Use a disposable workstation with local PostgreSQL tools, Flutter, Playwright Ch
 For a keyboard check at 320 logical pixels, load the proposal and select **Approve** or **Reject**. Focus should start on **Cancel**. Escape should restore focus to the original choice. A confirmed request with an uncertain outcome should move focus to **Check recorded decision** without sending a second request. Confirm the operator can distinguish another reviewer’s approval from their own. Automated key events leave manual assistive technology testing open.
 
 The first reviewer signs in locally, opens the pending 21-day proposal, cancels, then opens it again. Another licensed reviewer approves first on loopback. The fixture then takes the simulated plan adapter offline. Confirm that the original window receives 409 and can check the decision without another write. A closed review shows only its status and tenant. Verify one trial, one notice, the applicant and actual reviewer on two events, unchanged product tables after the competing attempt and an invalid session after sign-out. If the history is inconsistent, stop and reconcile the original events independently. No external plan, delivery or account is required.
+
+## Hosted Office and iMail creation checks
+
+Use the offline rehearsal environment and disposable PostgreSQL databases with synthetic fixtures only. Follow the [v3 field mapping](PHASE_71_SEEDS.md#hosted-creation-evidence-v3) when reviewing events. Run from the repository root.
+
+```sh
+python -m scripts.independence.test_maildir_group_seed
+python -m scripts.independence.test_office_hosted_seed
+python -m scripts.independence.test_office_seed
+python -m scripts.independence.rehearse --native office
+```
+
+1. For iMail, reconcile one domain action and two internal mailbox actions. Verify both directories together. Require rejection of conflicting events, changed ownership and file changes before accepting a replay.
+2. For Office, check both tenants, including separate domain and mailbox creators. Require a second writer's committed change to the authority, directory or retained history to abort the affected rehearsal. Check caller work survives rollback, then verify an unchanged restore, replay and key change.
+3. Keep every input frozen throughout review and until the caller decides the transaction. Office opens fresh snapshots for the second comparison. Changes reverted between reads or committed after the final comparison can escape detection. Discard the candidate if the inputs were writable outside the controlled negative tests.
+4. Keep the rehearsal offline. Retain only counts, outcomes and approved references. Never publish a mailbox, grant access or use the result as proof of historical permissions.

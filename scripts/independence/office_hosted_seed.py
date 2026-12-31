@@ -1,11 +1,13 @@
 """Offline v1 hosted-mailbox evidence for sealed, unchanged-scope Office imports."""
 
+from contextlib import ExitStack, contextmanager
+
 from sqlalchemy import text
 
-from ithute_office.cloud.recovery import SealedLibraryV1
+from ithute_office.cloud.recovery import SealedLibraryV1, frozen_library
 from .office_seed import stage
 from .source_contract import require_current_target
-from .mailbox_authority import HostedOwnerV1 as HostedOwnerV1
+from .mailbox_authority import HostedOwnerV1 as HostedOwnerV1, verify_projection
 from .mailbox_projection import checked_directory as _checked_directory
 
 
@@ -39,6 +41,64 @@ def _review(seal, approved):
     return by_id, tuple(bindings)
 
 
+@contextmanager
+def _stable_evidence(
+    db,
+    source,
+    seal,
+    reviewed,
+    before,
+    after,
+    *,
+    authority=None,
+    records=None,
+    captured=None,
+):
+    """Check separate frozen inputs on entry and again before releasing the savepoint."""
+    current = text("SELECT current_database()")
+
+    @contextmanager
+    def evidence():
+        with ExitStack() as stack:
+            names = [db.scalar(current)]
+            if records is not None:
+                proof = stack.enter_context(authority.begin())
+                verify_projection(proof, records)
+                names.append(proof.scalar(current))
+
+            # frozen_library checks every retained byte against the independent
+            # seal. Inspect chronology on the same snapshot when creators are known.
+            with frozen_library(source, seal=seal) as (library_name, rows):
+                names.append(library_name)
+                if records is not None:
+                    starts = {r.owner.scope(): r.mailbox_created for r in records}
+                    previous = {}
+                    for row in rows:
+                        key = row.owner, row.document
+                        if (
+                            not previous.get(key, starts[row.owner])
+                            <= row.created
+                            <= captured
+                        ):
+                            raise ValueError("Office version outside approved lifetime")
+                        previous[key] = row.created
+
+            for engine in (before, after):
+                names.append(stack.enter_context(_checked_directory(engine, reviewed)))
+            if len(set(names)) != len(names):
+                raise ValueError("Use distinct frozen databases")
+            yield tuple(names)
+
+    # Repeatable-read projections cannot observe a concurrent commit. Close
+    # them before rechecking, even for previews and previously imported copies.
+    with db.begin_nested():
+        with evidence() as initial:
+            yield
+        with evidence() as final:
+            if final != initial:
+                raise ValueError("Office evidence sources changed")
+
+
 def stage_hosted(db, source, seal, approved, before, after, decrypt, *, apply=False):
     """Require both frozen mailbox projections before even a preview or replay."""
     require_current_target(db)
@@ -52,9 +112,5 @@ def stage_hosted(db, source, seal, approved, before, after, decrypt, *, apply=Fa
         or not callable(decrypt)
     ):
         raise ValueError("Caller-owned Office transaction required")
-    with _checked_directory(before, reviewed) as origin, _checked_directory(
-        after, reviewed
-    ) as target:
-        if len({origin, target, db.scalar(text("SELECT current_database()"))}) != 3:
-            raise ValueError("Use distinct frozen databases")
+    with _stable_evidence(db, source, seal, reviewed, before, after):
         return stage(db, source, seal, bindings, decrypt, apply=apply)

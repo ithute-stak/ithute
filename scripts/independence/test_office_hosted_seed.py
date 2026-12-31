@@ -31,11 +31,12 @@ def run():
     from .office_authority_seed import (
         AuthorityV1,
         CreatorV2,
+        CreationV3,
         SplitAuthorityV2,
         stage_authorized,
         rotate_authorized,
     )
-    from .mailbox_fixtures import AUTHORITY_SCHEMA
+    from .mailbox_fixtures import AUTHORITY_SCHEMA, CREATION_SCHEMA, create_event
     from .rehearse import disposable
     from .test_customer_profile_seed import reject
 
@@ -252,6 +253,116 @@ def run():
                 apply=apply,
             )
 
+        def change_during_copy(engine, operation, projection, change, undo):
+            # Commit another writer's change only after a real target insert.
+            # Even a caller that catches the exception and commits must retain
+            # its earlier work and no Office rows from this attempt.
+            from sqlalchemy import event
+
+            changed = False
+
+            def on_insert(conn, cursor, statement, params, context, many):
+                nonlocal changed
+                if context.isinsert and not changed:
+                    with projection.begin() as concurrent:
+                        assert concurrent.execute(change).rowcount == 1
+                    changed = True
+
+            try:
+                with engine.begin() as db:
+                    assert db.scalar(total) == 0
+                    db.execute(text("SET LOCAL application_name = 'office_fixture'"))
+                    event.listen(db, "after_cursor_execute", on_insert)
+                    try:
+                        reject(lambda: operation(db))
+                    finally:
+                        event.remove(db, "after_cursor_execute", on_insert)
+                    assert changed and db.scalar(total) == 0
+                    assert db.scalar(text("SHOW application_name")) == "office_fixture"
+                with engine.connect() as db:
+                    assert db.scalar(total) == 0
+            finally:
+                if changed:
+                    with projection.begin() as concurrent:
+                        assert concurrent.execute(undo).rowcount == 1
+
+        key = records[0].membership
+        role = text("UPDATE tenant_memberships SET role=:role WHERE id=:key")
+        change_during_copy(
+            target,
+            strict,
+            authority,
+            role.bindparams(key=key, role="member"),
+            role.bindparams(key=key, role="tenant_admin"),
+        )
+        owner_change = mailboxes.update().where(mailboxes.c.id == first.mailbox)
+        for directory in (before, after):
+            change_during_copy(
+                target,
+                check,
+                directory,
+                owner_change.values(tenant_id=second.tenant),
+                owner_change.values(tenant_id=first.tenant),
+            )
+        version = table.update().where(table.c.owner == first.scope())
+        with source.connect() as db:
+            created = db.scalar(
+                select(table.c.created).where(table.c.owner == first.scope())
+            )
+        change_during_copy(
+            target,
+            strict,
+            source,
+            version.values(created=created + timedelta(seconds=1)),
+            version.values(created=created),
+        )
+
+        def change_during_read(engine, operation, *, rotation=False):
+            # A preview or replay performs no INSERT. Advance a separate
+            # directory immediately after validating a revision instead.
+            from . import office_seed, office_rotation
+
+            impl = office_rotation if rotation else office_seed
+            validate = impl._validate
+            changed = False
+
+            def validate_and_move(*args):
+                nonlocal changed
+                result = validate(*args)
+                if not changed:
+                    with after.begin() as other:
+                        assert (
+                            other.execute(
+                                owner_change.values(tenant_id=second.tenant)
+                            ).rowcount
+                            == 1
+                        )
+                    changed = True
+                return result
+
+            try:
+                with engine.begin() as db:
+                    original = db.execute(select(table).order_by(table.c.owner)).all()
+                    with patch.object(impl, "_validate", validate_and_move):
+                        reject(lambda: operation(db))
+                    assert changed
+                    assert (
+                        db.execute(select(table).order_by(table.c.owner)).all()
+                        == original
+                    )
+            finally:
+                if changed:
+                    with after.begin() as other:
+                        assert (
+                            other.execute(
+                                owner_change.values(tenant_id=first.tenant)
+                            ).rowcount
+                            == 1
+                        )
+
+        change_during_read(target, lambda db: strict(db, apply=False))
+        calls.clear()
+
         with target.begin() as db:
             for row in (
                 (),
@@ -321,6 +432,8 @@ def run():
                     index
                 )
         challenge_authority(restored, 2)
+        change_during_read(restored, strict)
+        calls.clear()
         with restored.begin() as db:
             assert strict(db) == dict(source=2, matched=2, inserted=0)
         # A separate synthetic approval history for the first domain. Keep
@@ -506,6 +619,13 @@ def run():
                         db.execute(update.values(tenant_id=first.tenant))
 
         challenge_rotation(rotated)
+        change_during_copy(
+            rotated,
+            lambda db: rotate(db, apply=True),
+            authority,
+            role.bindparams(key=dns.membership, role="tenant_admin"),
+            role.bindparams(key=dns.membership, role="dns_admin"),
+        )
         with rotated.begin() as db:
             preview = rotate(db)
             assert (
@@ -543,6 +663,12 @@ def run():
             owners=2, documents=2, revisions=2
         )
         challenge_rotation(copy, retained)
+        change_during_read(
+            copy, lambda db: rotate(db, replay=retained, apply=True), rotation=True
+        )
+        print(
+            "Hosted Office rejected changes during preview, staging, rotation and restored replay"
+        )
         for engine in (rotated, copy):
             with engine.begin() as db:
                 replayed = rotate(db, apply=True, replay=retained)
@@ -619,6 +745,129 @@ def run():
         copy.dispose()
         print(
             "Hosted Office rotation passed two tenants, pre-decode authority checks, race, rollback, restore, exact replay and isolated edits"
+        )
+        # Creation evidence is checked separately from today's membership.
+        # The first tenant has distinct domain and mailbox creators.
+        approvals = (
+            CreationV3(proof, uuid4(), uuid4(), "nameserver"),
+            CreationV3(records[1], uuid4(), uuid4(), "txt"),
+        )
+        with authority.begin() as db:
+            db.execute(text(CREATION_SCHEMA))
+            for approval, item, parent, method in (
+                (approvals[0], first, dns.user, "nameserver"),
+                (approvals[1], second, second.creator, "txt"),
+            ):
+                create_event(
+                    db,
+                    approval.domain_event,
+                    item.tenant,
+                    parent,
+                    "domain",
+                    item.domain,
+                    dict(
+                        ascii_name=item.address.split("@")[1],
+                        verification_method=method,
+                    ),
+                    approval.authority.domain_created,
+                )
+                create_event(
+                    db,
+                    approval.mailbox_event,
+                    item.tenant,
+                    item.creator,
+                    "mailbox",
+                    item.mailbox,
+                    dict(
+                        address=item.address, storage_type="internal", mail_node_id=None
+                    ),
+                    approval.mailbox_created,
+                )
+        audited = fresh("hosted_audited")
+        audited_copy = fresh("hosted_audited_copy")
+        table.create(audited)
+        calls.clear()
+        event_id = approvals[0].domain_event
+        update_creator = text(
+            "UPDATE audit_logs SET actor_user_id=:actor WHERE id=:key"
+        )
+        with audited.begin() as db:
+            for evidence in (
+                separate,
+                (approvals[0], records[1]),
+                (replace(approvals[0], domain_event=uuid4()), approvals[1]),
+                (replace(approvals[0], verification_method="txt"), approvals[1]),
+                (
+                    replace(approvals[0], mailbox_event=approvals[1].mailbox_event),
+                    approvals[1],
+                ),
+            ):
+                reject(lambda: strict(db, evidence))
+            assert not calls and db.scalar(total) == 0
+
+        change_during_copy(
+            audited,
+            lambda db: strict(db, approvals),
+            authority,
+            update_creator.bindparams(key=event_id, actor=first.creator),
+            update_creator.bindparams(key=event_id, actor=dns.user),
+        )
+        with audited.begin() as db:
+            assert strict(db, approvals, apply=False)["inserted"] == 0
+            assert strict(db, approvals)["inserted"] == 2
+        pg("pg_dump", "-Fc", "-f", "audited.dump", "hosted_audited")
+        pg("pg_restore", "-e", "-1", "-d", "hosted_audited_copy", "audited.dump")
+        assert verify_restore(source, audited_copy, seal) == dict(
+            owners=2, documents=2, revisions=2
+        )
+        with audited_copy.begin() as db:
+            assert strict(db, approvals) == dict(source=2, matched=2, inserted=0)
+            calls.clear()
+            # Preserve the original rows. Each mutation is only on the
+            # disposable projection, never on the encrypted store.
+            audit_table = Table("audit_logs", MetaData(), autoload_with=authority)
+            pick = audit_table.c.id == approvals[0].mailbox_event
+            with authority.connect() as projection:
+                event = projection.execute(select(audit_table).where(pick)).one()
+            for field, value in (
+                ("actor_user_id", dns.user),
+                ("tenant_id", second.tenant),
+                ("created_at", event.created_at + timedelta(seconds=1)),
+                ("metadata_json", "{}"),
+                ("resource_type", "domain"),
+                ("resource_id", str(second.mailbox)),
+                ("action", "mailbox.update"),
+            ):
+                change = audit_table.update().where(pick)
+                with authority.begin() as projection:
+                    assert (
+                        projection.execute(change.values({field: value})).rowcount == 1
+                    )
+                reject(lambda: strict(db, approvals))
+                assert not calls and db.scalar(total) == 2
+                with authority.begin() as projection:
+                    assert (
+                        projection.execute(
+                            change.values({field: getattr(event, field)})
+                        ).rowcount
+                        == 1
+                    )
+            assert strict(db, approvals)["matched"] == 2
+        with audited.begin() as db:
+            reject(lambda: rotate(db, approvals, apply=True, replay=retained))
+        rotation_test = fresh("hosted_audited_rotation")
+        table.create(rotation_test)
+        with rotation_test.begin() as db:
+            changed = rotate(db, approvals, apply=True)
+            assert changed.inserted == 2 and changed.candidate.records == approvals
+            assert rotate(db, approvals, replay=changed.candidate).matched == 2
+            db.rollback()
+        with rotation_test.connect() as db:
+            assert db.scalar(total) == 0
+        for engine in (rotation_test, audited, audited_copy):
+            engine.dispose()
+        print(
+            "Office creation v3 passed split creators, event drift, replay, restore and rotation"
         )
         authority.dispose()
         for engine in (before, after):
