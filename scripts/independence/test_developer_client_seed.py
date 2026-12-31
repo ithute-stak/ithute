@@ -125,6 +125,7 @@ def run():
             db.execute(m.Account.__table__.insert().values(tenant_id=tenant))
 
         exercise_owner(fresh, pg, prepare, approved, actor, other)
+        exercise_inventory(fresh, pg, prepare, approved, actor)
 
         def apply(db, operator=actor):
             return stage(db, batch, approved, apply=True, operator=operator)
@@ -434,6 +435,265 @@ def exercise_owner(fresh, pg, prepare, approved, actor, other):
         engine.dispose()
     print(
         "Two disabled clients reconciled atomically across race, rollback and restore"
+    )
+
+
+def exercise_inventory(fresh, pg, prepare, first, actor):
+    """A client from another owner must neither disappear nor be inferred."""
+    from datetime import timedelta
+    from sqlalchemy import text, select, func
+    from sqlalchemy.exc import IntegrityError
+    from ithute_developer import storage as m
+    from ithute_shared.login.storage import accounts
+    from .developer_client_seed import (
+        InventoryV2,
+        MembershipV2,
+        snapshot_inventory,
+        stage_inventory,
+        stage,
+    )
+    from .test_customer_profile_seed import reject, check_provenance
+    from .rehearse import snapshot as inventory
+
+    source, target, restored = [
+        fresh("inventory_" + n) for n in ("source", "target", "restored")
+    ]
+    prepare(source)
+    pg("pg_dump", "-Fc", "-f", "inventory-parents.dump", "client_target")
+    pg("pg_restore", "-e", "-1", "-d", "inventory_target", "inventory-parents.dump")
+    t = first.created
+    second = replace(
+        first,
+        key=uuid4(),
+        owner=uuid4(),
+        membership=uuid4(),
+        client_id="other-app",
+        name="Other",
+        product="office",
+        scopes=("office.read",),
+    )
+    third = replace(first, key=uuid4(), client_id="third-app", name="Third")
+    with source.begin() as db:
+        args = dict(
+            owner=second.owner,
+            membership=second.membership,
+            tenant=first.tenant,
+            time=t,
+            key=second.key,
+            third=third.key,
+            first=first.key,
+        )
+        for stmt in (
+            "ALTER TABLE public.tenants ADD COLUMN created_at timestamptz",
+            "UPDATE public.tenants SET created_at=:time",
+            "ALTER TABLE public.tenant_memberships ADD COLUMN role text NOT NULL DEFAULT 'member'",
+            "INSERT INTO public.users VALUES (:owner,true,:time)",
+            "INSERT INTO public.tenant_memberships VALUES (:membership,:owner,:tenant,'active',:time,'auditor')",
+            """INSERT INTO public.ithute_developer_clients VALUES
+               (:key,'other-app','Other',CAST(:owner AS text),'["office"]','["office.read"]',false,'{}',:time)""",
+            """INSERT INTO public.ithute_developer_clients SELECT :third,'third-app','Third',
+               owner_ref,allowed_products_json,scopes_json,false,'{}',created_at
+               FROM public.ithute_developer_clients WHERE id=:first""",
+        ):
+            db.execute(text(stmt), args)
+    review = InventoryV2(
+        tuple(sorted((first, second, third), key=lambda c: c.key)),
+        tuple(
+            sorted(
+                (
+                    MembershipV2(first.owner, first.membership, "member", t, t),
+                    MembershipV2(second.owner, second.membership, "auditor", t, t),
+                ),
+                key=lambda e: e.owner,
+            )
+        ),
+        actor,
+        t,
+        t,
+        t,
+    )
+    batch = snapshot_inventory(source, review)
+    assert batch == review
+    later = t + timedelta(seconds=1)
+    omitted = replace(
+        review,
+        clients=tuple(c for c in review.clients if c.owner == first.owner),
+        memberships=tuple(e for e in review.memberships if e.owner == first.owner),
+    )
+    for bad in (
+        omitted,
+        replace(review, operator=first.owner),
+        replace(review, captured=t - timedelta(seconds=1)),
+        replace(review, tenant_approved=later),
+        replace(review, memberships=review.memberships[::-1]),
+        replace(review, memberships=review.memberships[:1]),
+        replace(review, clients=review.clients[::-1]),
+        replace(
+            review,
+            memberships=tuple(replace(e, joined=later) for e in review.memberships),
+        ),
+        replace(
+            review,
+            memberships=tuple(
+                replace(e, role="tenant_admin") for e in review.memberships
+            ),
+        ),
+        replace(review, tenant_created=t - timedelta(seconds=1)),
+    ):
+        reject(lambda: snapshot_inventory(source, bad))
+    with source.begin() as db:
+        db.execute(
+            text(
+                "UPDATE public.tenant_memberships SET role='mail_admin' WHERE user_id=:owner"
+            ),
+            args,
+        )
+    reject(lambda: snapshot_inventory(source, review))
+    with source.begin() as db:
+        db.execute(
+            text(
+                "UPDATE public.tenant_memberships SET role='auditor' WHERE user_id=:owner"
+            ),
+            args,
+        )
+    assert snapshot_inventory(source, review) == batch
+
+    def preview(db):
+        return stage_inventory(db, batch, review)
+
+    def apply(db):
+        return stage_inventory(db, batch, review, apply=True, operator=actor)
+
+    with target.connect() as db:
+        reject(lambda: apply(db))
+        assert not db.in_transaction()
+    with target.begin() as db:
+        reject(lambda: apply(db))
+        db.execute(
+            accounts.insert().values(
+                id=uuid4().hex,
+                tenant=str(first.tenant),
+                subject=str(second.owner),
+                username="another",
+                active=False,
+                permissions=[],
+            )
+        )
+        assert preview(db) == dict(source=3, owners=2, matched=0, inserted=0)
+        reject(lambda: stage_inventory(db, batch, review, apply=True, operator=uuid4()))
+        reject(lambda: stage_inventory(db, omitted, review, apply=True, operator=actor))
+        for change in (
+            accounts.update()
+            .where(accounts.c.subject == str(second.owner))
+            .values(active=True),
+            accounts.update()
+            .where(accounts.c.subject == str(second.owner))
+            .values(permissions=["developer.read"]),
+            m.Request.__table__.insert().values(
+                tenant_id=first.tenant,
+                owner_user_id=uuid4(),
+                product="office",
+                justification="Extra",
+                status="pending",
+            ),
+        ):
+            with db.begin_nested() as unsafe:
+                db.execute(change)
+                reject(lambda: preview(db))
+                reject(lambda: apply(db))
+                unsafe.rollback()
+        with db.begin_nested() as partial:
+            stage(db, first, first, apply=True, operator=actor)
+            reject(lambda: apply(db))
+            assert db.scalar(select(func.count()).select_from(m.Client)) == 1
+            partial.rollback()
+        with db.begin_nested() as fault:
+            db.execute(
+                text("SELECT set_config('test.blocked_client', :key, true)"),
+                {"key": str(review.clients[-1].key)},
+            )
+            db.execute(
+                text(
+                    "ALTER TABLE developer.audit ADD CHECK(resource_id<>current_setting('test.blocked_client'))"
+                )
+            )
+            try:
+                apply(db)
+            except IntegrityError:
+                assert not db.execute(select(m.Client.id)).first()
+                assert not db.execute(select(m.AuditLog.id)).first()
+            else:
+                raise AssertionError("Late audit error did not roll back all owners")
+            fault.rollback()
+        with db.begin_nested() as trial:
+            assert apply(db)["inserted"] == 3
+            trial.rollback()
+        assert preview(db)["matched"] == 0
+
+    barrier = Barrier(2, timeout=15)
+
+    def race(_):
+        with target.begin() as db:
+            barrier.wait()
+            return apply(db)["inserted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(race, range(2))) == [0, 3]
+    pg("pg_dump", "-Fc", "-f", "inventory.dump", "inventory_target")
+    pg("pg_restore", "-e", "-1", "-d", "inventory_restored", "inventory.dump")
+    assert inventory(target) == inventory(restored)
+    with restored.begin() as db:
+        assert (
+            preview(db) == apply(db) == dict(source=3, owners=2, matched=3, inserted=0)
+        )
+        assert not db.scalar(
+            select(func.count()).select_from(m.Client).where(m.Client.active)
+        )
+        check_provenance(
+            db,
+            m.AuditLog.__table__,
+            lambda: preview(db),
+            lambda: apply(db),
+            blocked_actor=uuid4(),
+        )
+        for drift in (
+            replace(review, captured=later),
+            replace(
+                review,
+                memberships=tuple(
+                    replace(e, role="tenant_admin") for e in review.memberships
+                ),
+            ),
+        ):
+            reject(lambda: stage_inventory(db, drift, drift))
+        with db.begin_nested() as tampered:
+            replacement = uuid4()
+            db.execute(m.AuditLog.__table__.update().values(actor_user_id=replacement))
+            wrong = replace(review, operator=replacement)
+            reject(lambda: preview(db))
+            reject(lambda: stage_inventory(db, wrong, wrong))
+            tampered.rollback()
+        with db.begin_nested() as unexpected:
+            db.execute(
+                m.Client.__table__.insert().values(
+                    tenant_id=first.tenant,
+                    owner_user_id=uuid4(),
+                    product="office",
+                    client_id="unknown",
+                    name="Unknown",
+                    active=False,
+                    scopes=["office.read"],
+                )
+            )
+            reject(lambda: preview(db))
+            reject(lambda: apply(db))
+            unexpected.rollback()
+        assert apply(db)["inserted"] == 0
+    assert inventory(target) == inventory(restored)
+    for engine in source, target, restored:
+        engine.dispose()
+    print(
+        "Developer inventory v2 passed two owners, three disabled clients, history, race, rollback and restore"
     )
 
 

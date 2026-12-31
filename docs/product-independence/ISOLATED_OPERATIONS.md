@@ -197,6 +197,10 @@ Run iMail backend test discovery with the package installed. The local in-memory
 
 A failed or incomplete folder probe must leave the earlier fingerprint intact. An ambiguous stream append is accepted only if the exact event can be read back. If the tail has moved, treat a repeated change event as a prompt to refresh state. Never use that event as authority to deliver mail.
 
+## Recover disabled Developer clients
+
+Follow the [disabled inventory procedure](../../products/developer/README.md#rehearse-recovery-of-disabled-client-registrations) on a clean disposable cluster. Preview the complete inventory before replay. An exact replay must leave the tenant without active clients, keys, requests or webhooks. Quarantine partial inventories and compare the separate evidence for every owner. Do not use registration or disable endpoints to manufacture missing history.
+
 ## Check client status after a lost response
 
 Use a fresh disposable developer_tmp on loopback and the same isolated install as the Developer decisions rehearsal. Run `python -I scripts/regression/developer.py` from the repository root. Follow the [operator procedure](../../products/developer/README.md#review-and-disable-a-local-client) using synthetic accounts only. Use `flutter test --no-pub` and `flutter test --no-pub --platform chrome` in products/developer/frontend after installing dependencies.

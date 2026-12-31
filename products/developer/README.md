@@ -36,3 +36,25 @@ Under the tenant prefix, `GET /clients/status?client_id=ID` returns an operator-
 The transaction deactivates the client and each active local webhook and records an audit entry for each change. Separate API keys, product approval, external integrations and provider state remain unchanged. The operation can restrict local access while the client entitlement provider is offline. It never calls a webhook. The existing DELETE route remains compatible.
 
 On a conflict or missing receipt, check the client again before taking any further action. A disabled registration should show zero active hooks. If the UI cannot verify that state, reconcile the application audit with the administrator. Do not recreate the client or infer that a separately issued key was revoked.
+
+## Rehearse recovery of disabled client registrations
+
+Use a disposable Linux test environment with Python 3.12, both backend packages and local PostgreSQL tools. Run as an unprivileged user from the repository root. The rehearsal starts its own loopback database cluster and accepts no source connection arguments.
+
+```sh
+export PATH="$(pg_config --bindir):$PATH"
+python -m unittest discover -s products/developer/backend/tests
+python -m scripts.independence.test_developer_client_seed
+```
+
+The [version 2 rehearsal](../../docs/product-independence/PHASE_71_SEEDS.md#developer-inventory-across-owners-v2) reconstructs three disabled registrations for two inactive owners. Check the following results before treating a restored test candidate as consistent.
+
+| Check | Expected outcome |
+| --- | --- |
+| Source and memberships | Every supplied client is present once. Each owner has the original tenant, role and timestamps. |
+| Concurrent apply | One transaction inserts three registrations. The second inserts zero. |
+| Final receipt fails | The whole batch rolls back, including the first owner's changes. |
+| Restored preview and retry | Three matches with the original client UUIDs and operator, zero inserts and no active clients. |
+| Additional owner, altered audit or permission drift | Stop. Do not use the single-client importer to repair a partial restore. |
+
+Keep the candidate offline on any mismatch. Compare the independently reviewed capture with the source, then check inactive accounts and the restored audit receipts. Repeat with a fresh disposable candidate. The procedure never imports key material or issues a permission. It cannot establish that external integrations were disabled, that the original capture included all records, or that the historical operator was authorized.

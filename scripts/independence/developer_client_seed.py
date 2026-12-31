@@ -1,7 +1,9 @@
-"""Offline v1 mapping for disabled Developer clients, without access grants."""
+"""Offline v1 and v2 mapping for disabled Developer clients, without access grants."""
 
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import astuple, dataclass, replace
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import tomllib
@@ -241,6 +243,204 @@ def stage_owner(db, batch, approved, *, apply=False, operator=None):
         return dict(source=len(batch), matched=matched, inserted=inserted)
 
 
+@dataclass(frozen=True, repr=False)
+class MembershipV2:
+    owner: UUID
+    membership: UUID
+    role: str
+    user_created: datetime
+    joined: datetime
+
+
+@dataclass(frozen=True, repr=False)
+class InventoryV2:
+    """One independently reviewed, single-tenant extract of disabled clients."""
+
+    clients: tuple[DisabledClientV1, ...]
+    memberships: tuple[MembershipV2, ...]
+    operator: UUID
+    tenant_created: datetime
+    tenant_approved: datetime
+    captured: datetime
+
+    def validate(self):
+        def instant(value):
+            return type(value) is datetime and value.utcoffset() is not None
+
+        if (
+            type(self.clients) is not tuple
+            or not self.clients
+            or type(self.memberships) is not tuple
+            or not self.memberships
+            or type(self.operator) is not UUID
+            or not self.operator.int
+            or not all(
+                map(instant, (self.tenant_created, self.tenant_approved, self.captured))
+            )
+            or not self.tenant_created <= self.tenant_approved <= self.captured
+        ):
+            raise ValueError("Invalid inventory review")
+        for row in self.clients:
+            if type(row) is not DisabledClientV1:
+                raise ValueError("Expected disabled client record")
+            row.validate()
+        for entry in self.memberships:
+            if (
+                type(entry) is not MembershipV2
+                or type(entry.owner) is not UUID
+                or not entry.owner.int
+                or type(entry.membership) is not UUID
+                or not entry.membership.int
+                or type(entry.role) is not str
+                or entry.role
+                not in {"tenant_admin", "dns_admin", "mail_admin", "auditor", "member"}
+                or not instant(entry.joined)
+                or not instant(entry.user_created)
+                or max(entry.user_created, self.tenant_created) > entry.joined
+                or entry.owner == self.operator
+            ):
+                raise ValueError("Invalid owner evidence")
+        owners = {e.owner: e for e in self.memberships}
+        if (
+            [e.owner for e in self.memberships]
+            != sorted({c.owner for c in self.clients})
+            or len({e.membership for e in self.memberships}) != len(self.memberships)
+            or len({(c.tenant, c.company) for c in self.clients}) != 1
+            or [c.key for c in self.clients] != sorted({c.key for c in self.clients})
+            or len({c.client_id for c in self.clients}) != len(self.clients)
+            or any(
+                owners[c.owner].membership != c.membership
+                or not max(self.tenant_approved, owners[c.owner].joined)
+                <= c.created
+                <= self.captured
+                for c in self.clients
+            )
+        ):
+            raise ValueError("Incomplete, conflicting or unordered owner history")
+
+    def receipt(self):
+        # Pin every audit row to the same complete manifest, including the
+        # reviewed operator and chronology. A digest does not establish trust.
+        def encode(value):
+            if isinstance(value, datetime):
+                return value.astimezone(timezone.utc).isoformat()
+            if isinstance(value, UUID):
+                return str(value)
+            raise ValueError("Invalid receipt value")
+
+        body = json.dumps(astuple(self), default=encode, separators=(",", ":"))
+        return sha256(body.encode()).hexdigest()
+
+
+def snapshot_inventory(source, approved):
+    """Account for every client in the supplied bounded source, before filtering."""
+    if type(approved) is not InventoryV2:
+        raise ValueError("Expected full client inventory")
+    approved.validate()
+    with source.begin() as db:
+        _prepare_source(db)
+        if db.scalars(
+            text(
+                "SELECT id FROM public.ithute_developer_clients ORDER BY id LIMIT :stop"
+            ),
+            {"stop": len(approved.clients) + 1},
+        ).all() != [c.key for c in approved.clients]:
+            raise ValueError("Unexpected or missing client in extract")
+        clients = tuple(_read_client(db, row) for row in approved.clients)
+        rows = db.execute(
+            text("""
+            SELECT u.id, m.id, m.role::text, u.created_at, m.created_at,
+                   t.created_at, t.approved_at
+            FROM public.tenant_memberships m
+            JOIN public.users u ON u.id=m.user_id
+            JOIN public.tenants t ON t.id=m.tenant_id
+            WHERE t.id=:tenant AND EXISTS (
+                SELECT FROM public.ithute_developer_clients c WHERE c.owner_ref=u.id::text
+            )
+            ORDER BY u.id
+        """),
+            {"tenant": clients[0].tenant},
+        ).all()
+        if tuple(MembershipV2(*r[:5]) for r in rows) != approved.memberships or any(
+            tuple(r[5:]) != (approved.tenant_created, approved.tenant_approved)
+            for r in rows
+        ):
+            raise ValueError("Membership or approval evidence changed")
+        return replace(approved, clients=clients)
+
+
+def stage_inventory(db, batch, approved, *, apply=False, operator=None):
+    """Rehearse all reviewed owners together, with no partial repair or activation."""
+    if type(batch) is not InventoryV2 or type(approved) is not InventoryV2:
+        raise ValueError("Missing inventory evidence")
+    approved.validate()
+    batch.validate()
+    if (
+        batch != approved
+        or type(apply) is not bool
+        or (
+            (apply or operator is not None)
+            and (type(operator) is not UUID or operator != approved.operator)
+        )
+    ):
+        raise ValueError("Inventory or operator differs from review")
+    require_current_target(db)
+    rows = approved.clients
+    tenant = rows[0].tenant
+    keys = {c.key for c in rows}
+    receipt = approved.receipt()
+    by_owner = {}
+    for row in rows:
+        by_owner.setdefault(row.owner, set()).add(row.key)
+
+    def check_inventory():
+        for model in (m.Request, m.ApiKey, m.Subscription):
+            if (
+                db.scalar(select(model.id).where(model.tenant_id == tenant).limit(1))
+                is not None
+            ):
+                raise ValueError("Access history in disabled inventory")
+        existing = set(
+            db.scalars(select(m.Client.id).where(m.Client.tenant_id == tenant))
+        )
+        expected = {str(k) for k in existing}
+        audit = db.execute(
+            select(m.AuditLog.resource_id, m.AuditLog.actor_user_id).where(
+                m.AuditLog.tenant_id == tenant
+            )
+        ).all()
+        if (
+            (existing and existing != keys)
+            or len(audit) != len(existing)
+            or set(audit) != {(key, approved.operator) for key in expected}
+        ):
+            raise ValueError("Partial, additional or conflicting Developer history")
+        for owner, owned in by_owner.items():
+            if _owner_inventory(db, owner) != owned.intersection(existing):
+                raise ValueError("Unreviewed client ownership")
+        return len(existing)
+
+    with db.begin_nested():
+        _check_target(db, rows[0], rows[0], apply, operator)
+        for owner in by_owner:
+            if owner != rows[0].owner:
+                _require_inactive_owner(db, str(tenant), owner)
+        require_history_store(db, *m.Base.metadata.tables.values(), apply=apply)
+        before = check_inventory()
+        results = [_reconcile(db, c, apply, operator, receipt=receipt) for c in rows]
+        inserted = sum(r["inserted"] for r in results)
+        matched = sum(r["matched"] for r in results)
+        if (
+            matched != before
+            or check_inventory() != matched + inserted
+            or (apply and matched + inserted != len(rows))
+        ):
+            raise ValueError("Incomplete inventory replay")
+        return dict(
+            source=len(rows), owners=len(by_owner), matched=matched, inserted=inserted
+        )
+
+
 def _owner_inventory(db, owner):
     for model in (m.Request, m.ApiKey, m.Subscription):
         if (
@@ -284,17 +484,21 @@ def _check_target(db, batch, approved, apply, operator):
             select(m.Account.tenant_id).where(m.Account.tenant_id == batch.tenant)
         )
         != batch.tenant
-        or db.execute(
-            select(accounts.c.active, accounts.c.permissions).where(
-                accounts.c.tenant == tenant, accounts.c.subject == str(batch.owner)
-            )
-        ).all()
-        != [(False, [])]
     ):
+        raise ValueError("Inactive mapped organisation required")
+    _require_inactive_owner(db, tenant, batch.owner)
+
+
+def _require_inactive_owner(db, tenant, owner):
+    if db.execute(
+        select(accounts.c.active, accounts.c.permissions).where(
+            accounts.c.tenant == tenant, accounts.c.subject == str(owner)
+        )
+    ).all() != [(False, [])]:
         raise ValueError("Inactive mapped organisation and owner required")
 
 
-def _reconcile(db, batch, apply, operator):
+def _reconcile(db, batch, apply, operator, *, receipt=None):
     client = m.Client.__table__
     audit = m.AuditLog.__table__
     values = dict(
@@ -308,12 +512,18 @@ def _reconcile(db, batch, apply, operator):
         scopes=list(batch.scopes),
         created_at=batch.created,
     )
-    action = "seed.developer.disabled.v1"
+    action = (
+        "seed.developer.disabled.v1"
+        if receipt is None
+        else "seed.developer.inventory.v2"
+    )
 
     # The local client has no membership column. Bind the original membership
     # to the audit ID so replay cannot silently substitute a different mapping.
     event_id = uuid5(
-        batch.key, f"{action}/{batch.tenant}/{batch.owner}/{batch.membership}"
+        batch.key,
+        f"{action}/{batch.tenant}/{batch.owner}/{batch.membership}"
+        + (f"/{receipt}" if receipt is not None else ""),
     )
 
     def matches():

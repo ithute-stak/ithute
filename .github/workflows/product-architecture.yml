@@ -278,6 +278,11 @@ jobs:
           createdb -h 127.0.0.1 developer_tmp
           python -m pip install ./products/developer/backend
           python -I scripts/regression/developer.py
+      - name: Verify disabled Developer inventories in disposable databases
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_developer_client_seed
       - name: Check isolated Hardware inventory and concurrent telemetry
         env:
           PGUSER: postgres

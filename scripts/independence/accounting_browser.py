@@ -194,7 +194,26 @@ def smoke(page, origin, tenant, enroll, seed, engine):
             'flt-semantics input, flt-semantics textarea, flt-semantics[role="textbox"], flt-semantics [role="textbox"]'
         ).first
         field.click()
-        page.keyboard.type(value)
+        # The semantics node can be clickable one frame before Flutter
+        # attaches its editing control. Wait for real focus, including
+        # shadow roots, before typing. Never print the field or its value.
+        ready = """expected => {
+            let input = document.activeElement;
+            while (input?.shadowRoot?.activeElement) {
+                input = input.shadowRoot.activeElement;
+            }
+            return (input instanceof HTMLInputElement ||
+                    input instanceof HTMLTextAreaElement) &&
+                   !input.readOnly && !input.disabled &&
+                   input.value === expected;
+        }"""
+        page.wait_for_function(ready, arg="")
+        page.keyboard.type(value, delay=35)
+        page.wait_for_function(ready, arg=value)
+        page.evaluate(
+            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+        )
+        page.wait_for_function(ready, arg=value)
 
     def is_reply(path, method):
         return (
@@ -210,12 +229,16 @@ def smoke(page, origin, tenant, enroll, seed, engine):
         page.get_by_role("button", name="Continue to Identity", exact=True).wait_for()
         type_only_field(tenant)
         with page.expect_response(is_reply(SSO + "/finish", "POST")) as reply:
-            press("Continue to Identity")
+            with page.expect_response(is_reply(AUTH + "/methods", "GET")) as methods:
+                press("Continue to Identity")
+            assert methods.value.status == 200
         assert reply.value.status == (401 if secured else 200)
         if secured:
             activate(page, "Verify code")
-            if int(time()) % 30 >= 26:
-                sleep(31 - int(time()) % 30)
+            assert session_count() == 0
+            remaining = 30 - time() % 30
+            if remaining < 5:
+                sleep(remaining + 0.5)
             type_only_field(pyotp.TOTP(seed).now())
             with page.expect_response(is_reply(SSO + "/finish", "POST")) as verified:
                 press("Verify code")
@@ -296,6 +319,8 @@ def run():
                     page.on("response", capture)
                     try:
                         smoke(page, origin, tenant, enroll, seed, engine)
+                        assert sequence.count((AUTH + "/methods", 200)) == 2
+                        assert sequence.count((SSO + "/start", 303)) == 2
                         assert sequence.count((SSO + "/callback", 303)) == 2
                         assert sequence.count((COMPANIES, 200)) == 2
                         assert sequence.count((AUTH + "/logout", 200)) == 2
