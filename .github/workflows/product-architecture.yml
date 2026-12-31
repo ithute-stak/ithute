@@ -113,7 +113,11 @@ jobs:
           else
             python -m pip install .
           fi
-          if [ "${{ matrix.product }}" = accounting ]; then python -m pip install httpx==0.28.1; fi
+          # The installed-candidate probe uses FastAPI TestClient for every
+          # product. Billing, Security and Office do not need an HTTP client
+          # at runtime, but must have the same reviewed test-only transport.
+          # Keep the existing version used by Accounting and the other APIs.
+          python -m pip install httpx==0.28.1
           if [ "${{ matrix.product }}" = identity ]; then python -m pip install "../../../shared/backend[security,test]"; fi
           python -I -m unittest discover -s tests
       - name: Check Accounting migrations and company isolation

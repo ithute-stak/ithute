@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:ithute_operations/src/thresholds.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,6 +48,43 @@ void main() {
         .map((field) => field.decoration?.labelText),
         ['Server hostname', 'CPU (%)', 'Memory (%)', 'Disk (%)', 'Offline (minutes)']);
   }
+
+  testWidgets('loaded limits support exact keyboard traversal and accessible review', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final confirmed = <Map<String, dynamic>>[];
+    final semantics = tester.ensureSemantics();
+    try {
+      await open(tester, (payload) async {
+        confirmed.add(payload);
+        return {...row, 'limits': payload['limits'], 'revision': 5};
+      });
+      final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
+      final keys = ['cpu_alert_percent', 'memory_alert_percent', 'disk_alert_percent',
+        'offline_alert_minutes'];
+      for (var i = 0; i < keys.length; i++) {
+        final editor = fields[i + 1];
+        expect(editor.focusNode!.hasPrimaryFocus, isTrue, reason: keys[i]);
+        expect(editor.controller!.text, (row['limits'] as Map)[keys[i]].toString());
+        if (i < keys.length - 1) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.enterText(find.byType(TextField).last, '13');
+      await press(tester, 'Review changes');
+      expect(find.bySemanticsLabel('Offline (minutes) from 5 to 13'), findsOneWidget);
+      expect(confirmed, isEmpty);
+      await press(tester, 'Confirm thresholds');
+      expect(confirmed.single['previous'], row['limits']);
+      expect(confirmed.single['limits'], {...(row['limits'] as Map<String, dynamic>),
+        'offline_alert_minutes': 13});
+      expect(confirmed.single['revision'], row['revision']);
+      expect(confirmed.single['server_id'], row['server_id']);
+    } finally {
+      semantics.dispose();
+    }
+  });
 
   testWidgets('narrow review validates changes and binds the receipt', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));

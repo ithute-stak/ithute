@@ -40,6 +40,13 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
   }
 
   final inputs = {for (final key in _fields.keys) key: TextEditingController()};
+  final editors = {for (final key in _fields.keys) key: FocusNode(debugLabel: key)};
+
+  FocusNode? nextEditor(String key) {
+    final order = _fields.keys.toList();
+    final index = order.indexOf(key);
+    return index >= 0 && index + 1 < order.length ? editors[order[index + 1]] : null;
+  }
   bool busy = false;
   bool awaitingComparison = false;
   String? message;
@@ -53,6 +60,9 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
     warning.dispose();
     for (final input in inputs.values) {
       input.dispose();
+    }
+    for (final editor in editors.values) {
+      editor.dispose();
     }
     super.dispose();
   }
@@ -111,7 +121,13 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
     } catch (_) {
       message = 'Unable to verify thresholds. Check the hostname and your access.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        // A successful user-initiated lookup opens the numeric editor.
+        // Move to the first limit (unless focus has left this panel);
+        // the old load button is rebuilt across the async request.
+        if (snapshot != null) focusAfterLayout(editors[_fields.keys.first]!);
+      }
     }
   }
 
@@ -243,7 +259,14 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
           if (proposal == null) ...[
             for (final field in _fields.entries)
               TextField(
-                controller: inputs[field.key], keyboardType: TextInputType.number,
+                controller: inputs[field.key], focusNode: editors[field.key],
+                keyboardType: TextInputType.number,
+                textInputAction: nextEditor(field.key) == null
+                    ? TextInputAction.done : TextInputAction.next,
+                onSubmitted: (_) {
+                  final next = nextEditor(field.key);
+                  if (next != null) focusAfterLayout(next);
+                },
                 decoration: InputDecoration(labelText: field.value.$1,
                   helperText: '${field.value.$2} to ${field.value.$3}'),
               ),
@@ -251,7 +274,12 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
           ] else ...[
             for (final key in _fields.keys)
               if (snapshot!['limits'][key] != proposal![key])
-                Text('${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}'),
+                Semantics(
+                  container: true,
+                  excludeSemantics: true,
+                  label: '${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}',
+                  child: Text('${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}'),
+                ),
             const Text('Existing incidents remain until the next successful reading.'),
             if (awaitingComparison) ...[
               OutlinedButton(onPressed: compare, child: const Text('Compare current thresholds')),

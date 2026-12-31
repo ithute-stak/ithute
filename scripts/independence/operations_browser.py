@@ -178,16 +178,61 @@ def run(browser=True):
                 button("Load thresholds").click()
             assert loaded.value.status == 200 and loaded.value.json() == initial
             button("Review changes").wait_for()
-            # Hostname, CPU, memory, disk and offline minutes, then the
-            # unrelated incident lookup. Preserve exact old/new value
-            # verification at the actual focused editor.
-            fields.nth(4).wait_for(state="visible")
-            fields.nth(4).click()
-            # Wait for the actual editing control to be attached before
-            # replacing the prefilled value through normal keyboard input.
-            old_value = str(initial["limits"]["offline_alert_minutes"])
-            replace_focused_field(page, old_value, "13")
+            # Loading valid limits now focuses the first named numeric
+            # editor. Traverse the actual keyboard focus, rather than
+            # assuming Flutter's dynamic semantics DOM order is the same
+            # as the Dart widget order (there is a second editor below).
+            limits = initial["limits"]
+            ordered = ("cpu_alert_percent", "memory_alert_percent",
+                       "disk_alert_percent", "offline_alert_minutes")
+            ready = """expected => {
+                let e = document.activeElement;
+                while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+                return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)
+                    && !e.disabled && !e.readOnly && e.value === expected;
+            }"""
+            try:
+                for index, key in enumerate(ordered):
+                    value = str(limits[key])
+                    print("Operations keyboard focus:", key, flush=True)
+                    page.wait_for_function(ready, arg=value)
+                    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                    page.wait_for_function(ready, arg=value)
+                    if index < len(ordered) - 1:
+                        page.keyboard.press("Tab")
+                    else:
+                        replace_focused_field(page, value, "13")
+            except Exception:
+                # Bounded observations of the synthetic threshold editor.
+                # Never log a raw field value, token, password or page body.
+                print("Operations editor state:", page.evaluate("""expected => {
+                    let e = document.activeElement;
+                    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+                    const candidates = [...document.querySelectorAll('flt-semantics input, flt-semantics textarea')];
+                    const label = n => {
+                      const raw = n.getAttribute('aria-label') ||
+                        n.closest('[aria-label]')?.getAttribute('aria-label') || '';
+                      return ['Server hostname', 'CPU (%)', 'Memory (%)', 'Disk (%)',
+                        'Offline (minutes)'].find(name => raw.startsWith(name)) || 'other';
+                    };
+                    const known = n => expected.map(x => n?.value === x);
+                    return {tag: e?.tagName, type: e?.type, disabled: e?.disabled,
+                      readOnly: e?.readOnly, expectedValuesMatch: known(e),
+                      fields: candidates.slice(0, 12).map(n => ({
+                        label: label(n), type: n.type, visible: !!n.getClientRects().length,
+                        matchingSyntheticValue: known(n), focused: n === e
+                      }))};
+                }""", [str(limits[key]) for key in ordered]), flush=True)
+                raise
             button("Review changes").click()
+            # The actual app exposes each changed value as its own
+            # accessible review node. Confirm only after the exact change
+            # is present, in addition to the original exact POST check.
+            summary = f"Offline (minutes) from {limits['offline_alert_minutes']} to 13"
+            review_line = page.locator(f'flt-semantics[aria-label="{summary}"]')
+            review_line.wait_for(state="attached")
+            review_line.scroll_into_view_if_needed()
+            review_line.wait_for(state="visible")
             with reply(page, origin, path, "POST") as saved:
                 button("Confirm thresholds").click()
             assert saved.value.status == 503 and saved.value.request.post_data_json == request
