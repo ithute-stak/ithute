@@ -22,8 +22,26 @@ class ThresholdPanel extends StatefulWidget {
 
 class _ThresholdPanelState extends State<ThresholdPanel> {
   final host = TextEditingController();
+  final loadButton = FocusNode();
+  final warning = FocusNode();
+
+  void focusAfterLayout(FocusNode node) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || node.context?.mounted != true) return;
+      final current = FocusManager.instance.primaryFocus;
+      if (current != null && current is! FocusScopeNode &&
+          current.context?.mounted == true &&
+          current.context?.findAncestorStateOfType<_ThresholdPanelState>() != this) {
+        return;
+      }
+      node.requestFocus();
+      Scrollable.ensureVisible(node.context!, alignment: 0.5);
+    });
+  }
+
   final inputs = {for (final key in _fields.keys) key: TextEditingController()};
   bool busy = false;
+  bool awaitingComparison = false;
   String? message;
   Map<String, dynamic>? snapshot;
   Map<String, int>? proposal;
@@ -31,6 +49,8 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
   @override
   void dispose() {
     host.dispose();
+    loadButton.dispose();
+    warning.dispose();
     for (final input in inputs.values) {
       input.dispose();
     }
@@ -38,6 +58,7 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
   }
 
   void reset() {
+    awaitingComparison = false;
     snapshot = null;
     proposal = null;
     message = null;
@@ -51,8 +72,21 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
     return value is int && value >= range.$2 && value <= range.$3;
   }
 
+  bool exactLimits(Object? value, Map<String, int> expected) =>
+      value is Map && value.length == _fields.length &&
+      _fields.keys.every((key) => valid(key, value[key]) && value[key] == expected[key]);
+
+  bool matches(Map<String, dynamic> result, Map<String, dynamic> row,
+      Map<String, int> next) =>
+      result['server_id'] == row['server_id'] &&
+      result['hostname'] == row['hostname'] &&
+      result['tenant_id'] == row['tenant_id'] &&
+      result['revision'] is int &&
+      result['revision'] == row['revision'] + 1 &&
+      exactLimits(result['limits'], next);
+
   Future<void> load() async {
-    if (busy) return;
+    if (busy || awaitingComparison) return;
     final name = host.text.trim().toLowerCase().replaceFirst(RegExp(r'\.$'), '');
     setState(() {
       reset();
@@ -64,12 +98,13 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
       final limits = row['limits'] as Map<String, dynamic>;
       final revision = row['revision'];
       if (row['hostname'] != name || name.isEmpty ||
+          row['tenant_id'] is! String || (row['tenant_id'] as String).isEmpty ||
           !RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$').hasMatch(row['server_id'] as String) ||
           revision is! int || revision < 0 || limits.length != _fields.length ||
           !_fields.keys.every((key) => valid(key, limits[key]))) {
         throw const FormatException();
       }
-      snapshot = row;
+      snapshot = {...row, 'limits': Map<String, int>.from(limits)};
       for (final key in inputs.keys) {
         inputs[key]!.text = limits[key].toString();
       }
@@ -82,7 +117,7 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
 
   void review() {
     final row = snapshot;
-    if (busy || row == null) return;
+    if (busy || awaitingComparison || row == null) return;
     final next = <String, int>{};
     for (final key in inputs.keys) {
       final range = _fields[key]!;
@@ -107,35 +142,80 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
   Future<void> save() async {
     final row = snapshot;
     final next = proposal;
-    if (busy || row == null || next == null) return;
+    if (busy || awaitingComparison || row == null || next == null) return;
     setState(() {
-      reset();
+      awaitingComparison = true;
+      message = null;
       busy = true;
     });
-    const uncertain = 'Update unconfirmed. Load thresholds again before retrying.';
+    const uncertain = 'Update unconfirmed. Compare current thresholds before making another change.';
     try {
       final result = await widget.save({
         'server_id': row['server_id'], 'hostname': row['hostname'],
-        'revision': row['revision'], 'previous': row['limits'], 'limits': next,
+        'revision': row['revision'], 'previous': Map<String, int>.from(row['limits']),
+        'limits': Map<String, int>.from(next),
       });
-      final matched = result['server_id'] == row['server_id'] &&
-          result['hostname'] == row['hostname'] &&
-          result['tenant_id'] == row['tenant_id'] &&
-          result['revision'] == row['revision'] + 1 &&
-          next.keys.every((k) => result['limits'][k] == next[k]);
-      message = matched ? 'Thresholds updated for ${row['hostname']}.' : uncertain;
+      if (!mounted) return;
+      if (matches(result, row, next)) {
+        reset();
+        message = 'Thresholds updated for ${row['hostname']}.';
+      } else {
+        message = uncertain;
+      }
     } on ProductRejected catch (e) {
       message = switch (e.status) {
         403 => 'Server management permission required.',
-        404 || 409 => 'Server settings changed. Load thresholds again.',
-        422 => 'Review the allowed ranges and reload.',
+        404 || 409 => 'Server settings changed. Compare current thresholds or dismiss this review.',
+        422 => 'Review the allowed ranges. Dismiss this review before editing.',
         _ => uncertain,
       };
     } catch (_) {
       message = uncertain;
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(awaitingComparison ? warning : loadButton);
+      }
     }
+  }
+
+  Future<void> compare() async {
+    final row = snapshot;
+    final next = proposal;
+    if (busy || !awaitingComparison || row == null || next == null) return;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      final result = await widget.read(['thresholds'], {'hostname': row['hostname'] as String});
+      if (!mounted) return;
+      if (matches(result, row, next)) {
+        reset();
+        message = 'Current thresholds match the reviewed values and next revision. '
+            'This comparison does not identify who saved them.';
+      } else {
+        message = 'Current thresholds do not match the reviewed server, values or revision. '
+            'Check again or dismiss this review.';
+      }
+    } on ProductRejected catch (e) {
+      message = e.status == 401 || e.status == 403
+          ? 'Current thresholds are unavailable to this account.'
+          : 'Unable to compare current thresholds. Check again or dismiss this review.';
+    } catch (_) {
+      message = 'Unable to compare current thresholds. Check again or dismiss this review.';
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        focusAfterLayout(awaitingComparison ? warning : loadButton);
+      }
+    }
+  }
+
+  void dismiss() {
+    if (busy) return;
+    setState(reset);
+    focusAfterLayout(loadButton);
   }
 
   @override
@@ -145,16 +225,18 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Alert thresholds', style: Theme.of(context).textTheme.titleLarge),
         TextField(
-          controller: host, enabled: !busy, onChanged: (_) => setState(reset),
+          controller: host, enabled: !busy && !awaitingComparison, onChanged: (_) => setState(reset),
           decoration: const InputDecoration(labelText: 'Server hostname'),
         ),
         if (busy)
           const LinearProgressIndicator(semanticsLabel: 'Checking server settings')
         else if (proposal == null)
-          OutlinedButton(onPressed: load, child: const Text('Load thresholds')),
-        if (message != null) Semantics(liveRegion: true, child: Text(message!)),
-        if (snapshot case final row?) ...[
-          SelectableText('${row['hostname']} · ${row['server_id']}'),
+          OutlinedButton(focusNode: loadButton, onPressed: load, child: const Text('Load thresholds')),
+        if (message != null)
+          Focus(focusNode: warning, canRequestFocus: awaitingComparison,
+            child: Semantics(liveRegion: true, child: Text(message!))),
+        if (!busy && snapshot != null) ...[
+          SelectableText('${snapshot!['hostname']} · ${snapshot!['server_id']}'),
           if (proposal == null) ...[
             for (final field in _fields.entries)
               TextField(
@@ -165,11 +247,16 @@ class _ThresholdPanelState extends State<ThresholdPanel> {
             OutlinedButton(onPressed: review, child: const Text('Review changes')),
           ] else ...[
             for (final key in _fields.keys)
-              if (row['limits'][key] != proposal![key])
-                Text('${_fields[key]!.$1} from ${row['limits'][key]} to ${proposal![key]}'),
+              if (snapshot!['limits'][key] != proposal![key])
+                Text('${_fields[key]!.$1} from ${snapshot!['limits'][key]} to ${proposal![key]}'),
             const Text('Existing incidents remain until the next successful reading.'),
-            FilledButton(onPressed: save, child: const Text('Confirm thresholds')),
-            TextButton(onPressed: () => setState(() => proposal = null), child: const Text('Cancel')),
+            if (awaitingComparison) ...[
+              OutlinedButton(onPressed: compare, child: const Text('Compare current thresholds')),
+              TextButton(onPressed: dismiss, child: const Text('Dismiss review')),
+            ] else ...[
+              FilledButton(onPressed: save, child: const Text('Confirm thresholds')),
+              TextButton(onPressed: () => setState(() => proposal = null), child: const Text('Cancel')),
+            ],
           ],
         ],
       ]),

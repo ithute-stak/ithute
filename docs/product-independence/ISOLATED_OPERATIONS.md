@@ -927,3 +927,54 @@ When the reviewed note opens, keyboard focus starts at **Check delivery details*
 After selecting **Save delivery note**, an unavailable reply retains the immutable owner, request ID and all reviewed fields. **Check saved note** now reads `delivery-notes/receipt?request_id=…` under the same local product session and the active owner directory, without issuing another write. This reads only the request-derived note for that owner. It returns private, no-store first-revision metadata and the reviewed quantity-only fields; the client checks each item, quantity, reference and scope against the retained request. A matching result establishes the saved content at the time of reading, not the historical operator or independent source provenance. A later revision, nonstandard note, missing record, foreign owner or unavailable response does not confirm the save. An explicit retry is still the original idempotent request; never issue a new request merely because a reply is missing.
 
 Run `python -m scripts.independence.delivery_browser --http-only` locally and omit the flag in CI after compiling the standalone Flutter client. The fixture creates an earlier note in one encrypted synthetic archive, restores the full product schema, signs in as the original owner on the restored copy, commits a second reviewed note and substitutes a synthetic 503. It then compares the exact receipt with no second creation, checks another owner receives 404 and confirms two notes, two audit events, the correct series number and no product table changes during reads. No notification or Accounting provider is called. The HTTP path passed locally; compiled narrow-screen interaction requires CI. Verify the integer-only client decoding, retained request on a missing or mismatched response, and no automatic replay in the native and Chrome widget suites.
+
+
+## Unpublished installed release-candidate rehearsal
+
+From a reviewed clean checkout in a disposable test runner with the selected product's usual third-party test dependencies, Python 3.12, pip, setuptools and wheel plus Flutter 3.32.8:
+
+1. Build the selected product's Flutter frontend from the reviewed checkout with `flutter pub get` and `flutter build web --no-pub --release --no-web-resources-cdn`. Use the actual compiled output and do not reuse a stale build from another revision.
+2. From the checkout root run `python scripts/independence/verify_release_candidate.py business_documents` (substitute one exact catalog ID). The command rejects dirty tracked build inputs, obtains the actual checkout commit, builds selected first-party wheels with no index/dependency resolution, and pairs only those wheels with the complete local compiled web assets. The archive manifest records the product, tested checkout SHA, each path, size and SHA-256. The verified archive's SHA-256 and resolved direct base dependency versions are recorded in the job log; this checks existing compatible dependencies, not recursive dependency closure. On a pull-request merge-ref CI checkout, the manifest names that actual checked-out commit; the CI run is separately associated with the draft head SHA.
+3. The exercise checks independently retained manifest and archive checksum, installs into a new disposable target, compares all installed first-party files and confirms that an edited, missing or foreign file/manifest cannot replace a previous candidate. No candidate is uploaded or retained for publication.
+4. An isolated process from an empty working directory mounts the extracted web tree on the installed product API, verifies the actual index, bootstrap and compiled JS bytes over in-process HTTP and performs the existing factory-specific checks. It then runs the selected unmodified standalone backend test suite using only this candidate's first-party packages. Other runtime dependencies come from the existing test runner. Record skips and warnings; do not count skipped services as working.
+5. Run `python -S -m unittest discover -s scripts/independence` to verify the archive's repeatability, wrong product/revision, changed file, unexpected/missing inventory, incomplete or linked build and preserved earlier installation. The prior source-kit and wheel-only verifier remain separate. The 14 standalone CI jobs exercise real compiled assets; local synthetic static fixtures validate the installer but are not compiled UI evidence.
+
+The command is a disposable installability rehearsal, not a deployment tool. It does not bundle a third-party wheelhouse, prove signatures, start a real configured provider-backed instance, publish artifacts, operate a customer site or perform a previous-version cutover. Use the dedicated product restore and browser exercises for configured workflow evidence, and keep release approval and independent operator/provider acceptance separate.
+
+
+## Complete Identity local account lifecycle after selective sign-out
+
+Run `python -m scripts.independence.identity_session_browser` after building
+the standalone Flutter web directory and installing the shared and Identity
+product packages with the existing PostgreSQL tools and local Chromium runner.
+It creates its own disposable loopback cluster and two synthetic tenants. The
+source is retained unchanged, the reviewed product-login schema is restored
+into a separate store, and the signed-in operator selectively revokes an
+Android session while a deliberate synthetic 503 hides the committed reply.
+The read-only comparison must show the remaining Linux and current devices,
+exactly one selective revocation, and no other-tenant changes. The UI holds
+an unresolved review until an explicit comparison or dismissal.
+
+On the restored store, the same explicitly configured Identity factory then
+accepts an operator-issued invitation and recovery code. The browser completes
+the actual forms and signs in again. A registration does not grant rights or
+auto-create a session; a code cannot be used in another tenant or replayed.
+Recovery invalidates the original account's previously surviving session,
+preserves its subject and permissions, and leaves the other tenant active.
+The final synthetic audit must contain precisely the issuance/completion events
+for the expected two local accounts. No code or credential is logged.
+
+The local backend suite exercises the real API in both modes, using disposable
+SQLite fixtures with explicit test-only security tables. It also checks
+enrolled-factor preservation after recovery and rejects a replayed factor;
+PostgreSQL audit triggers and compiled web remain separate required checks.
+Trusted code issuance, real Identity SSO/provider operations, historical
+account authority and production recovery remain outside this evidence.
+
+## Compare reviewed Operations thresholds after an unavailable reply
+
+Use a locally installed Operations product, shared security dependencies and PostgreSQL tools. Run `python -m scripts.independence.test_operations_session` in a fresh disposable environment; the MFA-off and MFA-on exercises compare the restored server, unchanged incident, exact revision, license and tenant denials, stale replay and one signed operator audit. The successful underlying response is deliberately replaced with an HTTP 503 on the local server. A subsequent authorized GET reads the exact current thresholds without writing or contacting an observation provider.
+
+Run `python -m scripts.independence.operations_browser --http-only` for the separate local HTTP restore/reconciliation fixture. Omit the flag after compiling the product's standalone Flutter web UI with local resources, using the isolated browser documented in the architecture workflow. This exercise creates separate synthetic accounts and a server with the same hostname in each tenant, observes one synthetic incident, restores the Operations schema, signs in and loads the original thresholds. It commits one reviewed threshold change whose reply is deliberately replaced with a 503, compares the exact current settings, and signs out. The observer can read without management permission; another tenant cannot read the reviewed record, even with an identically named server. The original source, the other tenant, unchanged incident and exact post-commit product snapshot are reconciled. Only the target server and its audit table change. The provider must remain unused after restore.
+
+For an uncertain save the standalone editor retains the original reviewed hostname, tenant, server, revision, limits and proposal. It permits the operator to compare or dismiss without repeating the POST. It accepts a matching current server, exact integer limits and the next revision, without claiming who saved the settings. Narrow widget tests cover stale and mismatched values, malformed integer wire representations, denied or unavailable results and focus restoration. The local HTTP exercises passed; compiled browser and Flutter checks require the hosted runner. Independent historical change authority, representative production workloads and operator assistive technology acceptance remain open. No live server or observation agent is required.

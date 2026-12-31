@@ -11,6 +11,7 @@ class OperationsApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ProductSessionView(
       product: 'operations',
+      fontFamily: 'Roboto',
       title: 'Operations',
       editor: ProductEditor('thresholds', thresholdPanel,
         permission: 'operations.manage'),

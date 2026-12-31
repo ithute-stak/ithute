@@ -80,6 +80,8 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 ## What would change the current scores
 
+Use the [criterion closure register](GAP_REGISTER.md) for one proposed acceptance definition per reviewed cell and the product-specific priorities. It is generated from this matrix by `python -m scripts.independence.criterion_gaps`; `--check` rejects stale coverage. Proposed local, mixed and external next steps do not assign points. The register retains all 224 reviewed values and distinguishes the 152 milestone from the 159 completion gate.
+
 The checker verifies arithmetic, coverage and the raw 159-point gate. It does not award points for elapsed time, commits or a successful workflow. Reassess the affected criteria from the exact revision after each change. Record the old value, new value, test and remaining limitation. The 152-point milestone and all prior failures remain visible. The highest examples described above total 134/160 (9, 9, 8, 9, 9, 9, 8, 9, 9, 7, 7, 9, 6, 8, 9, 9 in criterion order). This leaves 25 points between those examples and the 159-point target. The scale remains 160. Higher ratings require additional independently reviewed evidence. Never treat undocumented increments as earned.
 
 The following tasks address identified gaps. Passing one task does not establish overall readiness. The browser review below addresses criterion 14 only. The existing automated tests use synthetic responses. They cannot establish device or human accessibility acceptance.
@@ -407,3 +409,49 @@ At exact head [755b564](https://github.com/ithute-stak/ithute/commit/755b5640b8f
 ### Business Documents font-rendering evidence
 
 The compiled diagnostic at [8c276e9](https://github.com/ithute-stak/ithute/actions/runs/52959730301/job/163969357565) shows real colored action controls without text, with no accessible review heading or exact item despite successful preparation. Local-font packaging is a corrective candidate, not passed compiled evidence. The original 224 scores and thresholds remain unchanged.
+
+### Criterion 11 candidate installation (non-production)
+
+The first shared closure exercise is an unpublished paired first-party wheel and compiled frontend candidate. The build, exact content manifest, candidate product/revision, archive integrity, fresh install, three actual served entry assets and source-independent first-party runtime checks are separate from the source-kit and ordinary Flutter build checks. The installed package also runs its unchanged standalone backend test suite from an empty working directory with the first-party import boundary active. Review criterion 11 **per product only after its complete exact-head CI gate passes**; no automatic increment from a green build.
+
+The local rehearsal compared all 379 reviewed backend/engine/shared source and package manifests to both draft trees 0a8d27e and 90b6441, then built and installed 27 first-party wheels across 14 candidates and compared 653 installed files. The repeat at the latter base also verified the direct base requirements' installed versions, retained each candidate archive SHA-256, rejected a wrong revision using the actual package and rechecked every preserved file. The local static assets were explicitly synthetic fixtures because Flutter is absent in this workspace. All 14 installed unit suites completed: 398 cases, 294 passed and 104 skipped (33 iMail and 71 Accounting service-dependent cases). Existing local dependency warnings remain. Four candidate archive integrity and three register cases passed. The actual compiled frontend artifacts, hosted full suite, and independent acceptance review remain pending. Third-party wheels are not bundled, configured provider-backed runtime/real rollout is not established, and prior-version cutover or live rollback has not been performed. Keep all reviewed scores unchanged pending sufficient exact-head evidence.
+
+
+### Representative mixed performance acceptance candidate
+
+The [reviewed-workflow workload](PERFORMANCE.md#representative-reviewed-workflows-with-concurrent-reads-and-sign-ins) expands the four historically flagged products to 1,024 synthetic records each, real product mutation and receipt paths, concurrent login and read lanes and full row/audit reconciliation. Local sequential SQLite fixture cases passed (192 reviewed workflows and 1,536 checked read batches total), not concurrent PostgreSQL timing or real account-authentication evidence. Required security-off/on measurements and exact-SHA CI are pending. The four existing 5/10 performance scores remain unchanged until achieved evidence is independently assessed against the existing rubric.
+
+
+### Identity local lifecycle and selective recovery acceptance candidate
+
+The product can explicitly compose local registration and recovery with its
+own configured verifier; this does not enable public issuance or create
+privileged registrations. Seven local backend cases passed, including the
+actual product API in both security modes and an enrolled-factor reset
+exercise with replay rejection. The expanded selective sign-out/lifecycle
+browser and restored PostgreSQL checks remain required on the exact code SHA.
+This is not live registration, issuer acceptance or independently approved
+historical authority. Identity remains at 121/160 until a complete criterion
+acceptance package has been reviewed.
+
+
+### Accounting restore performance acceptance candidate
+
+The restricted concurrent statement package compares exact source and restored financial data under current approved runtime grants, including explicit denials and predeclared fixture latency bounds. Local harness tests and the available Accounting suite passed, but 71 PostgreSQL-only tests were skipped and the actual six-lane source/restore acceptance has not run locally. See PERFORMANCE.md. Retain the existing Accounting Performance score (6/10) pending exact hosted evidence and independent review.
+
+
+### Office restored content performance candidate
+
+The local temporary SQLite backup exercise passed 180 exact encrypted source/restore revision comparisons and 360 four-lane content/history/foreign-denial batches, plus synthetic lost-reply recovery and retention/replay checks. Native authentication is simulated in this mode. The separate PostgreSQL archive/native-login evidence remains pending. No additional criterion points until the actual isolated hosted gate and independent review.
+
+### Integrated candidate local PostgreSQL evidence (31 December)
+
+On the candidate based on [bf22deb](https://github.com/ithute-stak/ithute/commit/bf22deb1cbd8a11288ffd37657ab767a390cfe04), actual PostgreSQL 16.2 disposable fixtures superseded the earlier fixture-only limitation for the representative mixed workloads, Operations and Office. The exact [delivery failure at dcf6b74](https://github.com/ithute-stak/ithute/actions/runs/52965432545/job/163988247489) was after exact accessible review, one committed lost reply, read-only receipt and sign-out: the final comparison received a font Path instead of the source database. The focused bf22deb correction preserves all original assertions. The local HTTP-only source/restore receipt check passed. At bf22deb, [frontend-regression](https://github.com/ithute-stak/ithute/actions/runs/52968355014/job/163997941311) passed: loopback fonts loaded, the actual visible accessible heading and 2 × Parcel were present (not 1 × Parcel), the exact submitted request survived the simulated 503 without a duplicate write, the read-only receipt and source/restored snapshot reconciliation passed, and sign-out was verified. The [standalone Business Documents job](https://github.com/ithute-stak/ithute/actions/runs/52968355014/job/163998710758) also passed backend, native widgets, Chrome widgets and build. This closes the two red acceptance jobs, not the broader Business Documents frontend, independent issuer/history or accessibility criteria.
+
+The integrated work ran the existing fourteen-product Identity recovery suite (security off/on, stale restore, race and replay), the new seven Identity and fifteen Operations backend cases, both Operations role/threshold/session restore modes, fifteen Office backend cases and the full encrypted PostgreSQL content restore. Both representative mixed workload passes reconciled all records and events; Mail Operations retained 25/48 and 27/48 over-two-second workflow flags. See [measured timings](PERFORMANCE.md#integrated-candidate-disposable-postgresql-162-prepublication-repeat-31-december-2026). Accounting's four workload harness cases passed; its disposable PostgreSQL test command failed during initialization of six classes because the local runtime does not provide btree_gist. No test was weakened or reclassified as passed. Actual hosted package installation, complete compiled UI, Accounting restricted PostgreSQL and independent criterion review remain gates. The 224 scored cells and thresholds remain unchanged.
+
+In the integrated candidate's isolated local prepublication run, all fourteen source backend suites completed 405 cases (331 passed, 74 explicit skips: three iMail and 71 Accounting). All fourteen actual first-party wheel kits installed from disposable offline archives; the install integrity tests served three explicitly synthetic static fixture assets per product, compared 653 installed first-party package files and executed the installed backend suite: 405 cases (301 passed, 104 explicit database-dependent skips, including 33 iMail and 71 Accounting). No local Flutter compilation was performed. The 224-cell consistency check and five archive/font, three gap-register, four Accounting harness and fourteen architecture Python tests passed. None of this is an actual compiled release candidate on the exact hosted SHA; the fourteen standalone hosted installation steps will establish that evidence or expose a failure.
+
+The local disposable integration regression also passed the catalog login/optional SSO and security-enabled audience checks, product security policy, product session isolation and product API scope scripts. Explicit product test skips and the Accounting extension failure remain recorded above.
+
+The entire exact bf22deb baseline gate was verified terminal on 31 December: 16/16 workflows and 20/20 Product architecture jobs in [run 52968355014](https://github.com/ithute-stak/ithute/actions/runs/52968355014), including both Business Documents checks. The integrated six-package draft update may now proceed to its own exact CI; the baseline green build does not confer additional points.

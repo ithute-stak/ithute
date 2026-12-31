@@ -28,7 +28,11 @@ jobs:
       - id: check
         run: scripts/architecture/check.sh "$GITHUB_OUTPUT"
       - name: Show reviewed scores and pending evidence by product
-        run: python -I scripts/independence/check_readiness.py --gaps >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          python -I scripts/independence/check_readiness.py --gaps >> "$GITHUB_STEP_SUMMARY"
+          python -m scripts.independence.criterion_gaps --check
+          python -m unittest discover -s scripts/independence -p test_criterion_gaps.py
+          python -m unittest discover -s scripts/independence -p test_release_candidate.py
       - name: Verify product session isolation
         run: |
           python -m pip install "./shared/backend[test]"
@@ -91,6 +95,7 @@ jobs:
             shared
             products/${{ matrix.product }}
             products/business_documents/engine
+            scripts/independence
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -122,7 +127,12 @@ jobs:
           flutter pub get
           flutter analyze --no-pub
           flutter test --no-pub
-          flutter build web --no-pub --release
+          flutter build web --no-pub --release --no-web-resources-cdn
+      - name: Verify offline installation of unpublished product candidate
+        timeout-minutes: 10
+        run: |
+          python -m pip install "setuptools>=68" wheel
+          python scripts/independence/verify_release_candidate.py "${{ matrix.product }}"
       - name: Test standalone operator workflows in Chrome
         if: matrix.product != 'imail' && matrix.product != 'accounting' && matrix.product != 'office'
         working-directory: products/${{ matrix.product }}/frontend
@@ -260,6 +270,14 @@ jobs:
           createdb -h 127.0.0.1 operations_tmp
           python -m pip install ./products/operations/backend
           python -I scripts/regression/operations.py
+      - name: Verify reviewed Operations thresholds after restore and compare under bounded load
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_operations_session
+          python -m scripts.independence.measure_operations_thresholds
+          python -m scripts.independence.measure_operations_thresholds --security
+
       - name: Check isolated Customer Operations profiles and concurrent approval
         env:
           PGUSER: postgres
@@ -392,6 +410,12 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.rehearse --native business_documents customer_operations
 
+      - name: Verify full encrypted Office content and revision reads after restore
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.office_restore_workload
+
       - name: Compare reviewed role definitions and restored decisions in all product stores
         timeout-minutes: 12
         run: |
@@ -435,6 +459,13 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.measure_mixed_sessions --security --reverse
+
+      - name: Measure representative reviewed changes during paired logins and reads
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.measure_reviewed_changes
+          python -m scripts.independence.measure_reviewed_changes --security --reverse
 
       - name: Verify isolated backend wheels and disposable HTTP sign-ins
         timeout-minutes: 8
@@ -613,3 +644,32 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.delivery_browser
+
+      - name: Verify Identity selective sign-out, invitation and recovery in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/identity/backend
+          (
+            cd products/identity/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.identity_session_browser
+
+
+      - name: Verify Operations threshold comparison after an unavailable reply in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/operations/backend
+          (
+            cd products/operations/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.operations_browser

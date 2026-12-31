@@ -781,3 +781,65 @@ Run `python -m scripts.independence.measure_delivery_receipt` and again with `--
 | On | 21.94 | 97.97 | 210.84 | 0 |
 
 These are 1,000 bounded synthetic receipt reads, not sustained write capacity, live customer load, an authentication timing sample or production throughput. Retain the earlier timing exceptions and independent performance acceptance gaps.
+
+## Representative reviewed workflows with concurrent reads and sign-ins
+
+Run in a fresh disposable test environment with the four product packages, Python 3.12, shared sign-in and optional security dependencies, PostgreSQL tools and loopback HTTP:
+
+```sh
+python -m scripts.independence.measure_reviewed_changes
+python -m scripts.independence.measure_reviewed_changes --security --reverse
+```
+
+Each product uses two independent synthetic tenants, 512 records each, 24 reviewed operator workflows per tenant, 384 authenticated read batches, and 48 additional concurrent password logins with explicit logout. Domain writes compare the reviewed revision and exact TTL without publishing DNS. Hardware writes compare the immutable equipment and reviewed maintenance window without contacting a real agent. Hosting cancels only pre-existing synthetic, audited, unclaimed reservations, comparing quota metering and inventory without allocating a database. Mail Operations retains 488 previously approved synthetic queue reviews per tenant; new requests require a different local reviewer, and neither approval nor replay dispatches mail. Pending lists and queue identities remain exact. Every product rejects unauthorized, cross-tenant or stale/conflicting changes; verifies receipts and all final rows and audit evidence. The six concurrent lanes span two writers, two readers and two sign-in/sign-out workers; Mail Operations additionally uses separate authenticated reviewer clients. Report count, median, p95, maximum and two-second review flags for complete reviewed workflows, read batches and sign-ins. All stores are newly created and removed; provider callbacks fail if an external operation is attempted.
+
+Local **SQLite sequential fixture-only** evidence (not a performance or real authentication result): `python -m scripts.independence.measure_reviewed_changes --fixture-only` passed all four products. Each passed 48 reviewed workflows and 384 read batches; reconciled 1,024 product records and, respectively, 48 Domains, 1,072 Hardware, 1,072 Hosting and 2,048 Mail Operations audit events. The real PostgreSQL/loopback security-off and security-on runs in both orders remain required. Existing flags remain at 5/10 until the additional measurements and independent representative-workload assessment justify a rubric decision. No production throughput or external acceptance claim.
+
+## Exact Operations threshold comparison
+
+Run `python -m scripts.independence.measure_operations_thresholds` and again with `--security`, using isolated PostgreSQL, the Operations package and shared authentication dependencies. Each fixture includes 512 synthetic servers and 3,328 audit events across two tenants with identical hostnames, differing settings and distinct version histories. Four independently signed-in readers make 100 serial and 400 concurrent threshold comparisons. Each response must match the exact owned server, hostname, tenant, limits and history revision; unknown hosts, foreign routes and use after logout are rejected. No provider is available; the original and final product snapshots must be identical.
+
+| Optional local security | Serial median ms | Serial p95 ms | Serial max ms | Four-client median ms | Four-client p95 ms | Four-client max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 8.22 | 15.44 | 18.06 | 42.61 | 92.64 | 171.73 |
+| On | 9.75 | 15.92 | 58.01 | 44.12 | 86.33 | 134.65 |
+
+All 1,000 local loopback comparisons passed; none exceeded two seconds. The timing excludes logins, MFA enrolment, writes, observation collection, TLS, browser rendering and production network conditions. Repeat on a dedicated runner with representative mixed workloads. Retain the historical performance deductions and independent acceptance requirements.
+
+
+## Restricted Accounting statements after restore — acceptance candidate
+
+The prior [755b564 Accounting job](https://github.com/ithute-stak/ithute/actions/runs/52953491299/job/163949192599) reported 216 synthetic companies, 126 journals and 285 lines across the full portfolio, 211 companies with current readers and five without. That was an untimed coverage/visibility rehearsal, not representative concurrent statement latency.
+
+The next acceptance package extends the existing disposable Accounting `tests/postgres.sh` recovery exercise, without connecting to any deployed database. After all-table archive comparison and exact restricted portfolio checks, the source maintenance role inventories posted date ranges only. Every active grant on a company with posted journals receives a case. The actual separate `books_api` runtime obtains consolidated statements and independent income/balance, trial-balance and permitted-audit results through product transactions, including fresh grant/revision checks. Each restored case must match the source exactly; the already-revoked viewer, wrong role and wrong company are interleaved as explicit denials. The measured workload uses six bounded concurrent lanes, at least 120 batches per pass, every case at least twice, forward/reverse order, and alternates the source/restore order. A pass cannot exceed 512 batches. It reports exact covered posted journal/line counts, approved grants, readerless companies, denials, median/p95/max, count over two seconds and process peak RSS. The predeclared local CI objective is p95 at most 2,000 ms and every batch at most 5,000 ms, using unrounded observations. No real data, credentials, production workload, provider or payment is used.
+
+The existing full source/restore snapshot and later privilege/role/revocation checks remain required. Local scheduling, mismatch, coverage and budget tests passed (4); the applicable Accounting suite ran 121 cases with 50 passing and 71 PostgreSQL-only skipped. Actual restricted concurrent reads and timings remain pending on the hosted disposable PostgreSQL gate. Review Performance 6→7 only when the exact acceptance result and independent evidence review warrant it. This does not establish production throughput, memory capacity or commercial acceptance; no earned score has changed.
+
+
+## Complete encrypted Office content after restore — acceptance candidate
+
+Run `python -m scripts.independence.office_restore_workload` with the existing disposable PostgreSQL prerequisites and installed Office/shared packages. This is separate from the earlier maximum-library listing measurement. It uses two independent synthetic owners with the same address and the same document IDs, six documents per format per owner (Word, spreadsheet, presentation), and all five retained revisions. The actual Office API and Fernet-backed local store populate 180 encrypted versions; every source revision is opened and the byte-for-byte ciphertext rows must match after database archive recovery. Each timed batch opens the exact retained content, compares full history and rejects another owner's scope. Four concurrent lanes perform 180 batches in each direction, with p95 ≤2 seconds and max ≤5 seconds required. Verify all three library listings and a deliberate restored edit whose successful reply becomes synthetic 503: compare the actual read-only history/content before replay, retain exactly five versions, accept the exact idempotent replay, reject conflicting content and preserve the other owner/source. Check both local session revocations.
+
+The separate `--sqlite-fixture` mode uses a real temporary SQLite backup and an explicitly simulated session verifier, never the production login database. In the local fixture, both orders passed all 360 measured content/history/denial batches. Forward median/p95/max 107.87/171.81/238.94 ms; reverse 97.36/184.25/254.40 ms; none above two seconds. All 180 ciphertext rows, three formats and two owners matched, and the unavailable-reply, retention, replay, conflict and revocation checks passed. This is evidence for local fixture behavior only. Actual PostgreSQL archive, native login and isolated hosted workload remain pending. Do not award Office Performance 6→7 before exact-SHA hosted acceptance and independent review.
+
+## Integrated candidate: disposable PostgreSQL 16.2 prepublication repeat (31 December 2026)
+
+The six-package candidate based on bf22deb1cbd8a11288ffd37657ab767a390cfe04 ran on an existing bundled PostgreSQL 16.2 test runtime, using fresh loopback-only clusters and synthetic records. These are local candidate results, not exact hosted CI or independently accepted hardware/service capacity. The earlier fixture-only observations remain historical.
+
+| Product | Security | Workflow p95 / max ms | Read p95 / max ms | Login p95 / max ms | Workflow / read / login above 2s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| domains | off | 550.53 / 573.88 | 95.48 / 223.46 | 805.80 / 946.02 | 0 / 0 / 0 |
+| hardware | off | 353.34 / 426.93 | 67.30 / 219.07 | 707.79 / 766.59 | 0 / 0 / 0 |
+| hosting | off | 541.85 / 554.54 | 209.48 / 490.65 | 792.97 / 1073.88 | 0 / 0 / 0 |
+| mail_operations | off | 3417.33 / 3555.80 | 686.07 / 1567.85 | 1499.21 / 1543.00 | 25 / 0 / 0 |
+| mail_operations | on (reverse) | 3209.44 / 3871.02 | 638.43 / 904.54 | 1135.50 / 1243.68 | 27 / 0 / 0 |
+| hosting | on (reverse) | 962.95 / 1208.91 | 396.24 / 736.55 | 1187.63 / 1832.36 | 0 / 0 / 0 |
+| hardware | on (reverse) | 1002.70 / 1054.20 | 168.85 / 540.90 | 1401.33 / 1422.85 | 0 / 0 / 0 |
+| domains | on (reverse) | 703.94 / 1071.21 | 167.46 / 337.87 | 1009.88 / 1576.55 | 0 / 0 / 0 |
+
+Both passes completed 384 reviewed workflows, 3,072 checked concurrent read batches, 384 additional password logins and 8,480 audit comparisons across two distinct synthetic fixture sets. Mail Operations exceeded the two-second workflow flag in 25/48 and 27/48 cases; read and password-login batches in both modes remained below it. The report is not a latency guarantee or an award of criterion 13. Device, MFA-enrolled workload, process/database memory, independently accepted capacity and separate hosted verification remain open.
+
+Operations independently repeated 512-server, 3,328-audit-event fixtures in both security modes. Serial p95 was 24.39 and 22.74 ms; four-client read p95 was 128.44 and 133.61 ms; max 226.75 and 209.86 ms. All 1,000 comparisons passed; none exceeded two seconds. Office native-login PostgreSQL restore compared 180 ciphertext rows, three formats and two owners; 360 four-lane content/history/denial batches passed (forward p95/max 333.51/439.77 ms; reverse 218.04/313.15 ms). No batch exceeded two seconds.
+
+Accounting: all four local harness tests passed. The actual unmodified migration/recovery shell was attempted but six PostgreSQL test classes could not initialize because this bundled installation lacks btree_gist. The cluster was stopped. Do not bypass the extension. The hosted Accounting job must run the complete restricted statement source/restore comparison.
+

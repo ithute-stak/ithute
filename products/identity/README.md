@@ -147,3 +147,34 @@ Use local revocation for immediate removal. Keep callback query strings out of l
   and POST /api/v1/<product>/auth/logout to revoke. Use HTTPS, bounded request sizes,
   timeouts and ingress rate limits. Budget 128 MiB per concurrent scrypt operation.
   No browser local storage or cross-product bearer reuse is required.
+
+
+## Explicit local invitation and recovery
+
+Configure a dedicated Identity login store with the shared explicit versioned
+login and account lifecycle setup. If local account redemption is wanted,
+compose `create_app(verify=login, lifecycle=Lifecycle(login))` using the
+very same Identity verifier, after configuring its approved tenant and
+security controls. Without this explicit argument the existing factory
+exposes no new redemption route; a lifecycle belonging to another verifier
+is rejected. The product session UI discovers the enabled capability.
+
+`Lifecycle.invite` and `Lifecycle.recover` are trusted operator calls,
+not public routes. Verify the individual and tenant using an independently
+approved process before issuing a one-use code. Never log or commit codes
+or passwords. In the disposable rehearsal the code is passed only to a
+synthetic local browser or test client; no email or payment is sent. A new
+registration has no roles. Recovery keeps existing grants, revokes the
+account's active sessions, and does not revoke another tenant's sessions.
+A recovered account must sign in again. Existing MFA policies continue to
+apply.
+
+Run `python -m unittest discover -s products/identity/backend/tests`
+for explicit factory and lifecycle regressions. The separate disposable
+PostgreSQL/compiled-browser cycle is
+`python -m scripts.independence.identity_session_browser`. It first
+reconciles an uncertain selective sign-out on a restored store, then checks
+local invitation and recovery, cross-tenant denial, replay, session
+revocation and audited account continuity. Trusted production enrollment,
+a real issuer and historical consent/authority review are outside this
+non-production exercise.

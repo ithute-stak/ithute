@@ -147,6 +147,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('uncertain selection stays until explicitly dismissed', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var writes = 0;
+    var reads = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: otherSessionsPanel((path, query) async {
+        reads++;
+        if (path.last == 'session-status') throw const ProductRejected(503);
+        return {'items': [current, other]};
+      }, (_) async {
+        writes++;
+        throw const ProductRejected(503);
+      }),
+    ))));
+    await press(tester, 'Review other sessions');
+    await press(tester, 'Confirm sign-out');
+    expect(find.text('Review other sessions'), findsNothing);
+    await press(tester, 'Check sign-out status');
+    expect(find.textContaining('Session status unavailable'), findsOneWidget);
+    expect(find.text('Review other sessions'), findsNothing);
+    expect(find.text('Confirm sign-out'), findsNothing);
+    await press(tester, 'Dismiss sign-out check');
+    expect(find.textContaining('Sign-out status not confirmed'), findsOneWidget);
+    expect(find.text('Check sign-out status'), findsNothing);
+    expect(reads, 2);
+    expect(writes, 1);
+    await press(tester, 'Review other sessions');
+    expect(reads, 3);
+    expect(writes, 1);
+    expect(find.text('Confirm sign-out'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a status retry verifies the same device and complete response', (tester) async {
     var writes = 0;
     final valid = <String, dynamic>{

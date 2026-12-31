@@ -42,7 +42,7 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
   }
 
   Future<void> inspect() async {
-    if (busy) return;
+    if (busy || unresolved != null) return;
     setState(() {
       busy = true;
       review = null;
@@ -110,10 +110,21 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
           'Sessions can also expire or end elsewhere.$details';
       unresolved = null;
     } catch (_) {
-      message = 'Session status unavailable. Check again or start a new review.';
+      message = 'Session status unavailable. Check again or dismiss this check.';
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  void dismissCheck() {
+    if (busy || unresolved == null) return;
+    setState(() {
+      unresolved = null;
+      review = null;
+      currentSession = null;
+      selected.clear();
+      message = 'Sign-out status not confirmed. Review the current sessions before another sign-out.';
+    });
   }
 
   Future<void> confirm() async {
@@ -220,9 +231,11 @@ class _OtherSessionsPanelState extends State<OtherSessionsPanel> {
           ),
           TextButton(onPressed: () => setState(() => review = null), child: const Text('Cancel')),
         ] else ...[
-          if (unresolved != null)
+          if (unresolved != null) ...[
             FilledButton(onPressed: checkStatus, child: const Text('Check sign-out status')),
-          OutlinedButton(onPressed: inspect, child: const Text('Review other sessions')),
+            TextButton(onPressed: dismissCheck, child: const Text('Dismiss sign-out check')),
+          ] else
+            OutlinedButton(onPressed: inspect, child: const Text('Review other sessions')),
         ],
         if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       ]),

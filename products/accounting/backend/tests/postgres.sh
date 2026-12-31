@@ -290,6 +290,19 @@ assert coverage["verified"] == len({s.company.id for s in active})
 assert coverage["verified"] + coverage["without_reader"] == len(portfolio)
 print("Accounting portfolio", totals, coverage)
 
+# Measure complete, independently restored statements using the same
+# actual restricted role and every active grant on posted companies.
+# Denied cases are mixed into each lane, not excluded from timing.
+from runpy import run_path
+measurement = run_path("tests/measure_restored_statements.py")
+Case = measurement["Case"]
+measure = measurement["measure"]
+measure(source_api, restored_api, source_owner, active, (
+    Case(revoked, dates, denied=True),
+    Case(fixture("clerk", "owner"), dates, denied=True),
+    Case(fixture("clerk", "clerk", Company(**other)), dates, denied=True),
+))
+
 # Only this disposable restore gets temporary privilege changes. Verify the
 # actual runtime login, even if no protected data is currently visible.
 for change, undo in (

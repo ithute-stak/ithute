@@ -1,5 +1,7 @@
 """Drive compiled Flutter accessibility controls without reading secret values."""
 
+from hashlib import file_digest
+import json
 from urllib.parse import urlsplit
 
 
@@ -74,18 +76,87 @@ def type_focused_field(page, value, *, obscured=False):
         page.wait_for_function(ready, arg=value)
 
 
+def replace_focused_field(page, previous, value):
+    """Replace a known prefilled editor without an intermediate empty frame."""
+    ready = """expected => {
+        let e = document.activeElement;
+        while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+        return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)
+          && !e.disabled && !e.readOnly && e.value === expected;
+    }"""
+
+    def settle(expected):
+        page.wait_for_function(ready, arg=expected)
+        page.evaluate(
+            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+        )
+        page.wait_for_function(ready, arg=expected)
+
+    settle(previous)
+    page.keyboard.press("Control+A")
+    page.keyboard.insert_text(value)
+    settle(value)
+
+
+def verify_compiled_fonts(build):
+    """Require the same four licensed, local faces used by the actual app."""
+    manifest = json.loads((build / "assets/FontManifest.json").read_text())
+    family = next(item for item in manifest if item["family"] == "Roboto")
+    faces = {item["asset"] for item in family["fonts"]}
+    font_source = build.parent.parent / "fonts"
+    for name in ("Regular", "Medium", "Bold", "Italic"):
+        relative = f"fonts/Roboto-{name}.ttf"
+        assert relative in faces, "Missing compiled Roboto face"
+        with (build / "assets" / relative).open("rb") as actual, (
+            font_source / f"Roboto-{name}.ttf"
+        ).open("rb") as expected:
+            assert file_digest(actual, "sha256").digest() == file_digest(expected, "sha256").digest()
+    assert (build / "assets/fonts/Roboto_LICENSE.txt").read_bytes() == (
+        font_source / "Roboto_LICENSE.txt"
+    ).read_bytes()
+
+
+def track_compiled_fonts(page, origin):
+    """Track real loopback font responses and reject a required CDN fallback."""
+    served = set()
+    blocked = set()
+
+    def response(result):
+        if result.url.startswith(origin + "/assets/fonts/Roboto-") and result.status == 200:
+            served.add(urlsplit(result.url).path.rsplit("/", 1)[-1])
+
+    def failure(request):
+        url = urlsplit(request.url)
+        if url.hostname in {"fonts.gstatic.com", "fonts.googleapis.com"} or (
+            url.hostname and url.hostname != "127.0.0.1"
+            and url.path.endswith((".ttf", ".woff", ".woff2"))
+        ):
+            blocked.add(url.hostname)
+
+    page.on("response", response)
+    page.on("requestfailed", failure)
+
+    def check():
+        print("Loopback compiled fonts:", sorted(served),
+              "blocked external font hosts:", sorted(blocked), flush=True)
+        assert "Roboto-Regular.ttf" in served, "Bundled regular font not loaded from loopback"
+        assert not blocked, "External font fallback requested"
+
+    return check
+
+
 def reply(page, origin, endpoint, method):
     return page.expect_response(
         lambda r: r.url == origin + endpoint and r.request.method == method
     )
 
 
-def sign_in(page, origin, root, tenant, password, login):
+def sign_in(page, origin, root, tenant, password, login, *, username="operator"):
     page.goto(origin)
     activate(page, "Sign in to this product").click()
     fields = page.locator("flt-semantics input, flt-semantics textarea")
     fields.nth(2).wait_for(state="visible")
-    for index, value in enumerate((tenant, "operator", password)):
+    for index, value in enumerate((tenant, username, password)):
         enter_field(page, fields.nth(index), value, obscured=index == 2)
     with reply(page, origin, root + "/session", "GET") as session:
         with reply(page, origin, root + "/auth/login", "POST") as signin:

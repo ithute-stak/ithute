@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'package:ithute_operations/src/thresholds.dart';
@@ -27,13 +29,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester, ProductSave save) async {
+  Future<void> open(WidgetTester tester, ProductSave save, {ProductRead? read}) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: SingleChildScrollView(
         child: thresholdPanel((path, query) async {
           expect(path, ['thresholds']);
           expect(query, {'hostname': row['hostname']});
-          return row;
+          return read == null ? row : await read(path, query);
         }, save),
       )),
     ));
@@ -91,6 +93,80 @@ void main() {
       expect(find.textContaining(conflict ? 'settings changed' : 'unconfirmed'), findsOneWidget);
       expect(calls, 1);
       expect(find.text('Confirm thresholds'), findsNothing);
+    });
+  }
+
+  for (final mode in ['match', 'stale', 'wrong server', 'wrong tenant', 'wrong hostname',
+      'wrong value', 'extra limit', 'float revision', 'float limit', 'denied', 'unavailable']) {
+    testWidgets('uncertain threshold response compares current settings: $mode', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var reads = 0;
+      var saves = 0;
+      const next = <String, dynamic>{
+        'cpu_alert_percent': 90, 'memory_alert_percent': 90,
+        'disk_alert_percent': 85, 'offline_alert_minutes': 30,
+      };
+      await open(tester, (payload) async {
+        saves++;
+        expect(payload['previous'], row['limits']);
+        expect(payload['limits'], next);
+        throw const ProductRejected(503);
+      }, read: (path, query) async {
+        if (++reads == 1) return row;
+        if (mode == 'denied') throw const ProductRejected(403);
+        if (mode == 'unavailable') throw const ProductRejected(503);
+        final result = {
+          ...row,
+          'limits': switch (mode) {
+            'wrong value' => {...next, 'offline_alert_minutes': 12},
+            'extra limit' => {...next, 'unexpected': 1},
+            _ => next,
+          },
+          'revision': mode == 'stale' ? 6 : 5,
+          if (mode == 'wrong server') 'server_id': 'another',
+          if (mode == 'wrong tenant') 'tenant_id': 'another',
+          if (mode == 'wrong hostname') 'hostname': 'another.example.invalid',
+        };
+        // Exercise the shared wire decoder: Chrome can coerce 5.0 to int.
+        if (mode == 'float revision') {
+          return decodeIntegerObject(jsonEncode(result).replaceFirst('"revision":5', '"revision":5.0'));
+        }
+        if (mode == 'float limit') {
+          return decodeIntegerObject(jsonEncode(result).replaceFirst('"offline_alert_minutes":30', '"offline_alert_minutes":30.0'));
+        }
+        return result;
+      });
+      await tester.enterText(find.byType(TextField).last, '30');
+      await press(tester, 'Review changes');
+      await press(tester, 'Confirm thresholds');
+      expect(find.text('Offline (minutes) from 5 to 30'), findsOneWidget);
+      final warning = find.textContaining('Update unconfirmed');
+      expect(warning, findsOneWidget);
+      expect(Focus.of(tester.element(warning)).hasPrimaryFocus, isTrue);
+      expect(find.text('Confirm thresholds'), findsNothing);
+      expect(find.text('Load thresholds'), findsNothing);
+      expect(tester.widget<TextField>(find.byType(TextField).first).enabled, isFalse);
+      await press(tester, 'Compare current thresholds');
+      expect(saves, 1);
+      expect(reads, 2);
+      if (mode == 'match') {
+        expect(find.textContaining('does not identify who saved them'), findsOneWidget);
+        expect(find.text('Load thresholds'), findsOneWidget);
+        expect(find.text('Compare current thresholds'), findsNothing);
+        final load = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Load thresholds'));
+        expect(load.focusNode!.hasPrimaryFocus, isTrue);
+      } else {
+        expect(find.text('Offline (minutes) from 5 to 30'), findsOneWidget);
+        expect(find.textContaining(mode == 'denied' ? 'unavailable to this account' :
+            mode == 'unavailable' ? 'Unable to compare' : 'do not match'), findsOneWidget);
+        expect(find.text('Confirm thresholds'), findsNothing);
+        await press(tester, 'Dismiss review');
+        expect(find.text('Load thresholds'), findsOneWidget);
+        final load = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Load thresholds'));
+        expect(load.focusNode!.hasPrimaryFocus, isTrue);
+      }
+      expect(tester.takeException(), isNull);
     });
   }
 }

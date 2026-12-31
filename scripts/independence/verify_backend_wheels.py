@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import tomllib
 
 
-def probe(product, installed):
+def probe(product, installed, web=None, tests=None):
     """Run under -I from an empty directory, using only this kit for Ithute imports."""
 
     class KitOnly:
@@ -33,7 +33,17 @@ def probe(product, installed):
 
     module = import_module("ithute_" + product)
     assert Path(module.__file__).resolve().is_relative_to(installed)
-    with TestClient(module.create_app(), follow_redirects=False) as client:
+    app = module.create_app()
+    if web is not None:
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/", StaticFiles(directory=web, html=True))
+    with TestClient(app, follow_redirects=False) as client:
+        if web is not None:
+            for name in ("index.html", "flutter_bootstrap.js", "main.dart.js"):
+                response = client.get("/" if name == "index.html" else "/" + name)
+                assert response.status_code == 200
+                assert response.content == (web / name).read_bytes()
         if product == "accounting":
             assert client.get("/health").json() == {"status": "ok"}
             assert client.get("/api/v1/accounting/companies").status_code == 401
@@ -63,6 +73,20 @@ def probe(product, installed):
             response = client.get(f"/api/v1/{product}/session")
             assert response.status_code == 401
             assert "no-store" in response.headers["cache-control"]
+
+    if tests is not None:
+        # The reviewed source test fixtures never supply runtime libraries.
+        # Keep KitOnly active for the complete suite, and count real skips.
+        import unittest
+
+        suite = unittest.defaultTestLoader.discover(str(tests))
+        if not suite.countTestCases():
+            raise ValueError("Empty installed product test suite")
+        result = unittest.TextTestRunner(verbosity=1).run(suite)
+        if not result.wasSuccessful():
+            raise SystemExit(1)
+        print(product, "installed candidate regressions:", result.testsRun,
+              "cases,", len(result.skipped), "skipped", flush=True)
 
 
 def inputs(package):
@@ -122,18 +146,8 @@ def check_install(destination, selected, sources, versions):
     return len(actual)
 
 
-def verify(root, temp):
-    products = tomllib.loads((root / "products/catalog.toml").read_text())["products"]
-    assert len(products) == 14
-    folders = {
-        "shared": root / "shared/backend",
-        "document_engine": root / "products/business_documents/engine",
-    }
-    for product in products:
-        if not re.fullmatch("[a-z][a-z_]*", product) or product in folders:
-            raise ValueError("Invalid product")
-        folders[product] = root / "products" / product / "backend"
-
+def build_wheels(temp, folders):
+    """Build reviewed packages from disposable, isolated copies."""
     # No inherited application settings, indexes, credentials or session files.
     env = {"PATH": os.defpath, "HOME": str(temp), "PIP_CONFIG_FILE": os.devnull}
     pip = [
@@ -190,6 +204,25 @@ def verify(root, temp):
         timeout=240,
     )
 
+    return wheels, sources, dependencies, versions
+
+
+def verify(root, temp):
+    products = tomllib.loads((root / "products/catalog.toml").read_text())["products"]
+    assert len(products) == 14
+    folders = {
+        "shared": root / "shared/backend",
+        "document_engine": root / "products/business_documents/engine",
+    }
+    for product in products:
+        if not re.fullmatch("[a-z][a-z_]*", product) or product in folders:
+            raise ValueError("Invalid product")
+        folders[product] = root / "products" / product / "backend"
+    wheels, sources, dependencies, versions = build_wheels(temp, folders)
+    env = {"PATH": os.defpath, "HOME": str(temp), "PIP_CONFIG_FILE": os.devnull}
+    pip = [
+        sys.executable, "-I", "-m", "pip", "--disable-pip-version-check", "--no-cache-dir"
+    ]
     for product in products:
         selected = [product, *dependencies[product]]
         destination = temp / "installed" / product
@@ -241,6 +274,8 @@ if __name__ == "__main__":
         raise RuntimeError("Assertions required")
     if len(sys.argv) == 4 and sys.argv[1] == "--probe":
         probe(sys.argv[2], Path(sys.argv[3]))
+    elif len(sys.argv) == 6 and sys.argv[1] == "--probe-web-tests":
+        probe(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
     elif len(sys.argv) == 1:
         with TemporaryDirectory(prefix="ithute-wheels-") as workspace:
             verify(Path(__file__).resolve().parents[2], Path(workspace))

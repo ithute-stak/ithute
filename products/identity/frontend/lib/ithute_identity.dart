@@ -10,6 +10,7 @@ class IdentityApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ProductSessionView(
       product: 'identity',
+      fontFamily: 'Roboto',
       title: 'Identity',
       editor: ProductEditor('security', otherSessionsPanel, path: ['sign-out-others']),
       overview: ProductOverview('Sign-in details', 'account', {

@@ -8,6 +8,7 @@ from uuid import uuid4
 def exercise(secured):
     import pyotp
     from fastapi.testclient import TestClient
+    from fastapi.responses import JSONResponse
     from sqlalchemy import select
     from sqlalchemy.orm import sessionmaker
 
@@ -24,6 +25,7 @@ def exercise(secured):
     root = "/api/v1/operations"
     base = f"{root}/tenants/{tenant}"
     review = base + "/incident-review"
+    thresholds = base + "/thresholds"
     host = "fixture.example.invalid"
     policy = Policy(
         backup_max_age_seconds=3600,
@@ -32,6 +34,7 @@ def exercise(secured):
         operations_slo_target=0.99,
     )
     observations = []
+    threshold_writes = []
 
     def observe(org, server):
         assert org == tenant
@@ -52,7 +55,7 @@ def exercise(secured):
             applications={"fixture": "ok"},
         )
 
-    def connect(engine, login, active=True):
+    def connect(engine, login, active=True, *, lose_threshold_reply=False):
         api = create_app(
             verify=login, service=Operations(sessionmaker(engine), observe, policy)
         )
@@ -70,6 +73,15 @@ def exercise(secured):
             ],
             required={"operations.read": "monitor", "operations.manage": "monitor"},
         ).install(api)
+        if lose_threshold_reply:
+            @api.middleware("http")
+            async def unavailable_reply(request, call_next):
+                response = await call_next(request)
+                if request.method == "POST" and request.url.path == thresholds:
+                    threshold_writes.append(response.status_code)
+                    if response.status_code == 200:
+                        return JSONResponse({"detail": "Synthetic lost response"}, 503)
+                return response
         return TestClient(api, follow_redirects=False)
 
     with disposable() as (fresh, run):
@@ -96,7 +108,7 @@ def exercise(secured):
             if factor:
                 factor.enroll(str(tenant), str(operator), "fixture")
             payload = dict(tenant=str(tenant), username="manager", password=password)
-            with connect(original, login) as client:
+            with connect(original, login, lose_threshold_reply=True) as client:
                 assert client.get(root + "/auth/methods").json()["security"] is secured
                 result = fixture_login(
                     client, root + "/auth/login", payload,
@@ -137,6 +149,27 @@ def exercise(secured):
                     == 403
                 )
                 assert client.post(review, json=alert).status_code == 409
+                initial_limits = client.get(thresholds, params={"hostname": host}).json()
+                changed = dict(initial_limits["limits"], offline_alert_minutes=13)
+                change = dict(server_id=initial_limits["server_id"], hostname=host,
+                              revision=initial_limits["revision"],
+                              previous=initial_limits["limits"], limits=changed)
+                # Replace the successful committed response at the local HTTP boundary.
+                # The client obtains the current revision and values without another write.
+                assert client.post(thresholds, json=change).status_code == 503
+                assert threshold_writes == [200]
+                compared = dict(initial_limits, limits=changed, revision=initial_limits["revision"] + 1)
+                obtained = client.get(thresholds, params={"hostname": host})
+                assert obtained.status_code == 200 and obtained.json() == compared
+                assert "no-store" in obtained.headers["cache-control"]
+                assert client.get(status).json() == expected
+                assert client.get(thresholds.replace(str(tenant), str(other)),
+                                  params={"hostname": host}).status_code == 403
+                assert client.post(thresholds, json=change).status_code == 409
+                assert threshold_writes == [200, 409]
+                with connect(original, login, active=False) as denied:
+                    assert denied.get(thresholds, headers=headers,
+                                      params={"hostname": host}).status_code == 403
             with sessionmaker(original)() as db:
                 event = db.scalars(
                     select(storage.Audit).filter_by(action="incident.acknowledge")
@@ -145,6 +178,11 @@ def exercise(secured):
                     event.actor == operator
                     and str(event.reference) == alert["incident_id"]
                 )
+                threshold_event = db.scalars(
+                    select(storage.Audit).filter_by(action="thresholds.update")
+                ).one()
+                assert threshold_event.actor == operator
+                assert str(threshold_event.reference) == initial_limits["server_id"]
             before = snapshot(original)
             assert before and all(schema == "operations" for schema, _ in before)
             run("pg_dump", "-Fc", "--schema=operations", "-f", "ops.dump", "ops_source")
@@ -160,8 +198,11 @@ def exercise(secured):
                 client.headers.update(headers)
                 assert client.get(status).json() == expected
                 assert client.post(review, json=alert).status_code == 409
+                assert client.get(thresholds, params={"hostname": host}).json() == compared
+                assert client.post(thresholds, json=change).status_code == 409
                 assert client.post(root + "/auth/logout").status_code == 200
                 assert client.get(status).status_code == 401
+                assert client.get(thresholds, params={"hostname": host}).status_code == 401
             assert before == snapshot(restored)
             assert len(observations) == 1
         finally:
@@ -169,7 +210,7 @@ def exercise(secured):
             original.dispose()
             restored.dispose()
     print(
-        f"Operations local login, license, lost reply, restore and revocation passed (MFA={secured})"
+        f"Operations local login, license, incident and threshold comparison, restore and revocation passed (MFA={secured})"
     )
 
 
