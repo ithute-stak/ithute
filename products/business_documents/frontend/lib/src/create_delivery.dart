@@ -261,6 +261,10 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
       controller: controller,
       focusNode: focus,
       keyboardType: count ? TextInputType.number : TextInputType.text,
+      // Offer the normal Next action on desktop and mobile keyboards. It
+      // advances within the form via the same stable traversal policy as Tab;
+      // it must never prepare or save a delivery note by itself.
+      textInputAction: TextInputAction.next,
       decoration: InputDecoration(labelText: label, hintText: day ? 'YYYY-MM-DD' : null,
           errorMaxLines: 3),
       validator: (value) {

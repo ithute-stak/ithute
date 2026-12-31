@@ -92,10 +92,19 @@ void main() {
     final item = tester.widget<EditableText>(find.byType(EditableText).at(4));
     expect(item.focusNode.hasPrimaryFocus, isTrue);
     expect(item.controller.text, 'Parcel');
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    // The keyboard's Next action offers a second intentional way to
+    // move from description to the numeric quantity on web and mobile.
+    expect(item.textInputAction, TextInputAction.next);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
     await tester.pumpAndSettle();
     expect(quantity.focusNode.hasPrimaryFocus, isTrue);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    expect(quantity.textInputAction, TextInputAction.next);
+    expect(quantity.controller.text, '1');
+    tester.testTextInput.enterText('2');
+    await tester.pumpAndSettle();
+    expect(quantity.controller.text, '2');
+    expect(calls, isEmpty);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
     await tester.pumpAndSettle();
     final add = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Add item'));
     expect(add.focusNode!.hasPrimaryFocus, isTrue);
@@ -109,7 +118,7 @@ void main() {
     await press(tester, 'Save delivery note');
     expect(calls.single, {
       ...scope, 'issued': '2026-12-30', 'company': 'Fixture', 'party': 'Recipient',
-      'detail': 'Warehouse', 'items': [{'description': 'Parcel', 'quantity': 1}],
+      'detail': 'Warehouse', 'items': [{'description': 'Parcel', 'quantity': 2}],
     });
     expect(tester.takeException(), isNull);
   });

@@ -29,7 +29,7 @@ ROOT = "/api/v1/" + PRODUCT
 BUILD = Path(__file__).resolve().parents[2] / "products/business_documents/frontend/build/web"
 FIELDS = dict(company="Synthetic Logistics", party="Synthetic Recipient",
               detail="Example warehouse", issued="2026-12-30",
-              items=[dict(description="Parcel", quantity=1)])
+              items=[dict(description="Parcel", quantity=2)])
 
 
 def run(browser=True):
@@ -172,21 +172,47 @@ def run(browser=True):
                         disabled: e?.disabled === true, readOnly: e?.readOnly === true };
                     }"""), flush=True)
                     raise
-            # Continue the same real keyboard path through the default
-            # quantity, Add item and the deliberate Review action.
-            page.keyboard.press("Tab")
-            page.wait_for_function("""() => {
-              let e = document.activeElement;
-              while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
-              return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)
-                && e.value === '1' && !e.disabled && !e.readOnly;
-            }""")
-            page.keyboard.press("Tab")
+            # On the description the ordinary Flutter Next action moves
+            # to the quantity, even if Chromium switches between a text and
+            # numeric editor. Actually replace the quantity instead of
+            # depending on Chromium exposing the prefilled value immediately.
+            # Both the app review and exact POST must contain the changed
+            # integer; writing into a different control cannot pass.
+            print("Next to delivery field: Quantity 1", flush=True)
+            page.keyboard.press("Enter")
+            try:
+                page.wait_for_function("""() => {
+                  let e = document.activeElement;
+                  while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+                  return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)
+                    && !e.disabled && !e.readOnly;
+                }""")
+                page.keyboard.press("Control+A")
+                page.keyboard.press("Backspace")
+                type_focused_field(page, str(FIELDS["items"][0]["quantity"]))
+            except Exception:
+                print("Quantity editing state:", page.evaluate("""() => {
+                  let e = document.activeElement;
+                  while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+                  return {tag: e?.tagName, type: e?.type, inputMode: e?.inputMode,
+                    editable: e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement,
+                    empty: e?.value === '', disabled: e?.disabled === true,
+                    readOnly: e?.readOnly === true};
+                }"""), flush=True)
+                raise
+            # The normal Next action leaves the edited quantity for Add
+            # item. Tab moves to Review (also checked in the narrow widget
+            # case). Activation stays deliberate and the exact GET must
+            # succeed before any attempt to save.
+            print("Review delivery note with keyboard", flush=True)
+            page.keyboard.press("Enter")
             page.keyboard.press("Tab")
             with reply(page, origin, path, "GET") as prepare:
                 page.keyboard.press("Enter")
             assert prepare.value.status == 200
             request = {**prepare.value.json(), **FIELDS}
+            page.get_by_text("2 × Parcel", exact=True).or_(
+                page.locator('flt-semantics[aria-label*="2 × Parcel"]')).first.wait_for()
             with reply(page, origin, path, "POST") as save:
                 button("Save delivery note").click()
             assert save.value.status == 503
