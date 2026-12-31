@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ithute_accounting/ithute_accounting.dart';
 import 'package:ithute_accounting/src/api/directory.dart';
+import 'package:ithute_accounting/src/api/identity_tab.dart';
 import 'package:ithute_accounting/src/companies/company.dart';
 
 const first = {
@@ -37,6 +38,31 @@ Future<void> open(WidgetTester tester, dynamic Function(String) reply) async {
   await tester.enterText(find.byType(TextField), 'test');
   await tester.tap(find.text('View companies'));
   await tester.pumpAndSettle();
+}
+
+class TestTab extends IdentityTab {
+  @override
+  Uri location = Uri.https('example.test', '/');
+  Uri? next;
+  String? saved;
+
+  @override
+  void remember(String value) => saved = value;
+
+  @override
+  String? take() {
+    final value = saved;
+    saved = null;
+    location = Uri.https('example.test', '/');
+    return value;
+  }
+
+  @override
+  void navigate(Uri target) => next = target;
+
+  void callback() {
+    location = Uri.https('example.test', '/', {'ithute_login': 'accounting'});
+  }
 }
 
 void main() {
@@ -234,6 +260,126 @@ void main() {
     expect(find.textContaining('Password reset.'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Identity starts on the configured origin using only the selected company', (tester) async {
+    final tab = TestTab();
+    final calls = <String>[];
+    final client = MockClient((request) async {
+      calls.add(request.url.path);
+      expect(request.method, 'GET');
+      expect(request.bodyBytes, isEmpty);
+      expect(request.followRedirects, isFalse);
+      return http.Response('{"sso":true}', 200);
+    });
+    final directory = CompanyDirectory(client, Uri.https('example.test'), identity: tab);
+    await tester.pumpWidget(AccountingApp(directory: directory));
+    await press(tester, 'Sign in with Ithute Identity');
+    await tester.enterText(find.byType(TextField), first['id']!);
+    await tester.tap(find.text('Continue to Identity'));
+    await tester.pump();
+    expect(calls, ['/api/v1/accounting/auth/methods']);
+    expect(tab.next, Uri.https('example.test', '/api/v1/accounting/auth/sso/start', {
+      'tenant': first['id']!,
+    }));
+    expect(tab.saved!.split(':').last, first['id']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Identity checks the origin, user action, capability, callback and deadline', () async {
+    final tab = TestTab();
+    var checks = 0;
+    final client = MockClient((request) async {
+      checks++;
+      return http.Response('{"sso":false}', 200);
+    });
+    final directory = CompanyDirectory(client, Uri.https('example.test'), identity: tab);
+    final company = first['id']!;
+    for (final page in [Uri.http('example.test'), Uri.https('other.test')]) {
+      tab.location = page;
+      expect(directory.canUseIdentity, isFalse);
+      await expectLater(directory.startIdentity(company, () => true), throwsFormatException);
+      await expectLater(directory.finishIdentity('', () => true), throwsFormatException);
+    }
+    tab.location = Uri.https('example.test', '/');
+    await expectLater(directory.startIdentity('foreign', () => true), throwsFormatException);
+    await expectLater(directory.finishIdentity('code', () => true), throwsFormatException);
+    await expectLater(directory.finishIdentity('', () => false), throwsFormatException);
+    expect(checks, 0);
+    await expectLater(directory.startIdentity(company, () => true), throwsStateError);
+    expect(checks, 1);
+    expect(tab.next, isNull);
+    tab.location = Uri.https('example.test', '/', {'ithute_login': 'office'});
+    expect(directory.returnedCompany(), isNull);
+    tab.callback();
+    expect(() => directory.returnedCompany(), throwsStateError);
+    tab.saved = '1:$company';
+    tab.callback();
+    expect(() => directory.returnedCompany(), throwsStateError);
+    expect(tab.saved, isNull);
+  });
+
+  for (final scenario in ['plain', 'factor', 'foreign', 'unavailable', 'unbound']) {
+    testWidgets('company-bound Identity return ($scenario)', (tester) async {
+      final tab = TestTab();
+      final origin = Uri.https('example.test');
+      if (scenario != 'unbound') tab.start(origin, first['id']!);
+      tab.callback();
+      final calls = <String>[];
+      final factors = <String?>[];
+      final client = MockClient((request) async {
+        calls.add(request.url.pathSegments.last);
+        expect(request.url.origin, origin.origin);
+        expect(request.url.query, isEmpty);
+        expect(request.followRedirects, isFalse);
+        if (request.url.path.endsWith('/sso/finish')) {
+          expect(request.method, 'POST');
+          expect(request.bodyBytes, isEmpty);
+          expect(request.headers['Authorization'], isNull);
+          factors.add(request.headers['X-Product-OTP']);
+          if (scenario == 'unavailable') return http.Response('private', 503);
+          if (scenario == 'factor' && factors.length < 3) {
+            return http.Response('{"mfa_required":true}', 401);
+          }
+          return http.Response(jsonEncode({'token': issued, 'expires_at': expirySeconds()}), 200);
+        }
+        expect(request.headers['Authorization'], 'Bearer $issued');
+        expect(request.headers['X-Product-OTP'], isNull);
+        if (request.url.path.endsWith('/logout')) return http.Response('{"revoked":true}', 200);
+        return http.Response(jsonEncode([scenario == 'foreign' ? second : first]), 200);
+      });
+      await tester.pumpWidget(AccountingApp(
+        directory: CompanyDirectory(client, origin, identity: tab),
+      ));
+      await tester.pumpAndSettle();
+      expect(tab.saved, isNull);
+      expect(tab.location.query, isEmpty);
+      if (scenario == 'unbound') {
+        expect(calls, isEmpty);
+        expect(find.textContaining('No matching sign-in'), findsOneWidget);
+        return;
+      }
+      if (scenario == 'factor') {
+        for (final value in ['12345', '000001', '000002']) {
+          final field = find.byType(TextField);
+          expect(tester.widget<TextField>(field).obscureText, isTrue);
+          await tester.enterText(field, value);
+          await press(tester, 'Verify code');
+        }
+        expect(factors, [null, '000001', '000002']);
+      }
+      if (scenario == 'foreign' || scenario == 'unavailable') {
+        expect(find.textContaining('Unable to confirm Identity'), findsOneWidget);
+        expect(find.textContaining('private'), findsNothing);
+        expect(find.text('Example Two'), findsNothing);
+        expect(calls, ['finish', if (scenario == 'foreign') ...['companies', 'logout']]);
+        return;
+      }
+      expect(find.text('Example One'), findsOneWidget);
+      await press(tester, 'Sign out');
+      expect(calls, ['finish', if (scenario == 'factor') ...['finish', 'finish'], 'companies', 'logout']);
+      expect(find.text('Example One'), findsNothing);
+    });
+  }
 
   for (final mfa in [false, true]) {
     testWidgets('company password login and revocation with MFA=$mfa', (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../companies/company.dart';
+import 'identity_tab.dart';
 
 class ChartAccount {
   final String code, name, kind;
@@ -21,7 +22,8 @@ enum AccountAction { register, recover }
 class CompanyDirectory {
   final http.Client client;
   final Uri origin;
-  CompanyDirectory(this.client, this.origin);
+  final IdentityTab identity;
+  CompanyDirectory(this.client, this.origin, {this.identity = const IdentityTab()});
 
   static const _unavailable = Object();
 
@@ -37,13 +39,14 @@ class CompanyDirectory {
   }
 
   Future<http.Response> _request(
-    String action, {Map<String, String>? fields, String? token}
+    String action, {Map<String, String>? fields, String? token, String? otp}
   ) async {
     _secureOrigin();
     final request = http.Request(
       action == 'methods' ? 'GET' : 'POST',
       origin.resolve('/api/v1/accounting/auth/$action'),
     )..followRedirects = false;
+    if (otp != null) request.headers['X-Product-OTP'] = otp;
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     if (fields != null) {
       request.headers['Content-Type'] = 'application/json';
@@ -120,6 +123,44 @@ class CompanyDirectory {
       'password': password,
       if (code.isNotEmpty) 'code': code,
     });
+    return _session(data);
+  }
+
+  bool get canUseIdentity => identity.available(origin);
+
+  String? returnedCompany() {
+    final company = identity.returnedCompany(origin);
+    if (company != null && !_companyId.hasMatch(company)) {
+      throw const FormatException('Invalid Accounting company');
+    }
+    return company;
+  }
+
+  Future<void> startIdentity(String company, bool Function() active) async {
+    if (!canUseIdentity || !_companyId.hasMatch(company)) {
+      throw const FormatException('Check the company ID and origin');
+    }
+    final methods = await _auth('methods');
+    if (!active() || methods['sso'] != true) throw StateError('Identity unavailable');
+    identity.start(origin, company);
+  }
+
+  // A null session means the server explicitly requested the product's MFA code.
+  Future<({String token, DateTime expiry})?> finishIdentity(
+    String code, bool Function() active,
+  ) async {
+    if (!canUseIdentity || !active() ||
+        (code.isNotEmpty && !RegExp(r'^[0-9]{6}$').hasMatch(code))) {
+      throw const FormatException('Invalid Identity handoff');
+    }
+    final response = await _request('sso/finish', otp: code.isEmpty ? null : code);
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    if (response.statusCode == 401 && data['mfa_required'] == true) return null;
+    if (response.statusCode != 200) throw StateError('Identity handoff failed');
+    return _session(data);
+  }
+
+  ({String token, DateTime expiry}) _session(Map<String, dynamic> data) {
     final issued = data['token'];
     final expires = data['expires_at'];
     if (issued is! String ||

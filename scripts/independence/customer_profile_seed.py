@@ -54,24 +54,29 @@ def snapshot(source, approved):
     scope = allowlist(approved)
     with source.connect() as db, db.begin():
         freeze_source(db)
-        require_source(db, PROFILE)
-        rows = tuple(
-            ProfileV1(*row)
-            for row in db.execute(
-                text("""
-            SELECT p.id, p.tenant_id, p.billing_email, p.phone, p.address_line1,
-                   p.address_line2, p.city, p.country, p.company_registration_number,
-                   p.tax_number, p.created_at, p.updated_at
-            FROM public.customer_profiles p
-            JOIN public.tenants t ON t.id = p.tenant_id
-            JOIN unnest(CAST(:tenants AS uuid[]), CAST(:profiles AS uuid[]))
-                AS permit(tenant_id, profile_id)
-              ON permit.tenant_id = p.tenant_id AND permit.profile_id = p.id
-            ORDER BY p.tenant_id
-        """),
-                {"tenants": list(scope), "profiles": list(scope.values())},
-            )
+        return _read_snapshot(db, scope)
+
+
+def _read_snapshot(db, scope):
+    """Use the caller's frozen transaction for multi-table rehearsals."""
+    require_source(db, PROFILE)
+    rows = tuple(
+        ProfileV1(*row)
+        for row in db.execute(
+            text("""
+        SELECT p.id, p.tenant_id, p.billing_email, p.phone, p.address_line1,
+               p.address_line2, p.city, p.country, p.company_registration_number,
+               p.tax_number, p.created_at, p.updated_at
+        FROM public.customer_profiles p
+        JOIN public.tenants t ON t.id = p.tenant_id
+        JOIN unnest(CAST(:tenants AS uuid[]), CAST(:profiles AS uuid[]))
+            AS permit(tenant_id, profile_id)
+          ON permit.tenant_id = p.tenant_id AND permit.profile_id = p.id
+        ORDER BY p.tenant_id
+    """),
+            {"tenants": list(scope), "profiles": list(scope.values())},
         )
+    )
     if allowlist((p.tenant_id, p.id) for p in rows) != scope:
         raise ValueError("Incomplete profile snapshot")
     return BatchV1(rows)

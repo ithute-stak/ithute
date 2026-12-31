@@ -9,6 +9,7 @@ from sqlalchemy import select, or_, text
 from ithute_customer_operations import storage as m
 from ithute_shared.login.organisations import organisations
 from . import approved_application_seed as review
+from . import customer_profile_seed as profiles
 from .billing_plan_seed import FIELDS
 from .customer_history import (
     archived_approvals as archive,
@@ -123,10 +124,12 @@ def stage(db, source, evidence, *, apply=False, operator=None):
             raise ValueError("Distinct frozen source required")
         review._application(src, evidence)
         review._trial(src, evidence)
-        return _stage(db, evidence, actors, apply, operator)
+        # A second connection could observe a different profile version.
+        profile = profiles._read_snapshot(src, {a.tenant: a.profile})
+        return _stage(db, evidence, actors, apply, operator, profile)
 
 
-def _stage(db, evidence, actors, apply, operator):
+def _stage(db, evidence, actors, apply, operator, profile):
     a = evidence.request
     tenant = a.tenant
     audit = m.AuditLog.__table__
@@ -168,6 +171,11 @@ def _stage(db, evidence, actors, apply, operator):
         raise ValueError(
             "Inactive organisation and reviewed profile without a local decision required"
         )
+    # The history locks above prevent profile changes during apply. Verify
+    # the complete dependency without ever inserting or repairing it here.
+    comparison = profiles.stage(db, profile, [(tenant, a.profile)], apply=False)
+    if comparison["matching"] != 1 or profile.rows[0].updated_at > evidence.cutoff:
+        raise ValueError("Reviewed profile at cutoff required")
     require_inactive(db, tenant, actors, apply=apply)
     require_events(
         read,

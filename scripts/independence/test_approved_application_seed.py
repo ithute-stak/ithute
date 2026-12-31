@@ -26,6 +26,16 @@ def check_archive(fresh, pg, source, evidence, drifted_source):
     target, restored, wrong = [
         fresh(name) for name in ("trial_history", "history_restore", "wrong_store")
     ]
+    changed = fresh("revised_history_source")
+    pg("pg_restore", "-1", "-e", "-d", "revised_history_source", "approval.dump")
+    with changed.begin() as db:
+        db.execute(
+            text("UPDATE customer_profiles SET country='Lesotho', city='Revised'")
+        )
+    from .approved_application_seed import reconcile
+
+    # The approval alone remains valid. Only the previously staged profile differs.
+    assert reconcile(changed, evidence) == reconcile(source, evidence)
     a = evidence.request
     product = "customer_operations"
     tenant = a.tenant
@@ -77,6 +87,13 @@ def check_archive(fresh, pg, source, evidence, drifted_source):
                 )
             )
         assert stage(db) == dict(source=3, matched=0, inserted=0)
+        for apply in (False, True):
+            reject(lambda: stage(db, apply, src=changed))
+        with db.begin_nested() as changed_profile:
+            db.execute(m.CustomerProfile.__table__.update().values(city="Unreviewed"))
+            refuse(db)
+            assert db.execute(select(table)).first() is None
+            changed_profile.rollback()
         for actor in (None, a.applicant, evidence.reviewer):
             reject(lambda: stage(db, True, actor=actor))
         reject(
@@ -128,6 +145,7 @@ def check_archive(fresh, pg, source, evidence, drifted_source):
             assert stage(db) == stage(db, True) == dict(source=3, matched=3, inserted=0)
             for apply in (False, True):
                 reject(lambda: stage(db, apply, src=drifted_source))
+                reject(lambda: stage(db, apply, src=changed))
             reject(lambda: stage(db, True, actor=uuid4()))
             reject(lambda: pending(db, a, a, apply=True, operator=operator))
             row = db.execute(select(table)).one()
@@ -203,6 +221,11 @@ def check_archive(fresh, pg, source, evidence, drifted_source):
                     resource_type="tenant",
                     resource_id=str(tenant),
                 ),
+                m.CustomerProfile.__table__.update().values(city="Unreviewed"),
+                m.CustomerProfile.__table__.update().values(country="Other"),
+                m.CustomerProfile.__table__.update().values(
+                    updated_at=evidence.cutoff + timedelta(days=1)
+                ),
                 table.update().values(period_end=evidence.start),
                 table.update().values(terms="{}"),
                 table.update().values(membership=uuid4()),
@@ -242,7 +265,26 @@ def check_archive(fresh, pg, source, evidence, drifted_source):
     pg("pg_restore", "-1", "-e", "-d", "history_restore", "history.dump")
     verify(restored)
     assert captured == snapshot(restored)
-    for engine in (target, restored, wrong):
+    # Agreement alone is insufficient when both copies include a later update.
+    late = evidence.cutoff + timedelta(seconds=1)
+    with changed.begin() as db:
+        db.execute(
+            text("UPDATE customer_profiles SET updated_at=:late"), {"late": late}
+        )
+    assert reconcile(changed, evidence) == reconcile(source, evidence)
+    with restored.begin() as db:
+        db.execute(
+            m.CustomerProfile.__table__.update().values(city="Revised", updated_at=late)
+        )
+        assert (
+            profiles.stage(db, profiles.snapshot(changed, pairs), pairs)["matching"]
+            == 1
+        )
+        for apply in (False, True):
+            reject(lambda: stage(db, apply, src=changed))
+        db.rollback()
+    assert captured == snapshot(restored)
+    for engine in (target, restored, wrong, changed):
         engine.dispose()
     print(
         "Inactive approved trial preserved both events, terms and dates through race, rollback and restore"

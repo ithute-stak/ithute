@@ -23,7 +23,15 @@ period, tax policy, journal, opening balance or external connection is created.
 
 Choose **Sign in with password** on the standalone company selector. Enter the company UUID, local username and password. Enter a fresh six-digit authenticator code for an enrolled account. Press Done in the code field or choose **Sign in**. Check the company name and currency before opening its accounts. Sign out before switching to a different company. Use **Use directory token** for an existing directory credential.
 
-The backend must have its own Accounting login installed, the `accounting.read` permission and a corresponding active membership. A local session is accepted only for the requested company and the Accounting product. The UI clears fields on submission and drops local state on expiry. Signing out of a password session requests server revocation. If the screen cannot confirm revocation, use the independent session controls to verify or revoke the session. Existing directory tokens remain externally managed. Authenticator enrolment and optional Identity sign-in remain separate.
+The backend must have its own Accounting login installed, the `accounting.read` permission and a corresponding active membership. A local session is accepted only for the requested company and the Accounting product. The UI clears fields on submission and drops local state on expiry. Signing out of a password session requests server revocation. If the screen cannot confirm revocation, use the independent session controls to verify or revoke the session. Existing directory tokens remain externally managed. Authenticator enrolment stays with the trusted operator.
+
+### Optional Ithute Identity
+
+Open the standalone Accounting site in a secure browser on the same origin as the Accounting API. Choose **Sign in with Ithute Identity**, enter the company ID and select **Continue to Identity**. The API must already have Identity configured and your local account must have an explicit link. Complete the redirect in the same tab. If prompted for a second factor, enter the Accounting authenticator code.
+
+A successful sign-in must return exactly the company you requested. If your tab changed, the code expired or the company differs, start again at the Accounting site. Use the password or directory token option when Identity is unavailable. Signing out ends the local Accounting session. It does not sign you out of the provider.
+
+The tab retains only a pending company ID and deadline for the redirect. The application checks the five-minute deadline on return and removes the entry when handling the callback. Tokens stay out of browser storage. The server uses separate short-lived HTTP-only cookies. See [verification with a simulated issuer](../../docs/product-independence/ISOLATED_OPERATIONS.md#accounting-identity-return).
 
 ### Accept an invitation or reset a password
 

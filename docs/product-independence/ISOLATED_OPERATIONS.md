@@ -749,7 +749,7 @@ Use the [company login drill](../../products/accounting/README.md#company-passwo
 
 Use the native and Chrome tests to check the form separately. Open **Sign in with password**, exercise the code field's keyboard submission, and repeat without an enrolled factor. Reject a wrong product, another company, invalid credentials, unavailable local login, an expired session or an insecure origin. On a server logout failure check that company details disappear and the user sees a warning. On expiry check the selector returns to sign-in. Verify the original directory token workflow, including its company switch and statement controls. These widget tests use simulated HTTP. No real account, tenant, SSO provider or ledger is involved.
 
-The on-screen form handles password sign-in and an existing authenticator enrolment. Optional Identity sign-in still requires separate integration. A browser closing or losing connectivity cannot guarantee server-side logout. Use independent revocation if necessary.
+The on-screen form handles password sign-in and an existing authenticator enrolment. See [Accounting Identity return](#accounting-identity-return) for optional browser sign-in. A browser closing or losing connectivity cannot guarantee server-side logout. Use independent revocation if necessary.
 
 ## Time checks after a Mail Operations or Hosting restore
 
@@ -769,3 +769,11 @@ Run `python -m scripts.independence.test_accounting_access` with the same local 
 3. Give one synthetic viewer access to two companies. Reject an expired code, then issue two recovery codes in succession for one company. Reject the older code and keep the original session usable until redemption. Require a 401 on that session after reset. Check the other company's session still works, the new session sees only the original company and enrolled MFA is still required.
 
 The backend and Flutter exercises use separate test clients. They do not prove trusted issuance, delivery to a real recipient, optional Identity sign-in or human accessibility acceptance.
+
+## Accounting Identity return
+
+Use only the synthetic issuer in `python -m scripts.independence.test_accounting_access`. The explicit link belongs to one company viewer in a new disposable PostgreSQL database. Check the simulated outage, unrelated audience and unlinked subject. None should redirect into the company UI. The shared fixture verifies the authorization code exchange, browser binding, one-use state, finish origin and handoff replay. Require one successful return to `/?ithute_login=accounting`. Repeat with local security off and on. Require product MFA when enrolled, denial of access to the second company, successful local logout and rejection of the revoked token.
+
+Run the [Accounting Flutter checks](../../products/accounting/README.md#company-password-access) on native and Chrome. The browser adapter requires a matching HTTPS origin and a same-tab, unexpired company ID. Check the session against the sole company returned by the directory. Revoke an unexpected session without showing its company details. Check that rejected codes permit a fresh attempt and that codes are sent only to the local finish endpoint. Never put a session token in a URL or in tab storage.
+
+The widget tests substitute browser navigation, storage and HTTP. The separate API drill signs synthetic assertions locally. A full browser redirect with cookies, real provider operation, historical account consent and independent operator assessment remain unverified.

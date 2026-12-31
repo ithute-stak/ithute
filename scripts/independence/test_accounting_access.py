@@ -6,7 +6,7 @@ from threading import Barrier
 from unittest.mock import patch
 from secrets import token_urlsafe
 from time import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def run(secured):
@@ -276,9 +276,97 @@ def lifecycle_check(secured):
     )
 
 
+def identity_check(secured):
+    """Exercise Accounting grants after the shared simulated OIDC redirect."""
+    import pyotp
+    from fastapi.testclient import TestClient
+    from ithute_shared.login import ProductLogin, initialize
+    from ithute_shared.login.oidc import Identity
+    from ithute_shared.security import ProductSecurity, initialize as controls
+
+    from scripts.regression import product_login as provider
+    from .measure_workflows import accounting_fixture
+    from .rehearse import disposable
+
+    with disposable() as (fresh, _):
+        engine = fresh("accounting_identity")
+        try:
+            initialize(engine, "accounting")
+            factor = pyotp.random_base32() if secured else None
+            security = None
+            if secured:
+                controls(engine, "accounting")
+                security = ProductSecurity(
+                    "accounting", engine, secret=lambda *_: factor
+                )
+            login = ProductLogin(
+                "accounting",
+                engine,
+                identity=Identity(
+                    provider.issuer, "accounting", provider.public, provider.origin
+                ),
+                security=security,
+            )
+            subject, other = str(uuid4()), uuid4()
+            app = accounting_fixture(login, UUID(provider.tenant), other, subject)
+            login.provision(
+                provider.tenant,
+                subject,
+                "viewer",
+                ["accounting.read"],
+                password=token_urlsafe(24),
+                external_id=provider.user,
+            )
+            if secured:
+                security.enroll(provider.tenant, subject, "fixture")
+            with TestClient(
+                app, base_url=provider.origin, follow_redirects=False
+            ) as client:
+                auth = "/api/v1/accounting/auth"
+                companies = "/api/v1/accounting/companies"
+                assert client.get(auth + "/methods").json()["sso"] is True
+                returns = []
+
+                def inspect_callback(response):
+                    if (
+                        response.url.path == auth + "/sso/callback"
+                        and response.status_code == 303
+                    ):
+                        assert "no-store" in response.headers["cache-control"]
+                        returns.append(response.headers["location"])
+
+                client.event_hooks["response"].append(inspect_callback)
+                provider.authenticate(client, "accounting", offline=True)
+                provider.authenticate(client, "accounting", aud="office")
+                provider.authenticate(client, "accounting", sub=str(uuid4()))
+                assert not returns
+                token = provider.authenticate(client, "accounting", factor=factor)
+                assert returns == [provider.origin + "/?ithute_login=accounting"]
+                headers = {"Authorization": "Bearer " + token}
+                visible = client.get(companies, headers=headers)
+                assert visible.status_code == 200
+                assert [row["id"] for row in visible.json()] == [provider.tenant]
+                assert (
+                    client.get(
+                        companies + "/" + str(other), headers=headers
+                    ).status_code
+                    == 404
+                )
+                assert client.post(auth + "/logout", headers=headers).json() == {
+                    "revoked": True
+                }
+                assert client.get(companies, headers=headers).status_code == 401
+        finally:
+            engine.dispose()
+    print(
+        f"Accounting simulated Identity callback, grants and revocation passed (MFA={secured})"
+    )
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions required")
     for mode in (False, True):
         run(mode)
         lifecycle_check(mode)
+        identity_check(mode)

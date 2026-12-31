@@ -19,6 +19,8 @@ class _SelectorState extends State<CompanySelector> {
   final password = TextEditingController();
   final code = TextEditingController();
   bool local = false;
+  bool identityStart = false;
+  String? challenge;
   AccountAction? action;
   String? notice;
   Timer? expiry;
@@ -28,6 +30,22 @@ class _SelectorState extends State<CompanySelector> {
   bool unavailable = false;
   String? token, error;
   bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      final company = widget.directory.returnedCompany();
+      if (company == null) return;
+      local = true;
+      busy = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) completeSession(company, identity: true);
+      });
+    } catch (_) {
+      error = 'No matching sign-in for this tab. Start again from Accounting.';
+    }
+  }
 
   @override
   void dispose() {
@@ -57,6 +75,8 @@ class _SelectorState extends State<CompanySelector> {
     error = null;
     action = null;
     notice = null;
+    identityStart = false;
+    challenge = null;
   }
 
   Future<void> openSetup(AccountAction choice) async {
@@ -114,20 +134,60 @@ class _SelectorState extends State<CompanySelector> {
     }
   }
 
-  Future<void> signIn() async {
-    if (busy) return;
+  Future<void> startIdentity() async {
+    if (busy || !identityStart) return;
     final directory = widget.directory;
     final company = tenant.text.trim().toLowerCase();
+    setState(() {
+      reset();
+      busy = true;
+    });
+    try {
+      await directory.startIdentity(company, () => mounted);
+      if (mounted) setState(() => busy = false);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          identityStart = true;
+          error = 'Unable to open Identity. Check your company ID or use another sign-in method.';
+        });
+      }
+    }
+  }
+
+  Future<void> signIn() async {
+    if (busy) return;
+    if (identityStart) return startIdentity();
+    final expected = challenge;
+    return completeSession(expected ?? tenant.text.trim().toLowerCase(),
+        identity: expected != null);
+  }
+
+  Future<void> completeSession(String company, {required bool identity}) async {
+    final directory = widget.directory;
     final user = username.text.trim();
     final secret = password.text;
     final factor = code.text.trim();
+    if (challenge != null && !RegExp(r'^[0-9]{6}$').hasMatch(factor)) {
+      setState(() => error = 'Enter the six-digit Accounting authenticator code.');
+      return;
+    }
     setState(() {
       reset();
       busy = true;
     });
     String? pending;
     try {
-      final session = await directory.signIn(company, user, secret, factor, () => mounted);
+      final session = identity
+          ? await directory.finishIdentity(factor, () => mounted)
+          : await directory.signIn(company, user, secret, factor, () => mounted);
+      if (session == null) {
+        if (!mounted) return;
+        challenge = company;
+        if (factor.isNotEmpty) error = 'Code rejected. Try a fresh Accounting code.';
+        return;
+      }
       pending = session.token;
       if (!mounted) return;
       final choices = await directory.list(session.token);
@@ -148,7 +208,9 @@ class _SelectorState extends State<CompanySelector> {
       pending = null;
     } catch (_) {
       if (!mounted) return;
-      error = 'Unable to sign in. Check your company, credentials and access.';
+      error = identity
+          ? 'Unable to confirm Identity access to this company. Start sign-in again.'
+          : 'Unable to sign in. Check your company, credentials and access.';
     } finally {
       if (pending != null) unawaited(directory.revoke(pending));
       if (mounted) setState(() => busy = false);
@@ -264,51 +326,62 @@ class _SelectorState extends State<CompanySelector> {
                           if (notice != null)
                             Semantics(liveRegion: true, child: Text(notice!)),
                           if (local) ...[
-                            TextField(
-                              controller: tenant,
-                              decoration: const InputDecoration(
-                                labelText: 'Company ID', border: OutlineInputBorder(),
+                            if (challenge == null) ...[
+                              if (identityStart)
+                                const Text('Enter your company ID to continue with Ithute Identity.'),
+                              TextField(
+                                controller: tenant,
+                                decoration: const InputDecoration(
+                                  labelText: 'Company ID', border: OutlineInputBorder(),
+                                ),
+                                textInputAction: identityStart ? TextInputAction.done : TextInputAction.next,
+                                onSubmitted: identityStart ? (_) => signIn() : null,
+                                autocorrect: false,
+                                enableSuggestions: false,
                               ),
-                              textInputAction: TextInputAction.next,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: username,
-                              decoration: const InputDecoration(
-                                labelText: 'Username', border: OutlineInputBorder(),
+                            ],
+                            if (!identityStart && challenge == null) ...[
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: username,
+                                decoration: const InputDecoration(
+                                  labelText: 'Username', border: OutlineInputBorder(),
+                                ),
+                                textInputAction: TextInputAction.next,
+                                autocorrect: false,
+                                enableSuggestions: false,
                               ),
-                              textInputAction: TextInputAction.next,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: password,
-                              decoration: const InputDecoration(
-                                labelText: 'Password', border: OutlineInputBorder(),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: password,
+                                decoration: const InputDecoration(
+                                  labelText: 'Password', border: OutlineInputBorder(),
+                                ),
+                                textInputAction: TextInputAction.next,
+                                obscureText: true,
+                                autocorrect: false,
+                                enableSuggestions: false,
                               ),
-                              textInputAction: TextInputAction.next,
-                              obscureText: true,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: code,
-                              decoration: const InputDecoration(
-                                labelText: 'Authenticator code',
-                                helperText: 'Only if MFA is enabled',
-                                helperMaxLines: 2,
-                                border: OutlineInputBorder(),
+                            ],
+                            if (!identityStart) ...[
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: code,
+                                decoration: InputDecoration(
+                                  labelText: 'Authenticator code',
+                                  helperText: challenge == null
+                                      ? 'Only if MFA is enabled'
+                                      : 'Enter the code for your Accounting account',
+                                  helperMaxLines: 3,
+                                  border: const OutlineInputBorder(),
+                                ),
+                                keyboardType: TextInputType.number,
+                                obscureText: true,
+                                enableSuggestions: false,
+                                autocorrect: false,
+                                onSubmitted: (_) => signIn(),
                               ),
-                              keyboardType: TextInputType.number,
-                              obscureText: true,
-                              enableSuggestions: false,
-                              autocorrect: false,
-                              onSubmitted: (_) => signIn(),
-                            ),
+                            ],
                           ] else ...[
                             TextField(
                               controller: input,
@@ -335,7 +408,9 @@ class _SelectorState extends State<CompanySelector> {
                           const SizedBox(height: 16),
                           FilledButton(
                             onPressed: local ? signIn : () => load(),
-                            child: Text(local ? 'Sign in' : 'View companies'),
+                            child: Text(identityStart ? 'Continue to Identity'
+                                : challenge != null ? 'Verify code'
+                                : local ? 'Sign in' : 'View companies'),
                           ),
                           TextButton(
                             onPressed: () => setState(() {
@@ -344,7 +419,21 @@ class _SelectorState extends State<CompanySelector> {
                             }),
                             child: Text(local ? 'Use directory token' : 'Sign in with password'),
                           ),
-                          if (local) ...[
+                          if (!local && widget.directory.canUseIdentity)
+                            TextButton(
+                              onPressed: () => setState(() {
+                                reset();
+                                local = true;
+                                identityStart = true;
+                              }),
+                              child: const Text('Sign in with Ithute Identity'),
+                            ),
+                          if (local && (identityStart || challenge != null))
+                            TextButton(
+                              onPressed: () => setState(reset),
+                              child: const Text('Sign in with password'),
+                            ),
+                          if (local && !identityStart && challenge == null) ...[
                             TextButton(
                               onPressed: () => openSetup(AccountAction.register),
                               child: const Text('Use invitation'),
