@@ -140,6 +140,29 @@ class Boundaries(unittest.TestCase):
             self.errors(Path("shared/backend/helper.py"), "import app.models", None)
         )
 
+    def test_lifecycle_public_api_and_fixture_boundaries(self):
+        runtime = Path("products/identity/backend/src/ithute_identity/main.py")
+        fixture = Path("products/identity/backend/tests/test_independent_lifecycle.py")
+        def identity_errors(path, code, *, uses_shared=True):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(code)
+            return list(python_errors(path, "identity", set(), uses_shared=uses_shared))
+        for code in ("from ithute_shared.login.storage import accounts",
+                     "from sqlalchemy import create_engine", "import pyotp"):
+            self.assertFalse(identity_errors(fixture, code))
+            self.assertTrue(identity_errors(fixture, code, uses_shared=False))
+            self.assertTrue(identity_errors(runtime, code))
+            self.assertTrue(identity_errors(fixture.with_name("other.py"), code))
+        self.assertTrue(identity_errors(fixture, "from ithute_shared.login.storage import arbitrary"))
+        self.assertTrue(identity_errors(fixture, "import ithute_accounting"))
+        self.assertFalse(identity_errors(runtime, "from ithute_shared import Lifecycle"))
+        self.assertTrue(identity_errors(runtime, "from ithute_shared.login.lifecycle import Lifecycle"))
+        workload = Path("products/accounting/backend/tests/test_restored_statement_workload.py")
+        code = "from measure_restored_statements import workload_order"
+        self.assertFalse(self.errors(workload, code, "accounting"))
+        self.assertTrue(self.errors(workload.with_name("other.py"), code, "accounting"))
+        self.assertTrue(self.errors(workload, "from measure_restored_statements import arbitrary", "accounting"))
+
     def test_search_bridge(self):
         bridge = Path("apps/backend/app/services/mail_search.py")
         code = (

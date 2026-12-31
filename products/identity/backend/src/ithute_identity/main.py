@@ -1,7 +1,6 @@
 from fastapi import FastAPI
 
-from ithute_shared import ProductAccess, Verifier
-from ithute_shared.login.lifecycle import Lifecycle
+from ithute_shared import Lifecycle, ProductAccess, Verifier
 
 
 def create_app(

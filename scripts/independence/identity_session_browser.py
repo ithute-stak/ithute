@@ -289,16 +289,60 @@ def run(browser=True):
                     if body["purpose"] == "register"
                     else "Use recovery code"
                 ).click()
+                # A secured sign-in has four fields. Flutter updates its
+                # semantics on a later frame after switching to redemption;
+                # the third login field is already visible before that update.
+                # Await the actual mode's button and three named editors,
+                # rather than assuming the old third editor is the new one.
+                from playwright.sync_api import expect
+
+                save = button("Save password")
                 fields = page.locator("flt-semantics input, flt-semantics textarea")
-                fields.nth(2).wait_for(state="visible")
-                assert fields.count() == 3
+                labels = ("Tenant ID", "One-time code", "New password")
+                editors = [
+                    page.locator(
+                        f'flt-semantics input[aria-label^="{label}"], '
+                        f'flt-semantics textarea[aria-label^="{label}"]'
+                    )
+                    for label in labels
+                ]
+                try:
+                    expect(save).to_be_visible()
+                    expect(fields).to_have_count(3)
+                    for editor in editors:
+                        expect(editor).to_have_count(1)
+                        expect(editor).to_be_visible()
+                    # Ensure the replacement semantics survive a render.
+                    page.evaluate(
+                        "() => new Promise(resolve => requestAnimationFrame("
+                        "() => requestAnimationFrame(() => resolve(true))))"
+                    )
+                    expect(fields).to_have_count(3)
+                    for editor in editors:
+                        expect(editor).to_have_count(1)
+                        expect(editor).to_be_visible()
+                except AssertionError:
+                    # Report only known fixture labels and visibility, never
+                    # input values or account codes (including on failure).
+                    print("Redemption editor diagnostics:", fields.evaluate_all(
+                        """(nodes, labels) => nodes.slice(0, 12).map(e => ({
+                            known: labels.filter(label =>
+                                (e.getAttribute('aria-label') || '').startsWith(label)),
+                            visible: !!(e.getBoundingClientRect().width &&
+                                e.getBoundingClientRect().height),
+                            disabled: e.disabled, readonly: e.readOnly
+                        }))""",
+                        [*labels, "Username", "Password", "Authenticator code"],
+                    ), flush=True)
+                    raise
                 for index, value in enumerate(
                     (body["tenant"], body["token"], body["password"])
                 ):
-                    enter_field(page, fields.nth(index), value, obscured=index > 0)
+                    enter_field(page, editors[index], value, obscured=index > 0)
                 with reply(page, origin, redeem_path, "POST") as result:
-                    button("Save password").click()
+                    save.click()
                 assert result.value.status == 204
+                assert result.value.request.post_data_json == body
                 button("Sign in to this product").wait_for()
 
             cycle(

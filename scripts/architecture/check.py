@@ -43,6 +43,7 @@ SHARED_API = {
         "AccessDenied",
         "AccessError",
         "Authenticator",
+        "Lifecycle",
         "Principal", "ProductAccess", "ProductSession", "Verifier",
         "Database",
         "DatabaseSettings",
@@ -328,6 +329,32 @@ def python_errors(file, own, names, *, uses_shared=False):
                         and root in {"sqlalchemy", "alembic"}
                     )
                     or (own == "imail" and root == "httpx" and file == package / "hosted/messages.py")
+                    # These synthetic fixture tests alone exercise the shared
+                    # database internals and local workload helper. Runtime
+                    # packages still require the supported public composition API.
+                    or (uses_shared and file == Path("products/identity/backend/tests/test_independent_lifecycle.py")
+                        and module in {
+                            "sqlalchemy", "sqlalchemy.create_engine", "sqlalchemy.select",
+                            "sqlalchemy.pool", "sqlalchemy.pool.StaticPool",
+                            "ithute_shared.login", "ithute_shared.login.ProductLogin",
+                            "ithute_shared.login.lifecycle", "ithute_shared.login.lifecycle.Lifecycle",
+                            "ithute_shared.login.lifecycle.initialize", "ithute_shared.login.lifecycle.tickets",
+                            "ithute_shared.login.storage", "ithute_shared.login.storage.accounts",
+                            "ithute_shared.login.storage.deployment", "ithute_shared.login.storage.metadata",
+                            "ithute_shared.login.storage.sessions", "ithute_shared.security",
+                            "ithute_shared.security.ProductSecurity", "ithute_shared.security.storage",
+                            "ithute_shared.security.storage.metadata", "pyotp",
+                        })
+                    or (file == Path("products/accounting/backend/tests/test_restored_statement_workload.py")
+                        and module in {
+                            "measure_restored_statements",
+                            "measure_restored_statements.LANES",
+                            "measure_restored_statements.MAX_BATCHES",
+                            "measure_restored_statements.MIN_BATCHES",
+                            "measure_restored_statements.compare_under_load",
+                            "measure_restored_statements.latency",
+                            "measure_restored_statements.workload_order",
+                        })
                     or (own == "accounting" and root == "pydantic")
                     or (own == "accounting" and root == "psycopg" and (
                         file.is_relative_to(package / "persistence")

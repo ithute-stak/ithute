@@ -114,6 +114,7 @@ jobs:
             python -m pip install .
           fi
           if [ "${{ matrix.product }}" = accounting ]; then python -m pip install httpx==0.28.1; fi
+          if [ "${{ matrix.product }}" = identity ]; then python -m pip install "../../../shared/backend[security,test]"; fi
           python -I -m unittest discover -s tests
       - name: Check Accounting migrations and company isolation
         if: matrix.product == 'accounting'
