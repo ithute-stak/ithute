@@ -211,8 +211,24 @@ def run(browser=True):
                 page.keyboard.press("Enter")
             assert prepare.value.status == 200
             request = {**prepare.value.json(), **FIELDS}
-            page.get_by_text("2 × Parcel", exact=True).or_(
-                page.locator('flt-semantics[aria-label*="2 × Parcel"]')).first.wait_for()
+            button("Save delivery note").wait_for()
+            # The compiled CanvasKit tree needs a dedicated accessibility
+            # node for each reviewed line, not an inferred text DOM node.
+            # The value is checked before the deliberate save and again in
+            # the exact outgoing body and persisted receipt.
+            line = page.locator('[aria-label="2 × Parcel"]')
+            try:
+                line.wait_for(state="visible")
+            except Exception:
+                print("Review summary accessibility state:", page.evaluate("""() => {
+                  const nodes = Array.from(document.querySelectorAll('flt-semantics'));
+                  const labels = nodes.map(e => e.getAttribute('aria-label') || '');
+                  return {semanticsNodes: nodes.length,
+                    itemLabel: labels.some(s => s.includes('Parcel')),
+                    expectedQuantity: labels.some(s => s.includes('2 ×')),
+                    exactLine: labels.some(s => s === '2 × Parcel')};
+                }"""), flush=True)
+                raise
             with reply(page, origin, path, "POST") as save:
                 button("Save delivery note").click()
             assert save.value.status == 503

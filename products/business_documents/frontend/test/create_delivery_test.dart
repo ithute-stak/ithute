@@ -115,6 +115,12 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    await tester.pumpAndSettle();
+    expect(find.text('2 × Parcel'), findsOneWidget);
+    expect(find.bySemanticsLabel('2 × Parcel'), findsOneWidget);
+    expect(find.bySemanticsLabel('1 × Parcel'), findsNothing);
     await press(tester, 'Save delivery note');
     expect(calls.single, {
       ...scope, 'issued': '2026-12-30', 'company': 'Fixture', 'party': 'Recipient',

@@ -350,7 +350,14 @@ class _CreateDeliveryState extends State<_CreateDelivery> {
           Text('Deliver to ${note['party']}'),
           Text(note['detail'] as String),
           for (final item in note['items'] as List)
-            Text("${item['quantity']} × ${item['description']}"),
+            // Each reviewed line has its own readable accessibility node.
+            // The visual line and spoken label come from the same values.
+            Semantics(
+              container: true,
+              excludeSemantics: true,
+              label: "${item['quantity']} × ${item['description']}",
+              child: Text("${item['quantity']} × ${item['description']}"),
+            ),
           const Text('Saving assigns a reference. No email or payment will be sent.'),
           CallbackShortcuts(
             bindings: {
