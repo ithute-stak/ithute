@@ -17,6 +17,8 @@ class _ReservePanelState extends State<ReservePanel> {
   final name = TextEditingController();
   final storage = TextEditingController(text: '512');
   final project = TextEditingController();
+  final reviewFocus = FocusNode(debugLabel: 'Reservation review');
+  final receiptFocus = FocusNode(debugLabel: 'Reservation receipt');
   final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
   String engine = 'postgresql';
   Map<String, dynamic>? review;
@@ -34,8 +36,45 @@ class _ReservePanelState extends State<ReservePanel> {
     name.dispose();
     storage.dispose();
     project.dispose();
+    reviewFocus.dispose();
+    receiptFocus.dispose();
     super.dispose();
   }
+
+  // Keep the result of an explicit review/receipt action in the real
+  // scrollable viewport and accessibility traversal. Do not steal focus
+  // from another editor or a different signed-in scope.
+  void focusResult() {
+    final node = receipt != null ? receiptFocus : review != null ? reviewFocus : null;
+    if (node == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || busy || node.context?.mounted != true) return;
+      final current = FocusManager.instance.primaryFocus;
+      if (current != null && current is! FocusScopeNode &&
+          current.context?.mounted == true &&
+          current.context?.findAncestorStateOfType<_ReservePanelState>() != this) {
+        return;
+      }
+      node.requestFocus();
+      Scrollable.ensureVisible(node.context!, alignment: 0.5);
+    });
+  }
+
+  Widget resultSummary({required bool saved, required String summary}) => Semantics(
+    container: true,
+    explicitChildNodes: true,
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Focus(
+        key: ValueKey(saved ? 'reservation-receipt-heading' : 'reservation-review-heading'),
+        focusNode: saved ? receiptFocus : reviewFocus,
+        child: Semantics(container: true, header: true, liveRegion: true,
+          child: Text(saved ? 'Check reservation receipt' : 'Check reservation details')),
+      ),
+      Semantics(container: true, excludeSemantics: true,
+        label: saved ? 'Reservation receipt: $summary' : summary,
+        child: Text(summary)),
+    ]),
+  );
 
   Map<String, String> query(Map<String, dynamic> intent) => {
     for (final field in intent.entries)
@@ -96,7 +135,10 @@ class _ReservePanelState extends State<ReservePanel> {
     } catch (_) {
       message = 'Reservation review unavailable. No request was sent.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusResult();
+      }
     }
   }
 
@@ -124,7 +166,10 @@ class _ReservePanelState extends State<ReservePanel> {
       uncertain = true;
       message = 'Outcome unconfirmed. Check the exact reservation receipt before any further action.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusResult();
+      }
     }
   }
 
@@ -146,7 +191,10 @@ class _ReservePanelState extends State<ReservePanel> {
     } catch (_) {
       message = 'Receipt unavailable or inconsistent. Do not resubmit.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        focusResult();
+      }
     }
   }
 
@@ -169,12 +217,8 @@ class _ReservePanelState extends State<ReservePanel> {
         Text('Reserve database capacity', style: Theme.of(context).textTheme.titleLarge),
         const Text('Make a local reservation request. Placement and capacity are checked on confirmation; a queued request is not a provisioned database.'),
         if (receipt case final row?) ...[
-          Semantics(
-            container: true,
-            excludeSemantics: true,
-            label: 'Reservation receipt: ${row['database_name']} · ${row['engine']} · ${row['storage_mb']} MB',
-            child: Text('${row['database_name']} · ${row['engine']} · ${row['storage_mb']} MB'),
-          ),
+          resultSummary(saved: true,
+            summary: '${row['database_name']} · ${row['engine']} · ${row['storage_mb']} MB'),
           SelectableText('Reservation ID · ${row['id']}'),
           Text(row['status'] == 'queued' ? 'Queued reservation' : 'Cancelled reservation'),
           if (password != null) ...[
@@ -188,12 +232,8 @@ class _ReservePanelState extends State<ReservePanel> {
           ],
           TextButton(onPressed: () => setState(clear), child: const Text('Clear reservation receipt')),
         ] else if (review case final intent?) ...[
-          Semantics(
-            container: true,
-            excludeSemantics: true,
-            label: '${intent['name']} · ${intent['engine']} · ${intent['storage_mb']} MB',
-            child: Text('${intent['name']} · ${intent['engine']} · ${intent['storage_mb']} MB'),
-          ),
+          resultSummary(saved: false,
+            summary: '${intent['name']} · ${intent['engine']} · ${intent['storage_mb']} MB'),
           Text(intent['project_id'] == null ? 'Standalone database' : 'Project · ${intent['project_id']}'),
           if (uncertain)
             FilledButton(onPressed: busy ? null : check, child: const Text('Check new reservation receipt'))

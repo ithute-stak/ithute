@@ -45,6 +45,9 @@ void main() {
       return {...receipt, 'username': 'synthetic-user', 'password': 'synthetic-once'};
     });
     await press(tester, 'Review new reservation');
+    expect(find.text('Check reservation details'), findsOneWidget);
+    final heading = tester.widget<Focus>(find.byKey(const ValueKey('reservation-review-heading')));
+    expect(heading.focusNode!.hasPrimaryFocus, isTrue);
     expect(find.text('reviewed · postgresql · 512 MB'), findsOneWidget);
     final semantics = tester.ensureSemantics();
     try {
@@ -92,6 +95,9 @@ void main() {
     expect(find.textContaining('one-time credential is unavailable'), findsOneWidget);
     expect(find.text('reviewed · postgresql · 512 MB'), findsOneWidget);
     expect(find.text('Queued reservation'), findsOneWidget);
+    expect(find.text('Check reservation receipt'), findsOneWidget);
+    final heading = tester.widget<Focus>(find.byKey(const ValueKey('reservation-receipt-heading')));
+    expect(heading.focusNode!.hasPrimaryFocus, isTrue);
     final semantics = tester.ensureSemantics();
     try {
       await tester.pump();

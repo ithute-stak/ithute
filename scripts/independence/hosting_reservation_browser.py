@@ -27,7 +27,9 @@ from ithute_hosting.storage import Account, Audit, HostingDatabase, initialize
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize as initialize_login
 
-from .browser_controls import enter_field, reply, run_local, sign_in, sign_out
+from .browser_controls import (
+    enter_field, reply, require_visible_review, run_local, sign_in, sign_out,
+)
 from .measure_tenant_sessions import _loopback
 from .hosting_reservation_delta import reservation_delta
 from .rehearse import disposable, snapshot
@@ -45,12 +47,16 @@ def fixture(source, restored, auth, pg, *, browser):
     initialize(source)
     initialize_login(auth, PRODUCT)
     login = ProductLogin(PRODUCT, auth)
-    secrets = {key: token_urlsafe(24) for key in ("operator", "observer", "foreign")}
-    for org, actor, label in (
-        (tenant, owner, "operator"), (tenant, observer, "observer"),
-        (other, foreign, "foreign"),
-    ):
-        login.provision(str(org), str(actor), label, ["hosting.read", "hosting.manage"],
+    actors = (
+        (tenant, owner, "operator", ["hosting.read", "hosting.manage"]),
+        (tenant, observer, "observer", ["hosting.read", "hosting.manage"]),
+        (other, foreign, "foreign", ["hosting.read", "hosting.manage"]),
+        (tenant, uuid4(), "reader", ["hosting.read"]),
+        (tenant, uuid4(), "manager", ["hosting.manage"]),
+    )
+    secrets = {label: token_urlsafe(24) for _, _, label, _ in actors}
+    for org, actor, label, permissions in actors:
+        login.provision(str(org), str(actor), label, permissions,
                         password=secrets[label])
     with source.begin() as db:
         db.execute(Account.__table__.insert(), [{"tenant_id": x} for x in (tenant, other)])
@@ -86,13 +92,13 @@ def fixture(source, restored, auth, pg, *, browser):
     def unused(*args, **kwargs):
         raise AssertionError("Unrelated adapter invoked")
 
-    def app(engine, *, lose=False):
+    def app(engine, *, lose=False, expired=False):
         instance = create_app(verify=login, service=Hosting(
             sessionmaker(engine), plan, unused, place, encrypt,
         ))
         ProductLicenses(
             PRODUCT, {"local": {PRODUCT: ["reserve"]}},
-            [Subscription(str(org), "local", "active", 0, int(time()) + 900)
+            [Subscription(str(org), "local", "active", 0, 2 if expired else int(time()) + 900)
              for org in (tenant, other)],
             required={"hosting.read": "reserve", "hosting.manage": "reserve"},
         ).install(instance)
@@ -143,10 +149,28 @@ def fixture(source, restored, auth, pg, *, browser):
     path = scope + "/databases/reservations"
     receipt_path = path + "/receipt"
 
+    # Real licensing policy stays in the composition fixture, rather than a
+    # product-internal import. Both exact endpoints must refuse the otherwise
+    # permitted signed-in actor when the configured subscription is expired.
+    before_calls = len(provider_calls)
+    with _loopback(app(restored, expired=True)) as origin:
+        with acting(origin, "operator") as client:
+            assert client.post(path, json=INTENT).status_code == 403
+            assert client.get(receipt_path, params=QUERY).status_code == 403
+    assert len(provider_calls) == before_calls and snapshot(restored) == original
+
     instance = app(restored, lose=True)
     if browser:
         instance.mount("/", StaticFiles(directory=BUILD, html=True))
     with _loopback(instance) as origin:
+        # An active real product licence does not grant either missing role.
+        before_calls = len(provider_calls)
+        for label in ("reader", "manager", "foreign"):
+            with acting(origin, label) as client:
+                assert client.post(path, json=INTENT).status_code == 403
+                assert client.get(receipt_path, params=QUERY).status_code == 403
+        assert len(provider_calls) == before_calls and snapshot(restored) == original
+
         # Before any attempted creation, demonstrate unavailable provider
         # does not leave a row or audit event.
         outage.set()
@@ -265,7 +289,9 @@ def exercise(page, origin, tenant, password, login, verify, acting):
     with page.expect_response(receipt_response) as preflight:
         button("Review new reservation").click()
     assert preflight.value.status == 404
-    page.locator('[aria-label="reviewed · postgresql · 512 MB"]').wait_for(state="visible")
+    require_visible_review(page, button("Confirm new reservation"), (
+        "Check reservation details", "reviewed · postgresql · 512 MB",
+    ))
     with reply(page, origin, path, "POST") as saved:
         button("Confirm new reservation").click()
     assert saved.value.status == 503
@@ -277,7 +303,9 @@ def exercise(page, origin, tenant, password, login, verify, acting):
         button("Check new reservation receipt").click()
     assert checked.value.status == 200
     button("Clear reservation receipt").wait_for()
-    page.locator('[aria-label="Reservation receipt: reviewed · postgresql · 512 MB"]').wait_for(state="visible")
+    require_visible_review(page, button("Clear reservation receipt"), (
+        "Check reservation receipt", "Reservation receipt: reviewed · postgresql · 512 MB",
+    ))
     assert not button("Show one-time credential").count()
     assert not button("Confirm new reservation").count()
     sign_out(page, origin, ROOT, token, login)

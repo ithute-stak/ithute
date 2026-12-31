@@ -98,6 +98,109 @@ def replace_focused_field(page, previous, value):
     settle(value)
 
 
+
+def require_visible_review(page, anchor, labels):
+    """Require exact, visible fixture labels in actual rendered DOM/AX.
+
+    Flutter static text can appear as an accessibility-tree name or a DOM
+    aria-label. Neither a successful network request nor an action button
+    proves its review text. Use real wheel navigation and log only allowlisted
+    synthetic label matches and bounds, never arbitrary text or input values.
+    """
+    expected = set(labels)
+    assert expected and all(isinstance(label, str) and label for label in expected)
+    viewport = page.viewport_size
+    assert viewport is not None
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Accessibility.enable")
+
+    def intersects(left, top, right, bottom):
+        return (right > max(0, left) and bottom > max(0, top)
+                and left < viewport["width"] and top < viewport["height"])
+
+    def inspect_review():
+        all_ax, visible = set(), set()
+        for node in cdp.send("Accessibility.getFullAXTree")["nodes"]:
+            if node.get("ignored"):
+                continue
+            values = set()
+            for key in ("name", "value"):
+                value = node.get(key, {}).get("value")
+                if isinstance(value, str):
+                    values.update(part.strip() for part in value.splitlines())
+            matches = values & expected
+            all_ax.update(matches)
+            if matches and node.get("backendDOMNodeId"):
+                try:
+                    quad = cdp.send("DOM.getBoxModel", {
+                        "backendNodeId": node["backendDOMNodeId"],
+                    })["model"]["border"]
+                    x, y = quad[0::2], quad[1::2]
+                    if intersects(min(x), min(y), max(x), max(y)):
+                        visible.update(matches)
+                except Exception:
+                    # Some static accessibility nodes have no separate box.
+                    # An independently visible exact DOM label is checked below.
+                    pass
+        for label in expected:
+            aria = page.locator(f"[aria-label={json.dumps(label, ensure_ascii=False)}]")
+            locators = [aria]
+            if label in all_ax:
+                locators.append(page.get_by_text(label, exact=True))
+            for locator in locators:
+                for index in range(locator.count()):
+                    element = locator.nth(index)
+                    box = element.bounding_box()
+                    if (box and element.is_visible() and intersects(
+                        box["x"], box["y"], box["x"] + box["width"],
+                        box["y"] + box["height"],
+                    )):
+                        visible.add(label)
+        return visible, all_ax
+
+    observed = set()
+    try:
+        anchor.wait_for(state="visible")
+        bounds = anchor.bounding_box()
+        assert bounds is not None
+        page.mouse.move(
+            max(1, min(viewport["width"] - 1, bounds["x"] + bounds["width"] / 2)),
+            max(1, min(viewport["height"] - 1, bounds["y"] + bounds["height"] / 2)),
+        )
+        for delta in (0, -280, -280, 280, 280):
+            if delta:
+                page.mouse.wheel(0, delta)
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            visible, all_ax = inspect_review()
+            observed.update(visible)
+            if expected <= observed:
+                break
+        assert expected <= observed, "Exact reviewed labels not visibly accessible: " + str(sorted(expected - observed))
+        anchor.wait_for(state="visible")
+        print("Exact visible synthetic review labels:", sorted(observed), flush=True)
+    except Exception:
+        visible, all_ax = inspect_review()
+        nodes = page.locator("flt-semantics").evaluate_all(
+            """(nodes, labels) => nodes.slice(0, 80).map(e => {
+                const r = e.getBoundingClientRect();
+                const value = e.getAttribute('aria-label') || e.textContent || '';
+                return {role: e.getAttribute('role'),
+                    bounds: [Math.round(r.x), Math.round(r.y),
+                        Math.round(r.width), Math.round(r.height)],
+                    known: labels.filter(label => value.includes(label)),
+                    length: value.length};
+            })""",
+            sorted(expected),
+        )
+        print("Synthetic review diagnostic:", {
+            "observed": sorted(observed), "visible": sorted(visible),
+            "AX exact": sorted(all_ax), "nodes": nodes,
+        }, flush=True)
+        raise
+    finally:
+        cdp.detach()
+
+
 def verify_compiled_fonts(build):
     """Require the same four licensed, local faces used by the actual app."""
     manifest = json.loads((build / "assets/FontManifest.json").read_text())

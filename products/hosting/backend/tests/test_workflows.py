@@ -2,6 +2,7 @@ from dataclasses import replace
 import time
 from unittest import TestCase
 from unittest.mock import Mock
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -202,14 +203,15 @@ class HostingCases(TestCase):
         self.assertEqual(self.call(query).status_code, 409)
 
     def test_reviewed_reservation_licence_cannot_grant_or_bypass_roles(self):
-        from ithute_shared.licensing import ProductLicenses, Subscription
-
+        # Product tests depend only on the public access policy contract.
+        # The actual expired ProductLicenses composition is exercised in the
+        # isolated Hosting browser acceptance, together with this same denial.
         app = create_app(verify=self.verify, service=self.service)
-        ProductLicenses(
-            "hosting", {"expired": {"hosting": ["reserve"]}},
-            [Subscription(str(self.first), "expired", "active", 1, 2)],
-            required={"hosting.read": "reserve", "hosting.manage": "reserve"},
-        ).install(app)
+        calls = []
+        def deny(tenant, permission):
+            calls.append((tenant, permission))
+            return False
+        app.state.access.licenses = SimpleNamespace(permits=deny)
         with TestClient(app) as client:
             headers = {"Authorization": "Bearer owner"}
             path = f"/api/v1/hosting/tenants/{self.first}/databases/reservations"
@@ -219,6 +221,9 @@ class HostingCases(TestCase):
             self.assertEqual(client.get(path + "/receipt", headers=headers, params={
                 "name": "reviewed", "engine": "postgresql", "storage_mb": 512,
             }).status_code, 403)
+        self.assertTrue(calls)
+        self.assertTrue(all(tenant == str(self.first) and permission in
+                            {"hosting.read", "hosting.manage"} for tenant, permission in calls))
         self.assertFalse(self.place.called)
         with self.sessions() as db:
             self.assertEqual(list(db.scalars(select(HostingDatabase))), [])
