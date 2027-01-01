@@ -123,7 +123,7 @@ def owned(scope, model):
     )
 
 
-def submit(service, scope, payload):
+def prepare_request(service, scope, payload):
     db, tenant, actor = scope
     service.grant(tenant, actor.id, payload.product)
     requests = owned(scope, m.Request)
@@ -141,12 +141,16 @@ def submit(service, scope, payload):
         )
     ):
         raise HTTPException(409, "Existing access request")
-    row = m.Request(
+    return m.Request(
         tenant_id=tenant,
         owner_user_id=actor.id,
         product=payload.product,
         justification=payload.justification,
     )
+
+
+def submit(service, scope, payload):
+    row = prepare_request(service, scope, payload)
     return dict(id=save(scope, row, "access.request"), status="pending")
 
 

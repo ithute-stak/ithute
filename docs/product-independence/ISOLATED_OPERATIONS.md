@@ -1655,3 +1655,46 @@ This candidate does not establish independent real operator acceptance, live
 support, historical mappings or commercial/provider evidence. Do not rescore
 until actual restored PostgreSQL, native/Chrome, compiled Chromium and all
 mandatory exact-revision workflows pass.
+
+### Developer applicant request receipt rehearsal
+
+In a fresh disposable test environment with local PostgreSQL tools available,
+install the Developer test dependencies, build the standalone Flutter web
+artifact with the bundled fonts using the existing offline packaging workflow,
+and run:
+
+```sh
+python -m pip install './shared/backend[security,test]' './products/developer/backend' 'psycopg[binary]==3.3.6' playwright
+python -m playwright install --with-deps chromium
+python -m unittest scripts.independence.test_developer_request_contract
+python -m scripts.independence.developer_request_restore
+python -m scripts.independence.developer_request_restore --browser
+```
+
+All actors, entitlement decisions and passwords are disposable synthetic
+fixtures. The additive POST /reviewed-requests and GET
+/reviewed-requests/receipt endpoints are tenant scoped and require both existing
+developer read and request permission and the current license. The existing
+tenant account transaction lock serialises creation. A new request still
+requires current verified entitlement and follows the existing daily and
+duplicate rules. The original creation audit is retained; a second versioned
+canonical digest audit binds the original UUID, tenant, applicant, product,
+justification and no-credential creation state. Stable historical receipt
+reads/replays do not consult an optional unavailable entitlement adapter.
+An owned reference with a missing v1 marker is a 409 reconciliation case;
+only an actually absent or non-owned reference gives 404. Legacy request and
+decision/registration APIs are unchanged. Do not treat
+the digest as independent authority or as a credential.
+
+The rehearsal covers tenant and actor boundaries, cross-product sessions,
+missing permissions and license, historical approval and registration
+preview, absent audit quarantine, restricted restore role, late audit failure
+rollback, concurrent exact replay and committed synthetic unavailable reply.
+Compare all modeled tables: one access request and two immutable creation
+audit rows for each new accepted reference and no client, key or webhook
+changes. The compiled local app must expose the exact review and reference,
+submit once, recover only by exact GET, and recover the same receipt after
+a fresh login, with locally served fonts only. Never activate clients,
+issue credentials, connect real providers or use live data. At future migration
+review, preserve both creation events and their source-owned UUID/actor
+bindings; independent source authority remains a separate unresolved gate.

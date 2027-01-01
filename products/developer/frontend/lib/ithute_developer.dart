@@ -5,6 +5,7 @@ import 'src/access_review.dart';
 import 'src/client_registration.dart';
 import 'src/client_review.dart';
 import 'src/staged_client.dart';
+import 'src/reviewed_request.dart';
 
 class DeveloperApp extends StatelessWidget {
   const DeveloperApp({super.key});
@@ -18,6 +19,7 @@ class DeveloperApp extends StatelessWidget {
       editor: ProductEditor('reviews', accessPanel,
         path: ['decision'], permission: 'developer.review'),
       additionalEditors: [
+        ProductEditor('reviewed-requests', reviewedRequestPanel, permission: 'developer.request'),
         ProductEditor('clients', stagedClientPanel,
           path: ['staged-registrations'], permission: 'developer.clients'),
         ProductEditor('clients', registrationPanel,

@@ -104,3 +104,20 @@ python -m scripts.independence.reviewed_business_restore_workload developer
 ```
 
 Disabled registration against distinct approved local owner/product pairs, independent original requests and reviewer decisions, historical staged receipts, and an unchanged uncreated client when the synthetic entitlement adapter is unavailable. No client activation, key issuance, webhook or delivery. Each of four separately provisioned runs uses two tenants × 512 synthetic records, forward and reverse order with independent local sign-in and with enrolled synthetic MFA, two concurrent writers and two receipt readers (48 exact reviewed writes and 384 timed reads per run). Compare the complete restricted-role restore and unchanged source, deliberately reject a separate incomplete audit archive and revoke runtime access to it, check application permissions, product/tenant and actor scope, licensing, replay and the simulated outage path. Report actual median/p95/max, two-second threshold, errors and 512 MiB Python process peak RSS ceiling. Do not use personal or production data, connect a provider or use a production database. This is an executable acceptance exercise, not a production migration, release artifact or operating SLA.
+
+### Applicant-side reviewed local access request (v1)
+
+Use the standalone Developer login, select the intended licensed tenant and
+open **Request developer access**. A requester with both local read and
+request permissions enters the product identifier and justification, reviews
+the exact values and saves only after explicit confirmation. Keep the displayed
+UUIDv4 reference. If the reply becomes unavailable, check the original
+reference; the historical receipt is read-only and records pending status at
+creation, not the current decision. Only an exact missing receipt permits the
+unchanged in-memory submission to be retried. A conflicting receipt or history
+requires reconciliation, not a new submission. Sign in again to recover an
+already saved receipt with its reference. Existing independent approval,
+registration and revocation are separate; the request does not issue a key,
+activate a client or register a webhook.
+
+See [isolated acceptance](../../docs/product-independence/ISOLATED_OPERATIONS.md#developer-applicant-request-receipt-rehearsal).

@@ -5,11 +5,12 @@ from uuid import UUID
 from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
-from pydantic import BaseModel, Field, ConfigDict, HttpUrl, model_validator
+from pydantic import BaseModel, Field, ConfigDict, HttpUrl, UUID4, model_validator
 from sqlalchemy import select, update
 from . import storage as m
 from .client_review import DisableClient, disable_reviewed, preview
 from .staged_registration import stage_client, staged_receipt
+from .reviewed_request import create_reviewed, read_receipt
 from .service import (
     owned,
     save,
@@ -32,6 +33,10 @@ class Input(BaseModel):
 class Request(Input):
     product: Name
     justification: str = Field(min_length=15, max_length=1000)
+
+
+class ReviewedRequest(Request):
+    request_id: UUID4
 
 
 class Decision(Input):
@@ -124,6 +129,27 @@ def install(app, access, service):
     @app.post(root + "/requests", status_code=201)
     def apply(payload: Request, scope=scoped("developer.request", write=True)):
         return submit(service, scope, payload)
+
+    @app.post(root + "/reviewed-requests")
+    def apply_reviewed(
+        payload: ReviewedRequest, scope=scoped("developer.request", write=True),
+        reader: ProductSession = Depends(access.require("developer.read")),
+    ):
+        check_request_reader(scope, reader)
+        return create_reviewed(service, scope, payload)
+
+    @app.get(root + "/reviewed-requests/receipt")
+    def reviewed_request_receipt(
+        request_id: UUID4, scope=scoped("developer.request", write=True),
+        reader: ProductSession = Depends(access.require("developer.read")),
+    ):
+        check_request_reader(scope, reader)
+        return read_receipt(scope, request_id)
+
+    def check_request_reader(scope, reader):
+        _, tenant, actor = scope
+        if (reader.tenant, reader.subject) != (str(tenant), str(actor.id)):
+            raise HTTPException(403, "Request session changed")
 
     @app.get(root + "/requests")
     def requests(scope=read):

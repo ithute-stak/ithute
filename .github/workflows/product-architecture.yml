@@ -258,6 +258,16 @@ jobs:
           python -m pip install "./shared/backend[security]"
           python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_customer_claim_delta scripts.independence.test_developer_stage_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
           python -m scripts.independence.reviewed_business_restore_workload "${{ matrix.product }}"
+      - name: Verify developer applicant reviewed requests and exact restored creation receipts
+        if: matrix.product == 'developer'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_developer_request_contract
+          python -m scripts.independence.developer_request_restore
+          python -m scripts.independence.developer_request_restore --browser
       - name: Verify customer-facing reviewed support requests and exact restored receipts
         if: matrix.product == 'customer_operations'
         timeout-minutes: 12

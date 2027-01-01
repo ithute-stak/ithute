@@ -15,6 +15,7 @@ from ithute_developer.service import Developer, Entitlement, Reference, digest
 from ithute_developer.storage import (
     Base,
     Account,
+    Request,
     AuditLog,
     ApiKey,
     Client,
@@ -120,6 +121,82 @@ class DeveloperCases(TestCase):
         self.assertEqual(result.status_code, 201)
         self.assertIn("no-store", result.headers["Cache-Control"])
         return result.json()
+
+    def test_reviewed_application_replay_history_and_legacy_compatibility(self):
+        path = self.root + "/reviewed-requests"
+        intent = dict(self.apply, request_id=str(uuid4()))
+        read = path + "/receipt?request_id=" + intent["request_id"]
+        self.assertEqual(self.c.get(read).status_code, 404)
+        for actor in ("reader", "other"):
+            self.login(actor)
+            self.assertEqual(self.c.post(path, json=intent).status_code, 403)
+            self.assertEqual(self.c.get(read).status_code, 403)
+        self.login("user")
+        for invalid in ({"request_id": str(self.tenant)[:-1]}, {"owner_user_id": str(self.owner)},
+                        {"justification": "Invalid secret\x00 characters"}):
+            self.assertEqual(self.c.post(path, json=intent | invalid).status_code, 422)
+        accepted = self.c.post(path, json=intent)
+        self.assertEqual(accepted.status_code, 200)
+        receipt = accepted.json()
+        self.assertEqual(receipt, dict(intent, version=1, tenant_id=str(self.tenant),
+            owner_user_id=str(self.user), audit_id=receipt["audit_id"],
+            status_at_creation="pending", credential_issued=False))
+        self.assertIn("no-store", accepted.headers["Cache-Control"])
+        self.assertEqual(self.c.get(read).json(), receipt)
+        self.assertEqual(self.c.post(path, json=intent).json(), receipt)
+        self.assertEqual(self.c.post(path, json=intent | {"justification": "Another independent request"}).status_code, 409)
+        self.assertEqual(self.c.post(self.req, json=self.apply).status_code, 409)
+        self.login("owner")
+        self.assertEqual(self.c.get(read).status_code, 404)
+        pending = self.c.get(self.root + "/reviews/pending").json()["items"]
+        self.assertEqual(pending[0]["id"], intent["request_id"])
+        self.assertEqual(self.c.post(self.req + "/" + intent["request_id"] + "/decision",
+                                     json={"decision": "approved"}).status_code, 200)
+        # Legacy approved-client preview must still see the normal request and
+        # decision audit pair; the versioned marker is not a second approval.
+        self.assertEqual(self.c.get(self.root + "/clients/approval?request_id=" + intent["request_id"]).status_code, 200)
+        self.login("user")
+        self.grant = None
+        self.assertEqual(self.c.get(read).json(), receipt)
+        self.assertEqual(self.c.post(path, json=intent).json(), receipt)
+        self.assertEqual(self.c.post(path, json=intent | {"request_id": str(uuid4())}).status_code, 403)
+        with self.sessions.begin() as db:
+            self.assertEqual(len(db.scalars(select(Request)).all()), 1)
+            self.assertEqual(len(db.scalars(select(AuditLog)).all()), 3)
+            for model in (ApiKey, Client, Subscription):
+                self.assertIsNone(db.scalar(select(model)))
+            row = db.scalars(select(Request)).one()
+            row.justification = "Fixture changed after capture"
+        self.assertEqual(self.c.get(read).status_code, 409)
+        self.assertEqual(self.c.post(path, json=intent).status_code, 409)
+        with self.sessions.begin() as db:
+            row = db.scalars(select(Request)).one()
+            row.justification = intent["justification"]
+            marker = db.scalar(select(AuditLog).where(AuditLog.action.like("access.request.reviewed.v1.%")))
+            db.delete(marker)
+        # An owned row without its v1 marker is not a verified empty slot.
+        self.assertEqual(self.c.get(read).status_code, 409)
+        self.assertEqual(self.c.post(path, json=intent).status_code, 409)
+
+    def test_reviewed_and_legacy_application_share_rolling_limit(self):
+        path = self.root + "/reviewed-requests"
+        original = self.submit()
+        self.login("owner")
+        self.assertEqual(self.c.post(original, json={"decision": "rejected"}).status_code, 200)
+        self.login("user")
+        self.assertEqual(self.c.get(path + "/receipt?request_id=" + original.split("/")[-2]).status_code, 409)
+        self.assertEqual(self.c.post(path, json=self.apply | {"request_id": original.split("/")[-2]}).status_code, 409)
+        for _ in range(4):
+            intent = self.apply | {"request_id": str(uuid4())}
+            receipt = self.c.post(path, json=intent)
+            self.assertEqual(receipt.status_code, 200)
+            self.login("owner")
+            self.assertEqual(self.c.post(self.req + "/" + intent["request_id"] + "/decision",
+                                         json={"decision": "rejected"}).status_code, 200)
+            self.login("user")
+            self.assertEqual(self.c.post(path, json=intent).json(), receipt.json())
+        self.assertEqual(self.c.post(path, json=self.apply | {"request_id": str(uuid4())}).status_code, 429)
+        self.assertEqual(self.c.post(self.req, json=self.apply).status_code, 429)
 
     def test_registration_requires_a_current_independent_approval(self):
         path = self.submit()
