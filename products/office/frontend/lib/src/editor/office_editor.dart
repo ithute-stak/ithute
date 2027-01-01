@@ -55,7 +55,7 @@ class OfficeActions extends StatelessWidget {
     OutlinedButton.icon(icon: const Icon(Icons.folder_open), label: const Text('Open file'),
       onPressed: () => _pick(context)),
     if (cloud != null) OutlinedButton.icon(icon: const Icon(Icons.cloud_outlined),
-      label: const Text('Cloud files'), onPressed: () => Navigator.push(context,
+      label: Text(cloud!.readOnlyRecovery ? '${kind.label} cloud files' : 'Cloud files'), onPressed: () => Navigator.push(context,
         MaterialPageRoute<void>(builder: (_) => OfficeLibrary(cloud: cloud!, kind: kind, onAttach: onAttach)))),
   ]);
 }
@@ -65,7 +65,7 @@ void _notice(BuildContext context, String text) {
 }
 
 Future<void> _editCopy(BuildContext context, OfficeKind kind, String name, Uint8List bytes, AttachOffice? onAttach, OfficeCloud? cloud) async {
-  final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+  final confirmed = await showDialog<bool>(context: context, useRootNavigator: cloud?.readOnlyRecovery != true, builder: (ctx) => AlertDialog(
     title: const Text('Edit a simplified copy?'),
     content: Text('${switch (kind) {
       OfficeKind.docx => 'Visible text and supported paragraph styles are imported. Each paragraph uses its first text style and the document uses one alignment. Tables become plain text.',
@@ -241,7 +241,7 @@ class _OfficeEditorState extends State<OfficeEditor> with _CloudEditing {
 
   Future<void> leave() async {
     _debounce?.cancel();
-    final discard = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+    final discard = await showDialog<bool>(context: context, useRootNavigator: widget.cloud?.readOnlyRecovery != true, builder: (ctx) => AlertDialog(
       title: const Text('Discard unsaved edits?'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep editing')),
@@ -344,7 +344,7 @@ class _OfficeEditorState extends State<OfficeEditor> with _CloudEditing {
       if (writing) { _notice(context, 'Cloud save in progress.'); } else { leave(); }
     }},
     child: Scaffold(
-      appBar: AppBar(titleSpacing: 0, title: Text('iMail · ${widget.kind.label}',
+      appBar: AppBar(titleSpacing: 0, title: Text('${widget.cloud?.readOnlyRecovery == true ? 'Private Office' : 'iMail'} · ${widget.kind.label}',
           maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [TextButton.icon(icon: const Icon(Icons.download_outlined),
           onPressed: busy ? null : save, label: const Text('Save'))]),

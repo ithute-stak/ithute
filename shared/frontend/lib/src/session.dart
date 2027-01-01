@@ -70,6 +70,12 @@ class ProductSessionView extends StatefulWidget {
   final Set<String> integerResponses;
   final http.Client? client;
   final Uri? origin;
+  /// Opt-in wider authenticated editor. Sign-in and all other products
+  /// retain the original narrow form layout by default.
+  final double authenticatedWidth;
+  /// A product may return to its offline mode only from the signed-out UI.
+  final Widget? signedOutFooter;
+  final String? signOutWarning;
   const ProductSessionView({
     super.key,
     required this.product,
@@ -83,6 +89,9 @@ class ProductSessionView extends StatefulWidget {
     this.integerResponses = const {},
     this.client,
     this.origin,
+    this.authenticatedWidth = 400,
+    this.signedOutFooter,
+    this.signOutWarning,
   });
 
   @override
@@ -453,6 +462,27 @@ class _ProductSessionState extends State<ProductSessionView> {
     }
   }
 
+  Future<void> signOut(BuildContext context, {bool localOnly = false}) async {
+    final warning = widget.signOutWarning;
+    if (warning != null) {
+      final scope = generation;
+      final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: Text(localOnly ? 'Clear this local session?' : 'Sign out of this product?'),
+        content: Text(warning),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(localOnly ? 'Confirm clear session' : 'Confirm sign out')),
+        ],
+      ));
+      if (!mounted || generation != scope || confirmed != true) return;
+    }
+    if (localOnly) {
+      if (mounted) setState(clear);
+    } else {
+      await inspect(action: 'logout');
+    }
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     theme: widget.fontFamily == null
@@ -465,7 +495,7 @@ class _ProductSessionState extends State<ProductSessionView> {
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: EdgeInsets.all((MediaQuery.maybeSizeOf(context)?.width ?? 400) < 360 ? 16 : 24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
+              constraints: BoxConstraints(maxWidth: verifiedToken != null ? widget.authenticatedWidth : 400),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -551,6 +581,7 @@ class _ProductSessionState extends State<ProductSessionView> {
                       onPressed: inspect,
                       child: const Text('Verify session'),
                     ),
+                    if (widget.signedOutFooter != null) widget.signedOutFooter!,
                   ] else ...[
                     if (busy) const CircularProgressIndicator(semanticsLabel: 'Checking session'),
                     if (widget.editor != null && verifiedToken != null &&
@@ -599,11 +630,14 @@ class _ProductSessionState extends State<ProductSessionView> {
                         onExpired: () => setState(clear),
                       ),
                     if (issued != null)
-                      TextButton(onPressed: () => inspect(action: 'logout'), child: const Text('Sign out'))
-                    else TextButton(
-                      onPressed: () => setState(clear),
+                      Builder(builder: (context) =>
+                        TextButton(onPressed: () => signOut(context), child: const Text('Sign out')))
+                    else Builder(builder: (context) => TextButton(
+                      onPressed: busy || widget.signOutWarning == null
+                          ? () => setState(clear)
+                          : () => signOut(context, localOnly: true),
                       child: Text(busy ? 'Cancel' : 'Clear session'),
-                    ),
+                    )),
                   ],
                 ],
               ),

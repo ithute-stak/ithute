@@ -12,9 +12,13 @@ class OfficeRequestFailed implements Exception {
 }
 
 class OfficeCloud {
-  OfficeCloud(this.post, this.address);
+  OfficeCloud(this.post, this.address, {
+    this.readOnlyRecovery = false, this.allowRemove = true,
+  });
   final Future<_Json> Function(String action, _Json body) post;
   final String address;
+  final bool readOnlyRecovery;
+  final bool allowRemove;
 
   // First save needs only an opaque owner reference. Some existing adapters
   // omit library rows entirely for this lookup. Never render that response.
@@ -72,16 +76,16 @@ String _cloudId() {
   return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
 }
 
-String _cloudError(Object e) {
+String _cloudError(Object e, {bool standalone = false}) {
   if (e is OfficeSessionExpired) return 'Sign in again to access your files.';
   if (e is OfficeRequestFailed) {
     return switch (e.status) {
-      403 => 'Mailbox changed. Reopen Office from the correct account.',
+      403 => standalone ? 'Private document access unavailable. Check the current account and permissions.' : 'Mailbox changed. Reopen Office from the correct account.',
       404 => 'This version is no longer available.',
       409 => 'The cloud version changed. Refresh to see the latest copy.',
       413 => 'Document too large for cloud storage.',
       422 => 'Check the filename, document size and formatting.',
-      507 => 'Cloud library full. Remove an unused document.',
+      507 => standalone ? 'Private library full. Download a copy or ask the authorised administrator.' : 'Cloud library full. Remove an unused document.',
       _ => 'Cloud unavailable. Try again.',
     };
   }
@@ -131,7 +135,7 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
     try {
       var revision = row['revision'] as int;
       if (mode == 'remove') {
-        final yes = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        final yes = await showDialog<bool>(context: context, useRootNavigator: !account.readOnlyRecovery, builder: (ctx) => AlertDialog(
           title: const Text('Delete cloud document?'),
           content: Text('Permanently delete “${row['title']}” and all its cloud versions?'),
           actions: [
@@ -148,7 +152,7 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
       if (recovering) {
         final data = await account.request(kind,'history',identity);
         if (!mounted || generation != ticket) return;
-        final choice = await showDialog<int>(context: context, builder: (ctx) => SimpleDialog(
+        final choice = await showDialog<int>(context: context, useRootNavigator: !account.readOnlyRecovery, builder: (ctx) => SimpleDialog(
           title: const Text('Recover a separate copy'),
           children: [
             const Padding(padding: EdgeInsets.symmetric(horizontal: 24),
@@ -171,7 +175,7 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
           revision: recovering ? 0 : revision)));
       if (mounted && generation == ticket) refresh();
     } catch (e) {
-      if (mounted && generation == ticket) _notice(context,_cloudError(e));
+      if (mounted && generation == ticket) _notice(context,_cloudError(e, standalone: widget.cloud.readOnlyRecovery));
     } finally {
       if (mounted && generation == ticket) setState(() => working = false);
     }
@@ -184,7 +188,7 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
     ]),
     body: SafeArea(child: FutureBuilder<_Json>(future: list, builder: (_, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-      if (snapshot.hasError) return Center(child: Text(_cloudError(snapshot.error!)));
+      if (snapshot.hasError) return Center(child: Text(_cloudError(snapshot.error!, standalone: widget.cloud.readOnlyRecovery)));
       final data = snapshot.requireData;
       final rows = (data['items'] as List).cast<Map>();
       if (rows.isEmpty) return const Center(child: Text('No private documents yet. Use Save to cloud in the editor.'));
@@ -201,18 +205,47 @@ class _OfficeLibraryState extends State<OfficeLibrary> {
           return ListTile(
             enabled: !working,
             leading: Icon(widget.kind.icon),
-            title: Text(row['title'] as String, maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: Text(stamp(row)), onTap: () => choose('open'),
+            title: widget.cloud.readOnlyRecovery
+                ? Align(alignment: Alignment.centerLeft, child: TextButton(
+                    onPressed: working ? null : () => choose('open'),
+                    child: Text('Open ${row['title']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ))
+                : Text(row['title'] as String, maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text(stamp(row)), onTap: widget.cloud.readOnlyRecovery ? null : () => choose('open'),
             trailing: PopupMenuButton<String>(tooltip: 'Document options', enabled: !working,
-              onSelected: choose, itemBuilder: (_) => const [
-                PopupMenuItem(value:'history', child: Text('Version history')),
-                PopupMenuItem(value:'remove', child: Text('Delete from cloud')),
+              onSelected: choose, itemBuilder: (_) => [
+                const PopupMenuItem(value:'history', child: Text('Version history')),
+                if (widget.cloud.allowRemove)
+                  const PopupMenuItem(value:'remove', child: Text('Delete from cloud')),
               ]),
           );
         })),
       ]);
     })),
   );
+}
+
+// JSON objects returned by the version engine can have a different key
+// order. Exact recursive comparison preserves every field and list order.
+bool _sameDocument(Object? first, Object? second) {
+  if (first is Map && second is Map) {
+    return first.length == second.length &&
+        first.entries.every((item) => second.containsKey(item.key) &&
+            _sameDocument(item.value, second[item.key]));
+  }
+  if (first is List && second is List) {
+    return first.length == second.length &&
+        Iterable<int>.generate(first.length).every((i) => _sameDocument(first[i], second[i]));
+  }
+  if (first == null || second == null) return first == second;
+  return first.runtimeType == second.runtimeType && first == second;
+}
+
+class _UncertainSave {
+  const _UncertainSave(this.scope, this.document, this.previous, this.title, this.pages, this.ticket);
+  final String scope, document, title;
+  final int previous, ticket;
+  final Object? pages;
 }
 
 mixin _CloudEditing on State<OfficeEditor> {
@@ -230,13 +263,17 @@ mixin _CloudEditing on State<OfficeEditor> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onHide: () {
-      if (pending && !writing && !conflict && issue == null) syncCloud();
+      if (pending && !writing && !conflict && issue == null && !_manualAfterRecovery) syncCloud();
     });
   }
 
   bool writing = false, pending = false, conflict = false;
   String? issue;
   int changes = 0;
+  _UncertainSave? _uncertain;
+  // Newer edits surviving a read-only receipt must not be written merely
+  // because the operator hides the app or continues editing that draft.
+  bool _manualAfterRecovery = false;
 
   void markEdited() {
     dirty = true;
@@ -244,14 +281,22 @@ mixin _CloudEditing on State<OfficeEditor> {
     if (revision == 0 && !writing && !pending) return;
     pending = true;
     _debounce?.cancel();
-    if (!writing && !conflict) {
+    if (!writing && !conflict && _uncertain == null && !_manualAfterRecovery &&
+        (widget.cloud?.readOnlyRecovery != true || issue == null)) {
       _debounce = Timer(const Duration(seconds: 2), syncCloud);
     }
   }
 
   Future<void> syncCloud() async {
     if (!mounted || writing || widget.cloud == null) return;
+    if (_uncertain != null) {
+      await reconcileCloud();
+      return;
+    }
     _debounce?.cancel();
+    // After recovery the only caller able to reach a write is the explicit
+    // Save now control; the lifecycle and debounce paths remain disarmed.
+    _manualAfterRecovery = false;
     final title = name.text.trim();
     final ticket = changes;
     final snapshot = jsonDecode(jsonEncode(pages));
@@ -265,41 +310,89 @@ mixin _CloudEditing on State<OfficeEditor> {
       issue = null;
       pending = true;
     });
+    _UncertainSave? attempted;
     try {
       final cloud = widget.cloud!;
       scope ??= await cloud.resolveScope(widget.kind);
       if (!mounted) return;
+      attempted = _UncertainSave(scope!, doc, revision, title, snapshot, ticket);
       final result = await cloud.request(widget.kind,'save',{
         'scope':scope, 'document':doc, 'previous':revision,
         'title':title, 'pages':snapshot,
       });
       if (!mounted) return;
-      if (result['document'] != doc || result['revision'] != revision+1) throw const FormatException();
+      if (result['document'] != doc || result['revision'] != revision+1 ||
+          (cloud.readOnlyRecovery && result['title'] != title)) throw const FormatException();
       revision++;
       pending = changes != ticket;
       if (!pending) dirty = false;
     } catch (e) {
-      conflict = e is OfficeRequestFailed && e.status == 409;
-      issue = conflict ? 'A newer change or deletion exists. Keep these edits as a new file.' : _cloudError(e);
+      if (!mounted) return;
+      if (widget.cloud!.readOnlyRecovery && attempted != null &&
+          e is! OfficeSessionExpired &&
+          !(e is OfficeRequestFailed && const {403, 404, 409, 413, 422, 507}.contains(e.status))) {
+        _uncertain = attempted;
+        issue = 'Cloud save unconfirmed. Check the stored version before saving again.';
+      } else {
+        conflict = e is OfficeRequestFailed && e.status == 409;
+        issue = conflict ? 'A newer change or deletion exists. Keep these edits as a new file.' : _cloudError(e, standalone: widget.cloud!.readOnlyRecovery);
+      }
     } finally {
       if (mounted) {
         setState(() => writing = false);
-        if (pending && !conflict && ticket != changes) {
+        if (pending && !conflict && _uncertain == null && ticket != changes &&
+            (widget.cloud?.readOnlyRecovery != true || issue == null)) {
           _debounce = Timer(const Duration(seconds: 2), syncCloud);
         }
       }
     }
   }
 
+  Future<void> reconcileCloud() async {
+    final attempt = _uncertain;
+    if (!mounted || writing || attempt == null) return;
+    _debounce?.cancel();
+    setState(() => writing = true);
+    try {
+      final stored = await widget.cloud!.request(widget.kind, 'open', {
+        'scope': attempt.scope, 'document': attempt.document,
+        'revision': attempt.previous + 1,
+      });
+      if (!mounted) return;
+      if (stored['scope'] != attempt.scope || stored['kind'] != widget.kind.name ||
+          stored['document'] != attempt.document || stored['revision'] != attempt.previous + 1 ||
+          stored['title'] != attempt.title || !_sameDocument(stored['pages'], attempt.pages)) {
+        throw const FormatException('Stored version differs');
+      }
+      setState(() {
+        revision = attempt.previous + 1;
+        _uncertain = null;
+        issue = null;
+        pending = changes != attempt.ticket;
+        _manualAfterRecovery = pending;
+        if (!pending) dirty = false;
+      });
+      // A newer local edit is a separate explicit save, not a replay.
+    } catch (_) {
+      if (mounted) setState(() => issue =
+          'Stored version does not confirm the exact attempted save. No write was repeated.');
+    } finally {
+      if (mounted) setState(() => writing = false);
+    }
+  }
+
   Widget cloudControls() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     TextButton.icon(
       icon: Icon(writing ? Icons.sync : pending ? Icons.cloud_upload_outlined : Icons.cloud_outlined),
-      onPressed: writing ? null : syncCloud,
-      label: Text(writing ? 'Saving…' : conflict ? 'Save separate copy' :
+      onPressed: writing || (widget.cloud!.readOnlyRecovery &&
+          revision > 0 && !pending && !conflict && issue == null) ? null : syncCloud,
+      label: Text(writing ? (_uncertain != null ? 'Checking version…' : 'Saving…') :
+        _uncertain != null ? 'Check stored version' : conflict ? 'Save separate copy' :
         issue != null ? 'Retry cloud save' : pending ? 'Save now' :
         revision > 0 ? 'Autosaved · v$revision' : 'Save to cloud'),
     ),
-    if (issue != null) Text(issue!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+    if (issue != null) Semantics(container: true, liveRegion: true, label: issue!,
+      excludeSemantics: true, child: Text(issue!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
     if (revision == 0 && !pending)
       const Text('Enables private autosave and keeps the last five versions.'),
   ]);

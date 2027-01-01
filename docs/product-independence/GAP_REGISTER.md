@@ -16,8 +16,8 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | identity | 125 | 27 | 34 | 12 | 2 | 2 |
 | security | 126 | 26 | 33 | 12 | 2 | 2 |
 | office | 129 | 23 | 30 | 10 | 3 | 3 |
-| accounting | 133 | 19 | 26 | 5 | 3 | 8 |
 | imail | 133 | 19 | 26 | 6 | 3 | 7 |
+| accounting | 134 | 18 | 25 | 5 | 3 | 8 |
 
 ## Accounting
 
@@ -34,7 +34,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
 | 5 | Backend | 9 → 10 | external | Independently accepted service behavior and actual provider/operator integration, where required. |
-| 6 | Frontend | 7 → 8 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
+| 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
 | 8 | Business functionality | 9 → 10 | external | Real business/operator and provider acceptance for remaining external execution or historical authority. |
 | 9 | Integration flexibility | 9 → 10 | external | Real optional provider interoperability and independent consumer acceptance. |

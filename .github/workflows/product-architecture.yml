@@ -161,6 +161,14 @@ jobs:
         if: matrix.product == 'office'
         working-directory: products/office/frontend
         run: flutter test --no-pub --platform chrome test/editor_web_test.dart
+      - name: Verify private Office exact stored versions with local sign-in and restored encrypted content
+        if: matrix.product == 'office'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" "cryptography==50.0.2" playwright
+          python -m playwright install --with-deps chromium
+          python -m scripts.independence.office_private_browser
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
         run: python scripts/independence/verify_offline_closure.py "${{ matrix.product }}"

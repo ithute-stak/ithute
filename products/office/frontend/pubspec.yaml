@@ -4,6 +4,8 @@ version: 0.1.0-dev.0
 environment:
   sdk: ^3.8.0
 dependencies:
+  ithute_shared:
+    path: ../../../shared/frontend
   web: ^1.1.1
   file_picker: ^10.1.9
   flutter:
@@ -11,3 +13,17 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+flutter:
+  assets:
+    - fonts/Roboto_LICENSE.txt
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: fonts/Roboto-Regular.ttf
+        - asset: fonts/Roboto-Medium.ttf
+          weight: 500
+        - asset: fonts/Roboto-Bold.ttf
+          weight: 700
+        - asset: fonts/Roboto-Italic.ttf
+          style: italic
+  uses-material-design: true

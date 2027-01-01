@@ -1226,3 +1226,19 @@ This is a proposed criterion-6 acceptance package, not an awarded point.
 The restored runtime and exact browser checks must pass at the same draft
 revision, together with all existing gates; independent historical and
 operator authority and physical accessibility remain outside this exercise.
+
+## Private Office standalone ownership and exact version recovery
+
+The default standalone Office editor remains local: no authentication or cloud connection is required to create and download documents. An explicitly composed Office app may opt into the product-local documents routes with its trusted owner lookup, existing encrypted version store and product login. No host or runtime is configured by the candidate; missing owner binding, permission, current tenant or configured licence denies access. The existing hosted POST routes are unchanged. The standalone read routes use GET only (list, exact revision and history), and the standalone save API does not expose whole-document removal.
+
+Run in the same disposable CI environment as the Office package:
+
+```sh
+export PATH="$(pg_config --bindir):$PATH"
+python -m scripts.independence.office_private_browser --http-only
+python -m scripts.independence.office_private_browser
+```
+
+The native test creates three new disposable databases and random per-actor keys/identities for each security mode. It writes nine encrypted historical versions in all three formats, reusing document IDs across two tenants and different owners within one tenant, restores the exact ciphertext, and uses a restricted non-superuser runtime. A minimal timestamp-column UPDATE privilege is required by the pre-existing row lock; ciphertext, owner, document, format and version remain non-updatable under that role. The test exercises access, licence and local account withdrawal, same-tenant other-owner denial, cross-tenant denial, same-revision race, exact replay and a synthetic database constraint rejected before commit. Whole-table reconciliation includes all unchanged ciphertext and the exact new revision. No production connection, existing user data, external provider, actual key custody or deployment.
+
+The standalone compiled app signs in to an explicit private workspace, creates and enters actual Word, Excel and PowerPoint content, and deliberately starts the opt-in save. The disposable server masks each committed response as 503. The editor exposes the unavailable result and permits an explicit GET-only exact stored version check (owner, format, document, revision, filename and every page field); a conflicting or missing version does not result in a repeated write. A newer local edit remains distinct. Fresh sign-in reopens the three exact editor values and another tenant's own private library, followed by server sign-out. The isolated test requires actual compiled Flutter, local licensed fonts and Chromium; no DOM-synthesized content and no external requests. Native and Chrome package suites and existing host Office regressions remain required.
