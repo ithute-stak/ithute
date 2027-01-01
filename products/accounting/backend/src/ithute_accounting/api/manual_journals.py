@@ -10,12 +10,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from psycopg.errors import CheckViolation, ForeignKeyViolation, InsufficientPrivilege, UniqueViolation
 from pydantic import StringConstraints, model_validator
 
 from ..access.membership import Scope
 from ..companies.model import Contract
 from ..ledger.models import Journal, Line
+from ..persistence.database import JournalConflict, JournalDenied, journal_errors
 from ..persistence.repository import DatabaseDirectory, transaction
 
 READ = "accounting.read"
@@ -156,12 +156,12 @@ def routes(directory: DatabaseDirectory, access) -> APIRouter:
         if not actor.prepare:
             raise HTTPException(403, "Preparation unavailable")
         try:
-            with transaction(directory.url, actor.scope) as books:
+            with journal_errors(), transaction(directory.url, actor.scope) as books:
                 journal_id = books.ledger.submit(draft.journal(actor.scope.company.currency))
                 return receipt(books, journal_id, actor)
-        except (PermissionError, InsufficientPrivilege):
+        except (PermissionError, JournalDenied):
             raise HTTPException(403, "Preparation unavailable") from None
-        except (CheckViolation, ForeignKeyViolation, UniqueViolation):
+        except JournalConflict:
             # Never treat a duplicate reference as a successful submission.
             # The operator must read and compare the exact stored receipt.
             raise HTTPException(409, "Journal could not be prepared") from None
@@ -171,7 +171,7 @@ def routes(directory: DatabaseDirectory, access) -> APIRouter:
         if not actor.review:
             raise HTTPException(403, "Review unavailable")
         try:
-            with transaction(directory.url, actor.scope) as books:
+            with journal_errors(), transaction(directory.url, actor.scope) as books:
                 before = receipt(books, journal_id, actor)
                 if before["reference"] != decision.reference:
                     raise LookupError("Journal unavailable")
@@ -186,9 +186,9 @@ def routes(directory: DatabaseDirectory, access) -> APIRouter:
                 return receipt(books, journal_id, actor)
         except (PermissionError, LookupError):
             raise HTTPException(404, "Journal unavailable") from None
-        except InsufficientPrivilege:
+        except JournalDenied:
             raise HTTPException(403, "Review unavailable") from None
-        except (CheckViolation, ForeignKeyViolation, UniqueViolation):
+        except JournalConflict:
             raise HTTPException(409, "Journal could not be decided") from None
 
     return router

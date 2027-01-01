@@ -60,3 +60,28 @@ def connect(url, *, maintenance=False, read_snapshot=False):
             ).fetchone():
                 raise PermissionError("Unexpected Accounting runtime role")
         yield conn
+
+
+class JournalDenied(Exception):
+    """An explicitly rejected journal operation at the persistence boundary."""
+
+
+class JournalConflict(Exception):
+    """An explicitly conflicting journal operation at the persistence boundary."""
+
+
+@contextmanager
+def journal_errors():
+    """Map only expected database rejections for the opt-in journal API.
+
+    Wrap the entire transaction, including deferred commit errors. Existing
+    ledger callers keep their native exception and transaction contracts.
+    Unexpected database and connection failures deliberately propagate.
+    """
+    try:
+        yield
+    except psycopg.errors.InsufficientPrivilege:
+        raise JournalDenied("Journal operation unavailable") from None
+    except (psycopg.errors.CheckViolation, psycopg.errors.ForeignKeyViolation,
+            psycopg.errors.UniqueViolation):
+        raise JournalConflict("Journal operation conflicted") from None

@@ -2323,3 +2323,30 @@ class InventoryTests(PostgresCase):
                 )
             )
         self.check_stock(3, 300)
+
+
+class JournalErrorMappingTests(unittest.TestCase):
+    def test_journal_persistence_maps_only_expected_rejections(self):
+        from psycopg.errors import (
+            CheckViolation, ForeignKeyViolation, InsufficientPrivilege,
+            UniqueViolation, ConnectionFailure,
+        )
+        from ithute_accounting.persistence.database import (
+            JournalConflict, JournalDenied, journal_errors,
+        )
+        for error, mapped in (
+            (CheckViolation, JournalConflict),
+            (ForeignKeyViolation, JournalConflict),
+            (UniqueViolation, JournalConflict),
+            (InsufficientPrivilege, JournalDenied),
+        ):
+            with self.subTest(error=error), self.assertRaises(mapped) as caught:
+                with journal_errors():
+                    raise error("Synthetic private database detail")
+            self.assertNotIn("private database detail", str(caught.exception))
+        failure = ConnectionFailure("Synthetic outage")
+        with self.assertRaises(ConnectionFailure) as caught:
+            with journal_errors():
+                raise failure
+        self.assertIs(caught.exception, failure)
+
