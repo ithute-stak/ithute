@@ -231,7 +231,12 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (applicationCreation || applicationLookup) {
         const keys = {'version', 'request_id', 'tenant_id', 'owner_user_id',
           'product', 'justification', 'status_at_creation', 'credential_issued', 'audit_id'};
-        final reference = applicationCreation ? fields?['request_id'] : query['request_id'];
+        final Object? reference;
+        if (applicationCreation) {
+          reference = fields == null ? null : fields['request_id'];
+        } else {
+          reference = query['request_id'];
+        }
         final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
         final uuid4 = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
         if (body is! Map<String, dynamic> ||
