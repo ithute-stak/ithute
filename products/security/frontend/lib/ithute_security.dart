@@ -12,6 +12,8 @@ class SecurityApp extends StatelessWidget {
     return const ProductSessionView(
       product: 'security',
       title: 'Security',
+      fontFamily: 'Roboto',
+      roleDecisionReceipts: true,
       integerResponses: {'security/role-proposals'},
       workspace: auditPanel,
       editor: ProductEditor(

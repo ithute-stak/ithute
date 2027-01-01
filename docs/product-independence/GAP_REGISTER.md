@@ -4,17 +4,17 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | Product | Current | To 152 | To 159 | Local next-step candidates | Mixed | External next-step cells |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| identity | 122 | 30 | 37 | 12 | 2 | 2 |
-| billing | 124 | 28 | 35 | 13 | 2 | 1 |
 | customer_operations | 124 | 28 | 35 | 13 | 2 | 1 |
 | domains | 124 | 28 | 35 | 13 | 2 | 1 |
 | hosting | 124 | 28 | 35 | 13 | 2 | 1 |
 | mail_operations | 124 | 28 | 35 | 13 | 2 | 1 |
 | operations | 124 | 28 | 35 | 13 | 2 | 1 |
 | security | 124 | 28 | 35 | 12 | 2 | 2 |
+| billing | 125 | 27 | 34 | 13 | 2 | 1 |
 | business_documents | 125 | 27 | 34 | 13 | 2 | 1 |
 | developer | 125 | 27 | 34 | 13 | 2 | 1 |
 | hardware | 125 | 27 | 34 | 13 | 2 | 1 |
+| identity | 125 | 27 | 34 | 12 | 2 | 2 |
 | office | 129 | 23 | 30 | 10 | 3 | 3 |
 | accounting | 133 | 19 | 26 | 5 | 3 | 8 |
 | imail | 133 | 19 | 26 | 6 | 3 | 7 |
@@ -61,7 +61,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
 | 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
-| 6 | Frontend | 7 → 8 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
+| 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
 | 8 | Business functionality | 8 → 9 | local candidate | Deliver the selected product-owned business workflow end to end including validation, authorization, failure/recovery, owner-visible results and durable audit history; simulate external execution only. |
 | 9 | Integration flexibility | 8 → 9 | local candidate | Exercise the selected core workflow with central components unavailable, then optional simulated composition; verify fault containment, idempotent recovery, no cross-product token or data dependence, and explicit contracts. |
@@ -249,10 +249,10 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
-| 5 | Backend | 7 → 8 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
-| 6 | Frontend | 7 → 8 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
+| 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
+| 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
-| 8 | Business functionality | 6 → 7 | local candidate | Deliver the selected product-owned business workflow end to end including validation, authorization, failure/recovery, owner-visible results and durable audit history; simulate external execution only. |
+| 8 | Business functionality | 7 → 8 | local candidate | Deliver the selected product-owned business workflow end to end including validation, authorization, failure/recovery, owner-visible results and durable audit history; simulate external execution only. |
 | 9 | Integration flexibility | 8 → 9 | local candidate | Exercise the selected core workflow with central components unavailable, then optional simulated composition; verify fault containment, idempotent recovery, no cross-product token or data dependence, and explicit contracts. |
 | 10 | Commercial readiness | 6 → 7 | local candidate | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |

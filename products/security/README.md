@@ -172,3 +172,7 @@ Security session with security.oversight. Only the binding, timestamp, 24-hour
 failed, blocked and revocation counts and pending review count are returned.
 Reports older than five minutes, unexpected fields and mismatched scopes fail
 closed. Central access cannot change roles or read device or account details.
+
+### Review an uncertain role decision without repeating it
+
+In the standalone product, review the exact requester, account, role, permissions and request ID. Deliberately confirm approval or rejection. If the result is uncertain, choose **Check stored decision receipt** instead of repeating the decision. You may also look up the ID after signing in again as the original independent MFA-verified reviewer. The receipt is private historical evidence, not a statement of the current assignment. Missing, unfinished, contradictory or differently reviewed requests do not return a receipt. The feature does not contact a provider or create a new grant. See the [disposable acceptance recipe](../../docs/product-independence/ISOLATED_OPERATIONS.md#security-historical-decision-receipt-after-an-unavailable-reply).

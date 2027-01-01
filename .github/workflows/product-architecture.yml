@@ -74,6 +74,7 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
           flutter test --no-pub --platform chrome test/login_keyboard_test.dart
+          flutter test --no-pub --platform chrome test/role_receipt_test.dart
 
       - name: Measure sustained paired tenant sign-ins in disposable stores
         timeout-minutes: 15
@@ -766,6 +767,22 @@ jobs:
           python -m scripts.independence.identity_session_browser
           python -m scripts.independence.identity_session_browser --lost-redemption-reply
 
+
+      - name: Verify Security independent decisions and historical receipts in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/security/backend
+          python -m unittest scripts.independence.test_security_decision_delta
+          (
+            cd products/security/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.security_decision_browser --http-only
+          python -m scripts.independence.security_decision_browser
 
       - name: Verify Operations threshold comparison after an unavailable reply in isolated Chromium
         timeout-minutes: 6

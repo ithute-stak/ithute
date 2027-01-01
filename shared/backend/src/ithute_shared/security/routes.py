@@ -1,5 +1,6 @@
 """Account self-service and two-person product role changes."""
 
+import re
 import secrets
 from time import time
 from fastapi import Depends, HTTPException, Request, Response
@@ -8,6 +9,7 @@ from ..login import fingerprint
 from ..login.storage import accounts as a, sessions as s
 from . import record
 from .storage import devices as d, events, members, requests as r
+from .receipt import decision_receipt
 
 
 def install(app, access, login):
@@ -414,6 +416,41 @@ def install(app, access, login):
                 raise HTTPException(409, "Role or account changed. Review again")
             key = enqueue(db, actor, target, role, view["version"])
             return dict(payload, id=key, status="pending")
+
+    # Only Security opts into this historical receipt surface.
+    if login.product == "security":
+        @app.get(base + "/requests/{key}/receipt")
+        def receipt(key: str, ctx=Depends(scope)):
+            """Read only the current independent reviewer's exact stored decision."""
+            missing = HTTPException(
+                404, "Decision receipt unavailable", headers={"Cache-Control": "private, no-store"}
+            )
+            if not re.fullmatch(r"[0-9a-f]{32}", key):
+                raise missing
+            with policy.engine.begin() as db:
+                try:
+                    actor = authorize(db, ctx, "guard.review")
+                except HTTPException as exc:
+                    raise HTTPException(exc.status_code, exc.detail,
+                        headers={"Cache-Control": "private, no-store"}) from None
+                if access.licenses is not None and not access.licenses.permits(actor.tenant, "guard.review"):
+                    raise HTTPException(403, "Feature unavailable", headers={"Cache-Control": "private, no-store"})
+                row = db.execute(
+                    select(r).filter_by(id=key, tenant=actor.tenant)
+                ).mappings().first()
+                if not row:
+                    raise missing
+                history = db.execute(
+                    select(events).where(
+                        events.c.tenant == actor.tenant,
+                        events.c.reference == key,
+                        events.c.action.startswith("role."),
+                    ).order_by(events.c.id).limit(3)
+                ).mappings().all()
+                try:
+                    return decision_receipt(login.product, actor.tenant, actor.subject, row, history)
+                except (ValueError, TypeError, KeyError):
+                    raise missing from None
 
     @app.post(base + "/requests/{key}/decision")
     def decide(key: str, payload: dict, ctx=Depends(scope)):

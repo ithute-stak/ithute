@@ -60,6 +60,8 @@ class ProductSessionView extends StatefulWidget {
   /// Optional font family bundled by a standalone product.
   /// Other products retain their existing Material typography.
   final String? fontFamily;
+  /// Opt-in historical decision receipts for a product with the receipt API.
+  final bool roleDecisionReceipts;
   final ProductOverview? overview;
   final Widget Function(ProductRead read)? workspace;
   final ProductEditor? editor;
@@ -73,6 +75,7 @@ class ProductSessionView extends StatefulWidget {
     required this.product,
     required this.title,
     this.fontFamily,
+    this.roleDecisionReceipts = false,
     this.overview,
     this.workspace,
     this.editor,
@@ -173,6 +176,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     int scope, List<String> resource, Map<String, String> query, {
     Map<String, dynamic>? fields,
     bool put = false,
+    bool integerResponse = false,
   }) async {
     final token = verifiedToken;
     final tenantId = verifiedTenant;
@@ -201,7 +205,7 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (response.statusCode == 401) setState(clear);
       if (response.statusCode != 200) throw ProductRejected(response.statusCode);
       final source = utf8.decode(response.bodyBytes);
-      final body = widget.integerResponses.contains(resource.join('/'))
+      final body = integerResponse || widget.integerResponses.contains(resource.join('/'))
           ? decodeIntegerObject(source)
           : jsonDecode(source);
       void validate(Map<String, dynamic> item) {
@@ -251,6 +255,10 @@ class _ProductSessionState extends State<ProductSessionView> {
     key: ValueKey('review-$scope'),
     reviewer: subject,
     tenant: tenantId,
+    product: widget.product,
+    receipt: widget.roleDecisionReceipts ? (id) => exchange(
+      scope, ['security', 'requests', id, 'receipt'], {}, integerResponse: true,
+    ) : null,
     pending: () async {
       final result = await exchange(scope, ['security', 'requests'], {});
       return result['items'] as List;

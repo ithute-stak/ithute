@@ -15,6 +15,8 @@ void main() {
     expect(find.text('Security'), findsOneWidget);
     final session = tester.widget<ProductSessionView>(find.byType(ProductSessionView));
     expect(session.integerResponses, contains('security/role-proposals'));
+    expect(session.roleDecisionReceipts, isTrue);
+    expect(session.fontFamily, 'Roboto');
   });
 
   testWidgets('audit shows only event metadata and pages using the last id', (tester) async {
