@@ -50,6 +50,58 @@ class IndexSpec:
 
 
 @dataclass(frozen=True)
+class VarcharAnyCheck:
+    """One specifically reviewed literal CHECK and its dump/restore spelling.
+
+    PostgreSQL can represent a cast of a varchar literal array to text[] as
+    individually cast text elements after reparsing pg_dump DDL. Accept only
+    those two complete catalog rows for this named, validated CHECK. No SQL
+    parsing, whitespace normalization, inferred aliases, or skipped fields.
+    """
+    table: str
+    name: str
+    column: str
+    values: tuple[str, ...]
+
+    def __post_init__(self):
+        for identifier in (self.table, self.name, self.column):
+            ident(identifier)
+        if (type(self.values) is not tuple or not self.values
+                or len(set(self.values)) != len(self.values)
+                or any(not isinstance(value, str)
+                       or not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", value)
+                       for value in self.values)):
+            raise ValueError("Expected distinct reviewed literal CHECK values")
+
+    def rows(self):
+        # The original catalog spelling remains the canonical representation,
+        # preserving its previously recorded schema digest and journal chain.
+        literals = ", ".join(f"'{value}'::character varying" for value in self.values)
+        elements = ", ".join(f"('{value}'::character varying)::text" for value in self.values)
+        prefix = [self.table, self.name, "c", True]
+        original = f"CHECK ((({self.column})::text = ANY ((ARRAY[{literals}])::text[])))"
+        restored = f"CHECK ((({self.column})::text = ANY (ARRAY[{elements}])))"
+        return [*prefix, original], [*prefix, restored]
+
+    def canonical(self, row):
+        original, restored = self.rows()
+        return original if row == restored else row
+
+
+def _canonical_checks(catalog, reviewed):
+    """Retain every catalog row; substitute only the reviewed exact alias."""
+    if not reviewed:
+        return catalog
+    rows = []
+    for actual in catalog["constraints"]:
+        row = actual
+        for check in reviewed:
+            row = check.canonical(row)
+        rows.append(row)
+    return {**catalog, "constraints": rows}
+
+
+@dataclass(frozen=True)
 class Reference:
     plan: str
     v1: str
@@ -120,8 +172,8 @@ def _catalog(db, schema):
             for key, query in QUERIES.items()}
 
 
-def _shape(db, schema, journal_schema=None):
-    catalog = _catalog(db, schema)
+def _shape(db, schema, journal_schema=None, varchar_checks=()):
+    catalog = _canonical_checks(_catalog(db, schema), varchar_checks)
     if journal_schema is not None:
         # Some native recovery contracts require exactly one relation in their
         # business schema. Keep the ledger in its dedicated owner-only schema;
@@ -141,6 +193,7 @@ class MigrationPlan:
     baseline_source: str
     indexes: tuple[IndexSpec, ...]
     journal_schema: str | None = None
+    varchar_checks: tuple[VarcharAnyCheck, ...] = ()
 
     def __post_init__(self):
         ident(self.schema)
@@ -155,6 +208,11 @@ class MigrationPlan:
                 or len({i.name for i in self.indexes}) != len(self.indexes)
                 or any(i.table == JOURNAL or i.name == JOURNAL for i in self.indexes)):
             raise ValueError("Expected distinct native migration indexes")
+        if (type(self.varchar_checks) is not tuple
+                or not all(isinstance(check, VarcharAnyCheck) for check in self.varchar_checks)
+                or any(check.table == JOURNAL for check in self.varchar_checks)
+                or len({(check.table, check.name) for check in self.varchar_checks}) != len(self.varchar_checks)):
+            raise ValueError("Expected distinct explicitly reviewed CHECK aliases")
 
     @property
     def identity(self):
@@ -170,7 +228,7 @@ class MigrationPlan:
         return f"{ident(self.journal_schema or self.schema)}.{ident(JOURNAL)}"
 
     def _fingerprints(self, db):
-        return _shape(db, self.schema, self.journal_schema)
+        return _shape(db, self.schema, self.journal_schema, self.varchar_checks)
 
     @staticmethod
     def _transaction(db):

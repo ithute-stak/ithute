@@ -2,7 +2,7 @@
 from hashlib import sha256
 from pathlib import Path
 
-from ithute_shared.schema_migrations import IndexSpec, MigrationConflict, MigrationPlan
+from ithute_shared.schema_migrations import IndexSpec, MigrationConflict, MigrationPlan, VarcharAnyCheck
 from . import database as storage
 
 REFERENCE_FILES = ("database.py", "models.py")
@@ -13,6 +13,12 @@ PLAN = MigrationPlan(
         IndexSpec("ix_native_v2_billing_invoices", "billing_invoices", ("tenant_id", "created_at", "id")),
         IndexSpec("ix_native_v2_billing_events", "billing_payment_events", ("tenant_id", "received_at", "id")),
         IndexSpec("ix_native_v2_catalog_history", "catalog_proposals_v1", ("tenant_id", "created_at", "proposal_id")),
+    ),
+    # Exact equivalent catalog rows measured in the disposable PostgreSQL
+    # dump/restore rehearsal. The underlying pinned DDL is unchanged.
+    varchar_checks=(
+        VarcharAnyCheck("catalog_proposal_decisions_v1", "catalog_proposal_outcome", "outcome", ("approved", "rejected")),
+        VarcharAnyCheck("local_trial_history_v1", "local_trial_operation", "operation", ("start", "cancel")),
     ),
 )
 

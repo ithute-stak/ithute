@@ -21,6 +21,15 @@ class PinnedSchemaContract(unittest.TestCase):
         self.assertEqual(tuple((ast.literal_eval(i.args[1]),*ast.literal_eval(i.args[2])) for i in values["indexes"].elts),EXPECTED_COLUMNS)
         changed=sha256(b"".join(name.encode()+b"\0"+sha256((ROOT/path).read_bytes()+(b"drift" if index==0 else b"")).digest() for index,(name,path) in enumerate(PINS))).hexdigest()
         self.assertNotEqual(changed,digest)
+        self.assertEqual(tuple(tuple(ast.literal_eval(arg) for arg in call.args)
+            for call in values["varchar_checks"].elts), (
+            ("catalog_proposal_decisions_v1", "catalog_proposal_outcome", "outcome", ("approved", "rejected")),
+            ("local_trial_history_v1", "local_trial_operation", "operation", ("start", "cancel")),
+        ))
+        # Both aliases are tied to the actual, pinned native SQL definitions.
+        source=(ROOT/"backend/src/ithute_billing/database.py").read_text()
+        self.assertIn("outcome IN ('approved', 'rejected')", source)
+        self.assertIn("operation IN ('start','cancel')", source)
 
 
 if __name__ == "__main__":

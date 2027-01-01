@@ -50,6 +50,49 @@ class NativeSchemaContract(unittest.TestCase):
             with self.subTest(auto=auto, private=private), self.assertRaises(ValueError):
                 migration.MigrationPlan._transaction(db)
 
+    def test_only_exact_reviewed_varchar_any_alias_changes_fingerprint_spelling(self):
+        for table, name, column, values, original_sql, restored_sql in (
+            ("catalog_proposal_decisions_v1", "catalog_proposal_outcome", "outcome", ("approved", "rejected"),
+             "CHECK (((outcome)::text = ANY ((ARRAY['approved'::character varying, 'rejected'::character varying])::text[])))",
+             "CHECK (((outcome)::text = ANY (ARRAY[('approved'::character varying)::text, ('rejected'::character varying)::text])))"),
+            ("local_trial_history_v1", "local_trial_operation", "operation", ("start", "cancel"),
+             "CHECK (((operation)::text = ANY ((ARRAY['start'::character varying, 'cancel'::character varying])::text[])))",
+             "CHECK (((operation)::text = ANY (ARRAY[('start'::character varying)::text, ('cancel'::character varying)::text])))"),
+        ):
+            alias = migration.VarcharAnyCheck(table, name, column, values)
+            original = [table, name, "c", True, original_sql]
+            restored = [table, name, "c", True, restored_sql]
+            self.assertEqual(alias.rows(), (original, restored))
+            catalog = {"constraints": [restored], "columns": [[table, column, "character varying"]]}
+            expected = {**catalog, "constraints": [original]}
+            self.assertEqual(migration._canonical_checks(catalog, (alias,)), expected)
+            self.assertEqual(catalog["constraints"], [restored])
+            self.assertEqual(migration._canonical_checks(expected, (alias,)), expected)
+            self.assertEqual(migration._canonical_checks(catalog, ()), catalog)
+            for different in (
+                ["another_table", *restored[1:]], [table, "different_check", *restored[2:]],
+                [table, name, "f", *restored[3:]], [table, name, "c", False, restored_sql],
+                [*restored[:-1], restored_sql.replace(values[0], "other")],
+                [*restored[:-1], restored_sql.replace(column, "other_column")],
+                [*restored[:-1], restored_sql.replace(" = ANY", " <> ANY")],
+                [*restored[:-1], restored_sql.replace("character varying", "character")],
+            ):
+                self.assertEqual(alias.canonical(different), different)
+                self.assertNotEqual(migration.digest({"constraints": [alias.canonical(different)]}),
+                                    migration.digest({"constraints": [original]}))
+            extra = {**catalog, "constraints": [restored, ["extra", "constraint", "c", True, "CHECK (true)"]]}
+            self.assertEqual(len(migration._canonical_checks(extra, (alias,))["constraints"]), 2)
+            index = migration.IndexSpec("ix_native_v2_fixture", "audit", ("tenant_id",))
+            plan = migration.MigrationPlan("billing", "a"*64, (index,))
+            # A display-only equivalence does not invalidate an original
+            # correctly recorded history or change other plans' identity.
+            self.assertEqual(replace(plan, varchar_checks=(alias,)).identity, plan.identity)
+            with self.assertRaises(ValueError):
+                replace(plan, varchar_checks=(alias, alias))
+        for values in ((), ("start","start"), ("x' OR true",), ["start"]):
+            with self.assertRaises(ValueError):
+                migration.VarcharAnyCheck("fixture", "checked", "operation", values)
+
     def test_wrong_reference_stops_before_database_operation(self):
         index = migration.IndexSpec("ix_native_v2_fixture", "audit", ("tenant_id",))
         plan = migration.MigrationPlan("developer", "a"*64, (index,))

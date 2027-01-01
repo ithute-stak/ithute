@@ -206,6 +206,51 @@ def reject(engine, plan, reference, mutation):
     require(snapshot(engine) == before, "Conflict transaction changed fixture")
 
 
+def verify_billing_checks(engine, plan, reference, tenant):
+    """Review the exact observed catalog spellings and exercise enforcement.
+
+    Both the source and restored disposable fixture must reject a wider
+    allowed-value set at migration replay and reject an invalid row at the
+    database. All mutations below roll back; no fixture business row changes.
+    """
+    require(plan.schema == "billing" and engine.url.host == "127.0.0.1"
+            and engine.url.database in {"native_source", "native_restore"},
+            "Billing CHECK proof requires the disposable fixture")
+    before = snapshot(engine)
+    with engine.begin() as db:
+        db.exec_driver_sql("SET LOCAL search_path TO pg_catalog")
+        rows = _catalog(db, "billing")["constraints"]
+    for check in plan.varchar_checks:
+        actual = [row for row in rows if row[:2] == [check.table, check.name]]
+        require(len(actual) == 1 and actual[0] in check.rows(),
+                "Billing CHECK is not either reviewed catalog definition")
+        table = ident("billing")+"."+ident(check.table)
+        # A widened domain is not a formatting alias. No new value is
+        # committed: reject() executes the DDL in a rollback-only transaction.
+        def widen(db, c=check, t=table):
+            values = ", ".join("'"+value+"'" for value in (*c.values, "other"))
+            db.exec_driver_sql(f"ALTER TABLE {t} DROP CONSTRAINT {ident(c.name)}")
+            db.exec_driver_sql(f"ALTER TABLE {t} ADD CONSTRAINT {ident(c.name)} CHECK ({ident(c.column)} IN ({values}))")
+        reject(engine, plan, reference, widen)
+    cases = (
+        ("catalog_proposal_outcome",
+         "UPDATE billing.catalog_proposal_decisions_v1 SET outcome='other' WHERE tenant_id=:tenant"),
+        ("local_trial_operation",
+         "INSERT INTO billing.local_trial_history_v1 (tenant_id,operation,snapshot) VALUES (:tenant,'other','{}'::jsonb)"),
+    )
+    for constraint, statement in cases:
+        try:
+            with engine.begin() as db:
+                db.execute(text(statement), {"tenant": tenant})
+                # If enforcement is missing, still roll back the invalid row.
+                raise AssertionError("Invalid Billing CHECK value was accepted")
+        except DBAPIError as error:
+            require(getattr(error.orig, "sqlstate", None) == "23514"
+                    and getattr(error.orig.diag, "constraint_name", None) == constraint,
+                    "Unexpected reason for Billing CHECK rejection")
+    require(snapshot(engine) == before, "Billing CHECK proof changed rows or history")
+
+
 def local_fixture_sessions(engine, product, tenants, actors, rights, *, secured):
     """Actual local auth route, including missing/expired/replayed MFA in secured mode."""
     initialize_login(engine, product)
@@ -564,6 +609,8 @@ def exercise(product):
         require([row[2] for row in journal] == ["adopt","apply","revert","apply"], "Invalid rollback chain")
         require(business_rows(source, product) == original and permissions(source, product) == acl,
                 "Rollback/reapply changed rows or grants")
+        if product == "billing":
+            verify_billing_checks(source, plan, reference, tenants[0])
         source.dispose()
         runtime.dispose()
         pg("pg_dump","-Fc","-f","native-fixture.dump","native_source")
@@ -582,6 +629,8 @@ def exercise(product):
         except MigrationConflict:
             compare_restored_catalog(source, restored, product)
             raise
+        if product == "billing":
+            verify_billing_checks(restored, plan, reference, tenants[0])
         require(reads(recovered) == before_read, "Restored native reads changed")
         for args in auth_cases:
             read_workflow(product, recovered, *args, expired=True)
@@ -595,10 +644,14 @@ def exercise(product):
                 require(login.resolve(token) is None, "Local session not revoked")
         other.logout(foreign)
         require(other.resolve(foreign) is None, "Foreign local session not revoked")
-        return dict(product=product, native_migration_version=2, history_events=len(journal),
+        evidence = dict(product=product, native_migration_version=2, history_events=len(journal),
                     unchanged_tables=len(original), fixture_rows=sum(map(len, original.values())),
                     tenants=2, security_modes=2, indexed_queries=len(plan.indexes), concurrent_apply_once=True,
                     rollback_reapply=True, exact_restore=True, runtime_acl_unchanged=True)
+        if product == "billing":
+            evidence.update(reviewed_varchar_checks=2, widened_check_rejected_source_and_restore=True,
+                            invalid_value_rejected_source_and_restore=True)
+        return evidence
 
 
 def main():
