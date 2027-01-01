@@ -336,6 +336,111 @@ void main() {
     expect(writes, hasLength(1));
   });
 
+  testWidgets('Developer requested product receipt is bound to the exact verified subject and route', (tester) async {
+    const tenant = '22345678-1234-4234-9234-123456789abc';
+    const subject = '32345678-1234-4234-9234-123456789abc';
+    const ref = '12345678-1234-4234-9234-123456789abc';
+    const audit = '42345678-1234-4234-9234-123456789abc';
+    const fields = <String, dynamic>{
+      'request_id': ref, 'product': 'email', 'justification': 'Synthetic standalone application',
+    };
+    const receipt = <String, dynamic>{
+      ...fields, 'version': 1, 'tenant_id': tenant, 'owner_user_id': subject,
+      'audit_id': audit, 'status_at_creation': 'pending', 'credential_issued': false,
+    };
+    final requests = <http.Request>[];
+    Map<String, dynamic> reply = receipt;
+    late ProductRead read;
+    late ProductSave save;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/session')) {
+        return http.Response(jsonEncode({
+          'product': 'developer', 'tenant': tenant, 'subject': subject,
+          'permissions': ['developer.request'],
+          'expires_at': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 60,
+        }), 200);
+      }
+      expect(request.headers['Authorization'], 'Bearer test-token');
+      expect(request.followRedirects, isFalse);
+      requests.add(request);
+      return http.Response(jsonEncode(reply), 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProductSessionView(
+      product: 'developer', title: 'Developer', client: client,
+      origin: Uri.parse('https://example.test'),
+      editor: ProductEditor('reviewed-requests', (load, send) {
+        read = load; save = send;
+        return const Text('Local applicant');
+      }, permission: 'developer.request'),
+    ));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(await save(fields), receipt);
+    expect(requests.single.method, 'POST');
+    expect(requests.single.url.path, '/api/v1/developer/tenants/$tenant/reviewed-requests');
+    expect(jsonDecode(requests.single.body), fields);
+    const route = ['reviewed-requests', 'receipt'];
+    const query = {'request_id': ref};
+    expect(await read(route, query), receipt);
+    expect(requests.last.method, 'GET');
+    expect(requests.last.url.path, '/api/v1/developer/tenants/$tenant/reviewed-requests/receipt');
+    expect(requests.last.url.queryParameters, query);
+
+    for (final changed in <Map<String, dynamic>>[
+      {...receipt, 'tenant_id': subject},
+      {...receipt, 'owner_user_id': tenant},
+      {...receipt, 'request_id': audit},
+      {...receipt, 'product': '../email'},
+      {...receipt, 'audit_id': 'invalid'},
+      {...receipt, 'credential_issued': true},
+      {...receipt, 'status_at_creation': 'approved'},
+      {...receipt, 'version': 2},
+      {...receipt, 'items': []},
+      {...receipt}..remove('owner_user_id'),
+    ]) {
+      reply = changed;
+      await expectLater(read(route, query), throwsFormatException);
+      await expectLater(save(fields), throwsFormatException);
+    }
+    // A creation response cannot change the explicitly reviewed resource;
+    // a fresh lookup still validates the exact original subject/reference.
+    reply = {...receipt, 'product': 'billing'};
+    await expectLater(save(fields), throwsFormatException);
+    reply = {...receipt, 'justification': 'Different synthetic text'};
+    await expectLater(save(fields), throwsFormatException);
+    reply = receipt;
+    await expectLater(read(['other', 'receipt'], query), throwsFormatException);
+    await expectLater(read(['reviewed-requests'], query), throwsFormatException);
+    reply = {'product': 'developer', 'tenant_id': tenant};
+    expect(await read(['other', 'receipt'], query), reply);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+    final count = requests.length;
+    await expectLater(read(route, query), throwsFormatException);
+    await expectLater(save(fields), throwsFormatException);
+    expect(requests.length, count);
+  });
+
+  testWidgets('another product cannot reinterpret a reviewed-request response discriminator', (tester) async {
+    late ProductRead read;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/session')) return grant('billing');
+      return http.Response('{"product":"email","tenant_id":"a","owner_user_id":"member"}', 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProductSessionView(
+      product: 'billing', title: 'Billing', client: client,
+      origin: Uri.parse('https://example.test'),
+      workspace: (load) { read = load; return const Text('Workspace'); },
+    ));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    await expectLater(read(['reviewed-requests','receipt'], {'request_id':'fixture'}), throwsFormatException);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('tenant validation covers every row of product lists', (tester) async {
     late ProductRead read;
     var calls = 0;

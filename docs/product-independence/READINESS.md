@@ -1298,3 +1298,52 @@ All sixteen pull-request workflows and twenty [Product architecture jobs](https:
 - [Customer Operations standalone 164691672443](https://github.com/ithute-stak/ithute/actions/runs/53183085957/job/164691672443): actual restricted restored PostgreSQL in both Security modes; exact original request receipt survives legacy priority/status change, separate tenant/actor, permission/license and cross-product denials, incomplete audit quarantine, late rollback and concurrent exact replay. Each accepted creation adds exactly one ticket, internal local notification and audit; no communication dispatched. Compiled Chromium exposed the exact fields and actual generated reference, one committed synthetic 503 and exact read-only 200 receipt, then fresh local login and same receipt. Native/Chrome and unpublished offline install (23 backend cases, zero skipped) passed. All four bundled Roboto fonts loaded on loopback in both browser exercises; no external fallback hosts. Node action/punycode and Starlette TestClient deprecation warnings remain visible, as do unrelated conditional matrix skips. The fourteen initial standalone backend suites reported 456 cases, with 104 explicit environment-dependent skips (Accounting 71, iMail 33). Accounting then ran all 126 actual PostgreSQL cases without skips; the separate mandatory iMail persistence job also passed. Do not count initial skipped cases as passes; retain the individual reports and conditional steps.
 
 Rubric review: Identity C8 7→8, 127→128/160. This is a substantial local product-owned optional binding withdrawal workflow integrated with verified independent local invitation/recovery and session lifecycle, not a broad live-provider workflow; C8=9 and all other Identity criteria remain unearned. Customer C6 and C8 remain at 8 and 127/160: the newly accepted requester creation/receipt is meaningful and complements independently verified claim/decision workflows, but not yet a complete full standalone app or broad interactive customer/staff support lifecycle with replies, profile/onboarding and trial follow-through. Do not count simulated issuer/directory/support as live evidence. Total 1800/2240, +84 over extension baseline, 426 individual points to 159. No product has reached 152 or 159. The Developer applicant package is separately unscored pending its exact full hosted gate.
+
+### Exact 7031b86 Developer compiled receipt regression
+
+[7031b86](https://github.com/ithute-stak/ithute/commit/7031b8676e9e7aaad6444bbaf3980f3d5b70c2b1)
+[Developer standalone job 164701228910](https://github.com/ithute-stak/ithute/actions/runs/53186088467/job/164701228910)
+passed native/Chrome widget suites, analysis, build, offline installation,
+restored representative workloads and the applicant restricted disposable
+PostgreSQL acceptance with Security both disabled and enabled. Actual compiled
+Chromium displayed the exact requested product, reason and generated reference,
+sent the exact reviewed POST (committed synthetic 503), then fetched exact
+receipt GET 200. The subsequent receipt screen did not appear. The rendered
+diagnostics still showed the pending review fields. The shared HTTP exchange
+validated every response's `product` as the issuer, but the Developer v1
+application creation/receipt contract uses that field for the requested
+product (`email` in this fixture), not `developer`. Consequently the actual
+transport rejected the valid receipt before the widget could render it,
+although the isolated widget tests with direct callbacks passed.
+
+The repair retains the established API and exact compiled acceptance. Only
+Developer's two exact POST creation and GET receipt routes interpret that
+field as the requested product. They now require the full original v1 shape,
+verified tenant and subject, exact submitted/recovered reference, pending
+historical state, no credential issuance, and (on a creation reply) the
+reviewed product and reason. All other routes and products retain the original
+transport discriminator, including list and nested item validation. New
+shared session tests exercise the real transport contract with a fixture HTTP
+client, including wrong tenant, subject, reference, version, product syntax,
+audit, state, credential flag, missing/extra fields, changed reviewed values,
+unrelated paths/products and cleared session. No browser assertion, time
+limit, backend permission, approval state, receipt contract or scoring
+criterion was relaxed. Actual compiled Chromium and the complete exact
+hosted regression gate are still required; no new readiness points.
+
+The checked-out synthetic merge revision was
+229e96397c2bb20426aff78f78280334d805eb4a, with exact draft 7031b86 as
+its second parent and identical tree ff9794062a3bab1e08c02381d75a2ca554ad3e28.
+Both the frontend-regression delivery-note step and the Business Documents
+standalone job passed again on that exact draft. Keep the separate Developer
+receipt gate red until the repair is verified.
+
+Terminal exact gate: 15/16 workflows, 19/20 Product architecture jobs;
+Developer standalone alone failed at the compiled applicant receipt step.
+Frontend-regression, both Business Documents checks, iMail persistence and
+all other standalone jobs passed. Conditional inapplicable steps remain
+explicitly skipped; the failed browser case is not counted as a pass.
+Existing deprecation warnings remain. Patch replay and exact source
+verification are available locally; Flutter, Dart and a working Chromium
+binary are unavailable in this execution environment, so the new shared
+Flutter regression and compiled receipt must be proved on hosted CI.

@@ -116,6 +116,7 @@ class _ProductSessionState extends State<ProductSessionView> {
   String? issued;
   String? verifiedToken;
   String? verifiedTenant;
+  String? verifiedSubject;
   Timer? expiry;
 
   @override
@@ -147,7 +148,7 @@ class _ProductSessionState extends State<ProductSessionView> {
     lifecycle = false;
     hasInbox = false;
     challenge = security = false;
-    issued = verifiedToken = verifiedTenant = null;
+    issued = verifiedToken = verifiedTenant = verifiedSubject = null;
     local = sso = false;
     reviewer = account = error = null;
     permissions = const {};
@@ -189,6 +190,7 @@ class _ProductSessionState extends State<ProductSessionView> {
   }) async {
     final token = verifiedToken;
     final tenantId = verifiedTenant;
+    final subjectId = verifiedSubject;
     if (!mounted || generation != scope || token == null || tenantId == null ||
         !RegExp(r'^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$').hasMatch(tenantId) ||
         resource.isEmpty ||
@@ -217,6 +219,39 @@ class _ProductSessionState extends State<ProductSessionView> {
       final body = integerResponse || widget.integerResponses.contains(resource.join('/'))
           ? decodeIntegerObject(source)
           : jsonDecode(source);
+      // Developer's v1 reviewed-application contract uses "product" for the
+      // requested product, NOT the issuer. Only these two exact routes have
+      // that meaning. Bind the complete receipt to the verified subject,
+      // tenant, reference and (on creation) the submitted fields instead.
+      // Every other response retains the original product discriminator.
+      final applicationCreation = widget.product == 'developer' &&
+          method == 'POST' && resource.join('/') == 'reviewed-requests';
+      final applicationLookup = widget.product == 'developer' &&
+          method == 'GET' && resource.join('/') == 'reviewed-requests/receipt';
+      if (applicationCreation || applicationLookup) {
+        const keys = {'version', 'request_id', 'tenant_id', 'owner_user_id',
+          'product', 'justification', 'status_at_creation', 'credential_issued', 'audit_id'};
+        final reference = applicationCreation ? fields?['request_id'] : query['request_id'];
+        final uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
+        final uuid4 = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+        if (body is! Map<String, dynamic> ||
+            body.length != keys.length || !keys.every(body.containsKey) ||
+            subjectId == null || body['tenant_id'] != tenantId ||
+            body['owner_user_id'] != subjectId ||
+            reference is! String || !uuid4.hasMatch(reference) ||
+            body['request_id'] != reference ||
+            body['version'] != 1 || body['status_at_creation'] != 'pending' ||
+            body['credential_issued'] != false ||
+            body['audit_id'] is! String || !uuid.hasMatch(body['audit_id'] as String) ||
+            body['product'] is! String ||
+            !RegExp(r'^[a-z][a-z0-9_.:-]{0,99}$').hasMatch(body['product'] as String) ||
+            body['justification'] is! String ||
+            (applicationCreation && (body['product'] != fields?['product'] ||
+                body['justification'] != fields?['justification']))) {
+          throw const FormatException();
+        }
+        return body;
+      }
       void validate(Map<String, dynamic> item) {
         if ((item.containsKey('tenant') && item['tenant'] != tenantId) ||
             (item.containsKey('tenant_id') && item['tenant_id'] != tenantId) ||
@@ -434,6 +469,7 @@ class _ProductSessionState extends State<ProductSessionView> {
         if (hasInbox || reviewer != null || widget.overview != null || widget.workspace != null || widget.editor != null || widget.additionalEditors.isNotEmpty || (showSessions && issued != null)) {
           verifiedToken = token;
           verifiedTenant = tenant;
+          verifiedSubject = subject;
         }
         account = '$subject · $tenant';
         busy = false;
