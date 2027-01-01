@@ -75,3 +75,34 @@ See [the Phase 71 instructions](../../docs/product-independence/PHASE_71_SEEDS.m
 The default local file editor still works offline. To compose a separate authenticated private workspace, an operator must explicitly configure the existing product-local login, trusted tenant/subject owner directory, encrypted version store and optional product licence, then enable `standalone_documents=True` when creating the Office API. This does not enable cloud storage in any current deployment. The UI offers “Sign in to private Office” alongside local editing. Successful product-local sign-in reveals the appropriate owner-bound library, Word, Excel and PowerPoint editors, and version history. Saving to cloud is opt-in; after the first save the existing bounded version-retention and autosave behaviour applies. If a write reply is unavailable, explicitly check the stored version; the UI never repeats that uncertain write and will not confirm a nonmatching revision. Later edits remain a separate draft. Download a local copy or finish saving before signing out. A fresh session discards decrypted workspace state. Permanent cloud deletion remains a separate existing hosted operation, not part of the standalone surface.
 
 Use the restricted disposable [restore and compiled-browser gate](../../docs/product-independence/ISOLATED_OPERATIONS.md#private-office-standalone-ownership-and-exact-version-recovery). Historical owner authority, independent key custody and real operator review remain separate evidence; do not point this rehearsal at existing stores.
+
+### Opt-in local Office owner binding and complete disposable recovery
+
+The standalone deployment may provision a versioned, product-owned directory in
+its **dedicated Office product-login PostgreSQL database**, separate from encrypted
+document versions. Explicitly call `initialize_owner_directory(engine)` once on
+an independently reviewed empty ownership schema, and use
+`stage_reviewed_bindings(connection, records, apply=False)` inside an explicit
+transaction for a preview. Only after independently verifying original account
+IDs, tenant/subject identity, address and encrypted owner scope may the
+provisioner request `apply=True` in its own transaction. Conflicts fail the
+entire batch; exact replay does not overwrite. Neither application startup nor
+login creates a binding. No password or token is accepted by the import. Do not
+derive owner scopes from email or grant access from a matching address.
+
+Supply `OwnerDirectory(read_only_engine).resolve` as the optional `owner`
+resolver to `create_app`; run `ready()` before handing the runtime an approved
+restored directory. Restrict that role to schema usage and SELECT, and keep
+local login and encrypted version storage separately scoped. A directory outage
+returns a sanitized unavailable response; missing or unauthorized bindings deny
+access. The existing injected owner resolver and routes remain compatible.
+
+The acceptance exercise `python -m scripts.independence.office_composite_restore`
+creates its own disposable PostgreSQL cluster and loopback API. It covers
+security off/on, explicit synthetic owner mappings, separate database restores,
+encrypted history, incomplete archives, read-only directory permissions, exact
+receipts, tenant/owner/license rejection, rollback and one-winner contention.
+It is not production migration, key-custody approval, historic mapping authority
+or user acceptance. No live service, production data or real credential is
+required. Keep external access and production recovery disabled until approved
+evidence is available.

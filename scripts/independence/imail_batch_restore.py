@@ -34,6 +34,8 @@ from ithute_imail.workers.recovery import (
 )
 from .rehearse import disposable
 from .imail_queue_delta import exact_queue_delta
+from .imail_complete_inventory import populate, restricted_reader, verify
+from .workload_archive import validate_partial_snapshot
 from .reviewed_workload import metrics, process_peak_rss_mib, PROCESS_RSS_LIMIT_MIB
 
 JOBS_PER_OWNER = 24
@@ -94,10 +96,6 @@ def fixture(prior, authority):
                 db.add(m.MailboxRule(mailbox_id=box, name="Retained offline rule",
                                      enabled=False, run_count=lane+position+7))
                 db.execute(m.series.insert().values(mailbox_id=box, series="TEST", number=23+lane+position))
-                db.execute(m.documents.insert().values(
-                    id=uuid4(), mailbox_id=box, category="document", revision=1,
-                    updated=STAMP, caption="Retained synthetic archive", payload=f"Archive {lane}/{position}",
-                ))
                 db.flush()
                 for index in range(JOBS_PER_OWNER):
                     job = uuid4()
@@ -417,21 +415,36 @@ def run():
     authority = Authority(lambda v: codec.encrypt(v.encode()).decode(),
                           lambda v: codec.decrypt(v.encode()).decode())
     with disposable() as (fresh, _):
-        prior, newer, forward, reverse = [fresh(name) for name in (
-            "imail_prior_tmp", "imail_newer_tmp", "imail_forward_tmp", "imail_reverse_tmp"
+        prior, newer, forward, reverse, partial = [fresh(name) for name in (
+            "imail_prior_tmp", "imail_newer_tmp", "imail_forward_tmp", "imail_reverse_tmp", "imail_partial_tmp"
         )]
-        engines = [prior, newer, forward, reverse]
+        engines = [prior, newer, forward, reverse, partial]
         try:
             for engine in engines:
                 migrate(url(engine))
             reviews, receipts, contents = fixture(prior, authority)
+            inventory = populate(prior, reviews, codec, STAMP)
+            verify(prior, inventory, codec)
             baseline = snapshot(prior)
-            for engine in (newer, forward, reverse):
+            assert all(baseline[t.name] for t in m.metadata.sorted_tables)
+            for engine in (newer, forward, reverse, partial):
                 counts = copy_snapshot(url(prior), url(engine))
                 assert counts["scheduled_mail"] == 4 * JOBS_PER_OWNER
                 assert counts["mailboxes"] == counts["connected_mail_accounts"] == 4
-                assert counts["imail_archive"] == counts["imail_series"] == counts["mailbox_rules"] == 4
+                assert set(counts) == {t.name for t in m.metadata.sorted_tables}
+                assert all(number > 0 for number in counts.values())
+                assert counts["imail_archive"] == counts["imail_series"] == 12
+                assert counts["mailbox_rules"] == counts["mail_snoozes"] == 8
+                assert counts["imail_accounting"] == 8
+                assert counts["imail_receivables"] == counts["imail_reviews"] == counts["imail_ipay_jobs"] == 4
                 assert snapshot(engine) == baseline
+            # Quarantine a new deliberately incomplete synthetic copy before
+            # any runtime role can connect. The original source stays intact.
+            with partial.begin() as db:
+                db.execute(m.MailSnooze.__table__.delete())
+                db.exec_driver_sql("REVOKE CONNECT ON DATABASE imail_partial_tmp FROM PUBLIC")
+            validate_partial_snapshot(baseline, snapshot(partial), "mail_snoozes")
+            assert snapshot(prior) == baseline
             with Session(newer) as db, db.begin():
                 for group in receipts.values():
                     for item in group:
@@ -442,15 +455,28 @@ def run():
             # Synthetic source/outcome fixtures stay in the disposable
             # cluster and no worker or transport adapter is constructed.
             secret = token_hex(32)
+            read_secret = token_hex(32)
             with prior.begin() as db:
                 db.exec_driver_sql(f"CREATE ROLE queue_fixture_operator LOGIN PASSWORD '{secret}'")
+                db.exec_driver_sql(f"CREATE ROLE imail_inventory_fixture LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '{read_secret}'")
+                db.exec_driver_sql("REVOKE CONNECT ON DATABASE imail_prior_tmp, imail_newer_tmp, imail_forward_tmp, imail_reverse_tmp FROM PUBLIC")
+                db.exec_driver_sql("GRANT CONNECT ON DATABASE imail_newer_tmp, imail_forward_tmp, imail_reverse_tmp TO queue_fixture_operator")
+                db.exec_driver_sql("GRANT CONNECT ON DATABASE imail_forward_tmp, imail_reverse_tmp TO imail_inventory_fixture")
             source_actor = role_engine(newer, secret, target=False)
             engines.append(source_actor)
             for order, store in enumerate((forward, reverse)):
                 actor = role_engine(store, secret, target=True)
                 engines.append(actor)
+                reader = restricted_reader(store, read_secret)
+                engines.append(reader)
+                verify(reader, inventory, codec)
+                assert snapshot(store) == baseline
                 acceptance(prior, newer, store, source_actor, actor, reviews, receipts,
                            contents, authority, reverse=bool(order))
+                after = snapshot(store)
+                verify(reader, inventory, codec)
+                assert snapshot(store) == after
+                print(f"Complete modeled iMail SQL inventory and restricted owner recovery passed: tables={len(m.metadata.tables)}; mailboxes=4; order={'reverse' if order else 'forward'}; inactive checkout only; no dispatch or provider action", flush=True)
             assert snapshot(prior) == baseline
         finally:
             for engine in reversed(engines):

@@ -185,6 +185,13 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[sso,security]"
           python -m scripts.independence.office_sso_browser
+      - name: Verify complete Office product-owned directory and encrypted restore with isolated local login
+        if: matrix.product == 'office'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
+          python -m scripts.independence.office_composite_restore
       - name: Verify reviewed Hosting project status with restricted restored tables
         if: matrix.product == 'hosting'
         timeout-minutes: 10

@@ -498,3 +498,26 @@ All 16 new actual workload modes covered 1024 prior records, two writers and two
 - mail_operations C12 8→9 earned (125→126). Job 164520387843 passed both complete composite service/auth store exercises, withheld pending-sync archive rejection, all populated service tables, restricted service and login credentials, fresh local sign-in, exact after-state and source comparison, late audit rollback, two committed unavailable replies per mode and one-winner same-tenant quota contention. Active sessions/flows are deliberately absent from archived state, security factors are simulated in-memory, no raw credentials exported. The local criterion definition for complete disposable store is covered; trusted historical source mappings, real transport/no actual communications, operator/provider and production-scale recovery remain external. C8 remains 7; no production migration, no actual provider acceptance claimed.
 
 For the next batch, actual Identity account lifecycle workloads and Security role-review/receipt workloads are staged with two additive standalone steps, eight new pure tests, and full 131-case discovery passed locally. These are not new earned points: the actual hosted restricted SQL/loopback workloads and complete successor gate have not yet run. Preserve all existing checks and the original 152 and 159 thresholds.
+
+### Complete Office/iMail composite recovery acceptance candidate
+
+Add an opt-in reviewed, versioned local Office directory and complete disposable
+two-store recovery through the actual standalone application in security-off
+and security-on configurations, with separately restricted login, directory
+and version roles. Extend the existing iMail batch restore using every modeled
+SQL table, exact scope/content and separate restricted inventory reads before
+and after queue reconciliation; reject an incomplete disposable inventory.
+Existing browser, standalone, receipt, queue and persistence checks remain.
+Candidate evidence is pending exact hosted PostgreSQL and complete regression
+results; no C8/C12 (or other) score change is earned by writing the candidate.
+Previously approved historical mappings, real provider/operator acceptance,
+release review and production-equivalent key custody remain unverified.
+
+### Exact 7a0c525 representative Identity and Security workload acceptance
+
+At [7a0c525](https://github.com/ithute-stak/ithute/commit/7a0c525a3d31f07c864a93996ecf070716cc3af7), all sixteen pull-request workflows and all twenty [architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53134764797) passed. The tested pull-request merge checkout a0f35829d36448442f63382a5cb665fd2c65a7d8 has identical tree 21ee32a98e9de481ba48b06709826c6b813ee5dd and includes the exact draft head as second parent. The compiled frontend and persistence regressions remain successful.
+
+- identity C13 6→7 (125→126): [standalone 164539660963](https://github.com/ithute-stak/ithute/actions/runs/53134764797/job/164539660963) tested 512 historical accounts and eight historical tickets per tenant, two tenants, two writers and two readers across four ordered/security modes; 96 invitations, 96 recoveries, 192 checked writes, 1536 concurrent reads, eight committed unavailable replies reconciled without duplicate writes. Worst per-mode write p95/max 331.48/338.77 ms, read p95/max 50.66/60.73 ms, peak Python RSS 383.75 MiB.
+- security C13 6→7 (126→127): [standalone 164539660929](https://github.com/ithute-stak/ithute/actions/runs/53134764797/job/164539660929) tested 512 requests per tenant, two tenants and two orders with Security enabled; unsecured controls explicitly fail closed, rather than simulating successful policy mutation without Security. 48 approvals, 48 rejections, 24 grants, 24 withdrawals, 96 checked writes and 768 concurrent reads, four committed unavailable replies reconciled. Worst per-mode write p95/max 102.56/105.12 ms, read p95/max 63.85/110.91 ms, peak Python RSS 249.03 MiB.
+
+The six modes used actual isolated restored PostgreSQL/loopback operator requests, with incomplete-archive rejection and exact reconciliation, zero unexpected errors, all samples within two seconds and under the 512 MiB process bound. This evidence closes only the next representative local workload step of C13 for these two products; production capacity, hardware/operator acceptance and independently reviewed historical mappings remain unverified. No live action or production migration. 1785/2240 points, 441 points short across individual targets; no product at 152 or 159. No other criterion or threshold changes. The complete Office and iMail composite recovery candidate is not yet awarded points.

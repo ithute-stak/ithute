@@ -551,3 +551,21 @@ See [Office storage](../office/README.md) for provisioning.
 The workflow runs `python -m scripts.regression.imail_business` on empty
 loopback databases named `business_tmp` and `office_tmp`, disposable Redis
 and a local Java worker. SMTP, IMAP and provider discovery are simulated.
+
+### Complete modeled SQL inventory in the disposable queue recovery exercise
+
+`python -m scripts.independence.imail_batch_restore` includes a full synthetic
+modeled SQL inventory with four mailboxes: connected and hosted snoozes,
+disabled rules, unverified read-receipt evidence, local relationship/migration
+history, encrypted business documents, review assignments, reference counters,
+receivables, account corrections and a dormant local checkout record without
+settlement. It compares every populated table and explicit owner-bound reads
+before and after existing approved queue reconciliation in both orders. A
+separately restricted inventory reader cannot alter queues, archives or ledgers;
+the intentionally incomplete copy is unavailable to runtime roles. Preserve
+the existing content, attachment and exact queue outcome checks.
+
+No transport, payment or provider adapter is constructed. This is not evidence
+of external mailbox history, provider delivery or real commercial acceptance;
+independent source authority, key custody and external acceptance remain
+separate prerequisites.

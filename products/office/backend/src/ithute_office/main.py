@@ -25,7 +25,13 @@ def create_app(*, login=None, cloud=None, owner=None, standalone_documents=False
             if licenses is not None and not licenses.permits(grant.tenant, "office.documents"):
                 raise HTTPException(403, "Feature unavailable",
                                     headers={"Cache-Control": "no-store"})
-            binding = owner(grant.tenant, grant.subject)
+            from .cloud.ownership import OwnerDirectoryUnavailable
+
+            try:
+                binding = owner(grant.tenant, grant.subject)
+            except OwnerDirectoryUnavailable:
+                raise HTTPException(503, "Office owner directory unavailable",
+                                    headers={"Cache-Control": "no-store"}) from None
             if not binding or not all(binding):
                 raise HTTPException(403, "Document owner unavailable")
             return binding

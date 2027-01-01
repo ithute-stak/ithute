@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from ithute_office import create_app
-from ithute_office.cloud import VersionStore, endpoints, register_versions
+from ithute_office.cloud import (OwnerDirectoryUnavailable, VersionStore, endpoints,
+                                 register_versions)
 
 
 class StandaloneDocuments(TestCase):
@@ -111,3 +112,29 @@ class StandaloneDocuments(TestCase):
         self.bindings.clear()
         self.assertEqual(self.client.post(self.path, json=self.entry()).status_code, 403)
         self.assertEqual(self.rows(), original)
+
+    def test_directory_outage_fails_closed_and_can_recover(self):
+        def lookup(tenant, subject):
+            if unavailable:
+                raise OwnerDirectoryUnavailable("sensitive synthetic detail")
+            return self.owner(tenant, subject)
+
+        unavailable = True
+        app = create_app(login=self.login, cloud=self.cloud, owner=lookup,
+                         standalone_documents=True)
+        with TestClient(app) as client:
+            before = self.rows()
+            for request in (
+                lambda: client.get(self.path, params={"action": "list", "kind": "docx"}),
+                lambda: client.post(self.path, json=self.entry()),
+                lambda: client.post("/api/v1/office/documents/list", json={
+                    "address": "fixture@example.invalid", "kind": "docx"}),
+            ):
+                response = request()
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(response.json(), {"detail": "Office owner directory unavailable"})
+                self.assertEqual(self.rows(), before)
+            unavailable = False
+            self.assertEqual(client.post(self.path, json=self.entry()).status_code, 200)
+            self.assertEqual(len(self.rows()), 1)
