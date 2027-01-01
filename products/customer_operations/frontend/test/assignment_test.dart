@@ -179,7 +179,15 @@ void main() {
     await press(tester, 'Check recorded assignment');
     expect(find.text('Recorded support assignment'), findsOneWidget);
     expect(find.text('Priority urgent · reviewed revision 7 · 3 messages'), findsOneWidget);
-    expect(find.text('Assignment reference ${receipt["audit_id"]}'), findsOneWidget);
+    final referenceLabel = 'Assignment reference ${receipt["audit_id"]}';
+    expect(find.text(referenceLabel), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(referenceLabel), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
     expect(find.text('Assign to me'), findsNothing);
     expect(writes, 1);
     expect(reads, [['ticket-assignment'], ['ticket-assignment', 'receipt'], ['ticket-assignment', 'receipt']]);

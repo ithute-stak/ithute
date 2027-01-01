@@ -189,7 +189,15 @@ class _TicketAssignmentState extends State<TicketAssignment> {
             style: Theme.of(context).textTheme.titleMedium)),
         Text('Ticket ${recorded!["ticket_number"]}'),
         Text('Priority ${recorded!["priority"]} · reviewed revision ${recorded!["revision"]} · ${recorded!["messages"]} messages'),
-        SelectableText('Assignment reference ${recorded!["audit_id"]}'),
+        // SelectableText alone can expose an editable value without a static
+        // accessible name in compiled Flutter. Preserve visual selection,
+        // and announce the exact immutable reference as one semantic label.
+        Semantics(
+          container: true,
+          excludeSemantics: true,
+          label: 'Assignment reference ${recorded!["audit_id"]}',
+          child: SelectableText('Assignment reference ${recorded!["audit_id"]}'),
+        ),
         const Text('Recorded claim, not confirmation of current staff-directory authority.'),
       ],
       if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
