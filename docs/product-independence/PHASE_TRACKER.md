@@ -1689,3 +1689,46 @@ At [7a0c525](https://github.com/ithute-stak/ithute/commit/7a0c525a3d31f07c864a93
 - security C13 6→7 (126→127): [standalone 164539660929](https://github.com/ithute-stak/ithute/actions/runs/53134764797/job/164539660929) tested 512 requests per tenant, two tenants and two orders with Security enabled; unsecured controls explicitly fail closed, rather than simulating successful policy mutation without Security. 48 approvals, 48 rejections, 24 grants, 24 withdrawals, 96 checked writes and 768 concurrent reads, four committed unavailable replies reconciled. Worst per-mode write p95/max 102.56/105.12 ms, read p95/max 63.85/110.91 ms, peak Python RSS 249.03 MiB.
 
 The six modes used actual isolated restored PostgreSQL/loopback operator requests, with incomplete-archive rejection and exact reconciliation, zero unexpected errors, all samples within two seconds and under the 512 MiB process bound. This evidence closes only the next representative local workload step of C13 for these two products; production capacity, hardware/operator acceptance and independently reviewed historical mappings remain unverified. No live action or production migration. 1785/2240 points, 441 points short across individual targets; no product at 152 or 159. No other criterion or threshold changes. The complete Office and iMail composite recovery candidate is not yet awarded points.
+
+### Criterion closure — composite Billing and Hardware recovery candidate
+
+- Expanded the verified restored local workload to capture and reconcile the
+  complete modeled standalone Billing and Hardware service schemas, plus
+  independent product-login and optional Security stores; earlier review,
+  denial, concurrency, replay, lost-reply and timing assertions retained.
+- Adds a real synthetic prior plan-draft workflow and post-restore owner-scoped
+  status, restored Hardware reading/incident detail, incomplete login
+  quarantine, separately restricted runtime, fresh local credentials, actual
+  independent synthetic role decisions, factor replay / provider absence,
+  exact audit and policy comparison and explicit logout. No auto-seeding or
+  production data/actions. Temporary fixture archives only.
+- Local dependency-light reconciliation tests (7) and full discovery (138)
+  passed; compile validation passed. Actual SQLAlchemy/PostgreSQL runs cannot
+  execute here because SQLAlchemy, psycopg and PostgreSQL are unavailable;
+  hosted exact standalone gates and full 16 workflow / 20 architecture-job
+  regression required. No points assigned before actual evidence.
+
+### Criterion closure — complete Hosting/Domains composite recovery candidate
+
+- Reused the independently restricted login recovery fixture; all five
+  Hosting and eight Domains modeled service tables now populated and compared.
+  Previously measured write sets, timing/error bounds, security modes and
+  both orders retained. Hosting reopens prior synthetic reservation and usage,
+  verifies encrypted generated credential bytes from the restored fixture
+  without an external provider, and Domains reopens actual synthetic
+  draft-zone, reviewed local-undispatched order and pending certificate receipt
+  plus exact retained verification history.
+- Scope, licence, logout, missing-factor, prior-token rejection, independent
+  policy history, incomplete database quarantine and no provider/write-side
+  effects remain hard assertions. No points assigned until full hosted
+  standalone and exact full regression evidence. No real DNS, provisioning,
+  purchases, release or production access.
+
+### Exact 9e228b2 complete disposable Office/iMail recovery review
+
+At [9e228b2](https://github.com/ithute-stak/ithute/commit/9e228b26bef8034f90c8361462d4a02faa695a44) all sixteen pull-request workflows and all twenty [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53140615651) passed. Tested merge checkout 1126bec13bf022e2a6020f8f187fec0b7c90be4b includes the exact draft as its second parent and has identical tree 3174360b070bc3b308a916e8238f6f79d7b23786.
+
+- Office C12 8→9 (131→132): [standalone 164557859568](https://github.com/ithute-stak/ithute/actions/runs/53140615651/job/164557859568) completed both actual restored modes, with separate product-login and encrypted document stores, two owners, six documents in three formats, 30 retained revisions, two committed unavailable replies and two conflicting races per mode. The new explicit owner directory and separate restricted roles, scoped identity/owner and exact stored bytes, encrypted content and login stores, failed/incomplete recovery, rollback, fresh local authentication and sign-out matched the reviewed rubric. Earlier browser and encrypted receipt acceptance retained. Source unchanged; independently approved historical delegation and real key custody are not established.
+- iMail C12 8→9 (133→134): [persistence 164557859377](https://github.com/ithute-stak/ithute/actions/runs/53140615651/job/164557859377) exercised all 15 populated modeled SQL tables and four mailboxes, 96 scheduled jobs per order, 48 approved reconciliations/replays and 48 unchanged unapproved jobs in each of forward and reverse. Full-store reconciliation, distinct restricted inventory and queue roles, exact owner/content and attachment reopening and incomplete snooze-copy quarantine, atomic rollback and zero dispatch attempts passed. Both orders retained prior Maildir/content/queue evidence. Authoritative real recipient/provider outcomes, custody and historical account mapping remain unavailable.
+
+These are complete synthetic modeled recovery rehearsals, not production data migration or real-volume recovery. The rubric gives C12 9 for full synthetic table recovery; remaining external evidence is not silently awarded. Both Business Documents original red checks remain green on this exact revision. No other criterion, weight or threshold changed. The aggregate is 1787/2240 and the individual shortfalls total 439 points; all fourteen remain below 152 and 159. The staged next composite products have no points pre-awarded.

@@ -24,7 +24,7 @@ from .billing_catalog_delta import validate_delta
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 from .reviewed_workload import ROUNDS, evidence, measure_batches, reader_indices
-from .workload_fixture_login import FixtureLogin
+from .composite_fixture_login import CompositeFixtureLogin
 from .workload_archive import rehearse_partial
 
 SIZE = 512
@@ -54,6 +54,7 @@ def billing_seed(engine, tenants, writers, reviewers):
 
     m.initialize(engine)
     m.provision_catalog_proposals(engine)
+    m.provision_drafts(engine)
     history = [[], []]
     planned = [[], []]
     with sessionmaker(engine)() as db:
@@ -162,10 +163,16 @@ def run(product, *, secured, reverse):
         for engine in (source, restored, auth, cross):
             stack.callback(engine.dispose)
         tenants, writers, reviewers = [[uuid4(), uuid4()] for _ in range(3)]
-        fixture_login = FixtureLogin(product, auth, secured=secured)
+        fixture_login = CompositeFixtureLogin(product, auth, secured=secured)
         login = fixture_login.login
         writer_tokens = [fixture_login.provision_and_sign_in(org, actor, "writer", grants)
                          for org, actor in zip(tenants, writers)]
+        if secured:
+            # Distinct synthetic policy actors represent historical approval
+            # authority without expanding any business operator's direct grants.
+            for org in tenants:
+                fixture_login.provision_and_sign_in(org, uuid4(), "policy-maker", ["guard.request"])
+                fixture_login.provision_and_sign_in(org, uuid4(), "policy-approver", ["guard.review"])
         reviewer_tokens = [fixture_login.provision_and_sign_in(org, actor, "reviewer", reader_grants)
                            for org, actor in zip(tenants, reviewers)]
         limited = fixture_login.provision_and_sign_in(tenants[0], uuid4(), "limited", limited_grants)
@@ -176,9 +183,11 @@ def run(product, *, secured, reverse):
         cross_token = other.local(str(tenants[0]), "foreign-product", password)["token"]
 
         def logout():
-            for token in [*writer_tokens, *reviewer_tokens, limited]:
-                login.logout(token)
-                assert login.resolve(token) is None
+            # Includes the distinct historical policy actors, including any
+            # fresh tokens issued before an assertion interrupted recovery.
+            for actor in fixture_login.actors:
+                fixture_login.login.logout(actor.token)
+                assert fixture_login.login.resolve(actor.token) is None
             other.logout(cross_token)
             assert other.resolve(cross_token) is None
         stack.callback(logout)
@@ -206,10 +215,18 @@ def run(product, *, secured, reverse):
                     {"schema_version": 1, "thermal": {"zones_seen": 1, "max_celsius": 91},
                      "memory": {"total_kb": 100, "available_kb": 40}})
 
-        def app(db, *, licensed=True, collect=False, lose_first=False):
+        def app(db, *, licensed=True, collect=False, lose_first=False, source_meter=False):
             if product == "billing":
-                instance = create_app(verify=login, sessions=sessionmaker(db), meter=prohibit,
-                                      catalog_proposals=True)
+                from ithute_billing.usage import Usage
+
+                def meter(tenant):
+                    assert source_meter and tenant in tenants
+                    return Usage(tenant=tenant, mailboxes=2, domains=1, allocated_storage_bytes=256,
+                        api_keys=0, hosted_projects=0, hosting_storage_bytes=0, hosting_database_count=0,
+                        hosting_database_storage_bytes=0, hosting_source_storage_bytes=0)
+
+                instance = create_app(verify=login, sessions=sessionmaker(db),
+                    meter=meter if source_meter else prohibit, plan_drafts=True, catalog_proposals=True)
             else:
                 instance = create_app(verify=login, service=Hardware(sessionmaker(db), lookup,
                                       source_reading if collect else prohibit))
@@ -244,7 +261,25 @@ def run(product, *, secured, reverse):
                 k: record[k] for k in ("server_id", "tag")}
             return checked(c.get(path(lane)+"/receipt", params=query), status)
 
-        if product == "hardware":
+        prior_aux = []
+        if product == "billing":
+            # Save the additional modeled plan-draft history through the actual
+            # source API using only the explicit synthetic meter above.
+            with _loopback(app(source, source_meter=True)) as origin:
+                for lane in range(2):
+                    base = root(lane)+"/plan-draft"
+                    with Client(base_url=origin, trust_env=False, headers={
+                        "Authorization": "Bearer "+writer_tokens[lane]}, timeout=10) as prior:
+                        review = checked(prior.get(base))
+                        assert review["revision"] == 0 and review["meter_available"] is True
+                        option = next(row for row in review["items"] if row["code"] == "fixture")
+                        receipt = checked(prior.post(base, json={"revision": 0,
+                            "plan_id": option["plan_id"], "review": option["review"]}))
+                        assert receipt == {"product": product, "tenant_id": str(tenants[lane]),
+                            "revision": 1, "plan_id": option["plan_id"], "review": option["review"]}
+                        assert checked(prior.get(base+"/status")) == receipt
+                        prior_aux.append(receipt)
+        else:
             # These are actual source service readings/incidents from synthetic
             # adapters rather than asserting against empty historical tables.
             with _loopback(app(source, collect=True)) as origin:
@@ -256,19 +291,39 @@ def run(product, *, secured, reverse):
                         detail = checked(prior.get(item))
                         assert len(detail["readings"]) == len(detail["incidents"]) == 1
                         assert get_receipt(prior, lane, history[lane][0]) == history[lane][0]
+                        prior_aux.append(detail)
 
         before = snapshot(source)
+        actual_tables = {name for schema, name in before if schema == product}
+        expected_tables = ({"billing_plans", "tenant_subscriptions", "usage_snapshots",
+            "billing_invoices", "billing_payment_events", "plan_draft_history_v1",
+            "catalog_proposals_v1", "catalog_proposal_decisions_v1"} if product == "billing" else
+            {"accounts", "equipment", "readings", "incidents", "audit"})
+        assert actual_tables == expected_tables
+        assert all(before[product, name] for name in expected_tables)
         assert len(before[product, table]) == SIZE*2
         assert before[product, omission]
         partial = rehearse_partial(fresh, pg, source, prefix, product, omission, before)
         pg("pg_dump", "-Fc", "--schema="+product, "-f", "reviewed-workload.dump", prefix+"_source")
         pg("pg_restore", "-e", "-1", "-d", restore_db, "reviewed-workload.dump")
         assert snapshot(restored) == before
+        # No source identity connection is used by the restored service.
+        # Independently restore its full login/Security store and obtain fresh
+        # scoped credentials. Quarantine either incomplete store before runtime.
+        old_writer = writer_tokens[0]
+        login, renewed, auth_databases = fixture_login.recover(fresh, pg, stack, service_partial=partial)
+        writer_tokens = [renewed[token] for token in writer_tokens]
+        reviewer_tokens = [renewed[token] for token in reviewer_tokens]
+        limited = renewed[limited]
         with restored.begin() as db:
             db.exec_driver_sql("REVOKE CONNECT ON DATABASE "+cross_name+" FROM PUBLIC")
         runtime = stack.enter_context(restricted(restored))
         with runtime.connect() as db:
-            for name in (cross_name, partial):
+            if product == "billing":
+                # New draft history remains read-only for this catalog runtime.
+                for op in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                    assert not db.scalar(text("SELECT has_table_privilege(current_user,'billing.plan_draft_history_v1',:op)"), {"op": op})
+            for name in (cross_name, partial, *auth_databases):
                 assert db.scalar(text("SELECT has_database_privilege(current_user,:db,'CONNECT')"),
                     {"db": name}) is False
         with _loopback(app(runtime, licensed=False)) as expired_origin:
@@ -281,6 +336,7 @@ def run(product, *, secured, reverse):
         anon, foreign_product, readonly = [client(origin, token) for token in (None, cross_token, limited)]
         # Denial paths target genuine reviewed and historical values.
         get_receipt(anon, 0, history[0][0], 401)
+        get_receipt(client(origin, old_writer), 0, history[0][0], 401)
         get_receipt(foreign_product, 0, history[0][0], 401)
         get_receipt(makers[1], 0, history[0][0], 403)
         get_receipt(makers[1], 1, history[0][0], 404)
@@ -289,6 +345,20 @@ def run(product, *, secured, reverse):
         else:
             # Historical Hardware receipt is bound to the exact operator.
             get_receipt(makers[0], 0, history[0][0], 404)
+        # Reopen each ancillary history via its actual scoped API, not just
+        # compare table bytes. Billing's restored draft status must need no meter.
+        for lane in range(2):
+            if product == "billing":
+                path_aux = root(lane)+"/plan-draft/status"
+                assert checked(makers[lane].get(path_aux)) == prior_aux[lane]
+                checked(deciders[lane].get(path_aux), 409)
+                checked(makers[1-lane].get(path_aux), 403)
+            else:
+                path_aux = root(lane)+"/equipment/"+history[lane][0]["equipment_id"]
+                assert checked(deciders[lane].get(path_aux)) == prior_aux[lane]
+                checked(deciders[1-lane].get(path_aux), 403)
+        assert snapshot(restored) == before
+
         def preview(lane, index):
             data, expected = planned[lane][index]
             suffix = "/preview" if product == "billing" else ""
@@ -382,11 +452,19 @@ def run(product, *, secured, reverse):
             checked(makers[0].get(path(0), params=data), 503)
             get_receipt(deciders[0], 0, reviewed, 404)
         assert snapshot(restored) == after and snapshot(source) == before
+        auth_events = fixture_login.retire()
+        get_receipt(makers[0], 0, history[0][0], 401)
+        assert snapshot(restored) == after
         result = evidence(writes, reads, reverse=reverse, secured=secured)
         result.update(product=product, prior_rows=2*SIZE, complete_restore=True,
                       incomplete_restore_quarantined=True, unchanged_source=True,
                       zero_extra_replay_writes=True, full_table_reconciliation=True,
-                      committed_lost_replies=len(lost_responses), external_actions=0)
+                      committed_lost_replies=len(lost_responses), external_actions=0,
+                      complete_auth_restore=True, incomplete_auth_quarantined=True,
+                      retired_source_sessions=True, auth_source_unchanged=True,
+                      restored_actor_count=len(fixture_login.actors),
+                      reconciled_security_events=auth_events, service_tables=len(expected_tables),
+                      ancillary_history_receipts=len(prior_aux))
         print(json.dumps(result, sort_keys=True), flush=True)
         assert result["within_bounds"], "Reviewed local workload exceeded bounded thresholds"
 

@@ -1345,3 +1345,58 @@ Reproduce with standalone source-free backend tests, all native and Chrome Flutt
 Both prepared packages are reconciled against the exact Operations accessible-notice correction d388d676473f6ed9bbd08576109ad48443e106c4. Two product-specific standalone acceptance steps only; no changed triggers, job names, prior steps or permissions. Hosting review now binds the actual optional domain UUID as well as hostname and existing project ownership/revision; it exposes all reviewed metadata, limits, time, audit count and exact reference as individually accessible labels, and the compiled/narrow tests require those actual values before submission and on readback. Domains exact delta checks the verified source claim itself, ownership timestamp, zone revision, scope, strict multisets, required tables and duplicate/changed rows; hosted entry point now runs the security-enabled native HTTP exercise before the separate compiled local-sign-in exercise. Both panels also expose individually named live recovery notices and receipt headings, with exact narrow widget assertions and explicit semantics disposal. No new data sources or provider calls.
 
 Local isolated Pydantic contract tests (3), pure Hosting delta (3), Domains delta (4) and exact browser reference matcher (3) pass. Standard backend test discovery cannot import the full package in this worker (shared backend dependencies unavailable); pure contracts were deliberately loaded in isolation. Full backend discovery is still required in CI. All Python syntax, YAML additive-equality, exact blob/patch and 224-cell register checks are required. These are not native Flutter, Chromium, PostgreSQL or live acceptance; those hosted checks remain required before any score change. The two packages themselves earn no points pending their own exact proof; see the current reviewed matrix for the independently earned parent scores.
+
+### Complete Billing and Hardware product-store and login-store recovery
+
+In a clean disposable CI environment with the installed standalone product and
+shared Security dependency, execute
+`python -m scripts.independence.billing_hardware_restore_workload billing`
+or `python -m scripts.independence.billing_hardware_restore_workload hardware`.
+Only the runner's private loopback disposable PostgreSQL and fixture HTTP
+services are used (no database connection string argument or external provider).
+
+- Capture the populated service store and independently retired product-login
+  store; check identities, full service history and exact prior security
+  policy/event records. Closed sessions, flows and tracked devices must be
+  empty before capture; synthetic factor seeds stay in memory. Omit audit or
+  account rows deliberately in separate disposable incomplete archives, verify
+  exact mismatch and deny runtime connection to both.
+- Start service and login using separate restricted roles, neither permitted
+  to connect to source, other runtime or incomplete databases; no login
+  permission or salt/digest updates, no service history modification. Verify
+  real fresh local login with Security enabled/disabled, old-session and
+  factor-replay refusal, unavailable factor provider and distinct review
+  roles. Preserve source and all unrelated records; logout before destruction.
+- Review the prior Billing plan-draft receipt without meter or commercial
+  action, and actual stored Hardware reading and incident history without
+  monitoring or control actions. Complete the existing bounded reviewed
+  workflow and exact recovery/replay tests in both orders. Use the separate
+  evidence JSON fields `complete_auth_restore`,
+  `incomplete_auth_quarantined`, `retired_source_sessions`,
+  `auth_source_unchanged`, `restored_actor_count`,
+  `reconciled_security_events`, `service_tables` and
+  `ancillary_history_receipts`; prior workload latency limits stay intact.
+  Treat any mismatch as a hard gate; no missing table or implicit fallback.
+  These synthetic recovery results do not establish real key custody,
+  historical owner/financial/telemetry authority, or production recovery time.
+
+### Complete Hosting and Domains control-plane recovery
+
+Execute `python -m scripts.independence.control_plane_restore_workload hosting`
+or `python -m scripts.independence.control_plane_restore_workload domains`
+on the same private disposable PostgreSQL / loopback fixture gate, with
+the existing shared Security dependency and pinned fixture cryptography
+package. In addition to prior measured reviews, compare the entire five-table
+Hosting inventory (including source usage and a queued synthetic reservation)
+or eight-table Domains inventory (including retained verification event, draft
+RRset, undispatched local order and pending certificate-review receipts).
+The separately retained ephemeral wrapping key is used only to compare
+synthetic Hosting credential bytes; no real database is provisioned or
+connected, no credential is returned by the API. All Domain actions remain
+local review/metadata only; no external registrar, payment, resolver, DNS
+publication, TLS probe or certificate issuance. Reconcile both complete stores,
+separately quarantine incomplete service/account archives, renew local session
+with and without Security, reject stale session and factor, and compare exact
+prior role-decision and audit records after sign-out. Restore and compare all
+rows and ownership before the existing bounded concurrent workload. Any
+unexpected or empty modeled inventory is a hard failure, not a skipped case.

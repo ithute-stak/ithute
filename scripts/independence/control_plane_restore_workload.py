@@ -23,7 +23,7 @@ from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 from .reviewed_workload import ROUNDS, evidence, measure_batches, reader_indices
 from .reviewed_control_plane_delta import reconcile_batch
-from .workload_fixture_login import FixtureLogin
+from .composite_fixture_login import CompositeFixtureLogin
 from .workload_archive import rehearse_partial
 
 SIZE = 512
@@ -66,6 +66,7 @@ def fixture(product, source, tenants, actors):
                         zone_revision=i % 3, created_at=STAMP, updated_at=STAMP)
         model = m.Domain
     keys = [[uuid4() for _ in range(SIZE)] for _ in tenants]
+    ancillary = []
     values = [fields(lane, i, key) for lane, row in enumerate(keys) for i, key in enumerate(row)]
     m.initialize(source)
     with source.begin() as connection:
@@ -91,6 +92,29 @@ def fixture(product, source, tenants, actors):
                      recorded_at=STAMP)
                 for row in values if row["status"] == "suspended"
             ])
+            # Complete modeled control-plane inventory, not a live database
+            # provision. One independently encrypted synthetic credential per
+            # tenant; cipher key and expected bytes remain in memory.
+            from cryptography.fernet import Fernet
+            for lane, tenant in enumerate(tenants):
+                cipher, credential = Fernet(Fernet.generate_key()), token_urlsafe(24).encode()
+                ident = uuid4()
+                connection.execute(m.HostingDatabase.__table__.insert(), dict(id=ident,
+                    tenant_id=tenant, project_id=keys[lane][-1], node_id=nodes[lane], engine="postgresql",
+                    database_name=f"fixture_{lane}", username=f"fixture_user_{lane}",
+                    encrypted_password=cipher.encrypt(credential).decode(), internal_port=5432,
+                    storage_mb=128, status="queued", operation="provision", created_by_user_id=actors[lane],
+                    created_at=STAMP, updated_at=STAMP))
+                connection.execute(m.Audit.__table__.insert(), dict(
+                    id=uuid4(), tenant_id=tenant, actor=actors[lane], action="hosting.database.create",
+                    resource="hosting_database", resource_id=ident, recorded_at=STAMP,
+                    details=json.dumps(dict(engine="postgresql", database_name=f"fixture_{lane}",
+                        project_id=str(keys[lane][-1]), node_id=str(nodes[lane]), storage_mb=128,
+                        placement_mode="project_colocation", placement_score=0,
+                        placement_server_id=None), sort_keys=True)))
+                connection.execute(m.Source.__table__.insert(), dict(id=uuid4(), tenant_id=tenant,
+                    source_type="zip", size_bytes=128+lane, status="ready"))
+                ancillary.append(dict(id=ident, cipher=cipher, credential=credential))
         else:
             # Existing verified claims carry synthetic successful ownership
             # histories. They must be present before the deliberate audit-only
@@ -106,7 +130,22 @@ def fixture(product, source, tenants, actors):
                      created_at=STAMP)
                 for row in values
             ])
-    return keys
+            # Keep additional prior claims out of the measured write set, so
+            # the existing 1,024 reviewed fixture domains are unchanged.
+            for lane, tenant in enumerate(tenants):
+                row = fields(lane, SIZE, uuid4())
+                row.update(dns_mode=m.DomainDnsMode.platform, zone_revision=0)
+                connection.execute(m.Domain.__table__.insert(), row)
+                connection.execute(m.DomainVerificationAttempt.__table__.insert(), dict(
+                    id=uuid4(), domain_id=row["id"], actor_user_id=actors[lane], success=True, created_at=STAMP))
+                connection.execute(m.DomainEvent.__table__.insert(), dict(id=uuid4(), domain_id=row["id"],
+                    tenant_id=tenant, actor_user_id=actors[lane], event_type="domain.verify",
+                    metadata_json=json.dumps({"success": True}), created_at=STAMP))
+                connection.execute(m.Audit.__table__.insert(), dict(id=uuid4(), tenant_id=tenant,
+                    actor=actors[lane], resource=row["id"], action="domain.verify",
+                    details={"success": True}, created_at=STAMP))
+                ancillary.append(dict(id=row["id"], name=row["ascii_name"]))
+    return keys, ancillary
 
 
 def configuration(product, login, runtime, tenants, *, licensed=True):
@@ -174,16 +213,22 @@ def exercise(product, *, secured, reverse):
         tenants = [uuid4(), uuid4()]
         authors = [uuid4(), uuid4()]
         readers = [uuid4(), uuid4()]
-        fixture_login = FixtureLogin(product, auth, secured=secured)
+        fixture_login = CompositeFixtureLogin(product, auth, secured=secured)
         initialize_login(cross, cross_product)
         cross_login = ProductLogin(cross_product, cross)
         login = fixture_login.login
         identity = authors + readers
-        tokens = []
-        for slot, actor in enumerate(identity):
-            tenant = tenants[slot % 2]
-            tokens.append(fixture_login.provision_and_sign_in(
-                tenant, actor, f"fixture-{slot}", permissions))
+        tokens = [fixture_login.provision_and_sign_in(tenant, actor, "writer", permissions)
+                  for tenant, actor in zip(tenants, authors)]
+        if secured:
+            for tenant in tenants:
+                fixture_login.provision_and_sign_in(tenant, uuid4(), "policy-maker", ["guard.request"])
+                fixture_login.provision_and_sign_in(tenant, uuid4(), "policy-approver", ["guard.review"])
+        # Domains routes use dns.*. Its separate local product-role policy
+        # exercises only a synthetic domains.review grant, never DNS authority.
+        reader_rights = sorted(set(permissions) | ({fixture_login.policy_right} if secured else set()))
+        tokens.extend(fixture_login.provision_and_sign_in(tenant, actor, "reviewer", reader_rights)
+                      for tenant, actor in zip(tenants, readers))
         limited = fixture_login.provision_and_sign_in(
             tenants[0], uuid4(), "fixture-read-only", permissions[:1])
         # Independent cross-product token with the same subject/tenant and rights.
@@ -192,31 +237,103 @@ def exercise(product, *, secured, reverse):
                               permissions, password=password)
         cross_token = cross_login.local(str(tenants[0]), "fixture-cross", password)["token"]
         def close_tokens():
-            for token in [*tokens, limited]:
-                login.logout(token)
-                assert login.resolve(token) is None
+            for actor in fixture_login.actors:
+                fixture_login.login.logout(actor.token)
+                assert fixture_login.login.resolve(actor.token) is None
             cross_login.logout(cross_token)
             assert cross_login.resolve(cross_token) is None
         stack.callback(close_tokens)
-        keys = fixture(product, source, tenants, authors)
+        keys, ancillary = fixture(product, source, tenants, authors)
+        prior_aux = []
+        source_app, *_ = configuration(product, login, source, tenants)
+        with _loopback(source_app) as source_origin:
+            for lane, tenant in enumerate(tenants):
+                path = f"/api/v1/{product}/tenants/{tenant}"
+                with Client(base_url=source_origin, trust_env=False, timeout=10,
+                            headers={"Authorization": "Bearer "+tokens[lane]}) as prior:
+                    if product == "hosting":
+                        listing = require(prior.get(path+"/databases"))
+                        assert len(listing["items"]) == 1
+                        row = listing["items"][0]
+                        assert row["id"] == str(ancillary[lane]["id"]) and row["project_id"] == str(keys[lane][-1])
+                        assert row["tenant_id"] == str(tenant) and row["status"] == "queued"
+                        assert "encrypted_password" not in row and "password" not in row
+                        usage = require(prior.get(path+"/usage"))
+                        assert usage["hosting_database_count"] == 1
+                        assert usage["hosting_source_storage_bytes"] == 128+lane
+                        prior_aux.append((listing, usage))
+                    else:
+                        claim = path+"/claims/"+str(ancillary[lane]["id"])
+                        name = ancillary[lane]["name"]
+                        zone = require(prior.put(claim+"/zone", json={"expected_revision": 0,
+                            "name": "www."+name, "type": "A", "ttl": 300, "contents": ["192.0.2.1"]}))
+                        assert zone["revision"] == 1 and zone["published"] is False
+                        assert zone["rrsets"] == [{"name": "www."+name, "type": "A", "ttl": 300,
+                            "records": [{"content": "192.0.2.1", "disabled": False}]}]
+                        intent = dict(order_id=str(uuid4()), domain_name=name, operation="renew", years=1)
+                        order = require(prior.post(path+"/order-requests", json=intent))
+                        assert order == dict(intent, tenant_id=str(tenant), status="pending", dispatch_attempted=False)
+                        assert require(prior.get(path+"/order-requests/receipt", params=intent)) == order
+                        preview = require(prior.get(path+"/certificate-review", params={"name": name}))
+                        review = require(prior.post(path+"/certificate-review", json=preview))
+                        assert review["status"] == "pending" and review["issued"] is False
+                        assert require(prior.get(path+"/certificate-review/receipt", params={"request_id": preview["request_id"]})) == review
+                        prior_aux.append((zone, intent, order, preview, review))
         baseline = snapshot(source)
         audit = (product, "hosting_audit" if product == "hosting" else "audit")
-        assert len(baseline[audit]) == (3 if product == "hosting" else 2) * SIZE
+        assert len(baseline[audit]) == (3*SIZE+2 if product == "hosting" else 2*SIZE+8)
+        expected_tables = ({"hosting_projects", "hosting_databases", "hosting_sources", "hosting_audit",
+            "hosting_accounts"} if product == "hosting" else {"domains", "domain_verification_attempts",
+            "domain_events", "accounts", "draft_records", "orders", "renewal_reviews", "audit"})
+        assert {name for schema, name in baseline if schema == product} == expected_tables
+        assert all(baseline[product, name] for name in expected_tables)
         partial = rehearse_partial(fresh, pg, source, prefix, product,
                                    "hosting_audit" if product == "hosting" else "audit", baseline)
         pg("pg_dump", "-Fc", "--schema="+product, "-f", "workload.dump", prefix+"_source")
         pg("pg_restore", "-e", "-1", "-d", prefix+"_restore", "workload.dump")
         assert snapshot(restored) == baseline
+        old_writer = tokens[0]
+        login, renewed, auth_databases = fixture_login.recover(fresh, pg, stack, service_partial=partial)
+        tokens = [renewed[token] for token in tokens]
+        limited = renewed[limited]
         runtime = stack.enter_context(restricted(restored))
         with runtime.connect() as db:
-            assert db.scalar(text("SELECT has_database_privilege(current_user, :name, 'CONNECT')"),
-                             {"name": partial}) is False
+            for name in (partial, *auth_databases):
+                assert db.scalar(text("SELECT has_database_privilege(current_user, :name, 'CONNECT')"),
+                                 {"name": name}) is False
+        if product == "hosting":
+            # Verify the independently retained synthetic credential bytes
+            # against ciphertext from the restored database, not an API secret.
+            with restored.connect() as db:
+                for item in ancillary:
+                    sealed = db.scalar(text("SELECT encrypted_password FROM hosting.hosting_databases WHERE id=:id"),
+                        {"id": item["id"]})
+                    assert item["cipher"].decrypt(sealed.encode()) == item["credential"]
         app, changed, added, subject, single_delta = configuration(product, login, runtime, tenants)
         origin = stack.enter_context(_loopback(app))
         clients = [stack.enter_context(Client(base_url=origin, trust_env=False, timeout=10,
                    headers={"Authorization": "Bearer "+token})) for token in tokens]
         def path(lane):
             return f"/api/v1/{product}/tenants/{tenants[lane]}"
+        for lane in range(2):
+            current = clients[lane]
+            base = path(lane)
+            if product == "hosting":
+                listing, usage = prior_aux[lane]
+                assert require(current.get(base+"/databases")) == listing
+                assert require(current.get(base+"/usage")) == usage
+                require(clients[1-lane].get(base+"/databases"), 403)
+            else:
+                zone, intent, order, preview, review = prior_aux[lane]
+                zone_path = base+"/claims/"+str(ancillary[lane]["id"])+"/zone"
+                assert require(current.get(zone_path)) == zone
+                assert require(current.get(base+"/order-requests/receipt", params=intent)) == order
+                assert require(current.get(base+"/certificate-review/receipt",
+                    params={"request_id": preview["request_id"]})) == review
+                require(clients[1-lane].get(zone_path), 403)
+                require(clients[2+lane].get(base+"/order-requests/receipt", params=intent), 404)
+        assert snapshot(restored) == baseline
+
         def review_path(lane):
             return path(lane) + ("/projects/status-review" if product == "hosting" else "/certificate-review")
         def params(lane, index):
@@ -250,6 +367,8 @@ def exercise(product, *, secured, reverse):
         # subject reads do not alter any fixture rows; do not include these in timings.
         with Client(base_url=origin, trust_env=False) as other:
             require(other.get(review_path(0), params=params(0,0)), 401)
+            require(other.get(review_path(0), params=params(0,0),
+                              headers={"Authorization": "Bearer "+old_writer}), 401)
             require(other.get(review_path(0), params=params(0,0),
                               headers={"Authorization": "Bearer "+cross_token}), 401)
         with Client(base_url=origin, trust_env=False,
@@ -300,9 +419,17 @@ def exercise(product, *, secured, reverse):
                     params={"request_id": intent["request_id"]}),404)
                 require(clients[lane].post(change_path(lane), json=intent),409)
         assert snapshot(source) == baseline and snapshot(restored) == final
+        auth_events = fixture_login.retire()
+        require(clients[0].get(review_path(0), params=params(0,0)), 401)
+        assert snapshot(restored) == final
         report = evidence(writes, reads, reverse=reverse, secured=secured)
         report.update(product=product, seeded_per_tenant=SIZE, tenants=2, verified_receipts=len(saved), enrolled_actors=len(identity)+1 if secured else 0,
-                      incomplete_archive_rejected=True)
+                      incomplete_archive_rejected=True,
+                      complete_auth_restore=True, incomplete_auth_quarantined=True,
+                      retired_source_sessions=True, auth_source_unchanged=True,
+                      restored_actor_count=len(fixture_login.actors),
+                      reconciled_security_events=auth_events, service_tables=len(expected_tables),
+                      ancillary_history_receipts=len(prior_aux))
         print(json.dumps(report, sort_keys=True), flush=True)
         assert report["within_bounds"]
 

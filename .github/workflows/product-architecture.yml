@@ -215,7 +215,8 @@ jobs:
         timeout-minutes: 12
         run: |
           export PATH="$(pg_config --bindir):$PATH"
-          python -m unittest scripts.independence.test_reviewed_control_plane_delta scripts.independence.test_workload_archive
+          python -m pip install "cryptography==50.0.2"
+          python -m unittest scripts.independence.test_reviewed_control_plane_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
           python -m scripts.independence.control_plane_restore_workload "${{ matrix.product }}"
       - name: Measure restored Mail Operations review and decision workloads with isolated queue fixtures
         if: matrix.product == 'mail_operations'
@@ -239,7 +240,7 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[security]"
-          python -m unittest scripts.independence.test_billing_catalog_delta scripts.independence.test_hardware_registration_delta scripts.independence.test_hardware_reviewed_workload_delta scripts.independence.test_workload_archive
+          python -m unittest scripts.independence.test_billing_catalog_delta scripts.independence.test_hardware_registration_delta scripts.independence.test_hardware_reviewed_workload_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
           python -m scripts.independence.billing_hardware_restore_workload "${{ matrix.product }}"
       - name: Reconcile composite mailbox desired state and fresh restricted login after restore
         if: matrix.product == 'mail_operations'
