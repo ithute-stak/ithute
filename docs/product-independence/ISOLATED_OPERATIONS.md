@@ -1242,3 +1242,62 @@ python -m scripts.independence.office_private_browser
 The native test creates three new disposable databases and random per-actor keys/identities for each security mode. It writes nine encrypted historical versions in all three formats, reusing document IDs across two tenants and different owners within one tenant, restores the exact ciphertext, and uses a restricted non-superuser runtime. A minimal timestamp-column UPDATE privilege is required by the pre-existing row lock; ciphertext, owner, document, format and version remain non-updatable under that role. The test exercises access, licence and local account withdrawal, same-tenant other-owner denial, cross-tenant denial, same-revision race, exact replay and a synthetic database constraint rejected before commit. Whole-table reconciliation includes all unchanged ciphertext and the exact new revision. No production connection, existing user data, external provider, actual key custody or deployment.
 
 The standalone compiled app signs in to an explicit private workspace, creates and enters actual Word, Excel and PowerPoint content, and deliberately starts the opt-in save. The disposable server masks each committed response as 503. The editor exposes the unavailable result and permits an explicit GET-only exact stored version check (owner, format, document, revision, filename and every page field); a conflicting or missing version does not result in a repeated write. A newer local edit remains distinct. Fresh sign-in reopens the three exact editor values and another tenant's own private library, followed by server sign-out. The isolated test requires actual compiled Flutter, local licensed fonts and Chromium; no DOM-synthesized content and no external requests. Native and Chrome package suites and existing host Office regressions remain required.
+
+### Operations disabled inventory registration and exact receipt
+
+This is a product-local synthetic inventory exercise, **not** a server
+provisioning, host-management or production migration procedure. It needs no
+provider credentials and must never use an existing database.
+
+Run from a disposable checkout with the installed shared and Operations
+packages, PostgreSQL CLI, Flutter 3.32.8 and Playwright Chromium:
+
+```sh
+python -m unittest scripts.independence.test_operations_inventory_delta
+python -m scripts.independence.operations_inventory_browser --http-only
+(cd products/operations/frontend && flutter pub get &&
+ flutter analyze --no-pub && flutter test --no-pub &&
+ flutter test --no-pub --platform chrome &&
+ flutter build web --release --no-pub --no-web-resources-cdn)
+python -m scripts.independence.operations_inventory_browser
+```
+
+The exact standalone CI step uses the already compiled product build. The
+native HTTP-only run exercises local sign-in with and without optional Security;
+the compiled run uses non-security local sign-in and independently reruns
+secured native HTTP. Both configure a synthetic licence and use an unavailable
+observation provider that must never be called by registration or receipt.
+Each run creates fresh source, restored, independent product-auth and
+cross-product-auth databases under the disposable PostgreSQL helper. The source
+contains two tenant inventories (one same-hostname foreign record), a same-tenant
+peer's reviewed registration and a legacy registration. The restricted runtime
+can select the store, insert only servers and audit, and acquire the tenant
+account row lock; it cannot change existing server values, delete or truncate
+tables, create objects, or connect to the source/auth databases. A forced late
+audit constraint failure must leave all tables identical. Two same-hostname
+reviewed registrations race; exactly one may commit. The delta verifier
+compares full table sets and all existing rows, requiring one exact disabled
+server and one audit with the verified actor and reference. No samples,
+incidents, reviews or other rows may change. Role, cross-tenant, different
+same-tenant actor, cross-product token, revoked account and licence denials must
+not write. Duplicate and conflicting references never replay. The source
+snapshot remains unchanged.
+
+Real compiled Chromium verifies the actual reviewed name, host, region, role,
+disabled status and displayed UUID; it deliberately confirms the exact JSON
+only once and gets a synthetic 503 after the committed response. It then
+checks the exact stored receipt by GET, sees the audit reference and original
+reviewed fields and signs out. A fresh local sign-in finds the same receipt by
+reference, without another registration POST. All requests are limited to the
+loopback fixture and actual fonts are loaded locally. A later audited metadata
+change invalidates receipt attestation; it is not an immutable historical
+snapshot outside controlled write paths. Independently approved historical
+server ownership and incident provenance, operator/human accessibility and
+provider acceptance remain separate evidence. Never count this as real
+infrastructure registration or production migration.
+
+
+### Office optional authentication and local lifecycle acceptance candidate
+
+The Office shell now opts into private mode on the exact Office callback marker only, so the existing one-use, server-validated SSO handoff actually finishes in compiled Office. Other product markers and ordinary offline starts do not activate private session code. The new isolated HTTPS Chromium step uses generated certificates, keys, synthetic accounts and disposable PostgreSQL; the issuer exchange is simulated. It checks both security modes, callback rejection/replay, same-owner private Word library and sign-out, then local invitation and recovery forms, no inherited permissions, replay denial, password replacement, old-session revocation and retained enrolled security. External requests are prohibited by the fixture. Run after the standalone Office web build with `python -m scripts.independence.office_sso_browser`. Python syntax checked locally; actual compiled/service acceptance is pending on this integrated draft. C2 stays unchanged; independent linked-account lifecycle, expiry/revocation and human review are still required. No live provider or migration evidence.
+

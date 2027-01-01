@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:ithute_shared/ithute_shared.dart';
 import 'office_preview.dart';
@@ -12,6 +13,15 @@ class OfficeApp extends StatefulWidget {
 
 class _OfficeAppState extends State<OfficeApp> {
   bool privateMode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // The provider redirects to the root of the compiled web application.
+    // Resume only this product’s handoff; ProductSessionView still verifies
+    // the one-use server cookie before any private documents are accessible.
+    privateMode = kIsWeb && Uri.base.queryParameters['ithute_login'] == 'office';
+  }
 
   @override
   Widget build(BuildContext context) {

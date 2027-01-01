@@ -2,10 +2,11 @@ from types import SimpleNamespace
 from uuid import UUID
 from fastapi import Depends, HTTPException, Response, Query
 from ithute_shared import ProductSession
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, UUID4
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from . import storage as m
+from .inventory import InventoryRegistration
 from .servers import (
     InfrastructureServerCreate,
     InfrastructureServerUpdate,
@@ -110,7 +111,7 @@ def install(app, access, service):
     prefix = "/api/v1/operations/tenants/{tenant_id}"
     item = prefix + "/servers/{server_id}"
 
-    def scoped(permission):
+    def scoped(permission, *, lock=None):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
@@ -123,7 +124,7 @@ def install(app, access, service):
                 raise HTTPException(403, "Invalid identity") from None
             with service.sessions() as db:
                 stmt = select(m.Account).where(m.Account.tenant_id == tenant)
-                if permission != "operations.read":
+                if (permission != "operations.read" if lock is None else lock):
                     stmt = stmt.with_for_update()
                 if db.scalar(stmt) is None:
                     raise HTTPException(403, "Operations account required")
@@ -190,6 +191,93 @@ def install(app, access, service):
         result = threshold_snapshot(scope, payload.hostname)[1]
         scope[0].commit()
         return result
+
+    inventory_path = prefix + "/inventory-registration"
+
+    def inventory_error(status, detail):
+        return HTTPException(status, detail, headers={"Cache-Control": "private, no-store"})
+
+    def inventory_receipt(row, event, payload):
+        return dict(**payload.model_dump(), tenant_id=row.tenant_id,
+                    server_id=row.id, status=row.status, audit_id=event.id)
+
+    @app.post(inventory_path)
+    def register_inventory(payload: InventoryRegistration, scope=manage):
+        db, tenant, actor = scope
+        # Existing tenant lock serializes same-tenant hostnames. The existing
+        # primary key is the cross-tenant unique request reference. Never
+        # disclose whether a conflicting reference belongs to another tenant.
+        row = m.Server(id=payload.request_id, tenant_id=tenant, status="disabled",
+                       **registration(InfrastructureServerCreate(
+                           name=payload.name, hostname=payload.hostname,
+                           region=payload.region, roles=[payload.role])))
+        try:
+            db.add(row)
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise inventory_error(409, "Registration conflicts with existing inventory") from None
+        except SQLAlchemyError:
+            db.rollback()
+            raise inventory_error(503, "Registration unconfirmed. Check the stored reference") from None
+        try:
+            event = m.Audit(server_id=row.id, actor=actor.id,
+                            action="server.register.reviewed", reference=row.id)
+            db.add(event)
+            db.flush()
+            receipt = inventory_receipt(row, event, payload)
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            raise inventory_error(503, "Registration unconfirmed. Check the stored reference") from None
+        return receipt
+
+    @app.get(inventory_path)
+    def recover_inventory(request_id: UUID4, scope=scoped("operations.manage", lock=False)):
+        db, tenant, actor = scope
+        # Attest only the original disabled metadata, not a potentially
+        # different current record. One SQL snapshot includes the actor-bound
+        # registration and the entire history of metadata changes (including
+        # legacy PATCH and change/revert).
+        history = select(func.count(m.Audit.id)).where(
+            m.Audit.server_id == m.Server.id,
+            m.Audit.action.in_(("server.register", "server.register.reviewed",
+                                "server.update", "thresholds.update")),
+        ).correlate(m.Server).scalar_subquery()
+        try:
+            found = db.execute(select(m.Server, m.Audit, history).join(
+                m.Audit, m.Audit.server_id == m.Server.id,
+            ).where(
+                m.Server.tenant_id == tenant, m.Server.id == request_id,
+                m.Audit.action == "server.register.reviewed",
+                m.Audit.actor == actor.id, m.Audit.reference == request_id,
+            )).all()
+        except SQLAlchemyError:
+            db.rollback()
+            raise inventory_error(503, "Stored registration unavailable") from None
+        if not found:
+            raise inventory_error(404, "Unknown registration reference")
+        if len(found) != 1:
+            raise inventory_error(409, "Registration history requires review")
+        row, event, count = found[0]
+        try:
+            roles = summary(row)["roles"]
+            if (count != 1 or row.status != "disabled" or len(roles) != 1
+                    or any(value is not None for value in (row.public_ip, row.provider, row.notes))):
+                raise ValueError("Registration changed")
+            payload = InventoryRegistration(request_id=row.id, name=row.name,
+                                            hostname=row.hostname, region=row.region,
+                                            role=roles[0])
+            # Require exact persisted canonical fields, including role JSON;
+            # do not clean up a corrupted or modified row on read.
+            canonical = registration(InfrastructureServerCreate(
+                name=payload.name, hostname=payload.hostname, region=payload.region,
+                roles=[payload.role]))
+            if any(getattr(row, key) != value for key, value in canonical.items()):
+                raise ValueError("Registration changed")
+        except (ValueError, TypeError):
+            raise inventory_error(409, "Registration history requires review") from None
+        return inventory_receipt(row, event, payload)
 
     @app.post(prefix + "/servers", status_code=201)
     def create(payload: InfrastructureServerCreate, scope=manage):

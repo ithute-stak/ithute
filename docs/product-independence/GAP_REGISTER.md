@@ -15,7 +15,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | hardware | 125 | 27 | 34 | 13 | 2 | 1 |
 | identity | 125 | 27 | 34 | 12 | 2 | 2 |
 | security | 126 | 26 | 33 | 12 | 2 | 2 |
-| office | 129 | 23 | 30 | 10 | 3 | 3 |
+| office | 130 | 22 | 29 | 9 | 3 | 4 |
 | imail | 133 | 19 | 26 | 6 | 3 | 7 |
 | accounting | 134 | 18 | 25 | 5 | 3 | 8 |
 
@@ -331,7 +331,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
 | 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
-| 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
+| 6 | Frontend | 9 → 10 | external | Operator acceptance across supported devices and the complete independent native workflow. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
 | 8 | Business functionality | 8 → 9 | local candidate | Deliver the selected product-owned business workflow end to end including validation, authorization, failure/recovery, owner-visible results and durable audit history; simulate external execution only. |
 | 9 | Integration flexibility | 9 → 10 | external | Real optional provider interoperability and independent consumer acceptance. |

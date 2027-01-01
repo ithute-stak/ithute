@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from ithute_shared import ProductSession
 from ithute_operations import create_app
-from ithute_operations.storage import Account, Base, Audit
+from ithute_operations.storage import Account, Base, Audit, Server, Sample, Incident, Review
 from ithute_operations.service import Operations, Observation, Policy, now
 from ithute_operations.reports import service_health
 from ithute_operations.backups import drill_history
@@ -27,6 +27,7 @@ class Cases(TestCase):
         self.sessions = sessionmaker(engine)
         self.tenant, self.other, user = uuid4(), uuid4(), uuid4()
         self.user = user
+        self.peer = uuid4()
         with self.sessions.begin() as db:
             db.add_all(Account(tenant_id=t) for t in [self.tenant, self.other])
         policy = Policy(
@@ -38,7 +39,7 @@ class Cases(TestCase):
         service = Operations(self.sessions, lambda *_: self.sample, policy)
 
         async def verify(token):
-            if token not in ("owner", "reader", "other"):
+            if token not in ("owner", "reader", "other", "peer"):
                 return None
             rights = {"operations.read"}
             if token != "reader":
@@ -47,7 +48,7 @@ class Cases(TestCase):
                 )
             return ProductSession(
                 "operations",
-                str(user),
+                str(self.peer if token == "peer" else user),
                 str(self.other if token == "other" else self.tenant),
                 frozenset(rights),
                 int(time()) + 120,
@@ -258,6 +259,105 @@ class Cases(TestCase):
         self.assertEqual(self.client.get(path, params=params).json()["revision"], 2)
         with self.sessions() as db:
             self.assertEqual(list(db.scalars(select(Audit.action))).count("thresholds.update"), 1)
+
+    def test_disabled_registration_and_exact_actor_receipt(self):
+        path = self.prefix.removesuffix("/servers") + "/inventory-registration"
+        foreign = path.replace(str(self.tenant), str(self.other))
+        payload = dict(request_id=str(uuid4()), name="Synthetic inventory",
+                       hostname="inventory.example.invalid", region="lesotho",
+                       role="storage")
+        params = {"request_id": payload["request_id"]}
+        missing = self.client.get(path, params=params)
+        self.assertEqual(missing.status_code, 404)
+        self.assertIn("no-store", missing.headers["cache-control"])
+        for change in ({"name": "  "}, {"name": " leading"}, {"name": "bad\nname"},
+                       {"hostname": "Inventory.Example.Invalid"},
+                       {"hostname": "https://example.invalid"},
+                       {"hostname": "127.0.0.1"}, {"hostname": "bad_.invalid"},
+                       {"hostname": "bad-.invalid"}, {"hostname": "host..invalid"},
+                       {"region": "Upper"}, {"region": "two words"}, {"role": "other"},
+                       {"request_id": str(UUID(int=0))}, {"status": "active"},
+                       {"public_ip": "192.0.2.1"}, {"provider": "not permitted"},
+                       {"tenant_id": str(self.other)}, {"notes": "not permitted"}):
+            response = self.client.post(path, json={**payload, **change})
+            self.assertEqual(response.status_code, 422, change)
+        for token in ("reader", "other"):
+            headers = {"Authorization": "Bearer " + token}
+            self.assertEqual(self.client.post(path, json=payload, headers=headers).status_code, 403)
+        response = self.client.post(path, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        receipt = response.json()
+        self.assertEqual(receipt, dict(payload, tenant_id=str(self.tenant),
+                                     status="disabled", server_id=payload["request_id"],
+                                     audit_id=receipt["audit_id"]))
+        self.assertEqual(UUID(receipt["audit_id"]).version, 4)
+        self.assertIn("no-store", response.headers["cache-control"])
+        for change in ({}, {"name": "Different"}, {"request_id": str(uuid4())}):
+            self.assertEqual(self.client.post(path, json={**payload, **change}).status_code, 409)
+        for token in ("reader", "other", "peer"):
+            headers = {"Authorization": "Bearer " + token}
+            self.assertEqual(self.client.get(path, params=params, headers=headers).status_code,
+                             404 if token == "peer" else 403)
+        self.assertEqual(self.client.get(foreign, params=params,
+            headers={"Authorization": "Bearer other"}).status_code, 404)
+        self.assertEqual(self.client.post(foreign, json=payload,
+            headers={"Authorization": "Bearer other"}).status_code, 409)
+        self.assertEqual(self.client.get(path, params=params).json(), receipt)
+        self.assertEqual(self.client.get(path, params=params).json(), receipt)
+        with self.sessions() as db:
+            row = db.get(Server, UUID(payload["request_id"]))
+            self.assertEqual((row.tenant_id, row.status, row.roles_json),
+                             (self.tenant, "disabled", '["storage"]'))
+            self.assertIsNone(row.public_ip)
+            self.assertIsNone(row.provider)
+            self.assertIsNone(row.notes)
+            event = db.scalars(select(Audit).where(Audit.server_id == row.id)).one()
+            self.assertEqual((event.actor, event.reference, event.action),
+                             (self.user, row.id, "server.register.reviewed"))
+            for model in (Sample, Incident, Review):
+                self.assertEqual(list(db.scalars(select(model).where(model.server_id == row.id))), [])
+        foreign_payload = {**payload, "request_id": str(uuid4())}
+        foreign_receipt = self.client.post(foreign, json=foreign_payload,
+            headers={"Authorization": "Bearer other"})
+        self.assertEqual(foreign_receipt.status_code, 200)
+        self.assertEqual(foreign_receipt.json()["tenant_id"], str(self.other))
+        self.assertEqual(self.client.get(path, params=params).json(), receipt)
+        self.assertEqual(self.client.get(path, params={"request_id": self.url.split("/")[-1]}).status_code, 404)
+        # A change followed by a reversal still invalidates attestation.
+        url = self.prefix + "/" + payload["request_id"]
+        self.assertEqual(self.client.patch(url, json={"name": "Changed"}).status_code, 200)
+        self.assertEqual(self.client.patch(url, json={"name": payload["name"]}).status_code, 200)
+        self.assertEqual(self.client.get(path, params=params).status_code, 409)
+
+    def test_disabled_registration_rolls_back_failed_audit(self):
+        from sqlalchemy import event
+        from sqlalchemy.exc import SQLAlchemyError
+
+        def unavailable(*args):
+            raise SQLAlchemyError("synthetic audit failure")
+
+        path = self.prefix.removesuffix("/servers") + "/inventory-registration"
+        payload = dict(request_id=str(uuid4()), name="Rollback fixture",
+                       hostname="rollback.example.invalid", region="lesotho",
+                       role="backup")
+        event.listen(Audit, "before_insert", unavailable)
+        try:
+            failed = self.client.post(path, json=payload)
+            self.assertEqual(failed.status_code, 503)
+            self.assertIn("no-store", failed.headers["cache-control"])
+            self.assertNotIn("synthetic audit failure", failed.text)
+        finally:
+            event.remove(Audit, "before_insert", unavailable)
+        self.assertEqual(self.client.get(path, params={"request_id": payload["request_id"]}).status_code, 404)
+        with self.sessions() as db:
+            self.assertIsNone(db.get(Server, UUID(payload["request_id"])))
+            self.assertEqual(list(db.scalars(select(Audit).where(Audit.reference == UUID(payload["request_id"])))), [])
+        response = self.client.post(path, json=payload)
+        self.assertEqual(response.status_code, 200)
+        with self.sessions.begin() as db:
+            db.add(Audit(server_id=UUID(payload["request_id"]), actor=self.user,
+                         action="server.register.reviewed", reference=UUID(payload["request_id"])))
+        self.assertEqual(self.client.get(path, params={"request_id": payload["request_id"]}).status_code, 409)
 
     def test_registration(self):
         self.assertEqual(self.client.get(self.url).json()["status"], "unknown")

@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/thresholds.dart';
 import 'src/incidents.dart';
+import 'src/inventory.dart';
 
 class OperationsApp extends StatelessWidget {
   const OperationsApp({super.key});
@@ -18,6 +19,8 @@ class OperationsApp extends StatelessWidget {
         permission: 'operations.manage'),
       additionalEditors: [
         ProductEditor('incident-review', incidentPanel,
+          permission: 'operations.manage'),
+        ProductEditor('inventory-registration', inventoryPanel,
           permission: 'operations.manage'),
       ],
       overview: ProductOverview('Servers', 'servers', {

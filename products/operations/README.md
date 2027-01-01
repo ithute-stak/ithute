@@ -30,3 +30,37 @@ The read-only endpoint `GET servers/{server_id}/incidents/{incident_id}/status` 
 GET incident-review under the tenant prefix accepts a hostname and returns open alerts. POST incident-review accepts exactly one returned object, including the tenant, server, incident, canonical hostname and transition count. The existing account lock serializes management and collection. The server compares current evidence, saves the actor from the session and commits the transition with the audit event. An outdated or repeated acknowledgement returns 409. Missing management permission returns 403. The original per-incident endpoint retains its existing replay behavior.
 
 Acknowledgement records that someone has reviewed the alert. Only a subsequent trusted observation can resolve it. A new escalation may require another review. No agent command or notification is sent. A receipt identifies a local audit entry and cannot prove that the underlying fault was repaired.
+
+### Reviewed disabled inventory registration
+
+The standalone product's **Disabled inventory registration** editor lets an
+operator enter a display name, ASCII DNS hostname (not an IP or URL), region
+identifier and one supported inventory role, check the exact canonical fields
+and choose **Confirm disabled registration**. The server starts disabled. This
+is inventory metadata only; it neither contacts a provider nor provisions or
+connects to a server. The existing server, thresholds, incident and collection
+APIs are unchanged.
+
+The additive API `POST /api/v1/operations/tenants/{tenant_id}/inventory-registration`
+requires `operations.manage`, a current tenant account and (where configured)
+the corresponding licence. JSON fields are `request_id` (operator-generated
+UUID v4), `name`, `hostname`, `region`, and `role`. Already canonical inputs
+are required; other fields including status, network address, provider, notes
+and tenant ID are not accepted. The new server ID equals the request reference.
+The server and the single actor-bound registration audit commit atomically;
+duplicates and hostname conflicts return 409 without another write.
+
+Retain the generated reference before confirmation. After an unavailable
+reply, **Check stored registration** performs only GET on the same path with
+`request_id` as a query parameter; after a fresh sign-in use **Find stored
+registration**. A successful receipt contains the exact reference, canonical
+fields, verified tenant, server ID, disabled status and audit reference. It
+attests only the original registration, not current provider health or future
+ownership. It is actor-bound and available only when the original metadata is
+still unchanged and has one unambiguous reviewed registration audit. Legacy
+or unknown records and other actors cannot be mistaken for the original
+review. Any later audited metadata/threshold change (including a reversal)
+invalidates this narrow attestation. Closing an unconfirmed review does not
+prove whether a save occurred; keep the reference and do not blindly recreate it.
+
+See [disposable acceptance procedure](../../docs/product-independence/ISOLATED_OPERATIONS.md#operations-disabled-inventory-registration-and-exact-receipt).
