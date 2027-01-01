@@ -2,7 +2,7 @@
 import copy
 import json
 from unittest import TestCase
-from .operations_inventory_delta import exact_delta
+from scripts.independence.operations_inventory_delta import exact_delta
 
 
 class InventoryDelta(TestCase):
