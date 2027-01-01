@@ -185,6 +185,24 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[sso,security]"
           python -m scripts.independence.office_sso_browser
+      - name: Verify reviewed Hosting project status with restricted restored tables
+        if: matrix.product == 'hosting'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_hosting_project_status_delta
+          python -m scripts.independence.hosting_project_status_browser
+      - name: Verify local certificate renewal review and restored exact receipts
+        if: matrix.product == 'domains'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_domain_certificate_delta
+          python -m scripts.independence.domains_certificate_browser
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
         run: python scripts/independence/verify_offline_closure.py "${{ matrix.product }}"

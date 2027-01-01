@@ -1301,3 +1301,47 @@ infrastructure registration or production migration.
 
 The Office shell now opts into private mode on the exact Office callback marker only, so the existing one-use, server-validated SSO handoff actually finishes in compiled Office. Other product markers and ordinary offline starts do not activate private session code. The new isolated HTTPS Chromium step uses generated certificates, keys, synthetic accounts and disposable PostgreSQL; the issuer exchange is simulated. It checks both security modes, callback rejection/replay, same-owner private Word library and sign-out, then local invitation and recovery forms, no inherited permissions, replay denial, password replacement, old-session revocation and retained enrolled security. External requests are prohibited by the fixture. Run after the standalone Office web build with `python -m scripts.independence.office_sso_browser`. Python syntax checked locally; actual compiled/service acceptance is pending on this integrated draft. C2 stays unchanged; independent linked-account lifecycle, expiry/revocation and human review are still required. No live provider or migration evidence.
 
+
+
+### Hosting local project lifecycle acceptance candidate
+
+Add an independent end-to-end local project lookup and reviewed metadata
+suspension/resumption workflow without provisioning or dispatch. The
+actor/tenant-bound review includes canonical identity, placement, resource
+allocation, versioned state and audit history. A single project-status write
+and unique receipt audit commit atomically; source, unrelated projects,
+reservation data and quotas remain unchanged. Exact stale or conflicting
+reviews, duplicate creation history, unassigned placement and foreign scope
+are rejected. Suspension works during synthetic billing/domain outage;
+resumption revalidates both without allocating again. A lost response keeps the
+reference and permits GET-only exact receipt recovery, including after a fresh
+local sign-in. The legacy project and database APIs remain intact.
+
+The dedicated non-production acceptance script
+`python -m scripts.independence.hosting_project_status_browser` rehearses a
+restricted restored PostgreSQL copy with explicit role/tenant/licence checks,
+database rollback, a one-winner race, replay denial, both configured-security
+modes, actual compiled browser review and exact saved payload, two committed
+synthetic 503 replies, same-actor readback and source/other-table reconciliation.
+Narrow widget tests retain exact visible labels, focus, receipt-only recovery
+and lookup. Pure exact delta tests (three) and direct-file Pydantic review
+contract test (one) passed locally, including the discovery invocation. Full
+SQLAlchemy/PostgreSQL, native/Chrome Flutter and compiled Chromium require the
+hosted gate; no acceptance points assigned pending actual execution and review.
+Historical placement/ownership, commercial/operator, real provider and
+independent physical accessibility evidence remain separate. This changes no
+actual workload state outside disposable local control-plane tables.
+
+
+### Domains local certificate renewal review (acceptance candidate)
+
+Add an independent local workflow for a verified existing domain (platform or external DNS): explicit read-only canonical claim and ownership snapshot; immutable reviewed actor/tenant/domain/verification/zone revision/reference; deliberate pending-only write with one renewal row and exact audit; no DNS write, TLS probe, ACME, issuance, registrar or payment. Same-actor scoped and matching-audit GET recovery after committed unavailable response, including fresh local login during simulated package outage. No overwrite, no fabricated legacy receipt, no retry on uncertain outcome. Existing routes retained. A changed claim, orphaned pending history or conflicting reference requires independent reconciliation.
+
+Reproduce with standalone source-free backend tests, all native and Chrome Flutter tests, compiled web build, and `python -m scripts.independence.domains_certificate_browser` in the Domains-only architecture job. Fixture uses dedicated synthetic source/auth/restore/cross-product stores and restricted runtime, actual PostgreSQL atomic rollback/failure and one-winner race, exact full-table snapshot delta, role/licence/actor/tenant/cross-product checks, compiled narrow review and one committed 503, GET-only exact receipt/fresh login/sign-out, no real provider or production action. Security-enabled native simulation and local compiled browser mode remain explicitly distinct. Local actual contract two tests and pure snapshot delta three tests passed; service and compiled evidence pending hosted CI. Do not award criteria points without complete exact-SHA acceptance and independent rubric review.
+
+
+### Combined Hosting and Domains acceptance refinement
+
+Both prepared packages are reconciled against the exact Operations accessible-notice correction d388d676473f6ed9bbd08576109ad48443e106c4. Two product-specific standalone acceptance steps only; no changed triggers, job names, prior steps or permissions. Hosting review now binds the actual optional domain UUID as well as hostname and existing project ownership/revision; it exposes all reviewed metadata, limits, time, audit count and exact reference as individually accessible labels, and the compiled/narrow tests require those actual values before submission and on readback. Domains exact delta checks the verified source claim itself, ownership timestamp, zone revision, scope, strict multisets, required tables and duplicate/changed rows; hosted entry point now runs the security-enabled native HTTP exercise before the separate compiled local-sign-in exercise. Both panels also expose individually named live recovery notices and receipt headings, with exact narrow widget assertions and explicit semantics disposal. No new data sources or provider calls.
+
+Local isolated Pydantic contract tests (3), pure Hosting delta (3), Domains delta (4) and exact browser reference matcher (3) pass. Standard backend test discovery cannot import the full package in this worker (shared backend dependencies unavailable); pure contracts were deliberately loaded in isolation. Full backend discovery is still required in CI. All Python syntax, YAML additive-equality, exact blob/patch and 224-cell register checks are required. These are not native Flutter, Chromium, PostgreSQL or live acceptance; those hosted checks remain required before any score change. The two packages themselves earn no points pending their own exact proof; see the current reviewed matrix for the independently earned parent scores.

@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from ithute_shared import ProductSession
 from ithute_domains import create_app
-from ithute_domains.storage import Base, Account, Domain, DomainVerificationAttempt, DomainOrder, Audit
+from ithute_domains.storage import Base, Account, Domain, DomainVerificationAttempt, DomainOrder, Audit, RenewalReview
 from ithute_domains.ownership import check_ownership, token_hash
 from ithute_domains.service import Domains, Package, Certificate
 
@@ -626,6 +626,92 @@ class Workflow(TestCase):
         self.assertEqual(self.client.get(receipt_path, params=intent).status_code, 409)
         self.assertEqual(self.client.post(path, json=intent).status_code, 409)
         self.assertEqual(count(), (baseline[0] + 1, baseline[1] + 1))
+
+    def test_reviewed_certificate_request_is_local_exact_and_actor_bound(self):
+        path = self.prefix + "/certificate-review"
+        query = {"name": "example.invalid"}
+        self.create("external")
+        self.assertEqual(self.client.get(path, params=query).status_code, 409)
+        self.assertTrue(self.client.post(self.url + "/verify").json()["verified"])
+        self.txt.clear()  # The review never interrogates DNS again.
+        before = self.client.get(self.url).json()
+        with self.sessions() as db:
+            audit_count = len(db.scalars(select(Audit)).all())
+        for token in ("reader", "manage-only", "other"):
+            h = {"Authorization": "Bearer " + token}
+            self.assertEqual(self.client.get(path, params=query, headers=h).status_code, 403)
+        self.assertEqual(self.client.get(path, params={"name": "Example.Invalid"}).status_code, 422)
+        self.assertEqual(self.client.get(path, params={"name": "absent.invalid"}).status_code, 404)
+        prepared = self.client.get(path, params=query)
+        self.assertEqual(prepared.status_code, 200, prepared.text)
+        self.assertIn("no-store", prepared.headers["cache-control"])
+        intent = prepared.json()
+        self.assertEqual(intent["domain_id"], self.data["id"])
+        self.assertEqual(intent["tenant_id"], str(self.first))
+        self.assertEqual(intent["dns_mode"], "external")
+        self.assertEqual(intent["name"], query["name"])
+        self.assertEqual(intent["zone_revision"], before["revision"])
+        receipt_path = path + "/receipt"
+        ref = {"request_id": intent["request_id"]}
+        self.assertEqual(self.client.get(receipt_path, params=ref).status_code, 404)
+        for changed in ({"zone_revision": 1}, {"name": "elsewhere.invalid"}, {"dns_mode": "platform"}):
+            self.assertEqual(self.client.post(path, json={**intent, **changed}).status_code, 409)
+        for changed in ({"actor_id": str(uuid4())}, {"tenant_id": str(self.second)}):
+            self.assertEqual(self.client.post(path, json={**intent, **changed}).status_code, 403)
+        self.assertEqual(self.client.post(path, json={**intent, "issued": True}).status_code, 422)
+        self.assertEqual(self.client.post(path, json={**intent, "zone_revision": True}).status_code, 422)
+        self.plan = Package(self.second, True, 1, 2)
+        self.assertEqual(self.client.post(path, json=intent).status_code, 402)
+        self.plan = Package(self.first, True, 1, 2)
+        with self.sessions() as db:
+            self.assertEqual(len(db.scalars(select(Audit)).all()), audit_count)
+            self.assertIsNone(db.get(RenewalReview, UUID(self.data["id"])))
+        reply = self.client.post(path, json=intent)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        expected = reply.json()
+        self.assertEqual(expected, dict(review=intent, status="pending", issued=False,
+                                        requested_at=expected["requested_at"]))
+        self.assertEqual(self.client.get(receipt_path, params=ref).json(), expected)
+        self.assertEqual(self.client.get(self.url).json(), before)
+        self.assertEqual(self.client.post(path, json=intent).status_code, 409)
+        self.assertEqual(self.client.get(path, params=query).status_code, 409)
+        observer = {"Authorization": "Bearer observer"}
+        self.assertEqual(self.client.get(receipt_path, params=ref, headers=observer).status_code, 404)
+        foreign = {"Authorization": "Bearer other"}
+        self.assertEqual(self.client.get(receipt_path.replace(str(self.first), str(self.second)),
+                                         params=ref, headers=foreign).status_code, 404)
+        # Receipt lookup remains a local operation during a package outage.
+        self.plan = None
+        self.assertEqual(self.client.get(receipt_path, params=ref).json(), expected)
+        with self.sessions.begin() as db:
+            events = db.scalars(select(Audit)).all()
+            self.assertEqual(len(events), audit_count + 1)
+            pending = db.get(RenewalReview, UUID(self.data["id"]))
+            self.assertEqual(str(pending.actor), intent["actor_id"])
+            event = db.get(Audit, UUID(intent["request_id"]))
+            self.assertEqual(event.details, expected)
+            event.details = {**event.details, "issued": True}
+        self.assertEqual(self.client.get(receipt_path, params=ref).status_code, 409)
+
+    def test_orphaned_renewal_audit_requires_reconciliation_not_replacement(self):
+        self.verified()
+        path = self.prefix + "/certificate-review"
+        self.assertEqual(self.client.post(self.url + "/renewal-review").status_code, 202)
+        # Deliberate synthetic corruption only; never a repair strategy.
+        with self.sessions.begin() as db:
+            db.delete(db.get(RenewalReview, UUID(self.data["id"])))
+        self.assertEqual(self.client.get(path, params={"name": "example.invalid"}).status_code, 409)
+        with self.sessions() as db:
+            self.assertIsNone(db.get(RenewalReview, UUID(self.data["id"])))
+
+    def test_legacy_certificate_review_is_not_fabricated_as_new_receipt(self):
+        self.verified()
+        path = self.prefix + "/certificate-review"
+        review = self.client.get(path, params={"name": "example.invalid"}).json()
+        self.assertEqual(self.client.post(self.url + "/renewal-review").status_code, 202)
+        self.assertEqual(self.client.post(path, json=review).status_code, 409)
+        self.assertEqual(self.client.get(path + "/receipt",
+            params={"request_id": review["request_id"]}).status_code, 404)
 
     def test_orders_and_certificates(self):
         self.verified()

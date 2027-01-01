@@ -2,13 +2,15 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, UUID4
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .databases import HostingDatabaseCreate, _db_out
 from .deployments import _validate_image_ref, _validate_source_commit
 from .projects import HostingProjectCreate, HostingProjectUpdate
+from . import project_status
+from .project_status_contract import Status, StatusReview
 from .service import (
     Actor,
     cancel_reservation,
@@ -47,7 +49,7 @@ class DeploymentPreview(BaseModel):
 def install(app, access, service):
     prefix = "/api/v1/hosting/tenants/{tenant_id}"
 
-    def scoped(permission, *, require_read=False):
+    def scoped(permission, *, require_read=False, lock=None):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
@@ -68,7 +70,7 @@ def install(app, access, service):
                 raise HTTPException(403, "Invalid hosting identity") from None
             with service.sessions() as db:
                 stmt = select(Account).where(Account.tenant_id == tenant)
-                if permission == "hosting.manage":
+                if (permission == "hosting.manage" if lock is None else lock):
                     stmt = stmt.with_for_update()
                 if db.scalar(stmt) is None:
                     raise HTTPException(403, "No hosting account")
@@ -107,6 +109,27 @@ def install(app, access, service):
             values.get("source_branch", row.source_branch),
         )
         return service.projects().update(db, tenant, key, payload, actor)
+
+    @app.get(prefix + "/projects/status-review")
+    def review_project_status(
+        project_id: UUID, target_status: Status,
+        scope=scoped("hosting.manage", require_read=True, lock=False),
+    ):
+        return project_status.review(service, *scope, project_id, target_status)
+
+    @app.post(prefix + "/projects/status-change")
+    def change_project_status(
+        payload: StatusReview,
+        scope=scoped("hosting.manage", require_read=True),
+    ):
+        return project_status.change(service, *scope, payload)
+
+    @app.get(prefix + "/projects/status-receipt")
+    def project_status_receipt(
+        request_id: UUID4,
+        scope=scoped("hosting.manage", require_read=True, lock=False),
+    ):
+        return project_status.receipt(*scope, request_id)
 
     @app.post(prefix + "/databases", status_code=201)
     def reserve(payload: HostingDatabaseCreate, scope=manage):

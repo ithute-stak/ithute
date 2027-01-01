@@ -5,6 +5,7 @@ import 'src/address.dart';
 import 'src/draft.dart';
 import 'src/order_status.dart';
 import 'src/order_request.dart';
+import 'src/certificate_review.dart';
 
 class DomainsApp extends StatelessWidget {
   const DomainsApp({super.key});
@@ -13,7 +14,7 @@ class DomainsApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ProductSessionView(
       product: 'domains',
-      integerResponses: {'order-review', 'draft-address', 'draft-ttl', 'draft-ttl/status', 'order-requests', 'order-requests/receipt'},
+      integerResponses: {'order-review', 'draft-address', 'draft-ttl', 'draft-ttl/status', 'order-requests', 'order-requests/receipt', 'certificate-review', 'certificate-review/receipt'},
       title: 'Domains',
       fontFamily: 'Roboto',
       workspace: orderPanel,
@@ -21,6 +22,7 @@ class DomainsApp extends StatelessWidget {
       additionalEditors: [
         ProductEditor('draft-address', addressPanel, permission: 'dns.manage'),
         ProductEditor('order-requests', orderRequestPanel, permission: 'dns.manage'),
+        ProductEditor('certificate-review', certificateReviewPanel, permission: 'dns.manage'),
       ],
       overview: ProductOverview('Domain claims', 'claims', {
         'name': 'Name',

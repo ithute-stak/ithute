@@ -27,3 +27,23 @@ Use a synthetic tenant with both `dns.read` and `dns.manage`, a verified platfor
 Choose **Review address draft** to check the host at `GET /api/v1/domains/tenants/{tenant_id}/draft-address` with `domain` and `name`. Review the exact name, zone revision, addresses and lifetime. **Edit address details** returns without writing. **Create unpublished draft** posts the domain ID, domain, name, revision, addresses and lifetime to the same resource. It cannot overwrite an address set, replace an alias or publish DNS. The original zone API is unchanged.
 
 A conflict requires another review. If the connection drops after submission, the editor checks the exact host once. A matching draft proves the current values. Check the recorded actor before attributing the change. If the result is uncertain, inspect the zone and audit history before another attempt. See the [isolated exercise](../../docs/product-independence/ISOLATED_OPERATIONS.md#domains-address-drafts).
+
+## Request a local certificate renewal review
+
+With both dns.read and dns.manage on an active package and a verified existing
+claim, enter its exact canonical domain in **Certificate domain name**. The
+read-only GET certificate-review returns the current claim ID, ownership
+verification time, DNS mode, zone revision, tenant, actor and generated request
+reference. Review these values before choosing **Confirm pending renewal
+review**. The POST atomically records one pending review and its exact audit
+reference without changing the claim, DNS records, issuing a certificate or
+contacting a registrar, ACME, TLS or payment provider. The legacy renewal-review
+route remains unchanged; its prior requests cannot be presented as new receipts.
+
+If the reply is uncertain, retain the reference. Choose **Check stored renewal
+receipt** or reuse the reference in a fresh sign-in via **Find renewal review
+receipt**. This is a GET and never repeats the POST. Same-actor tenant-scoped
+receipt lookup does not require the package adapter to be reachable; existing
+product grants and entitlement checks still apply. Missing, changed, ambiguous,
+or old local audit history must be independently reconciled. Do not delete or
+overwrite pending reviews to make another request.

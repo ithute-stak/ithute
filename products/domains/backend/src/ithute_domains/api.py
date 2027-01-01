@@ -17,6 +17,7 @@ from .defaults import desired_package_records, merge_defaults
 from .registrar import ALLOWED_OPERATIONS, OWNER_STATUSES, request_order, DomainOrderCreate, _out, _normalize_domain
 from .ownership import normalize_domain
 from .certificates import _certificate_expiry, _certificate_issuer
+from .certificate_review import install_certificate_review
 
 
 class Claim(BaseModel):
@@ -62,7 +63,7 @@ def install(app, access, service):
     prefix = "/api/v1/domains/tenants/{tenant_id}"
     item = prefix + "/claims/{domain_id}"
 
-    def scoped(permission):
+    def scoped(permission, *, lock=None):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
@@ -75,7 +76,7 @@ def install(app, access, service):
                 raise HTTPException(403, "Invalid identity") from None
             with service.sessions() as db:
                 stmt = select(m.Account).where(m.Account.tenant_id == tenant)
-                if permission == "dns.manage":
+                if (permission == "dns.manage" if lock is None else lock):
                     stmt = stmt.with_for_update()
                 if db.scalar(stmt) is None:
                     raise HTTPException(403, "Domains account required")
@@ -86,6 +87,7 @@ def install(app, access, service):
     read = scoped("dns.read")
     manage = scoped("dns.manage")
     install_addresses(app, prefix, access, service, read, manage)
+    install_certificate_review(app, prefix, access, service, manage, scoped("dns.manage", lock=False))
 
     @app.post(prefix + "/claims", status_code=201)
     def claim(payload: Claim, scope=manage):

@@ -32,8 +32,8 @@ python -I -m unittest discover -s products/hosting/backend/tests
    `ithute_hosting.create_app(service=service, verify=verify)`. The verifier
    must check membership and revocation and issue UUID subjects and tenants.
    The default app exposes only the session endpoint. The standalone Flutter
-   client can inspect reservations and review eligible cancellations in a
-   verified session. Existing dashboards remain in the host.
+   client can inspect projects, review local status changes, and create or
+   cancel eligible reservations in a verified session. Existing dashboards remain in the host.
 
 Routes use the prefix `/api/v1/hosting/tenants/{tenant_id}`.
 
@@ -82,6 +82,30 @@ for the clean and conflicting cases.
 
 Run `python -m scripts.independence.test_hosting_project_seed` from the repository
 root with local PostgreSQL tools to verify the suspended case after restore.
+
+## Standalone local project status
+
+Find an existing project by exact name, slug or ID in the local lookup, then
+review suspension or resumption by its full ID or exact unique slug. The review includes the current
+state, requested state, placement identity, quota and a unique receipt reference.
+Confirmation changes only local metadata and records one atomic audit. There is
+no dispatch, provision, deployment, external DNS change, workload start or stop.
+
+Both `hosting.read` and `hosting.manage` permissions and applicable licence are
+required for the status-review, status-change and status-receipt routes. An
+unplaced or ambiguous historic project is excluded. The creation audit must
+match the local owner/placement and allocation; this is not independent approval
+of imported historical records. A placed project can be suspended during a
+billing/domain outage; resumption rechecks the current package and verified
+domain, without reserving quota or consulting placement again.
+
+If the response is unavailable, retain the reference, and read the stored
+receipt—never repeat the submission blindly. Fresh authorized sign-in can find
+the same actor-bound receipt. A concurrent state or audit-history change makes
+a stale review/receipt conflict instead of attesting the wrong state. Use
+`python -m scripts.independence.hosting_project_status_browser` with the compiled
+local Flutter build and disposable PostgreSQL tools for the restricted restore
+rehearsal. No data from a live project is required.
 
 ## Regression checks
 

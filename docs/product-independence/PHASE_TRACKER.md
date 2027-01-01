@@ -1510,3 +1510,87 @@ Operations standalone 164428425857 passed 19 installed backend cases, analysis, 
 ### Operations exact live-region notice after committed unavailable response (d7b134e)
 
 [Exact d7b134eab693abde7f45756bacd33ca7e6c1f1f7 Product architecture 53103512852, Operations standalone 164441990986](https://github.com/ithute-stak/ithute/actions/runs/53103512852/job/164441990986) passed native backend, Flutter native and Chrome tests, build and package steps, exact delta and restricted PostgreSQL security-enabled rollback/race. Actual compiled Chromium passed all five exact reviewed values and the canonical UUIDv4 reference (visible and in AX), then sent the intended exact POST and received the deliberate committed synthetic 503. The next required assertion failed: the exact unconfirmed-registration warning was not separately visible in the actual accessibility sources; the reference remained visible and AX-confirmed. No browser receipt GET or later steps ran on that revision. The page had the accessible "Check stored registration" control; the warning's existing plain Text under a non-container live region was not separately labeled. Expose the actual visible full warning in an explicit, uniquely named live-region semantics container, and the stored receipt heading in an equivalent header/live-region container. Keep all original display, focus, exact reference, exact POST, loss recovery, restore, isolation and sign-out assertions. Extend native/Chrome widgets across every exact, mismatched and unavailable receipt case to require the full visible, individually named live region, disposing the semantics handle before framework verification. The original compiled exact warning assertion is unchanged; no timeout or workflow edit. Local Flutter/Chromium are unavailable, so actual corrected full hosted evidence is required. No points awarded. Hosting and Domains independent packages remain prepared pending a green gate.
+
+
+### Hosting local project lifecycle acceptance candidate
+
+Add an independent end-to-end local project lookup and reviewed metadata
+suspension/resumption workflow without provisioning or dispatch. The
+actor/tenant-bound review includes canonical identity, placement, resource
+allocation, versioned state and audit history. A single project-status write
+and unique receipt audit commit atomically; source, unrelated projects,
+reservation data and quotas remain unchanged. Exact stale or conflicting
+reviews, duplicate creation history, unassigned placement and foreign scope
+are rejected. Suspension works during synthetic billing/domain outage;
+resumption revalidates both without allocating again. A lost response keeps the
+reference and permits GET-only exact receipt recovery, including after a fresh
+local sign-in. The legacy project and database APIs remain intact.
+
+The dedicated non-production acceptance script
+`python -m scripts.independence.hosting_project_status_browser` rehearses a
+restricted restored PostgreSQL copy with explicit role/tenant/licence checks,
+database rollback, a one-winner race, replay denial, both configured-security
+modes, actual compiled browser review and exact saved payload, two committed
+synthetic 503 replies, same-actor readback and source/other-table reconciliation.
+Narrow widget tests retain exact visible labels, focus, receipt-only recovery
+and lookup. Pure exact delta tests (three) and direct-file Pydantic review
+contract test (one) passed locally, including the discovery invocation. Full
+SQLAlchemy/PostgreSQL, native/Chrome Flutter and compiled Chromium require the
+hosted gate; no acceptance points assigned pending actual execution and review.
+Historical placement/ownership, commercial/operator, real provider and
+independent physical accessibility evidence remain separate. This changes no
+actual workload state outside disposable local control-plane tables.
+
+
+### Domains local certificate renewal review (acceptance candidate)
+
+Add an independent local workflow for a verified existing domain (platform or external DNS): explicit read-only canonical claim and ownership snapshot; immutable reviewed actor/tenant/domain/verification/zone revision/reference; deliberate pending-only write with one renewal row and exact audit; no DNS write, TLS probe, ACME, issuance, registrar or payment. Same-actor scoped and matching-audit GET recovery after committed unavailable response, including fresh local login during simulated package outage. No overwrite, no fabricated legacy receipt, no retry on uncertain outcome. Existing routes retained. A changed claim, orphaned pending history or conflicting reference requires independent reconciliation.
+
+Reproduce with standalone source-free backend tests, all native and Chrome Flutter tests, compiled web build, and `python -m scripts.independence.domains_certificate_browser` in the Domains-only architecture job. Fixture uses dedicated synthetic source/auth/restore/cross-product stores and restricted runtime, actual PostgreSQL atomic rollback/failure and one-winner race, exact full-table snapshot delta, role/licence/actor/tenant/cross-product checks, compiled narrow review and one committed 503, GET-only exact receipt/fresh login/sign-out, no real provider or production action. Security-enabled native simulation and local compiled browser mode remain explicitly distinct. Local actual contract two tests and pure snapshot delta three tests passed; service and compiled evidence pending hosted CI. Do not award criteria points without complete exact-SHA acceptance and independent rubric review.
+
+
+### Combined Hosting and Domains acceptance refinement
+
+Both prepared packages are reconciled against the exact Operations accessible-notice correction d388d676473f6ed9bbd08576109ad48443e106c4. Two product-specific standalone acceptance steps only; no changed triggers, job names, prior steps or permissions. Hosting review now binds the actual optional domain UUID as well as hostname and existing project ownership/revision; it exposes all reviewed metadata, limits, time, audit count and exact reference as individually accessible labels, and the compiled/narrow tests require those actual values before submission and on readback. Domains exact delta checks the verified source claim itself, ownership timestamp, zone revision, scope, strict multisets, required tables and duplicate/changed rows; hosted entry point now runs the security-enabled native HTTP exercise before the separate compiled local-sign-in exercise. Both panels also expose individually named live recovery notices and receipt headings, with exact narrow widget assertions and explicit semantics disposal. No new data sources or provider calls.
+
+Local isolated Pydantic contract tests (3), pure Hosting delta (3), Domains delta (4) and exact browser reference matcher (3) pass. Standard backend test discovery cannot import the full package in this worker (shared backend dependencies unavailable); pure contracts were deliberately loaded in isolation. Full backend discovery is still required in CI. All Python syntax, YAML additive-equality, exact blob/patch and 224-cell register checks are required. These are not native Flutter, Chromium, PostgreSQL or live acceptance; those hosted checks remain required before any score change. The two packages themselves earn no points pending their own exact proof; the separately reviewed parent Office/Operations gate below establishes 1772/2240.
+
+
+### Exact d388d67 Office authentication and Operations inventory criterion review
+
+Exact draft d388d676473f6ed9bbd08576109ad48443e106c4, architecture run [53104305134](https://github.com/ithute-stak/ithute/actions/runs/53104305134). The GitHub temporary PR checkout 858e86fc10c23a7af5523f3028514b425e9104f1 has the exact draft as second parent and tree 81715b3fa4751ef3782c869f8ed750a53008380b identical to the draft. Actual [Operations standalone job 164444670360](https://github.com/ithute-stak/ithute/actions/runs/53104305134/job/164444670360) ran 19 installed backend cases, 37 native, 37 Chrome, 3 pure exact-delta cases; restricted real disposable PostgreSQL security-enabled native and local-login compiled exercises. Chromium displayed all exact name/hostname/region/role/disabled status, real accessible UUID4, sent the exact reviewed payload once with a committed synthetic 503, exposed the exact live warning and recovered the original disabled registration and audit reference by GET 200. Fresh local sign-in recovered the same receipt without another registration; source/restore complete tables, scope, one-winner race and rollback matched, no provider call. This directly closes the original red reference/warning gates at a5de998 and d7b134e. [Office standalone 164444670303](https://github.com/ithute-stak/ithute/actions/runs/53104305134/job/164444670303) passed 19 installed backend cases, widgets/compiled web, restored three-format owner's private receipt workflow, simulated opt-in identity callback, independent local invitation/reset lifecycle, exact owner, replay rejection, sign-out and offline return both with and without enrolled security. Both products' actual loopback fonts loaded with no external font requests. All 14 standalone jobs passed; 432 unique installed discovery cases (328 passed/104 service-dependent skips: Accounting 71, iMail 33), separately all 126 Accounting PostgreSQL cases passed. Both Business Documents gates are required. All 16 exact pull-request runs and all 20 Product architecture jobs completed successfully on 1 January 2027 (09:34 Maseru); every raw workflow head and matching architecture job ID were reviewed, with zero failed or pending jobs. Previously rejected Standalone CI at d7b134e due transient Docker Hub 502 was resolved on the new exact revision, not ignored.
+
+Rubric review after confirmed full gate: Office criterion 2 Authentication 8→9, total 130→131/160, because local sign-in, optional SSO, lifecycle API and shared UI are independently usable with compiled proof, with simulated identity still explicitly distinguished from live issuer acceptance. Operations criterion 6 Frontend 7→8 and criterion 8 Business functionality 7→8, total 124→126/160, because the partial threshold/incident workflows now include independently usable local reviewed disabled inventory registration, exact audit-linked recovery and restored actor/tenant scope; no external monitoring or command is claimed. All other 221 cells remain unchanged, 1772/2240 reviewed (56 above d5c7b5f baseline 1716), sum of separate deficits 454. All fourteen remain below 152 and 159. No new score for the Hosting/Domains package or workload yet. Actual external operator acceptance, historical server and incident authority, real issuer events/authority, full physical accessibility, Office key custody and production release/provider evidence remain outside this rehearsal's proof.
+
+Exact d388d676473f6ed9bbd08576109ad48443e106c4 frontend-regression
+[164443929061](https://github.com/ithute-stak/ithute/actions/runs/53104305134/job/164443929061)
+terminal success. Actual Node suites 17/17 and 18/18 (zero skipped),
+Chrome 18/18, Flutter 117/117. The compiled 360x1500 Business Documents
+form entered six actual keyboard fields, reviewed actual DOM and AX
+`2 × Parcel` (explicitly not `1 × Parcel`), matched the reviewed original
+receipt after one committed unavailable reply, compared the restored state,
+and signed out; the standalone companion 164444670312 ran 15 installed
+API, 37 native and 37 Chrome, no application-test skips, build and closure.
+The Accounting compiled flow verified independently approved exact two-line
+journal, both committed 503 replies, recovered immutable receipts and
+posted statements in both modes; source unchanged. Further compiled Hardware,
+Billing, Customer Operations, Hosting, Domains, Mail Operations, Developer,
+Identity and Security acceptance steps passed including original scope,
+exact receipt and replay checks. Retain Node typeless-module/punycode and
+runner Node 20 deprecation warnings, Flutter undeclared test-tag notices,
+Starlette/httpx deprecation and initial loopback startup connection retries;
+no final failed test from these warnings. Workflow setup/cache condition skips
+do not count as tests.
+Boundaries ran 15 architecture, 92 independence discovery and 3+7+7+2 focused
+cases plus the 224-cell score/register checks; host backend ran 1168 cases
+(three warnings) plus seven targeted. Shared ran 73 backend and the existing
+native/Chrome regressions plus 1400 paired synthetic login samples with no
+two-second flag. All fourteen offline compiled closures used the exact
+synthetic merge checkout and verified first-party package/assets; counts
+recorded in CURRENT_d388d67_STANDALONE.json. Separate Accounting restricted
+PostgreSQL 126/126. All prior 104 service-dependent installed skips
+(71 Accounting and 33 iMail) remain explicit; do not count those as passes.
+
+Actual persistence [164444670183](https://github.com/ithute-stak/ithute/actions/runs/53104305134/job/164444670183) terminal success, all 40 main steps and cleanup successful (no skipped job). All fourteen restored role stores passed MFA, independent approval/rejection/cancellation/withdrawal, policy drift, pending receipt isolation; all fourteen Identity link/logout/withdrawal/stale-restore suites passed, including signed logout in both security modes. Exact inactive directory rehearsal preserved 28 owner mappings across 14 rosters; disabled Operations and retired Hardware passed 18 dependency vetoes, concurrent replay, rollback and restore. iMail two distinct restricted restored orders each reconciled 48 approved receipts, exact replay 48, retained 48 unapproved of 96 jobs, 0 dispatch attempts, full-store comparison and atomic batch rollback. Office 180 source/restored ciphertext revision rows across three formats/two owners and 180 read batches per order, all under two seconds. Operations, Business Documents and Office each completed four real PostgreSQL security/order configurations with 48 reviewed writes and 384 checked concurrent reads per mode (576 writes, 4608 reads across 12 modes); zero above-two-second flags, all memory ceilings met, largest reviewed max 285.12 ms and peak RSS 253.08 MiB. Eight further representative mixed modes across Domains, Hardware, Hosting and Mail Operations (1024 records, 48 writes, 384 reads and 48 logins per mode) all reconciled exact audits (8480 comparisons) and had zero two-second flags; slowest reviewed maximum 1067.56 ms, peak RSS 394.20 MiB. Short 84 signed-in loopback checks passed, each product six logins, max 480.88 ms, no two-second flags. These are repeat synthetic results, not additional readiness points or actual provider/physical evidence. Retain the prior local performance exceptions, setup-java and runner Node deprecation, disposable initdb local trust and Redis default-config/memory-overcommit warnings; no failed or pending job on this parent. iMail mobile validation skipped only staging image export/upload on the intentionally non-staging branch. Applicable per-product conditional matrix steps are not counted as executed tests.
+
+Raw exact PR run IDs (16): 53104305195, 53104305234, 53104305232, 53104305165, 53104305276, 53104305155, 53104305189, 53104305157, 53104305192, 53104305210, 53104305153, 53104305133, 53104305127, 53104305261, 53104305160, 53104305134. Architecture job IDs (20): 164443928992, 164443929061, 164443929131, 164443929197, 164444670111, 164444670183, 164444670256, 164444670285, 164444670290, 164444670297, 164444670303, 164444670312, 164444670316, 164444670323, 164444670331, 164444670357, 164444670360, 164444670364, 164444670367, 164444670413.

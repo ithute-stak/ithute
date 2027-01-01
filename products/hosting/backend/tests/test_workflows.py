@@ -132,6 +132,87 @@ class HostingCases(TestCase):
         with self.sessions() as db:
             self.assertEqual(len(list(db.scalars(select(Audit)))), 2)
 
+    def test_reviewed_project_status_and_exact_receipt(self):
+        key = self.create()
+        review = f"projects/status-review?project_id={key}&target_status=suspended"
+        change = "projects/status-change"
+        for token in ("reader", "manager_only"):
+            self.assertEqual(self.call(review, token=token).status_code, 403)
+        expected = self.call(review).json()
+        self.assertEqual(expected["project_id"], key)
+        self.assertEqual(expected["tenant_id"], str(self.first))
+        self.assertEqual(expected["node_id"], str(self.node))
+        self.assertEqual(expected["domain_id"], str(self.domain))
+        self.assertEqual(expected["status"], "configured")
+        self.assertEqual(expected["target_status"], "suspended")
+        self.assertEqual(expected["history_count"], 1)
+        self.assertEqual(expected["name"], "My project")
+        self.assertEqual(expected["storage_mb"], 1024)
+        receipt = f"projects/status-receipt?request_id={expected['request_id']}"
+        self.assertEqual(self.call(receipt).status_code, 404)
+        self.assertEqual(self.call(change, expected, token="observer").status_code, 403)
+        self.assertEqual(self.call(change, expected, token="second", tenant=self.other).status_code, 403)
+        self.assertEqual(self.call(change, dict(expected, storage_mb=1025)).status_code, 409)
+        self.assertEqual(self.call(change, dict(expected, storage_mb=True)).status_code, 422)
+        self.assertEqual(self.call(change, dict(expected, node_id=str(uuid4()))).status_code, 409)
+        self.assertEqual(self.call(change, dict(expected, domain_id=str(uuid4()))).status_code, 409)
+        calls = self.place.call_count
+        # Suspension still works during a synthetic package outage.
+        self.plan = replace(self.plan, hosting_enabled=False)
+        saved = self.call(change, expected)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["review"], expected)
+        self.assertEqual(saved.json()["status"], "suspended")
+        self.assertEqual(self.call(change, expected).status_code, 409)
+        self.assertEqual(self.call(receipt, token="observer").status_code, 404)
+        self.assertEqual(self.call(receipt, token="second", tenant=self.other).status_code, 404)
+        self.assertEqual(self.call(receipt, token="reader").status_code, 403)
+        recovered = self.call(receipt)
+        self.assertEqual(recovered.status_code, 200, recovered.text)
+        self.assertEqual(recovered.json(), saved.json())
+        self.assertIn("no-store", recovered.headers["cache-control"])
+        self.assertEqual(self.place.call_count, calls)
+        self.assertEqual(self.call("usage").json()["hosted_projects"], 1)
+        self.plan = replace(self.plan, hosting_enabled=False)
+        resume = f"projects/status-review?project_id={key}&target_status=configured"
+        self.assertEqual(self.call(resume).status_code, 402)
+        self.plan = replace(self.plan, hosting_enabled=True)
+        self.zone = replace(self.zone, verified=False)
+        self.assertEqual(self.call(resume).status_code, 409)
+        self.zone = replace(self.zone, verified=True)
+        next_review = self.call(resume).json()
+        self.assertEqual(next_review["history_count"], 2)
+        # Existing legacy metadata changes invalidate the exact prior review.
+        self.assertEqual(self.call("projects/" + key, {"health_path": "/ready"}, method="PATCH").status_code, 200)
+        self.assertEqual(self.call(change, next_review).status_code, 409)
+        self.assertEqual(self.call(receipt).status_code, 409)
+        fresh = self.call(resume).json()
+        self.assertEqual(self.call(change, fresh).json()["status"], "configured")
+        self.assertEqual(self.call("usage").json()["hosted_projects"], 1)
+        self.assertEqual(self.place.call_count, calls)
+        with self.sessions() as db:
+            events = list(db.scalars(select(Audit)))
+            self.assertEqual(len(events), 4)
+            self.assertEqual({str(e.id) for e in events if e.action == "hosting.project.status.reviewed"},
+                             {expected["request_id"], fresh["request_id"]})
+
+    def test_project_status_rejects_unassigned_or_ambiguous_creation(self):
+        key = self.create()
+        review = f"projects/status-review?project_id={key}&target_status=suspended"
+        with self.sessions.begin() as db:
+            row = db.scalars(select(HostingProject)).one()
+            row.node_id = None
+        self.assertEqual(self.call(review).status_code, 409)
+        with self.sessions.begin() as db:
+            row = db.scalars(select(HostingProject)).one()
+            row.node_id = self.node
+            original = db.scalars(select(Audit)).one()
+            db.add(Audit(tenant_id=original.tenant_id, actor=original.actor,
+                         action=original.action, resource=original.resource,
+                         resource_id=original.resource_id, details=original.details))
+        self.assertEqual(self.call(review).status_code, 409)
+        self.assertEqual(self.call("projects").json()["items"][0]["status"], "configured")
+
     def test_domain_and_placement(self):
         self.assertEqual(
             self.call(
