@@ -52,6 +52,10 @@ def exercise_browser(origin, tenant, password, login, ident):
         assert started.value.status == 503
         assert started.value.request.post_data_json == {
             "operation":"start", "plan_id":str(ident), "review":preview["review"]}
+        # The response arrives before Flutter applies its next semantics frame.
+        # Require the actual recoverable UI and detached mutation control.
+        button("Check exact trial receipt").wait_for(state="visible")
+        button("Start reviewed local trial").wait_for(state="detached")
         assert not button("Start reviewed local trial").count()
         first = get("Check exact trial receipt", path+"/receipt",
                     {"operation":"start","review_id":preview["review"]})
@@ -67,6 +71,8 @@ def exercise_browser(origin, tenant, password, login, ident):
             button("Confirm local trial cancellation").click()
         assert canceled.value.status == 503
         assert canceled.value.request.post_data_json == {"operation":"cancel", "review":cancel["review"]}
+        button("Check exact trial receipt").wait_for(state="visible")
+        button("Confirm local trial cancellation").wait_for(state="detached")
         assert not button("Confirm local trial cancellation").count()
         second = get("Check exact trial receipt", path+"/receipt",
                      {"operation":"cancel","review_id":cancel["review"]})
