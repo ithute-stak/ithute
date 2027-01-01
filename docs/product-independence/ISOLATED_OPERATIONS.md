@@ -1514,3 +1514,54 @@ The browser is restricted to one loopback fixture. Security-enabled API
 acceptance is retained. No transport, DNS, communication or live action.
 Independent source mappings, operator/device accessibility and provider
 acceptance remain external evidence.
+
+### Review a local evaluation trial
+
+This is a disposable-only exercise for an explicitly configured, versioned,
+Billing-owned evaluation offer, not production onboarding. Use the existing
+independent disposable PostgreSQL fixture runner with installed Billing and
+shared Security dependencies. No real records, payments, messages, provider
+calls or production credentials. Run the native and Chrome Billing tests and
+its release web build, then `python -m scripts.independence.billing_trial_enrollment`
+(both optional Security modes) and
+`python -m scripts.independence.billing_trial_enrollment --browser`
+(compiled Chromium loopback). The runner creates a new confined database cluster
+and synthetic local identities, archives only synthetic Billing tables in its
+private temporary directory, and destroys it on exit.
+
+The source has an independently retained active legacy subscription, plus a
+previous locally started and canceled evaluation and exact receipts. Compare
+the complete restored database before starting. An intentionally missing
+receipt-history archive must fail the comparator and remain quarantined.
+The service role has SELECT on Billing tables, INSERT on the subscription
+and local trial receipt tables, UPDATE only on subscription status and the
+normal update timestamp, and no plan or invoice/payment write rights, DDL,
+DELETE, TRUNCATE or access to the source, incomplete or auth databases.
+Do not broaden those permissions. The restored service cannot auto-invoice, accept payment events,
+renew or convert the local trial.
+
+With a synthetic licensed manager, choose the approved free 14-day fixture
+plan, check its visible name, duration, exact allowance and usage, back out
+once and verify no write, then confirm deliberately. Deny other tenant,
+wrong-product token, read-only roles, expired license, an already subscribed
+tenant, changed/missing source and meter failure. Race distinct manager
+reviews; a single start/receipt may win. Force a synthetic late insertion
+failure and verify entire rollback. Verify included allowance at the actual
+entitlement endpoint and denial after a synthetic plan-term drift, then restore
+the disposable fixture's exact source values. A committed 503 must be resolved
+through exact read-only receipt without reissuing the POST. The same reviewed
+request is idempotent; conflicting replay denies. Cancel amid the simulated
+meter outage only if it is the locally enrolled subscription with original
+identity and period; compare exact before/after status and preserve IDs and
+all historical, plan, usage, invoice and payment records. In compiled Chromium
+review visible exact accessible terms, deliberately confirm, resolve both
+unavailable replies, sign out and sign in again and independently read both
+historical receipts. Compare every table and the unchanged source. Do not treat
+a simulation or a green build as a real commercial/provider acceptance.
+
+Withheld scope: current or historical real commercial plans, licensed
+customers, paid conversion, provider/billing/support acceptance, physical
+operator review and approved source mapping are external evidence. This
+optional versioned table is not added to existing databases at startup and
+does not expand Phase 71 source mappings; those still require independent
+approved historical mappings.

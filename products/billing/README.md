@@ -110,3 +110,44 @@ prefix are `catalog-proposals`, `catalog-proposals/preview` and
 #### Restored representative catalog workflow (synthetic, unpublished acceptance)
 
 Run `python -m scripts.independence.billing_hardware_restore_workload billing` with the disposable PostgreSQL runner and installed standalone Billing and shared security dependencies. The four security/order combinations use two synthetic tenants, 512 prior reviewed internal catalog proposals and decisions per tenant, and earlier draft invoice, usage and unprocessed synthetic payment-event rows. Two concurrent requester/reviewer lanes complete 48 reviewed local proposals and independent decisions per mode, including two simulated committed unavailable replies resolved with exact read-only receipts; two historical readers verify 384 exact receipts per mode. The separately incomplete decision-history archive is rejected and quarantined; the restored restricted role may append proposals/decisions only. Compare every preexisting table and exact new terms, decision, actor and identity; no payment, subscription change, catalog publication or metering call. Verify wrong tenant/product/role/license and conflicting replay, and measure actual bounded operations against the shared 2-second / 512 MiB Python-process review limits. This is evidence only for the disposable workload, not a production release or commercial/provider acceptance.
+
+## Local evaluation trial enrollment (explicit standalone policy)
+
+For a dedicated, disposable Billing demonstration only, initialize the existing
+standalone schema, provision `ithute_billing.trial_enrollment.provision(engine)`
+explicitly, and supply `trial_offers=TrialOffers({tenant_uuid: {plan_uuid: 14}})`
+to `create_app` from trusted local configuration. Both IDs must be UUIDs. A
+duration must be 1–90 whole days; there is no default offering, startup seed or
+automatic renewal. An empty policy leaves prior receipts and cancellation
+available but allows no new enrollment. Only an existing approved sellable
+zero-price, zero-setup, zero-minimum-term, hard-capped plan with no metered rates
+can be selected. Do not provision this feature against host, production or
+customer databases. Existing subscriptions (including previous trials) are
+not replaced, reset, transferred or converted.
+
+A licensed manager with both Billing read and manage permissions loads the local
+trial, selects an offered plan, reviews exact duration, current usage and all
+limits, returns to other options if necessary, then deliberately confirms.
+Start is insert-only and atomically links one new subscription with its
+versioned receipt; the tenant uniqueness constraint protects concurrent starts.
+The existing entitlement decision checks the actual period, limits and exact
+reviewed plan terms. A later changed plan or missing/mismatched history fails
+closed. No actual resource is provisioned. The local evaluation is not a
+product-access license grant and cannot be invoiced, receive payment events, renewed, marked past due or
+automatically changed into a paid subscription. A meter outage or changed scoped
+reading prevents a new start; it does not block the read-only receipt or
+cancellation of the exact evaluation-owned subscription. Cancel preserves IDs,
+periods, prior history and all resource/invoice/payment tables. It immediately
+denies new capacity; existing data is not deleted.
+
+A committed unavailable response requires **Check exact trial receipt**, not
+another submission. Both original snapshots remain independently readable by
+the initiating manager after re-authentication; cancellation is linked to the
+exact historical start receipt. No provider is invoked. The optional routes
+under the tenant scope are `trial-enrollment`, `trial-enrollment/preview` and
+`trial-enrollment/receipt`. Unknown scope, wrong product, expired entitlement,
+conflicting source or replay, and missing/stale receipts fail closed.
+See [isolated procedure](../../docs/product-independence/ISOLATED_OPERATIONS.md#review-a-local-evaluation-trial)
+for the actual restricted restore and compiled browser acceptance. This
+demonstrates isolated local evaluation only, not a live subscribed customer,
+commercial acceptance, authoritative historical plan mapping or provider contract.

@@ -10,6 +10,7 @@ from . import models
 from .catalog import DEFAULT_PLANS, LEGACY_PLAN_CODES
 from .payments import apply_payment
 from .pricing import _limits, _can_meter_resource, calculate_overage
+from .trial_policy import PROVIDER
 
 
 def _utc(value: datetime) -> datetime:
@@ -119,6 +120,8 @@ class Billing:
     ) -> models.TenantSubscription:
         now = datetime.now(timezone.utc)
         subscription = self.get_subscription(db, tenant_id)
+        if subscription is not None and subscription.provider == PROVIDER:
+            raise ValueError("A standalone trial cannot be overwritten or renewed")
         if subscription is None:
             subscription = self.models.TenantSubscription(
                 tenant_id=tenant_id,
@@ -202,6 +205,16 @@ class Billing:
                 "usage": usage,
                 "limits": _limits(plan),
             }
+        if subscription.provider == PROVIDER:
+            from .trial_enrollment import permits_entitlement
+
+            if not permits_entitlement(db, subscription, plan):
+                return {
+                    "allowed": False,
+                    "reason": "Standalone trial requires reconciliation",
+                    "usage": usage,
+                    "limits": _limits(plan),
+                }
         if subscription.status == self.models.SubscriptionStatus.trialing:
             start, end = subscription.current_period_start, subscription.current_period_end
             if _trial_state(start, end, now) != "open":
@@ -303,6 +316,8 @@ class Billing:
         )
         if subscription is None:
             raise ValueError("Tenant has no subscription")
+        if subscription.provider == PROVIDER:
+            raise ValueError("A standalone trial cannot be invoiced")
         plan = db.get(self.models.BillingPlan, subscription.plan_id)
         if plan is None:
             raise ValueError("Subscription billing plan is unavailable")
@@ -357,6 +372,8 @@ class Billing:
     def mark_past_due(
         self, db: Session, subscription: models.TenantSubscription, grace_days: int = 7
     ) -> models.TenantSubscription:
+        if subscription.provider == PROVIDER:
+            raise ValueError("A standalone trial cannot accrue payment debt")
         now = datetime.now(timezone.utc)
         subscription.status = self.models.SubscriptionStatus.past_due
         subscription.past_due_since = subscription.past_due_since or now
@@ -368,6 +385,8 @@ class Billing:
     def mark_subscription_active(
         self, db: Session, subscription: models.TenantSubscription
     ) -> models.TenantSubscription:
+        if subscription.provider == PROVIDER:
+            raise ValueError("A standalone trial cannot be converted automatically")
         subscription.status = self.models.SubscriptionStatus.active
         subscription.past_due_since = None
         subscription.grace_ends_at = None
@@ -431,6 +450,13 @@ class Billing:
             if tenant_id is not None and invoice.tenant_id != tenant_id:
                 raise ValueError("Invoice does not belong to webhook tenant")
             # An invoice-only notification never grants subscription access.
+        target_tenant = tenant_id if tenant_id is not None else (
+            invoice.tenant_id if invoice is not None else None
+        )
+        if target_tenant is not None:
+            target = self.get_subscription(db, target_tenant)
+            if target is not None and target.provider == PROVIDER:
+                raise ValueError("A standalone trial cannot receive payment events")
         event = self.models.BillingPaymentEvent(
             provider=provider,
             event_id=event_id,

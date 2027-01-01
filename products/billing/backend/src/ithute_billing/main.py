@@ -9,9 +9,10 @@ from .models import BillingPlan
 from .pricing import _limits, calculate_overage
 from .service import Billing
 from .usage import Usage
+from .trial_policy import TrialOffers
 
 
-def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, plan_drafts: bool = False, catalog_proposals: bool = False) -> FastAPI:
+def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, plan_drafts: bool = False, catalog_proposals: bool = False, trial_offers: TrialOffers | None = None) -> FastAPI:
     app = FastAPI(title="Billing", openapi_url=None)
     access = ProductAccess("billing", verify)
     access.install(app)
@@ -19,6 +20,8 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, pla
         raise ValueError("Plan drafts require explicit Billing storage")
     if type(catalog_proposals) is not bool or (catalog_proposals and sessions is None):
         raise ValueError("Catalog proposals require explicit Billing storage")
+    if trial_offers is not None and (not isinstance(trial_offers, TrialOffers) or sessions is None):
+        raise ValueError("Trial offers require explicit Billing storage and trusted policy")
     if sessions is None and meter is None:
         return app
     if sessions is None or meter is None:
@@ -49,6 +52,10 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, pla
     if catalog_proposals:
         from .catalog_proposals import install
         install(app, prefix, access, sessions, service)
+
+    if trial_offers is not None:
+        from .trial_enrollment import install
+        install(app, prefix, access, sessions, service, usage, trial_offers)
 
     def authorize(
         response: Response,

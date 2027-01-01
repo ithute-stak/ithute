@@ -1801,3 +1801,20 @@ At [9bfe685](https://github.com/ithute-stak/ithute/commit/9bfe6850b9951f2217df34
 - Security C12 8→9 (127→128): [standalone 164602837660](https://github.com/ithute-stak/ithute/actions/runs/53154820849/job/164602837660) passed. Both optional Security modes: all 5/10 modeled authority tables including organisation registry, prior local accounts and Security history when enabled; two active and one paused synthetic tenant; prior sessions and devices retired, abandoned SSO callback denied before exchange, incomplete registry rejected, source untouched. Restricted fresh login and exact scope/history checked. This complements the earlier verified complete local role request/decision restore workload; no provider calls.
 
 Full modeled data and authentication recovery, restricted restart, immutable history reconciliation and incomplete-store quarantine meet the existing C12 9 precedent. For Identity/Security this supplements the earlier scoped lifecycle/review recovery with the otherwise missing optional organisation/SSO registry and session/device retirement. There is no claim of real issuer availability, historical authority, independently approved mappings, production-volume recovery or operator acceptance. No other points changed: aggregate 1797/2240, 429 points short across individual 159 targets (+81 vs extension baseline); none at 152 or 159. Mail Operations review is the next unscored candidate.
+
+### Criterion-closure package: Billing local evaluation trial
+The existing private catalog proposals, draft selection, trial dates and
+entitlement decisions are preserved. Add opt-in trusted tenant-specific free
+local trial selection, exact reviewed activation and cancellation with original
+identity/period, versioned append-only receipts, whole-store recovery and
+actual scoped read-only recovery after a lost response. No invoice, payment,
+communications, live actions, production migration or automatic paid
+conversion. The acceptance package must pass its actual restored PostgreSQL,
+compiled stand-alone client, missing archive, rollback, concurrent duplicate
+and conflicting decisions and unchanged historical tables; no scoring change
+until exact full gate and independent criterion review. Do not infer historical
+mapping or commercial/provider acceptance.
+
+### Exact 69773d8 Mail Operations reviewed local state acceptance
+
+All sixteen pull-request workflows and twenty [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53162823648) passed on [69773d8](https://github.com/ithute-stak/ithute/commit/69773d86cc5f9b2e0b7e6856a1b3956454af64fd). Checkout 402d8c512d1be62dfddf1c3ec777d5c76777e448 has the exact draft as its second parent and the same tree bf439328b6bbf26f14c33517ff49e6b83bd2c855. [Mail Operations standalone job 164627583277](https://github.com/ithute-stak/ithute/actions/runs/53162823648/job/164627583277) exercised actual isolated PostgreSQL with and without optional Security: two tenants, two rolled-back attempts, two concurrent exact replays, one committed lost reply, two historical receipts, separate full modeled restricted service/login recovery with two exact lost replies per mode, no transport activation. Native/Chrome and compiled loopback Chromium recorded exact reviewed mailbox desired state suspended at revision 8, committed synthetic POST 503, read-only GET 200, historical receipt after fresh sign-in and all four bundled Roboto fonts with zero external hosts. No delivery, provider synchronization or production activity. Together with the earlier independent receipt, queue review, quota and separate decision workflow, this is substantial product-owned functionality with limited delivery/provider dependencies under the existing criterion 8 rubric: C8 7→8, product 126→127. Not a broad live-provider workflow or C8=9; no other score changed. Program total 1798/2240, 428 points short of individual 159 gates; 152 milestone retained. Browser and runtime warnings (Node action/punycode and Starlette test-client deprecations) remain visible in the hosted logs. Billing evaluation package is not scored pending its own full acceptance.
