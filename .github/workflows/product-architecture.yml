@@ -178,6 +178,14 @@ jobs:
           python -m playwright install --with-deps chromium
           python -m unittest scripts.independence.test_operations_inventory_delta
           python -m scripts.independence.operations_inventory_browser
+      - name: Verify complete Operations store and independently restored local login
+        if: matrix.product == 'operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_operations_composite_delta scripts.independence.test_composite_login_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.operations_composite_restore
       - name: Verify Office optional simulated SSO callback in compiled Chromium
         if: matrix.product == 'office'
         timeout-minutes: 6
@@ -232,7 +240,7 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[security]"
-          python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_customer_claim_delta scripts.independence.test_developer_stage_delta scripts.independence.test_workload_archive
+          python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_customer_claim_delta scripts.independence.test_developer_stage_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
           python -m scripts.independence.reviewed_business_restore_workload "${{ matrix.product }}"
       - name: Measure restored Billing and Hardware reviewed local workloads
         if: matrix.product == 'billing' || matrix.product == 'hardware'

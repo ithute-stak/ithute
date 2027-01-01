@@ -8,6 +8,7 @@ import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone, timedelta
 import json
+from hashlib import sha256
 from secrets import token_urlsafe
 from threading import Event
 from time import perf_counter, time
@@ -24,7 +25,7 @@ from .rehearse import disposable, snapshot
 from .reviewed_business_delta import claim_receipt, reconcile_claims, stage_event
 from .reviewed_workload import ROUNDS, evidence, measure_batches, reader_indices
 from .workload_archive import rehearse_partial
-from .workload_fixture_login import FixtureLogin
+from .composite_fixture_login import CompositeFixtureLogin
 
 SIZE = 512
 STAMP = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -94,7 +95,42 @@ def customer_seed(source, tenants, writers, readers, owners):
         db.execute(m.SupportTicketMessage.__table__.insert(), messages)
         db.execute(m.Notification.__table__.insert(), notifications)
         db.execute(m.AuditLog.__table__.insert(), audits)
-    return intents, old
+        ancillary = []
+        for lane, tenant in enumerate(tenants):
+            ticket = UUID(intents[lane][-2]["ticket_id"])
+            profile = dict(billing_email=f"fixture-{lane}@example.invalid", phone=None,
+                           address_line1=f"Fixture premises {lane}", address_line2=None,
+                           city="Fixture", country="Lesotho", company_registration_number=f"SYN-{lane}",
+                           tax_number=None)
+            db.execute(m.CustomerProfile.__table__.insert(), dict(
+                id=uuid4(), tenant_id=tenant, created_at=STAMP, updated_at=STAMP, **profile))
+            db.execute(m.Application.__table__.insert(), dict(tenant_id=tenant,
+                applicant=owners[lane], company_name=f"Fixture company {lane}", plan_code="fixture-trial",
+                status="approved", reviewer=readers[lane], reason=None, created_at=STAMP,
+                decided_at=STAMP+timedelta(seconds=1)))
+            db.execute(m.TrialRequest.__table__.insert(), dict(tenant_id=tenant, plan_code="fixture-trial",
+                period_days=14+lane, created_at=STAMP+timedelta(seconds=1)))
+            for action, actor in (("customer.application.create", owners[lane]),
+                                  ("customer.application.approved", readers[lane])):
+                db.execute(m.AuditLog.__table__.insert(), dict(id=uuid4(), tenant_id=tenant,
+                    actor_user_id=actor, action=action, resource_type="application",
+                    resource_id=str(tenant), created_at=STAMP+timedelta(seconds=1)))
+            incident, reference, notice = uuid4(), uuid4(), uuid4()
+            db.execute(m.ServiceIncident.__table__.insert(), dict(id=incident, tenant_id=tenant,
+                title=f"Fixture resolved incident {lane}", summary="Synthetic local historical status",
+                status=m.ServiceIncidentStatus.resolved, impact=m.ServiceIncidentImpact.major,
+                started_at=STAMP, resolved_at=STAMP+timedelta(minutes=1),
+                created_by_user_id=readers[lane], created_at=STAMP, updated_at=STAMP+timedelta(minutes=1)))
+            db.execute(m.TicketContext.__table__.insert(), dict(ticket_id=ticket, product="hosting",
+                reference=reference, linked_by=readers[lane]))
+            db.execute(m.Notification.__table__.insert(), dict(id=notice, tenant_id=tenant,
+                user_id=owners[lane], category="support", severity="info",
+                title=f"Fixture read notice {lane}", message="Synthetic retained notice",
+                action_url="/support", created_at=STAMP+timedelta(days=1),
+                read_at=STAMP+timedelta(days=1, seconds=1)))
+            ancillary.append(dict(profile=profile, incident=str(incident), ticket=str(ticket),
+                reference=str(reference), notice=str(notice)))
+    return intents, old, ancillary
 
 
 def developer_seed(source, tenants, readers, owner_ids, approvers):
@@ -135,7 +171,70 @@ def developer_seed(source, tenants, readers, owner_ids, approvers):
         db.execute(m.Request.__table__.insert(), requests)
         db.execute(m.Client.__table__.insert(), clients)
         db.execute(m.AuditLog.__table__.insert(), audits)
-    return intents, old
+        ancillary = []
+        for lane, tenant in enumerate(tenants):
+            # The prior credential is only an irreversible synthetic digest,
+            # already revoked. No usable credential exists or is exported.
+            owner, client, key, hook, reference = owner_ids[lane][0], uuid4(), uuid4(), uuid4(), uuid4()
+            db.execute(m.Client.__table__.insert(), dict(id=client, tenant_id=tenant,
+                owner_user_id=owner, product="email", client_id=f"fixture.retired.{lane}",
+                name=f"Fixture retired client {lane}", scopes=["events:mail.received"], active=False,
+                created_at=STAMP))
+            db.execute(m.ApiKey.__table__.insert(), dict(id=key, tenant_id=tenant, owner_user_id=owner,
+                product="email", name=f"Fixture revoked key {lane}", prefix=f"fixture-{lane}",
+                key_hash=sha256(("synthetic never-issued digest "+str(key)).encode()).hexdigest(),
+                scopes=json.dumps(["mail.read"]), created_at=STAMP,
+                expires_at=STAMP+timedelta(days=1), revoked_at=STAMP+timedelta(seconds=1)))
+            db.execute(m.Subscription.__table__.insert(), dict(id=hook, tenant_id=tenant,
+                owner_user_id=owner, product="email", client=client, event="mail.received",
+                target=f"https://fixture-{lane}.invalid/never-dispatch", reference_id=reference,
+                active=False, created_at=STAMP))
+            for action, kind, resource in (("client.register", "clients", client),
+                    ("client.disable", "clients", client), ("api_key.create", "api_key", key),
+                    ("api_key.revoke", "api_key", key), ("webhook.register", "webhooks", hook)):
+                db.execute(m.AuditLog.__table__.insert(), dict(id=uuid4(), tenant_id=tenant,
+                    actor_user_id=owner, action=action, resource_type=kind, resource_id=str(resource),
+                    created_at=STAMP+timedelta(seconds=1)))
+            ancillary.append(dict(client=str(client), key=str(key), hook=str(hook), reference=str(reference)))
+    return intents, old, ancillary
+
+
+def history(product, root, clients, ancillary, tenants, owners, readers, lane):
+    """Compare real read-only receipts using exact known synthetic ownership."""
+    operator, reviewer, owner = clients[lane*3:lane*3+3]
+    item = ancillary[lane]
+    if product == CUSTOMER:
+        profile = checked(owner.get(root+"/profile"))
+        assert profile == dict(tenant_id=str(tenants[lane]), **item["profile"])
+        decision = checked(reviewer.get(root+"/application/review/status"))
+        assert decision["status"] == "approved" and decision["reviewed_by_me"] is True
+        assert decision["applicant"] == str(owners[lane]) and decision["trial_days"] == 14+lane
+        assert decision["tenant_id"] == str(tenants[lane]) and decision["plan_code"] == "fixture-trial"
+        status = checked(owner.get(root+"/status"))
+        assert status["status"] == "operational" and len(status["incidents"]) == 1
+        assert status["incidents"][0]["id"] == item["incident"] and status["incidents"][0]["status"] == "resolved"
+        context_route = root+"/tickets/"+item["ticket"]+"/context"
+        context = checked(reviewer.get(context_route))
+        assert context == dict(ticket_id=item["ticket"], product="hosting",
+                    reference=item["reference"], linked_by=str(readers[lane]))
+        checked(owner.get(context_route), 403)
+        notices = checked(owner.get(root+"/notifications"))["items"]
+        assert notices[0]["id"] == item["notice"] and notices[0]["read_at"] is not None
+        assert item["notice"] not in {row["id"] for row in checked(operator.get(root+"/notifications"))["items"]}
+        return profile, decision, status, context, notices
+    keys = checked(owner.get(root+"/keys"))
+    assert len(keys) == 1 and keys[0]["id"] == item["key"] and keys[0]["revoked"] is True
+    assert keys[0]["key"] is None and "key_hash" not in keys[0]
+    assert checked(operator.get(root+"/keys")) == []
+    hooks = checked(owner.get(root+"/webhooks"))
+    assert len(hooks) == 1 and hooks[0]["id"] == item["hook"] and hooks[0]["active"] is False
+    assert hooks[0]["reference_id"] == item["reference"] and hooks[0]["client"] == item["client"]
+    assert checked(operator.get(root+"/webhooks")) == []
+    clients_list = checked(owner.get(root+"/clients"))
+    retired = next(row for row in clients_list if row["id"] == item["client"])
+    assert retired["active"] is False and retired["owner_user_id"] == str(owners[lane])
+    # Use a canonical ordering, since the underlying read route does not sort.
+    return keys, hooks, sorted(clients_list, key=lambda row: row["id"])
 
 
 def product_app(product, login, runtime, tenants, eligible, writers, readers, down, calls,
@@ -196,12 +295,16 @@ def exercise(product, *, secured, reverse):
         for engine in (source, restored, auth, cross):
             stack.callback(engine.dispose)
         tenants, writers, readers, owners, approvers = [[uuid4(), uuid4()] for _ in range(5)]
-        fixture_login = FixtureLogin(product, auth, secured=secured)
+        fixture_login = CompositeFixtureLogin(product, auth, secured=secured)
         login = fixture_login.login
         tokens = []
         for lane, tenant in enumerate(tenants):
+            if secured:
+                fixture_login.provision_and_sign_in(tenant, uuid4(), "policy-maker", ["guard.request"])
+                fixture_login.provision_and_sign_in(tenant, uuid4(), "policy-approver", ["guard.review"])
+            reviewer_rights = sorted(set(rights) | ({fixture_login.policy_right} if secured else set()))
             for label, actor, permissions in (("writer", writers[lane], rights),
-                    ("reader", readers[lane], rights), ("owner", owners[lane], member_rights)):
+                    ("reviewer", readers[lane], reviewer_rights), ("owner", owners[lane], member_rights)):
                 tokens.append(fixture_login.provision_and_sign_in(tenant, actor, label, permissions))
         initialize_login(cross, "identity")
         cross_login = ProductLogin("identity", cross)
@@ -210,9 +313,10 @@ def exercise(product, *, secured, reverse):
                               rights, password=password)
         cross_token = cross_login.local(str(tenants[0]), "foreign-product", password)["token"]
         def logout():
-            for token in tokens:
-                login.logout(token)
-                assert login.resolve(token) is None
+            for actor in fixture_login.actors:
+                if fixture_login.login.resolve(actor.token) is not None:
+                    fixture_login.login.logout(actor.token)
+                assert fixture_login.login.resolve(actor.token) is None
             cross_login.logout(cross_token)
             assert cross_login.resolve(cross_token) is None
         stack.callback(logout)
@@ -222,22 +326,41 @@ def exercise(product, *, secured, reverse):
         owner_ids = [[owner] + [uuid4() for _ in range(SIZE-1)] for owner in owners]
         eligible = [frozenset(row) for row in owner_ids]
         if product == CUSTOMER:
-            intents, old = customer_seed(source, tenants, writers, readers, owners)
+            intents, old, ancillary = customer_seed(source, tenants, writers, readers, owners)
             table = (product, "support_tickets")
         else:
-            intents, old = developer_seed(source, tenants, readers, owner_ids, approvers)
+            intents, old, ancillary = developer_seed(source, tenants, readers, owner_ids, approvers)
             table = (product, "access_requests")
+        def root(lane):
+            return f"/api/v1/{product}/tenants/{tenants[lane]}"
+        down, calls = Event(), []
+        source_app = product_app(product, login, source, tenants, eligible, writers, readers, down, calls)
+        with _loopback(source_app) as prior, ExitStack() as source_clients:
+            source_http = [source_clients.enter_context(Client(base_url=prior, trust_env=False,
+                timeout=10, headers=auth_header(token))) for token in tokens]
+            prior_receipts = [history(product, root(lane), source_http, ancillary, tenants, owners, readers, lane)
+                              for lane in range(2)]
+        assert not calls
         before = snapshot(source)
+        expected_tables = ({"accounts", "support_tickets", "support_ticket_messages", "audit",
+            "notifications", "customer_profiles", "applications", "trial_requests", "service_incidents",
+            "ticket_contexts"} if product == CUSTOMER else
+            {"accounts", "access_requests", "clients", "api_keys", "webhooks", "audit"})
+        assert {name for schema, name in before if schema == product} == expected_tables
+        assert all(before[product, name] for name in expected_tables)
         assert len(before[table]) == 2 * SIZE
         partial = rehearse_partial(fresh, pg, source, prefix, product, "audit", before)
         pg("pg_dump", "-Fc", "--schema="+product, "-f", "reviewed-business.dump", prefix+"_source")
         pg("pg_restore", "-e", "-1", "-d", prefix+"_restore", "reviewed-business.dump")
         assert snapshot(restored) == before
+        old_writer = tokens[0]
+        login, renewed, auth_databases = fixture_login.recover(fresh, pg, stack, service_partial=partial)
+        tokens = [renewed[token] for token in tokens]
         with restored.begin() as db:
             db.exec_driver_sql("REVOKE CONNECT ON DATABASE " + prefix + "_cross FROM PUBLIC")
         runtime = stack.enter_context(restricted(restored))
         with runtime.connect() as db:
-            for name in (prefix+"_cross", partial):
+            for name in (prefix+"_cross", partial, *auth_databases):
                 assert db.scalar(text("SELECT has_database_privilege(current_user,:db,'CONNECT')"),
                                  {"db": name}) is False
         down, calls = Event(), []
@@ -246,8 +369,10 @@ def exercise(product, *, secured, reverse):
         origin = stack.enter_context(_loopback(app))
         clients = [stack.enter_context(Client(base_url=origin, trust_env=False,
                     timeout=10, headers=auth_header(token))) for token in tokens]
-        def root(lane):
-            return f"/api/v1/{product}/tenants/{tenants[lane]}"
+        for lane in range(2):
+            assert history(product, root(lane), clients, ancillary, tenants, owners, readers, lane) == prior_receipts[lane]
+            checked(clients[3*(1-lane)].get(root(lane)+("/profile" if product == CUSTOMER else "/keys")), 403)
+        assert not calls and snapshot(restored) == before
         def action(lane):
             return root(lane)+("/ticket-assignment" if product == CUSTOMER else
                               "/clients/staged-registrations")
@@ -270,6 +395,7 @@ def exercise(product, *, secured, reverse):
             path, params = recovery(0, first)
             checked(anonymous.get(path, params=params), 401)
             checked(anonymous.get(path, params=params, headers=auth_header(cross_token)), 401)
+            checked(anonymous.get(path, params=params, headers=auth_header(old_writer)), 401)
         retrieve(clients[3], 0, first, 403)
         retrieve(clients[2], 0, first, 403)
         if product == CUSTOMER:
@@ -328,7 +454,13 @@ def exercise(product, *, secured, reverse):
             expected = [(row, str(writers[lane]), stage_event(row))
                         for lane in range(2) for row in receipts[lane]]
             assert stage_delta(before, final, expected) == len(saved)
-            assert not final[(product, "api_keys")] and not final[(product, "webhooks")]
+            # Historical disabled artifacts remain byte-exact; no new key or
+            # hook may be introduced by the non-issuing staging workflow.
+            for table_name in ("api_keys", "webhooks"):
+                assert len(final[(product, table_name)]) == 2
+                assert final[(product, table_name)] == before[(product, table_name)]
+            assert all(row["revoked_at"] for row in map(json.loads, final[(product, "api_keys")]))
+            assert all(not row["active"] for row in map(json.loads, final[(product, "webhooks")]))
         # Exactly one review and one commit-time provider check per writer;
         # all 384 historical reads (and every new receipt) are provider-free.
         wanted = [(tenants[lane], writers[lane] if product == CUSTOMER else owner_ids[lane][i], False)
@@ -356,11 +488,19 @@ def exercise(product, *, secured, reverse):
             (tenants[lane], writers[lane] if product == CUSTOMER else owner_ids[lane][-1], True)
             for lane in range(2)])
         assert snapshot(restored) == final and snapshot(source) == before
+        auth_events = fixture_login.retire()
+        retrieve(clients[0], 0, first, 401)
+        assert snapshot(restored) == final
         report = evidence(writes, reads, reverse=reverse, secured=secured)
         report.update(product=product, tenants=2, seeded_per_tenant=SIZE,
                       historical_receipts_per_tenant=len(old[0]), exact_new_receipts=len(saved),
                       enrolled_actors=len(tokens) if secured else 0,
-                      incomplete_archive_rejected=True, simulated_outage_checks=2)
+                      incomplete_archive_rejected=True, simulated_outage_checks=2,
+                      service_tables=len(expected_tables), ancillary_history_receipts=len(prior_receipts),
+                      complete_auth_restore=True, incomplete_auth_quarantined=True,
+                      retired_source_sessions=True, auth_source_unchanged=True,
+                      restored_actor_count=len(fixture_login.actors),
+                      reconciled_security_events=auth_events)
         print(json.dumps(report, sort_keys=True), flush=True)
         assert report["within_bounds"]
 

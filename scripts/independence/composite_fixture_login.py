@@ -22,7 +22,10 @@ FIXTURES = {"billing": ("catalog", "catalog_restored", "catalog_other_auth"),
             "hardware": ("hardware_registration", "hardware_registration_restore",
                          "hardware_registration_cross"),
             "hosting": ("project_status", "project_status_restore", "project_status_cross"),
-            "domains": ("cert", "cert_restore", "cert_cross_auth")}
+            "domains": ("cert", "cert_restore", "cert_cross_auth"),
+            "customer_operations": ("customer_claim", "customer_claim_restore", "customer_claim_cross"),
+            "developer": ("developer_stage", "developer_stage_restore", "developer_stage_cross"),
+            "operations": ("operations_archive", "operations_archive_restore", "operations_archive_cross")}
 REFERENCE = "disposable-composite-factor"
 INITIAL = 1_800_000_000
 RECOVERED = INITIAL + 30
@@ -90,7 +93,9 @@ class CompositeFixtureLogin:
         assert engine.url.database == self.prefix+"_auth" and engine.url.host == "127.0.0.1"
         self.actors, self.factors = [], {}
         self.policy_right = {"billing": "billing.manage", "hardware": "hardware.collect",
-            "hosting": "hosting.manage", "domains": "domains.review"}[product]
+            "hosting": "hosting.manage", "domains": "domains.review",
+            "customer_operations": "customer_operations.review",
+            "developer": "developer.clients", "operations": "operations.manage"}[product]
         self.roles = {"fixture-reviewer": [self.policy_right]}
         initialize(engine, product)
         if secured:
@@ -175,7 +180,8 @@ class CompositeFixtureLogin:
         return actor.token
 
     def recover(self, fresh, pg, stack, *, service_partial):
-        assert len(self.actors) == (9 if self.secured else 5)
+        ordinary = 6 if self.product in ("customer_operations", "developer") else 5
+        assert len(self.actors) == ordinary + (4 if self.secured else 0)
         assert service_partial == self.prefix+"_partial"
         prior_tokens = [actor.token for actor in self.actors]
         for token in prior_tokens:

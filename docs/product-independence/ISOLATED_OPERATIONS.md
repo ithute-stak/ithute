@@ -1400,3 +1400,33 @@ with and without Security, reject stale session and factor, and compare exact
 prior role-decision and audit records after sign-out. Restore and compare all
 rows and ownership before the existing bounded concurrent workload. Any
 unexpected or empty modeled inventory is a hard failure, not a skipped case.
+
+### Composite Customer Operations, Developer and Operations recovery
+
+Use the existing temporary PostgreSQL runner and isolated account fixtures.
+Run `python -m scripts.independence.reviewed_business_restore_workload customer_operations`
+and the same command for `developer`; each runs the two prior insertion orders
+with and without optional Security. Require all ten Customer Operations or
+six Developer modeled tables populated and reconciled, including previously
+reviewed support/application history and disabled/revoked Developer inventory.
+Read prior receipts with real scoped service API calls before capture and after
+restore. Require the prior 48-write/384-read workload and bounds in each mode,
+independent restricted restored product login, unchanged originals, incomplete
+archive quarantine, historical ownership checks and exact replay/rollback.
+Developer never issues a usable credential or delivers a hook. Customer
+notifications are existing synthetic fixture records, not dispatched messages.
+
+Run `python -m unittest scripts.independence.test_operations_composite_delta
+scripts.independence.test_composite_login_delta scripts.independence.test_workload_archive`
+and `python -m scripts.independence.operations_composite_restore`. Both Security
+modes require six populated Operations tables, exact existing disabled inventory
+and local pending review receipt (not executed), telemetry observations and
+resolved incident history, a distinct restricted account/login restore, fresh
+sessions, invalid old tokens, isolated tenant/server permissions, single
+commit from competing acknowledgements, rollback on constrained audit insertion,
+read-only reconciliation of a committed unavailable reply, unchanged source,
+and exact post-change audit/threshold comparison. The provider callback must
+not be called. No observation of real hosts, command execution or connection to
+existing infrastructure. These acceptance checks do not award points until the
+exact hosted jobs and full gate are reviewed. Authoritative historical mappings,
+physical/operator and provider evidence remain separate.
