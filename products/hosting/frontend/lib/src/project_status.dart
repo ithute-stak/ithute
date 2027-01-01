@@ -205,7 +205,9 @@ class _ProjectStatusPanelState extends State<ProjectStatusPanel> {
   );
 
   Widget summary(Map<String, dynamic> row, {required bool saved}) {
-    final status = '${row['status']} → ${row['target_status']}';
+    // Use words for the ordered transition, including its accessible label.
+    // The licensed bundled Roboto faces do not contain U+2192.
+    final status = '${row['status']} to ${row['target_status']}';
     final headline = '${row['name']} · $status';
     return Semantics(container: true, explicitChildNodes: true,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

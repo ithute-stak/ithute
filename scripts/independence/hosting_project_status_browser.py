@@ -269,7 +269,7 @@ def exercise(*, secured, browser):
                             assert expected["status"] == start_status and expected["target_status"] == target
                             confirm = button("Confirm local status change")
                             labels = [
-                                f"Fixture project · {start_status} → {target}",
+                                f"Fixture project · {start_status} to {target}",
                                 "Project · fixture-project · static",
                                 f"Project ID · {main_id}", f"Node · {node}",
                                 "Hostname · project.fixture.invalid", f"Domain ID · {domain}",

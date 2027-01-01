@@ -76,14 +76,14 @@ void main() {
     expect(reads, 0);
     await tester.enterText(find.byType(TextField).first, id);
     await press(tester, 'Review suspension');
-    expect(find.text('Fixture project · configured → suspended'), findsOneWidget);
+    expect(find.text('Fixture project · configured to suspended'), findsOneWidget);
     final heading = tester.widget<Focus>(find.byKey(const ValueKey('project-status-review-heading')));
     expect(heading.focusNode!.hasPrimaryFocus, isTrue);
     final semantics = tester.ensureSemantics();
     try {
       await tester.pump();
       for (final label in [
-        'Fixture project · configured → suspended',
+        'Fixture project · configured to suspended',
         'Project · fixture-project · static',
         'Project ID · $id',
         'Node · ${review['node_id']}',
@@ -150,11 +150,48 @@ void main() {
     }, (_) async => throw StateError('Unexpected write'));
     await tester.enterText(find.byType(TextField).last, reference);
     await press(tester, 'Check project status receipt');
-    expect(find.text('Fixture project · configured → suspended'), findsOneWidget);
+    expect(find.text('Fixture project · configured to suspended'), findsOneWidget);
     expect(find.text('Stored status · suspended'), findsOneWidget);
     expect(find.text('Confirm local status change'), findsNothing);
     await press(tester, 'Clear project status receipt');
     expect(find.text('Review suspension'), findsOneWidget);
+  });
+
+  testWidgets('resumption names the ordered states in visible review and receipt', (tester) async {
+    final reverse = {...review, 'status': 'suspended', 'target_status': 'configured'};
+    final restored = {...receipt, 'review': reverse, 'status': 'configured'};
+    var writes = 0;
+    await panel(tester, (path, query) async {
+      expect(path, ['projects', 'status-review']);
+      expect(query, {'project_id': id, 'target_status': 'configured'});
+      return reverse;
+    }, (fields) async {
+      writes++;
+      expect(fields, reverse);
+      return restored;
+    });
+    await tester.enterText(find.byType(TextField).first, id);
+    final semantics = tester.ensureSemantics();
+    try {
+      await press(tester, 'Review resumption');
+      const label = 'Fixture project · suspended to configured';
+      expect(find.text(label), findsOneWidget);
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+      expect(find.text('Fixture project · configured to suspended'), findsNothing);
+      expect(writes, 0);
+      await press(tester, 'Confirm local status change');
+      expect(find.text(label), findsOneWidget);
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+      expect(find.text('Stored status · configured'), findsOneWidget);
+      expect(find.text('Confirm local status change'), findsNothing);
+      expect(writes, 1);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('reject wrong project, malformed review and package refusal', (tester) async {
@@ -227,7 +264,7 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'fixture-project');
     await press(tester, 'Review suspension');
     expect(reads, 2);
-    expect(find.text('Fixture project · configured → suspended'), findsOneWidget);
+    expect(find.text('Fixture project · configured to suspended'), findsOneWidget);
     await press(tester, 'Cancel status review');
     expect(find.text('Confirm local status change'), findsNothing);
   });
