@@ -162,6 +162,25 @@ class Boundaries(unittest.TestCase):
         self.assertTrue(self.errors(office, code, "office"))
         self.assertFalse(self.errors(office, "from hashlib import sha256", "office"))
 
+    def test_reviewed_check_alias_is_billing_migration_only(self):
+        code = "from ithute_shared.schema_migrations import VarcharAnyCheck"
+        for own in ("billing", "developer", "customer_operations", "hardware",
+                    "operations", "hosting", "domains", "mail_operations",
+                    "business_documents", "identity", "security", "accounting", "office", "imail"):
+            package = Path("products", own, "backend", "src", "ithute_"+own)
+            package.mkdir(parents=True, exist_ok=True)
+            for name in ("migrations.py", "main.py", "service.py"):
+                path = package / name
+                path.write_text(code)
+                with self.subTest(product=own, file=name):
+                    self.assertEqual(bool(list(python_errors(path, own, set(), uses_shared=True))),
+                                     not (own == "billing" and name == "migrations.py"))
+                    self.assertTrue(list(python_errors(path, own, set(), uses_shared=False)))
+        billing = Path("products/billing/backend/src/ithute_billing/migrations.py")
+        for symbol in ("_shape", "_catalog", "_canonical_checks"):
+            billing.write_text("from ithute_shared.schema_migrations import "+symbol)
+            self.assertTrue(list(python_errors(billing, "billing", set(), uses_shared=True)))
+
     def test_lifecycle_public_api_and_fixture_boundaries(self):
         runtime = Path("products/identity/backend/src/ithute_identity/main.py")
         fixture = Path("products/identity/backend/tests/test_independent_lifecycle.py")

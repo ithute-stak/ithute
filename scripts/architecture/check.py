@@ -429,6 +429,12 @@ def python_errors(file, own, names, *, uses_shared=False):
                             "ithute_shared.schema_migrations.MigrationConflict",
                             "ithute_shared.schema_migrations.MigrationPlan",
                         })
+                    # The measured PostgreSQL spelling equivalence is a
+                    # Billing-only explicit migration contract, not a new
+                    # generally available shared/runtime capability.
+                    or (uses_shared and own == "billing"
+                        and file == package / "migrations.py"
+                        and module == "ithute_shared.schema_migrations.VarcharAnyCheck")
                     or (uses_shared and module in SHARED_API)
                     or root
                     in sys.stdlib_module_names
