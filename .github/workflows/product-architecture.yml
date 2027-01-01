@@ -183,6 +183,7 @@ jobs:
         timeout-minutes: 6
         run: |
           export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[sso,security]"
           python -m scripts.independence.office_sso_browser
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
