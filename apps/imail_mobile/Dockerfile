@@ -1,6 +1,7 @@
 FROM ghcr.io/cirruslabs/flutter:3.32.8 AS build
 WORKDIR /workspace/apps/imail_mobile
 COPY products/office/frontend/ /workspace/products/office/frontend/
+COPY shared/frontend/ /workspace/shared/frontend/
 COPY products/imail/frontend/ /workspace/products/imail/frontend/
 COPY products/imail/desktop/fast-start.js /workspace/products/imail/desktop/fast-start.js
 COPY apps/imail_mobile/ ./

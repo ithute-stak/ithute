@@ -3,6 +3,8 @@
 !apps/imail_mobile/**
 !products/office/frontend/
 !products/office/frontend/**
+!shared/frontend/
+!shared/frontend/**
 !products/imail/frontend/
 !products/imail/frontend/**
 **/build/
