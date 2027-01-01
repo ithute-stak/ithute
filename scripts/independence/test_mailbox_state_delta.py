@@ -1,7 +1,7 @@
 import copy
 import json
 import unittest
-from .mailbox_state_delta import MAILBOXES, PENDING, AUDIT, reconcile
+from scripts.independence.mailbox_state_delta import MAILBOXES, PENDING, AUDIT, reconcile
 
 
 def row(**values):

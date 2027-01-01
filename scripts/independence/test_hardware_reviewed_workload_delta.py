@@ -3,7 +3,7 @@ import json
 import unittest
 from uuid import uuid4
 
-from .hardware_reviewed_workload_delta import AUDIT, EQUIPMENT, exact_registrations, expected_id
+from scripts.independence.hardware_reviewed_workload_delta import AUDIT, EQUIPMENT, exact_registrations, expected_id
 
 
 def rows(*values):

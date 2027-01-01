@@ -3,7 +3,7 @@ import json
 import unittest
 from uuid import UUID
 
-from .reviewed_business_delta import AUDIT, TICKETS, claim_receipt, reconcile_claims, stage_event
+from scripts.independence.reviewed_business_delta import AUDIT, TICKETS, claim_receipt, reconcile_claims, stage_event
 
 MESSAGES = ("customer_operations", "support_ticket_messages")
 
