@@ -215,6 +215,7 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
+          python -m unittest scripts.independence.test_office_native_schema_contract
           python -m scripts.independence.office_composite_restore
       - name: Verify reviewed Hosting project status with restricted restored tables
         if: matrix.product == 'hosting'

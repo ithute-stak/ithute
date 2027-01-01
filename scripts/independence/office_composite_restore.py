@@ -137,7 +137,7 @@ def unavailable_insert(engine):
 def exercise(secured):
     # All original owner/storage recovery assertions still execute on the
     # same fully populated fixture, now after a verified native V1/V2 cycle.
-    from .native_schema_rehearsal import apply, history, permissions, role_before_upgrade
+    from .native_schema_rehearsal import apply, history, permissions as native_schema_permissions, role_before_upgrade
     from .office_native_schema import exercise as migrate_versions, runtime_history_denied
 
     with disposable() as (fresh, pg), ExitStack() as stack:
@@ -372,7 +372,7 @@ def exercise(secured):
         # Do not infer the record just from restored indexes, or update it on replay.
         assert not apply(version_restore, plan, migration_reference, 2)
         assert history(version_restore, plan) == migration_history
-        assert permissions(version_restore, "public") == migration_acl
+        assert native_schema_permissions(version_restore, "public") == migration_acl
         assert snapshot(version_restore) == version_before
         assert snapshot(auth) == auth_before and snapshot(versions) == version_before
 

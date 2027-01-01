@@ -40,6 +40,7 @@ python -m scripts.independence.native_schema_rehearsal developer
 python -m scripts.independence.native_schema_rehearsal customer_operations
 python -m scripts.independence.native_schema_rehearsal hardware
 python -m scripts.independence.native_schema_rehearsal operations
+python -m unittest scripts.independence.test_office_native_schema_contract
 python -m scripts.independence.office_composite_restore
 ```
 
@@ -129,3 +130,9 @@ acceptance remains intact.
 No claim of independently approved historical keys, ownership or production
 readiness. Office C4=8 until actual exact hosted acceptance and separate rubric
 review. Existing migration fixtures must run without production connections.
+
+
+The portfolio's sparse checkout contract is explicit: the four named-schema
+jobs run the common pure migration-plan tests; the Office job runs the
+Office-only pinned-journal contract, then the existing full composite.
+No sibling product checkout or omission of any assertion is required.
