@@ -252,7 +252,7 @@ jobs:
           python -m unittest scripts.independence.test_mail_queue_workload_delta scripts.independence.test_workload_archive
           python -m scripts.independence.mail_queue_restore_workload
       - name: Rehearse versioned native scoped indexes and exact migration histories
-        if: matrix.product == 'developer' || matrix.product == 'customer_operations' || matrix.product == 'hardware' || matrix.product == 'operations'
+        if: matrix.product == 'developer' || matrix.product == 'customer_operations' || matrix.product == 'hardware' || matrix.product == 'operations' || matrix.product == 'hosting' || matrix.product == 'domains' || matrix.product == 'mail_operations'
         timeout-minutes: 8
         run: |
           export PATH="$(pg_config --bindir):$PATH"

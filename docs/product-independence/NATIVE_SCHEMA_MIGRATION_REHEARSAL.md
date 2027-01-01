@@ -1,4 +1,4 @@
-# Explicit native migration history: five dedicated stores
+# Explicit native migration history: eight dedicated stores
 
 This is a synthetic, opt-in criterion 4 acceptance candidate. It is not a
 migration of historical Ithute data, an operational approval or deployment.
@@ -8,7 +8,7 @@ connections or data exports.
 
 ## V1 and V2
 
-Each of the four named-schema products' `migrations.py` pins the exact V1 `storage.py` source
+Each of the seven named-schema products' `migrations.py` pins the exact V1 `storage.py` source
 digest and an ordered V2 plan. The shared implementation is available only
 to those explicitly approved opt-in native modules, not to API/startup code.
 Office's dependency-free `cloud/schema_versions.py` pins its existing dedicated
@@ -21,6 +21,9 @@ the same explicit migration plan outside Office's runtime package.
 | Customer Operations | Tenant/date ordered ticket feed; tenant/resource/action immutable audit receipt |
 | Hardware | Equipment/date ordered incident history; equipment/reference/action/actor acknowledged incident receipt |
 | Operations | Server/status/date ordered incident review; server/date ordered history; server/reference/action audit receipt |
+| Hosting | Tenant/creation project listing, tenant/resource/project/audit history and compound project/database relationship |
+| Domains | Tenant/domain/creation ordered local order review, tenant/order/action audit evidence |
+| Mail Operations | Tenant/address mailbox listing, tenant/queue/instant historical request matching and tenant/resource/instant/action audit evidence |
 | Office | Owner/kind/document/revision library head; owner/kind/created listing in the existing dedicated encrypted version store |
 
 Existing product routes and data are unchanged. V2 creates ordinary,
@@ -40,11 +43,14 @@ python -m scripts.independence.native_schema_rehearsal developer
 python -m scripts.independence.native_schema_rehearsal customer_operations
 python -m scripts.independence.native_schema_rehearsal hardware
 python -m scripts.independence.native_schema_rehearsal operations
+python -m scripts.independence.native_schema_rehearsal hosting
+python -m scripts.independence.native_schema_rehearsal domains
+python -m scripts.independence.native_schema_rehearsal mail_operations
 python -m unittest scripts.independence.test_office_native_schema_contract
 python -m scripts.independence.office_composite_restore
 ```
 
-The four named-schema product harness has no database URL, hostname, credential or provider argument.
+The seven named-schema product harness has no database URL, hostname, credential or provider argument.
 It creates its own loopback PostgreSQL, with temporary synthetic source,
 separate trusted reference, local authentication in both Security modes, foreign-product
 authentication, and restore databases. Dumps live only in the automatically
@@ -132,7 +138,38 @@ readiness. Office C4=8 until actual exact hosted acceptance and separate rubric
 review. Existing migration fixtures must run without production connections.
 
 
-The portfolio's sparse checkout contract is explicit: the four named-schema
+The portfolio's sparse checkout contract is explicit: the seven named-schema
 jobs run the common pure migration-plan tests; the Office job runs the
 Office-only pinned-journal contract, then the existing full composite.
 No sibling product checkout or omission of any assertion is required.
+
+
+## Hosting, Domains and Mail Operations continuation
+
+Each new plan pins the existing product-local V1 definition byte-for-byte.
+The same explicit disposable PostgreSQL transaction, concurrency, replay,
+shape/history drift, downgrade, restricted-role ACL and full archive checks
+apply to all three. No API, startup, storage initializer or provider is changed.
+Fixtures contain 256 scoped rows per tenant. Hosting includes project creation
+audits and a genuine compound project/database foreign key; the database
+credential field contains only an inert synthetic marker, not a usable
+credential. The real review route checks the creation audit; the independently
+generated review nonce is checked as UUID4 before excluding only that fresh
+nonce from repeated read comparisons. Domains includes verified synthetic
+claims, related verification events and draft record, and local pending manual
+order history. The actual order-review route returns the last eight exact
+ordered IDs, while the same no-write local receipt validator checks audit
+evidence and denies the other tenant. Mail Operations includes mailbox/node,
+pending-sync, alias/group/member foreign keys and exact queue requests and
+local decisions; the scoped mailbox API reads ordered IDs and rejects foreign
+IDs. Its real product-owned queue history reconciler reads the exact tenant,
+snapshot, queue ID, time, requester and decision evidence without contacting a
+queue provider. The direct history validators do not claim additional
+compiled browser or queue-provider acceptance; existing full queue and
+control-plane recovery tests remain required.
+
+This extension is an acceptance candidate, not a score adjustment. C4
+changes only after the exact hosted regression and evidence review under the
+unchanged rubric. Independently approved historical ownership/source mappings,
+production-compatible privileges and real provider acceptance remain outside
+the authorization of this rehearsal.

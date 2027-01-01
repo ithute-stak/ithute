@@ -5,17 +5,17 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | Product | Current | To 152 | To 159 | Local next-step candidates | Mixed | External next-step cells |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | business_documents | 127 | 25 | 32 | 12 | 2 | 2 |
-| customer_operations | 127 | 25 | 32 | 12 | 2 | 2 |
-| developer | 127 | 25 | 32 | 12 | 2 | 2 |
 | domains | 127 | 25 | 32 | 12 | 2 | 2 |
-| hardware | 127 | 25 | 32 | 12 | 2 | 2 |
 | hosting | 127 | 25 | 32 | 12 | 2 | 2 |
 | mail_operations | 127 | 25 | 32 | 12 | 2 | 2 |
-| operations | 127 | 25 | 32 | 12 | 2 | 2 |
 | billing | 128 | 24 | 31 | 11 | 3 | 2 |
+| customer_operations | 128 | 24 | 31 | 11 | 2 | 3 |
+| developer | 128 | 24 | 31 | 11 | 2 | 3 |
+| hardware | 128 | 24 | 31 | 11 | 2 | 3 |
 | identity | 128 | 24 | 31 | 11 | 2 | 3 |
+| operations | 128 | 24 | 31 | 11 | 2 | 3 |
 | security | 128 | 24 | 31 | 11 | 2 | 3 |
-| office | 132 | 20 | 27 | 7 | 3 | 6 |
+| office | 133 | 19 | 26 | 6 | 3 | 7 |
 | accounting | 134 | 18 | 25 | 5 | 3 | 8 |
 | imail | 134 | 18 | 25 | 5 | 3 | 8 |
 
@@ -113,7 +113,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
-| 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
+| 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
 | 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
 | 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
@@ -140,7 +140,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
-| 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
+| 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
 | 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
 | 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
@@ -194,7 +194,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
-| 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
+| 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
 | 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
 | 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
@@ -329,7 +329,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
-| 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
+| 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
 | 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
 | 6 | Frontend | 9 → 10 | external | Operator acceptance across supported devices and the complete independent native workflow. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
@@ -356,7 +356,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
-| 4 | Database | 8 → 9 | local candidate | Upgrade a prior versioned disposable schema with preserved identifiers and constraints, run under restricted runtime grants, compare all declared dependencies, reject conflicts, rehearse rollback and replay without destructive overwrite. |
+| 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
 | 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
 | 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |

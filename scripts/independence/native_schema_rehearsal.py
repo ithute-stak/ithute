@@ -28,8 +28,9 @@ from ithute_shared.login import ProductLogin, initialize as initialize_login
 from ithute_shared.schema_migrations import JOURNAL, MigrationConflict, ident
 from .rehearse import disposable, snapshot
 from .fixture_login import fixture_login
+from . import native_portfolio_schema as portfolio
 
-PRODUCTS = ("developer", "customer_operations", "hardware", "operations")
+PRODUCTS = ("developer", "customer_operations", "hardware", "operations") + portfolio.PRODUCTS
 COUNT = 256
 STAMP = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -45,6 +46,8 @@ def forbidden(*args, **kwargs):
 
 def populate(engine, product, m, tenants, actors):
     """Both tenants own realistic historical rows; IDs and FKs remain intact."""
+    if product in portfolio.PRODUCTS:
+        return portfolio.populate(engine, product, m, tenants, actors, COUNT, STAMP)
     m.initialize(engine)
     records, resources = [[], []], [uuid4(), uuid4()]
     with engine.begin() as db:
@@ -254,6 +257,9 @@ def api_service(product, runtime):
 def read_workflow(product, runtime, login, tenants, tokens, rows, resources, foreign,
                   limited, *, expired=False):
     """Use real mounted native endpoints with persisted local product sessions."""
+    if product in portfolio.PRODUCTS:
+        return portfolio.read_workflow(product, runtime, login, tenants, tokens, rows, resources,
+                                       foreign, limited, expired=expired)
     app = import_module("ithute_"+product).create_app(verify=login,
                                                      service=api_service(product, runtime))
     right = {"developer":"developer.review", "customer_operations":"customer.read",
@@ -346,6 +352,8 @@ def explain_indexes(runtime, plan, tenant, resource, row, actor):
                    "support.ticket.create" if plan.schema == "customer_operations" else "access.request"),
         "actor": ("actor=:actor", actor), "status": ("status=:status", "pending" if plan.schema == "developer" else "open"),
     }
+    if plan.schema in portfolio.PRODUCTS:
+        query_params.update(portfolio.explain_parameters(plan.schema, row, STAMP, COUNT))
     with runtime.connect() as db:
         for index in plan.indexes:
             clauses, params, orders = [], {}, []
@@ -404,6 +412,7 @@ def exercise(product):
             "customer_operations":["customer.read"],
             "hardware":["hardware.read","platform.owner"],
             "operations":["operations.read"],
+            **{key:list(value) for key,value in portfolio.RIGHTS.items()},
         }[product]
         sessions = [local_fixture_sessions(engine, product, tenants, actors, rights, secured=secured)
                     for engine, secured in ((auth, False), (auth_secured, True))]
