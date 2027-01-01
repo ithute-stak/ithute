@@ -242,6 +242,22 @@ jobs:
           python -m pip install "./shared/backend[security]"
           python -m unittest scripts.independence.test_mailbox_state_delta scripts.independence.test_workload_archive
           python -m scripts.independence.mailbox_state_restore
+      - name: Measure restored independent Identity registration and recovery workloads
+        if: matrix.product == 'identity'
+        timeout-minutes: 15
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6"
+          python -m unittest scripts.independence.test_identity_batch_delta scripts.independence.test_identity_lifecycle_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.identity_restore_workload
+      - name: Measure restored Security role review and exact historical receipt workloads
+        if: matrix.product == 'security'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6"
+          python -m unittest scripts.independence.test_security_batch_delta scripts.independence.test_security_decision_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.security_restore_workload
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
         run: python scripts/independence/verify_offline_closure.py "${{ matrix.product }}"

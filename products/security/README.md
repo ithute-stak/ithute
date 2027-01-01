@@ -176,3 +176,24 @@ closed. Central access cannot change roles or read device or account details.
 ### Review an uncertain role decision without repeating it
 
 In the standalone product, review the exact requester, account, role, permissions and request ID. Deliberately confirm approval or rejection. If the result is uncertain, choose **Check stored decision receipt** instead of repeating the decision. You may also look up the ID after signing in again as the original independent MFA-verified reviewer. The receipt is private historical evidence, not a statement of the current assignment. Missing, unfinished, contradictory or differently reviewed requests do not return a receipt. The feature does not contact a provider or create a new grant. See the [disposable acceptance recipe](../../docs/product-independence/ISOLATED_OPERATIONS.md#security-historical-decision-receipt-after-an-unavailable-reply).
+
+### Bounded restored local role decisions and exact historical receipts
+
+Run `python -m scripts.independence.security_restore_workload` in the
+disposable PostgreSQL test environment with the Security and shared security
+packages installed. In forward and reverse order, two distinct tenants each
+carry 512 synthetic requests (488 historical rejections, 24 actual reviewed
+local proposals). Two independent reviewers decide 48 requests per mode
+(12 grants, 12 withdrawals, 24 rejections), in parallel with 384 exact
+historical receipt reads by the corresponding enrolled reviewers. Each measured
+write includes its read-only receipt; two committed unavailable replies are
+checked without resubmitting. The suite proves exact product-local role and
+session transitions, independent maker/reviewer, scoped denials, old-session
+invalidation, fresh permissions, rollback of a late audit error, incomplete
+audit archive rejection, replay and complete table reconciliation. The separate
+Security-disabled control can sign in but role-review routes remain unavailable;
+we do not pretend that an unsecured role-decision workload ran. Predeclared
+limits are 2 seconds per measured write/read sample and 512 MiB peak Python
+process RSS, not production/container capacity. Synthetic historical receipts
+do not establish independently approved historical source mappings or real
+operator acceptance. No live target or provider action.

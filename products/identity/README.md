@@ -178,3 +178,23 @@ local invitation and recovery, cross-tenant denial, replay, session
 revocation and audited account continuity. Trusted production enrollment,
 a real issuer and historical consent/authority review are outside this
 non-production exercise.
+
+### Bounded local account lifecycle after a complete restore
+
+Run `python -m scripts.independence.identity_restore_workload` in the
+disposable PostgreSQL test environment with the Identity and shared security
+packages installed. Four modes (Security disabled or enabled, forward or reverse)
+restore 512 synthetic accounts per tenant (including 492 inactive historical
+records, 12 active recovery subjects and eight active profile readers). Each
+mode runs 48 actual reviewed code redemptions (24 registrations and 24 recoveries)
+concurrently with 384 scoped account profile reads. A synthetic late failure
+rolls back, two deliberate committed unavailable replies are resolved through
+fresh local sign-in (not resubmission), all 48 replacement passwords and
+intended permissions are verified, old sessions are denied and every later
+replay fails without another write. Complete stored tables are reconciled and
+partial ticket archives quarantined; original source stays unchanged. Reports
+separate measured redemption/profile latency (not full onboarding or
+authentication end-to-end latency) and Python process peak RSS. The existing
+2-second sample and 512 MiB process limits apply; the actual hosted report is
+required before reviewing any criterion. No raw tokens/passwords in output or
+real issuer/communication, no production migration or human acceptance.
