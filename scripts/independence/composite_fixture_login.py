@@ -25,7 +25,8 @@ FIXTURES = {"billing": ("catalog", "catalog_restored", "catalog_other_auth"),
             "domains": ("cert", "cert_restore", "cert_cross_auth"),
             "customer_operations": ("customer_claim", "customer_claim_restore", "customer_claim_cross"),
             "developer": ("developer_stage", "developer_stage_restore", "developer_stage_cross"),
-            "operations": ("operations_archive", "operations_archive_restore", "operations_archive_cross")}
+            "operations": ("operations_archive", "operations_archive_restore", "operations_archive_cross"),
+            "business_documents": ("documents_archive", "documents_archive_restore", "documents_archive_cross")}
 REFERENCE = "disposable-composite-factor"
 INITIAL = 1_800_000_000
 RECOVERED = INITIAL + 30
@@ -95,7 +96,8 @@ class CompositeFixtureLogin:
         self.policy_right = {"billing": "billing.manage", "hardware": "hardware.collect",
             "hosting": "hosting.manage", "domains": "domains.review",
             "customer_operations": "customer_operations.review",
-            "developer": "developer.clients", "operations": "operations.manage"}[product]
+            "developer": "developer.clients", "operations": "operations.manage",
+            "business_documents": "business_documents.review"}[product]
         self.roles = {"fixture-reviewer": [self.policy_right]}
         initialize(engine, product)
         if secured:

@@ -572,3 +572,31 @@ Developer and Operations modeled stores with separate restricted local login
 and optional Security restore. See [composite acceptance commands](ISOLATED_OPERATIONS.md#composite-customer-operations-developer-and-operations-recovery).
 Retain their prior earned points until real disposable PostgreSQL API assertions
 and the full exact-SHA gate pass; then independently review C12 for each.
+
+Business Documents complete modeled archive recovery candidate (unscored):
+see [seven-table encrypted restore and atomic first-save acceptance](ISOLATED_OPERATIONS.md#complete-business-documents-encrypted-product-archive-recovery).
+The first-save database failure now rolls back and returns a non-cacheable
+unconfirmed-save response, allowing exact receipt check before retry. Review
+the two actual PostgreSQL modes, both Business Documents browser/widget gates
+and all workflows before considering the next C12 point. Historical issuer
+and operator acceptance remain unresolved.
+
+### Exact 438c234 complete disposable Customer Operations, Developer and Operations recovery
+
+At [438c234](https://github.com/ithute-stak/ithute/commit/438c2349e7c8bd1691136b6401dcce87a9bfe885) all sixteen pull-request workflows and all twenty [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53148494068) passed. Checkout 04f2bfab8fb06ae84b68ab2ae6e7766fabf5f463 includes the exact draft as its second parent and has identical tree f952f9147221b86c2452025911f0fe2ced7cd57f. Compiled frontend 164582112460 and Business Documents standalone 164582619700 passed.
+
+- Customer Operations C12 8→9 (126→127): [standalone 164582619644](https://github.com/ithute-stak/ithute/actions/runs/53148494068/job/164582619644) passed complete synthetic recovery of 10 service tables and distinct restricted login; four modes, 48 writes/384 reads per mode, complete historical inventory and two ancillary receipts, six or ten actors and 42 reconciled Security events with Security. Worst write/read 161.35/101.07 ms; peak RSS 249.84 MiB. No external actions.
+- Developer C12 8→9 (126→127): [standalone 164582619617](https://github.com/ithute-stak/ithute/actions/runs/53148494068/job/164582619617) passed complete synthetic recovery of 6 service tables and distinct restricted login; four modes, 48 writes/384 reads per mode, complete historical inventory and two ancillary receipts, six or ten actors and 42 reconciled Security events with Security. Worst write/read 179.28/103.69 ms; peak RSS 244.54 MiB. No external actions.
+- Operations C12 8→9 (126→127): [standalone 164582619671](https://github.com/ithute-stak/ithute/actions/runs/53148494068/job/164582619671) passed complete synthetic recovery of 6 service tables and distinct restricted login; both Security modes, four exact incident/threshold audit changes per mode, constrained audit rollback, one committed unavailable reply and one conflicting acknowledgement race, two historical receipts, 5/9 actors and 38 Security events. Disabled inventory, stored pending (not executed) review, observations and incident histories reconciled. No provider action.
+
+Full synthetic model reconciliation, incomplete archive quarantine, fresh scoped login, prior evidence and source preservation meet the existing C12 9 precedent. Historical authority, independently approved mapping, external provider/operator acceptance and production-volume recovery remain unverified. No other scores or thresholds changed; aggregate 1794/2240, 432 points short across the individual targets (78 points above extension baseline). No product at 152 or 159. Business Documents next candidate is unscored until its own full exact hosted gate.
+
+
+The next unscored complete recovery batch covers Business Documents'
+encrypted seven-table store, transactional first-delivery rollback and exact
+receipt reconciliation, and Identity/Security's optional authority registry,
+historical roles, paused-tenant session/device retirement and rejected
+abandoned SSO callback. Run the new bounded disposable standalone gates with
+the existing full regression suite. Verify exact hosted results before any
+further award. Native Business Documents review/accounting engine assertions
+do not substitute for standalone browser workflows or external acceptance.

@@ -1430,3 +1430,49 @@ not be called. No observation of real hosts, command execution or connection to
 existing infrastructure. These acceptance checks do not award points until the
 exact hosted jobs and full gate are reviewed. Authoritative historical mappings,
 physical/operator and provider evidence remain separate.
+
+### Complete Business Documents encrypted product archive recovery
+
+Run `python -m unittest scripts.independence.test_documents_composite_delta`
+then `python -m scripts.independence.documents_composite_restore` in the
+disposable suite. Both optional-Security modes seed five synthetic owners
+(two tenants, two active writer/reviewer pairs and an inactive owner), all
+seven modeled document tables, invoice receivables, supplier bill, review
+queue, customer/supplier records, activity and series. Read invoice, quotation
+and delivery receipts through the authenticated standalone service, plus
+the native engine's scoped review, history and account summary under the
+restricted restored database role. Keep the original encrypted bytes and
+independent expectations; the incomplete activity and account archives must
+never serve runtime. New first-save proves atomic rollback after activity
+insertion fails, exact no-number-consumption, two competing same-request opens
+producing one save, a separate ambiguous committed reply, read-only receipt,
+replay and conflicting-tenant/owner rejection with new local sessions and
+retired old sessions. The only totals worker responses are a fixed synthetic
+value and explicit outage. No outgoing messages, real invoice, real funds
+or live provider. Native engine review and accounts remain backend-only here;
+this exercise does not add a full standalone commercial frontend for them
+or prove real historical authority/key custody. No C12 point until exact
+hosted results and complete regression review.
+
+
+## Complete optional authority registry and retired-flow recovery
+
+Run `python -m unittest scripts.independence.test_authority_inventory_delta
+scripts.independence.test_workload_archive`, then
+`python -m scripts.independence.authority_composite_restore identity` and
+`python -m scripts.independence.authority_composite_restore security` with the
+existing shared backend SSO/Security extras and disposable PostgreSQL tools.
+Each product runs with and without Security. Seed two active synthetic tenants
+and one paused synthetic tenant with explicit local and simulated issuer
+bindings; independent request and approval retain role history when Security
+is enabled. Create the Identity pending registration fingerprint separately.
+Verify the paused tenant's device and session rows are retired atomically,
+other tenant rows are unchanged, and a repeated pause has no effect. Retire
+all sessions and remove the abandoned synthetic SSO flow before capture.
+Check complete registry/table restore, exact historical bytes, incomplete
+registry quarantine, fresh restricted login and both active/paused cross-tenant
+denials; reject an abandoned callback before any issuer exchange and verify
+exact factor and audit changes and final sign-out. The archived secret provider
+is never exported. No real provider, production data or account is involved.
+Only a new full hosted gate may support new C12 point review. The actual
+historical organisations and issuer attestations remain external evidence.

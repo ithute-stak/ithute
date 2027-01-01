@@ -31,6 +31,7 @@ def rehearse_partial(fresh, pg, source, prefix, product, audit_table, baseline):
         ("catalog", "billing", "catalog_proposal_decisions_v1"),
         ("hardware_registration", "hardware", "audit"),
         ("operations_archive", "operations", "audit"),
+        ("documents_archive", "business_documents", "imail_activity"),
     }:
         raise ValueError("Expected an explicit disposable fixture mapping")
     # Engines and runner originate solely from the disposable PostgreSQL helper.

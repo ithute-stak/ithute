@@ -7,6 +7,7 @@ import httpx
 from fastapi import Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from ithute_shared import ProductSession
 from ithute_document_engine import archive, documents, reports
@@ -148,8 +149,18 @@ def install(app, access, service):
             ):
                 raise HTTPException(409, "Delivery request has changed")
         else:
-            document.reference = store.next_reference(db, owner.id, document)
-            store.save(db, owner.id, archive.Save(data=document), create_id=key)
+            try:
+                document.reference = store.next_reference(db, owner.id, document)
+                store.save(db, owner.id, archive.Save(data=document), create_id=key)
+            except SQLAlchemyError:
+                # A failed write must not consume a series number. A commit
+                # acknowledgement can also be lost: recover the exact receipt
+                # using this request ID before deciding whether to retry.
+                db.rollback()
+                raise HTTPException(
+                    503, "Delivery save unconfirmed. Check the stored reference",
+                    headers={"Cache-Control": "private, no-store"},
+                ) from None
         return dict(
             tenant_id=request.tenant_id,
             owner_id=request.owner_id,

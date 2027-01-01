@@ -78,6 +78,13 @@ class Organisations:
             )
             if not active:
                 ids = select(accounts.c.id).where(accounts.c.tenant == tenant)
+                # A paused organisation must not retain a session device
+                # after the corresponding session is retired. Security is
+                # optional and uses the same scoped account ownership.
+                from ..security.storage import devices
+
+                if inspect(db).has_table(devices.name, schema=schema(db)):
+                    db.execute(devices.delete().where(devices.c.account.in_(ids)))
                 db.execute(sessions.delete().where(sessions.c.account.in_(ids)))
                 if inspect(db).has_table(tickets.name, schema=schema(db)):
                     db.execute(tickets.delete().where(tickets.c.tenant == tenant))
