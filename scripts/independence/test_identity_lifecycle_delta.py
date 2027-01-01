@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 
-from .identity_lifecycle_delta import BASE, SECURED, SCHEMA, validate_redemption
+from scripts.independence.identity_lifecycle_delta import BASE, SECURED, SCHEMA, validate_redemption
 
 
 def fixture(purpose, secured):
