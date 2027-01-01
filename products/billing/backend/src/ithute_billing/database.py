@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from sqlalchemy import (
     CheckConstraint,
+    JSON,
     ForeignKeyConstraint,
     Column,
     DateTime,
@@ -15,13 +16,14 @@ from sqlalchemy import (
     create_engine,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID, insert
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema
 
-from .models import Base, BillingPlan, BillingInvoice, BillingPaymentEvent
+from .models import Base, BillingPlan, BillingInvoice, BillingPaymentEvent, TenantSubscription, SubscriptionStatus
 from .invoices import invoice_out
 
 
@@ -229,3 +231,94 @@ def append_catalog_decision(db, tenant, ident, actor, outcome, review):
     db.execute(insert(decisions).values(tenant_id=tenant, proposal_id=ident,
         reviewer=actor, outcome=outcome, review=review)
         .on_conflict_do_nothing(index_elements=[decisions.c.tenant_id, decisions.c.proposal_id]))
+
+# Optional, explicitly provisioned evaluation history. Keep ORM access inside
+# the existing standalone Billing database boundary, not in HTTP handlers.
+trial_metadata = MetaData(schema="billing")
+trial_history = Table(
+    "local_trial_history_v1", trial_metadata,
+    Column("tenant_id", PgUUID(as_uuid=True), primary_key=True),
+    Column("operation", String(6), primary_key=True),
+    Column("snapshot", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    CheckConstraint("operation IN ('start','cancel')", name="local_trial_operation"),
+)
+
+
+def provision_trials(engine):
+    """Explicit one-time setup; never called at startup or against host storage."""
+    with engine.begin() as db:
+        if db.dialect.name != "postgresql":
+            raise ValueError("Dedicated PostgreSQL Billing store required")
+        db.execute(select(TenantSubscription.id).limit(0))
+        trial_metadata.create_all(db, checkfirst=False)
+
+
+class TrialStorageError(Exception):
+    """A trial read or transaction failed without a confirmed result."""
+
+
+class TrialConflict(Exception):
+    """A trial transaction failed an integrity constraint."""
+
+
+@contextmanager
+def trial_reader(sessions):
+    try:
+        with sessions() as db:
+            yield db
+    except SQLAlchemyError as error:
+        raise TrialStorageError() from error
+
+
+@contextmanager
+def trial_transaction(sessions):
+    try:
+        with sessions() as db, db.begin():
+            yield db
+    except IntegrityError as error:
+        raise TrialConflict() from error
+    except SQLAlchemyError as error:
+        raise TrialStorageError() from error
+
+
+def trial_record(db, tenant, operation):
+    try:
+        return db.scalar(select(trial_history.c.snapshot).where(
+            trial_history.c.tenant_id == tenant, trial_history.c.operation == operation))
+    except SQLAlchemyError as error:
+        raise TrialStorageError() from error
+
+
+def append_trial(db, tenant, recorded):
+    dialect = db.get_bind().dialect.name
+    if dialect not in ("postgresql", "sqlite"):
+        raise ValueError("Unsupported trial store")
+    statement = insert(trial_history) if dialect == "postgresql" else sqlite_insert(trial_history)
+    return db.execute(statement.values(
+        tenant_id=tenant, operation=recorded["operation"], snapshot=recorded,
+    ).on_conflict_do_nothing(index_elements=[trial_history.c.tenant_id, trial_history.c.operation])
+        .returning(trial_history.c.operation)).scalar_one_or_none() is not None
+
+
+def trial_subscription(db, tenant, *, lock=False):
+    query = select(TenantSubscription).where(TenantSubscription.tenant_id == tenant)
+    return db.scalar(query.with_for_update() if lock else query)
+
+
+def insert_trial_subscription(db, ident, tenant, plan_id, now, end, provider):
+    db.add(TenantSubscription(
+        id=ident, tenant_id=tenant, plan_id=plan_id,
+        status=SubscriptionStatus.trialing, provider=provider,
+        current_period_start=now, current_period_end=end,
+        cancel_at_period_end=False,
+    ))
+    db.flush()
+
+
+def refresh_trial_plan(db, plan_id):
+    return db.get(BillingPlan, plan_id, populate_existing=True)
+
+
+def cancel_trial_subscription(db, subscription):
+    subscription.status = SubscriptionStatus.canceled
+    db.flush()

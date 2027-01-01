@@ -7,36 +7,21 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Response
-from sqlalchemy import (CheckConstraint, Column, JSON, MetaData, String, Table,
-                        select)
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID, insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-
-from .models import BillingPlan, SubscriptionStatus, TenantSubscription
+from . import database
+from .models import SubscriptionStatus
 from .plan_drafts import _catalog, _terms
 from .pricing import _limits, _overage_rates, calculate_overage
 from .service import _utc
 from .trial_policy import PROVIDER, receipt, review, subscription_id, verify_receipt
 
 
-metadata = MetaData(schema="billing")
-history = Table(
-    "local_trial_history_v1", metadata,
-    Column("tenant_id", PgUUID(as_uuid=True), primary_key=True),
-    Column("operation", String(6), primary_key=True),
-    Column("snapshot", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
-    CheckConstraint("operation IN ('start','cancel')", name="local_trial_operation"),
-)
+# Stable fixture-facing references; storage and DDL remain in database.py.
+metadata = database.trial_metadata
+history = database.trial_history
 
 
 def provision(engine):
-    """Explicit one-time setup; never called at startup or against host storage."""
-    with engine.begin() as db:
-        if db.dialect.name != "postgresql":
-            raise ValueError("Dedicated PostgreSQL Billing store required")
-        db.execute(select(TenantSubscription.id).limit(0))
-        metadata.create_all(db, checkfirst=False)
+    database.provision_trials(engine)
 
 
 def _error(status):
@@ -50,8 +35,7 @@ def _error(status):
 
 
 def _get(db, tenant, operation):
-    record = db.scalar(select(history.c.snapshot).where(
-        history.c.tenant_id == tenant, history.c.operation == operation))
+    record = database.trial_record(db, tenant, operation)
     if record is None:
         return None
     try:
@@ -72,22 +56,6 @@ def _pair(db, tenant):
                     "days", "terms", "limits", "start", "end"))):
         raise _error(409)
     return start, cancel
-
-
-def _append(db, tenant, recorded):
-    dialect = db.get_bind().dialect.name
-    if dialect not in ("postgresql", "sqlite"):
-        raise ValueError("Unsupported trial store")
-    statement = pg_insert(history) if dialect == "postgresql" else sqlite_insert(history)
-    return db.execute(statement.values(
-        tenant_id=tenant, operation=recorded["operation"], snapshot=recorded,
-    ).on_conflict_do_nothing(index_elements=[history.c.tenant_id, history.c.operation])
-        .returning(history.c.operation)).scalar_one_or_none() is not None
-
-
-def _subscription(db, tenant, *, lock=False):
-    query = select(TenantSubscription).where(TenantSubscription.tenant_id == tenant)
-    return db.scalar(query.with_for_update() if lock else query)
 
 
 def _owned(sub, start, *, canceled=False):
@@ -160,9 +128,9 @@ def install(app, prefix, access, sessions, service, usage, offers):
     def index(ctx=Depends(manager)):
         tenant, actor = ctx
         try:
-            with sessions() as db:
+            with database.trial_reader(sessions) as db:
                 start, cancel = _pair(db, tenant)
-                sub = _subscription(db, tenant)
+                sub = database.trial_subscription(db, tenant)
                 plans = _plans(service, db, offers, tenant) if sub is None and start is None else {}
                 return dict(tenant_id=str(tenant), actor=actor,
                             options=[dict(plan_id=ident, name=plan.name, code=plan.code,
@@ -173,16 +141,16 @@ def install(app, prefix, access, sessions, service, usage, offers):
                                    else "started" if start and _owned(sub, start) else
                                    "unavailable" if sub is not None or start is not None
                                    else "eligible" if plans else "unavailable"))
-        except SQLAlchemyError:
+        except database.TrialStorageError:
             raise _error(503) from None
 
     @app.get(path + "/preview")
     def preview(operation: str, plan_id: str | None = None, ctx=Depends(manager)):
         tenant, actor = ctx
         try:
-            with sessions() as db:
+            with database.trial_reader(sessions) as db:
                 start, cancel = _pair(db, tenant)
-                sub = _subscription(db, tenant)
+                sub = database.trial_subscription(db, tenant)
                 if operation == "start" and plan_id is not None:
                     if start is not None or sub is not None:
                         raise _error(409)
@@ -192,7 +160,7 @@ def install(app, prefix, access, sessions, service, usage, offers):
                         raise _error(409)
                     return _cancel_review(tenant, actor, start)
                 raise _error(422)
-        except SQLAlchemyError:
+        except database.TrialStorageError:
             raise _error(503) from None
 
     @app.get(path + "/receipt")
@@ -201,13 +169,13 @@ def install(app, prefix, access, sessions, service, usage, offers):
         if operation not in ("start", "cancel"):
             raise _error(422)
         try:
-            with sessions() as db:
+            with database.trial_reader(sessions) as db:
                 start, cancel = _pair(db, tenant)
                 result = start if operation == "start" else cancel
                 if result is None or result["actor"] != actor or result["review"] != review_id:
                     raise _error(404)
                 return result
-        except SQLAlchemyError:
+        except database.TrialStorageError:
             raise _error(503) from None
 
     @app.post(path)
@@ -221,13 +189,13 @@ def install(app, prefix, access, sessions, service, usage, offers):
         if operation == "start" and not isinstance(payload["plan_id"], str):
             raise _error(422)
         try:
-            with sessions() as db, db.begin():
+            with database.trial_transaction(sessions) as db:
                 start, cancel = _pair(db, tenant)
                 prior = start if operation == "start" else cancel
                 if prior is not None:
                     return _replay(prior, actor, payload)
                 if operation == "start":
-                    if _subscription(db, tenant) is not None:
+                    if database.trial_subscription(db, tenant) is not None:
                         raced = _get(db, tenant, "start")
                         if raced is not None:
                             return _replay(raced, actor, payload)
@@ -240,7 +208,7 @@ def install(app, prefix, access, sessions, service, usage, offers):
                     end = now + timedelta(days=checked["days"])
                     ident = subscription_id(checked)
                     result = receipt(checked, ident, now, end, now)
-                    if not _append(db, tenant, result):
+                    if not database.append_trial(db, tenant, result):
                         raced = _get(db, tenant, "start")
                         if raced is None:
                             raise _error(409)
@@ -248,14 +216,9 @@ def install(app, prefix, access, sessions, service, usage, offers):
                     # No call to assign_subscription(): it overwrites an existing
                     # subscription and commits independently. The unique tenant
                     # constraint and a single transaction protect both records.
-                    db.add(TenantSubscription(
-                        id=ident, tenant_id=tenant, plan_id=UUID(checked["plan_id"]),
-                        status=SubscriptionStatus.trialing, provider=PROVIDER,
-                        current_period_start=now, current_period_end=end,
-                        cancel_at_period_end=False,
-                    ))
-                    db.flush()
-                    selected = db.get(BillingPlan, UUID(checked["plan_id"]), populate_existing=True)
+                    database.insert_trial_subscription(
+                        db, ident, tenant, UUID(checked["plan_id"]), now, end, PROVIDER)
+                    selected = database.refresh_trial_plan(db, UUID(checked["plan_id"]))
                     if (selected is None or not _free(selected) or
                             not selected.is_active or not selected.customer_visible or
                             selected.lifecycle_state != "sellable" or selected.retired_at is not None or
@@ -263,7 +226,7 @@ def install(app, prefix, access, sessions, service, usage, offers):
                         raise _error(409)
                     return result
 
-                sub = _subscription(db, tenant, lock=True)
+                sub = database.trial_subscription(db, tenant, lock=True)
                 start, cancel = _pair(db, tenant)
                 if cancel is not None:
                     return _replay(cancel, actor, payload)
@@ -274,14 +237,13 @@ def install(app, prefix, access, sessions, service, usage, offers):
                     raise _error(409)
                 result = receipt(checked, sub.id, _utc(sub.current_period_start),
                                  _utc(sub.current_period_end), datetime.now(timezone.utc))
-                if not _append(db, tenant, result):
+                if not database.append_trial(db, tenant, result):
                     raise _error(409)
-                sub.status = SubscriptionStatus.canceled
-                db.flush()
+                database.cancel_trial_subscription(db, sub)
                 return result
-        except IntegrityError:
+        except database.TrialConflict:
             raise _error(409) from None
-        except SQLAlchemyError:
+        except database.TrialStorageError:
             raise _error(503) from None
 
 
@@ -300,5 +262,5 @@ def permits_entitlement(db, subscription, plan):
                 and plan.is_active and plan.customer_visible
                 and plan.lifecycle_state == "sellable" and plan.retired_at is None
                 and _terms(plan) == start["terms"])
-    except (HTTPException, SQLAlchemyError, ValueError, TypeError, AttributeError):
+    except (HTTPException, database.TrialStorageError, ValueError, TypeError, AttributeError):
         return False
