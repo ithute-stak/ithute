@@ -250,7 +250,7 @@ class _InventoryPanelState extends State<InventoryPanel> {
         if (reviewed != null) CallbackShortcuts(
           bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancel},
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Focus(focusNode: headingFocus, child: const Semantics(header: true, child: Text('Check disabled registration'))),
+            Focus(focusNode: headingFocus, child: Semantics(header: true, child: const Text('Check disabled registration'))),
             details(reviewed!),
             TextButton(onPressed: cancel, child: const Text('Cancel registration review')),
             FilledButton(onPressed: confirm, child: const Text('Confirm disabled registration')),
@@ -267,8 +267,8 @@ class _InventoryPanelState extends State<InventoryPanel> {
         ],
         if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
         if (receipt != null) ...[
-          Focus(focusNode: receiptFocus, child: const Semantics(header: true, liveRegion: true,
-            child: Text('Stored disabled registration'))),
+          Focus(focusNode: receiptFocus, child: Semantics(header: true, liveRegion: true,
+            child: const Text('Stored disabled registration'))),
           details(receipt!),
           exactReference('Audit reference · ${receipt!['audit_id']}'),
           if (!busy) OutlinedButton(onPressed: newDraft, child: const Text('Start another registration')),
