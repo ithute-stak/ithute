@@ -87,7 +87,7 @@ def bind_provider(app, issuer, origin):
 
 
 @contextmanager
-def serve(engine):
+def serve(engine, *, configured_security=True):
     with TemporaryDirectory(prefix="acct-browser-") as work, socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -117,10 +117,11 @@ def serve(engine):
             stderr=subprocess.DEVNULL,
         )
         initialize(engine, "accounting")
-        controls(engine, "accounting")
+        if configured_security:
+            controls(engine, "accounting")
         tenant, other, subject = uuid4(), uuid4(), str(uuid4())
-        seed = pyotp.random_base32()
-        security = ProductSecurity("accounting", engine, secret=lambda *_: seed)
+        seed = pyotp.random_base32() if configured_security else None
+        security = ProductSecurity("accounting", engine, secret=lambda *_: seed) if configured_security else None
         login = ProductLogin(
             "accounting",
             engine,
@@ -136,9 +137,10 @@ def serve(engine):
             external_id=provider.user,
             password=original,
         )
-        app = accounting_fixture(login, tenant, other, subject)
         enable_codes(engine, "accounting")
-        Lifecycle(login).install(app)
+        lifecycle=Lifecycle(login)
+        app = accounting_fixture(login, tenant, other, subject, account_lifecycle=lifecycle)
+        assert app.state.account_lifecycle=={"accounting":login}
         exchange = bind_provider(app, issuer, origin)
         app.mount("/", StaticFiles(directory=BUILD, html=True))
         server = uvicorn.Server(
@@ -167,7 +169,7 @@ def serve(engine):
                     sleep(0.03)
                 yield origin, issuer, str(tenant), lambda: security.enroll(
                     str(tenant), subject, "fixture"
-                ), seed, login, subject, original
+                ), seed, login, subject, original, str(other)
             finally:
                 server.should_exit = True
                 worker.join(timeout=10)
@@ -194,10 +196,11 @@ def verify_session(login, tenant, pending):
     with login.engine.connect() as db:
         active = db.execute(select(sessions)).one()
         assert active.pending_until is None
-        device = db.execute(select(devices)).one()
-        assert device.account == active.account
-        assert device.fingerprint == active.fingerprint
-        assert device.method == "sso" and device.verified == int(pending is not None)
+        if login.security is not None:
+            device = db.execute(select(devices)).one()
+            assert device.account == active.account
+            assert device.fingerprint == active.fingerprint
+            assert device.method == "sso" and device.verified == int(pending is not None)
     if pending is not None:
         assert pending != active.fingerprint
         assert login.resolve_digest(pending) is None
@@ -209,7 +212,8 @@ def verify_session(login, tenant, pending):
 def verify_logout(login, previous):
     with login.engine.connect() as db:
         assert not db.execute(select(sessions.c.account)).first()
-        assert not db.execute(select(devices.c.id)).first()
+        if login.security is not None:
+            assert not db.execute(select(devices.c.id)).first()
     assert login.resolve_digest(previous) is None
 
 
@@ -232,16 +236,17 @@ def verify_local(login, tenant, subject):
     with login.engine.connect() as db:
         row = db.execute(select(sessions)).one()
         assert row.pending_until is None and row.issuer is None
-        device = db.execute(select(devices)).one()
-        assert device.account == row.account and device.fingerprint == row.fingerprint
-        assert device.method == "password" and device.verified == 1
+        if login.security is not None:
+            device = db.execute(select(devices)).one()
+            assert device.account == row.account and device.fingerprint == row.fingerprint
+            assert device.method == "password" and device.verified == 1
     access = login.resolve_digest(row.fingerprint)
     assert access and access.tenant == tenant and access.subject == subject
     assert access.permissions == frozenset({"accounting.read"})
     return row.fingerprint
 
 
-def lifecycle_smoke(page, origin, tenant, seed, login, subject, original):
+def lifecycle_smoke(page, origin, tenant, seed, login, subject, original, other):
     """Exercise actual Flutter forms with operator-issued disposable codes."""
     lifecycle = Lifecycle(login)
     redeem = AUTH + "/account/redeem"
@@ -262,10 +267,19 @@ def lifecycle_smoke(page, origin, tenant, seed, login, subject, original):
         fields.nth(3).wait_for(state="visible")
         assert fields.count() == len(values) == 4
         for index, value in enumerate(values):
-            enter_field(page, fields.nth(index), value, obscured=index > 0)
+            if value is not None:
+                enter_field(page, fields.nth(index), value, obscured=index > 0)
+            else:
+                assert index==3 and login.security is None
 
     def claim(invitation, ticket, password):
         purpose = "register" if invitation else "recover"
+        with httpx.Client(base_url=origin,verify=False,trust_env=False,timeout=10) as isolated:
+            # Actual HTTP route, not the trusted operator redemption helper:
+            # a different company cannot consume this scoped one-time code.
+            foreign=isolated.post(redeem,json=dict(tenant=other,purpose=purpose,
+                                                    token=ticket,password=password))
+            assert foreign.status_code==400
         button("Use invitation" if invitation else "Use recovery code").click()
         action = "Accept invitation" if invitation else "Reset password"
         button(action).wait_for()
@@ -275,7 +289,14 @@ def lifecycle_smoke(page, origin, tenant, seed, login, subject, original):
         assert page.url == origin + "/"
         with login.engine.connect() as db:
             assert not db.execute(select(sessions.c.account)).first()
-            assert not db.execute(select(devices.c.id)).first()
+            if login.security is not None:
+                assert not db.execute(select(devices.c.id)).first()
+        # The existing direct replay check remains; the actual HTTP route
+        # must also reject the same code rather than apply the update again.
+        with httpx.Client(base_url=origin,verify=False,trust_env=False,timeout=10) as isolated:
+            replay=isolated.post(redeem,json=dict(tenant=tenant,purpose=purpose,token=ticket,
+                                                   password=token_urlsafe(24)))
+            assert replay.status_code==400
         # A second redemption must fail even with a different valid password.
         try:
             lifecycle.redeem(tenant, purpose, ticket, token_urlsafe(24))
@@ -288,18 +309,24 @@ def lifecycle_smoke(page, origin, tenant, seed, login, subject, original):
     claim(True, lifecycle.invite(tenant, "newcomer"), invited)
     newcomer = login.local(tenant, "newcomer", invited)
     assert newcomer and login.resolve(newcomer["token"]).permissions == frozenset()
+    with httpx.Client(base_url=origin,verify=False,trust_env=False,timeout=10) as isolated:
+        response=isolated.get(COMPANIES,headers={"Authorization":"Bearer "+newcomer["token"]})
+        assert response.status_code==403
     login.logout(newcomer["token"])
     print("Compiled Accounting invitation passed without a grant or automatic session")
 
     # Leave a separate signed-in session outstanding before the reset.
-    assert login.local(tenant, "viewer", original, code=fresh_factor(login, seed))
+    assert login.local(tenant, "viewer", original, code=fresh_factor(login, seed) if login.security else None)
     previous = verify_local(login, tenant, subject)
     replacement = token_urlsafe(24)
     claim(False, lifecycle.recover(tenant, subject), replacement)
     verify_logout(login, previous)
-    assert login.security.enrolled(tenant, subject)
-    assert login.local(tenant, "viewer", replacement) is None
-    factor = fresh_factor(login, seed)
+    if login.security is not None:
+        assert login.security.enrolled(tenant, subject)
+        assert login.local(tenant, "viewer", replacement) is None
+        factor = fresh_factor(login, seed)
+    else:
+        factor=None
     assert login.local(tenant, "viewer", original, code=factor) is None
     fill((tenant, "viewer", replacement, factor))
     with page.expect_response(
@@ -318,7 +345,7 @@ def lifecycle_smoke(page, origin, tenant, seed, login, subject, original):
     verify_logout(login, current)
     button("Sign in").wait_for()
     print(
-        "Compiled Accounting recovery passed revocation, MFA, company scope and sign-out"
+        "Compiled Accounting recovery passed revocation, company scope and sign-out; security configured:", login.security is not None
     )
 
 
@@ -338,7 +365,7 @@ def smoke(page, origin, tenant, enroll, seed, login):
             and response.request.method == method
         )
 
-    for secured in (False, True):
+    for secured in ((False, True) if login.security is not None else (False,)):
         if secured:
             enroll()
         page.goto(origin)
@@ -391,14 +418,14 @@ def smoke(page, origin, tenant, enroll, seed, login):
         assert logout.value.status == 200
         verify_logout(login, previous)
         page.get_by_role("button", name="Sign in", exact=True).wait_for()
-        print("Compiled Accounting browser redirect and logout passed", secured)
+        print("Compiled Accounting browser redirect and logout passed", "security configured", login.security is not None, "factor enrolled", secured)
 
 
-def run():
+def run(*, configured_security=True):
     with disposable() as (fresh, _):
         engine = fresh("accounting_browser")
         try:
-            with serve(engine) as (
+            with serve(engine,configured_security=configured_security) as (
                 origin,
                 issuer,
                 tenant,
@@ -407,6 +434,7 @@ def run():
                 login,
                 subject,
                 original,
+                other,
             ), sync_playwright() as driver:
                 browser = driver.chromium.launch(
                     args=[
@@ -443,18 +471,19 @@ def run():
                     page.on("response", capture)
                     try:
                         smoke(page, origin, tenant, enroll, seed, login)
-                        assert sequence.count((AUTH + "/methods", 200)) == 2
-                        assert sequence.count((SSO + "/start", 303)) == 2
-                        assert sequence.count((SSO + "/callback", 303)) == 2
-                        assert sequence.count((COMPANIES, 200)) == 2
-                        assert sequence.count((AUTH + "/logout", 200)) == 2
+                        redirects=2 if configured_security else 1
+                        assert sequence.count((AUTH + "/methods", 200)) == redirects
+                        assert sequence.count((SSO + "/start", 303)) == redirects
+                        assert sequence.count((SSO + "/callback", 303)) == redirects
+                        assert sequence.count((COMPANIES, 200)) == redirects
+                        assert sequence.count((AUTH + "/logout", 200)) == redirects
                         lifecycle_smoke(
-                            page, origin, tenant, seed, login, subject, original
+                            page, origin, tenant, seed, login, subject, original, other
                         )
                         assert sequence.count((AUTH + "/account/redeem", 204)) == 2
                         assert sequence.count((AUTH + "/login", 200)) == 1
-                        assert sequence.count((COMPANIES, 200)) == 3
-                        assert sequence.count((AUTH + "/logout", 200)) == 3
+                        assert sequence.count((COMPANIES, 200)) == redirects+1
+                        assert sequence.count((AUTH + "/logout", 200)) == redirects+1
                     finally:
                         # Never print request parameters, tokens or response bodies.
                         print("Synthetic requests", sequence)
@@ -476,3 +505,4 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions required")
     run()
+    run(configured_security=False)

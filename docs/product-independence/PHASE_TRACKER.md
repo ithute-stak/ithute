@@ -1967,3 +1967,55 @@ Local 12 focused pure contracts and 181 independence discovery tests passed; the
 ### Exact 9192ce7 architecture boundary correction (2 January; no score)
 
 [Product architecture 53210669783, boundaries job 164778547811](https://github.com/ithute-stak/ithute/actions/runs/53210669783/job/164778547811) on exact [9192ce7](https://github.com/ithute-stak/ithute/commit/9192ce7b64e9a42078af73dbc4cb8d53a6490277) rejected the newly introduced explicit shared migration descriptor import `ithute_shared.schema_migrations.VarcharAnyCheck` in Billing migrations.py. The dependent persistence, shared and standalone jobs were skipped by the gate; there is no Billing PostgreSQL result on this revision. The boundary contract now permits precisely that symbol only in Billing's opt-in migrations.py with a declared shared dependency. The new architecture test checks all 14 product packages and denies the symbol to every other product, every runtime main/service module, and every undeclared dependency. Private catalog/shape routines remain forbidden even in the Billing migration module. No wildcard authorization, runtime import, workflow condition, or existing boundary rule is removed. Run the full next exact gate, retaining all native CHECK and restoration assertions. No changes to the matrix or production state.
+
+
+### Exact 23e2136 approved remaining native migration histories (C4)
+
+All 16 [workflows and 20 Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53211019013) succeeded on exact [23e2136](https://github.com/ithute-stak/ithute/commit/23e213693957a86df5574a3e1579eab46d877356). Hosted checkout c15e98a3c1b56265b4b1caf5daf9fd3df1cb5d8c has matching tree 2acc2a1714a29d32e2198177d8c4cede5cb3c48c. Reviewed the actual four migration acceptance packages with independent reference, native V1→V2, concurrent one-winner replay, rollback/reapply, restricted ACLs, exact restore and four journal events.
+
+- billing: [standalone job 164780737254](https://github.com/ithute-stak/ithute/actions/runs/53211019013/job/164780737254), 2,064 unchanged synthetic rows across 9 tables, three native indexes; both reviewed CHECKs still reject widened definitions and invalid values on source and restore. C4 8→9, total 128→129/160.
+- business_documents: [standalone job 164780737260](https://github.com/ithute-stak/ithute/actions/runs/53211019013/job/164780737260), both Security profiles; seven service tables, three native indexes, two exact recovered deliveries per profile, complete auth recovery. C4 8→9, total 127→128/160.
+- identity: [standalone job 164780737364](https://github.com/ithute-stak/ithute/actions/runs/53211019013/job/164780737364), four independent native profiles (core/full optional registry, with/without Security), 3–7 indexes, six/eleven authority inventory and four full extension tables. C4 8→9, total 128→129/160.
+- security: [standalone job 164780737278](https://github.com/ithute-stak/ithute/actions/runs/53211019013/job/164780737278), four independent native profiles (core/full optional registry, with/without Security), 2–6 indexes, five/ten authority inventory and three full extension tables. C4 8→9, total 128→129/160.
+
+Exactly four of 224 reviewed cells earned one point each; aggregate 1808→1812/2240, individual deficits 418→414. Original 152 and 159 targets remain unchanged. Installed tests 354/458 passed, 104 explicit skipped cases: accounting: 71 (installed suite lacks disposable PostgreSQL service; separate native PostgreSQL run passed all 126); imail: 33 (installed suite lacks PostgreSQL/Redis/Dovecot service fixtures; separate backend and persistence jobs passed). Accounting native and backend suite passed; actual compiled Business Documents quantity, committed unavailable response, read-only recovery and scoped assertions passed. No real historical mapping, external operator, provider or production-scale evidence assumed. No production action.
+
+
+### Installed operator workflows and native Accounting lifecycle — next acceptance
+
+Four C1 packages explicitly reuse existing synthetic end-to-end fixtures from
+a sealed, exact-Git-blob operator capsule, executed outside the checkout from
+the product and shared wheels only. Customer Operations requester and support
+claim, Developer requester and disabled client staging, Billing reviewed trial
+start/cancel, and Hosting disconnected reservation/cancellation use temporary
+local PostgreSQL and real loopback HTTP. Customer Operations, Developer and
+Billing include both optional Security profiles on their requester/trial
+workflows; Hosting reservation/cancellation use the unsecured local profile.
+Existing independent secured Hosting tests remain required. The capsule
+rejects unexpected source and first-party packages, and constrains Python HTTP
+to numeric loopback; it is not an OS network sandbox. No external provider,
+credentials issuance, provisioning, payment or communication is performed.
+
+Run the existing "Verify offline installation of unpublished product candidate"
+step for each of these four products. In a fresh disposable checkout after the
+existing wheel and compiled web steps, run
+`python scripts/independence/verify_offline_closure.py <product>`.
+It must retain the original runtime-only probe, installed regressions and
+compiled assets, then report the exact fixture manifest hash, installed
+operator profiles, selected workflows, actual HTTP and exact restore/replay
+receipts. Observe the existing step timeout; do not omit cases.
+
+Accounting's optional account-lifecycle composition explicitly binds the same
+configured local Accounting login, accepts no withdrawal adapter, and leaves
+legacy routes, company grants and default configuration unchanged. The new
+compiled local workflow adds a no-Security profile, scoped registration/reset,
+replay denial and newcomer company-access isolation alongside the existing
+secured workflow. Run the existing Accounting native tests and compiled
+Accounting company-selection workflow in both profiles. No startup seeding,
+migration of historical accounts or production credential use.
+
+These five acceptance packages are **pending hosted exact-revision verification**.
+No C1 or C2 points are awarded yet. The previously reviewed four C4 changes are
+supported by the separate exact 23e2136 green gate above. Preserve the 224-cell
+rubric, the 152 milestone and the 159 individual target, and continue evidence
+review only after all 16 workflows and 20 architecture jobs pass.

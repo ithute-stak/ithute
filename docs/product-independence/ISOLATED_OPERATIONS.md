@@ -1698,3 +1698,43 @@ a fresh login, with locally served fonts only. Never activate clients,
 issue credentials, connect real providers or use live data. At future migration
 review, preserve both creation events and their source-owned UUID/actor
 bindings; independent source authority remains a separate unresolved gate.
+
+
+### Installed operator workflows and native Accounting lifecycle — next acceptance
+
+Four C1 packages explicitly reuse existing synthetic end-to-end fixtures from
+a sealed, exact-Git-blob operator capsule, executed outside the checkout from
+the product and shared wheels only. Customer Operations requester and support
+claim, Developer requester and disabled client staging, Billing reviewed trial
+start/cancel, and Hosting disconnected reservation/cancellation use temporary
+local PostgreSQL and real loopback HTTP. Customer Operations, Developer and
+Billing include both optional Security profiles on their requester/trial
+workflows; Hosting reservation/cancellation use the unsecured local profile.
+Existing independent secured Hosting tests remain required. The capsule
+rejects unexpected source and first-party packages, and constrains Python HTTP
+to numeric loopback; it is not an OS network sandbox. No external provider,
+credentials issuance, provisioning, payment or communication is performed.
+
+Run the existing "Verify offline installation of unpublished product candidate"
+step for each of these four products. In a fresh disposable checkout after the
+existing wheel and compiled web steps, run
+`python scripts/independence/verify_offline_closure.py <product>`.
+It must retain the original runtime-only probe, installed regressions and
+compiled assets, then report the exact fixture manifest hash, installed
+operator profiles, selected workflows, actual HTTP and exact restore/replay
+receipts. Observe the existing step timeout; do not omit cases.
+
+Accounting's optional account-lifecycle composition explicitly binds the same
+configured local Accounting login, accepts no withdrawal adapter, and leaves
+legacy routes, company grants and default configuration unchanged. The new
+compiled local workflow adds a no-Security profile, scoped registration/reset,
+replay denial and newcomer company-access isolation alongside the existing
+secured workflow. Run the existing Accounting native tests and compiled
+Accounting company-selection workflow in both profiles. No startup seeding,
+migration of historical accounts or production credential use.
+
+These five acceptance packages are **pending hosted exact-revision verification**.
+No C1 or C2 points are awarded yet. The previously reviewed four C4 changes are
+supported by the separate exact 23e2136 green gate above. Preserve the 224-cell
+rubric, the 152 milestone and the 159 individual target, and continue evidence
+review only after all 16 workflows and 20 architecture jobs pass.

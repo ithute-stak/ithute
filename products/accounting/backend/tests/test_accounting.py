@@ -45,6 +45,35 @@ class AccountingTests(unittest.TestCase):
         access = Access(members=[self.member])
         return TestClient(create_app(Settings(catalog=self.catalog, access=access)))
 
+    def test_account_lifecycle_is_optional_and_bound_to_exact_local_authority(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        settings=Settings(catalog=self.catalog,access=Access(members=[self.member]))
+        route="/api/v1/accounting/auth/account/redeem"
+        self.assertEqual(TestClient(create_app(settings)).post(route,json={}).status_code,404)
+        login=SimpleNamespace(product="accounting",install=Mock())
+        adapter=SimpleNamespace(login=login,withdrawal=None,install=Mock())
+        for invalid_login,invalid_adapter in (
+            (None,adapter),
+            (SimpleNamespace(product="identity",install=Mock()),adapter),
+            (login,SimpleNamespace(login=object(),install=Mock())),
+            (login,SimpleNamespace(login=login,withdrawal=object(),install=Mock())),
+            (login,SimpleNamespace(login=login)),
+        ):
+            with self.assertRaises(ValueError):
+                create_app(settings,login=invalid_login,account_lifecycle=invalid_adapter)
+        adapter.install.assert_not_called()
+        login.install.assert_not_called()
+        app=create_app(settings,login=login,account_lifecycle=adapter)
+        login.install.assert_called_once_with(app,"accounting")
+        adapter.install.assert_called_once_with(app)
+        client=TestClient(app)
+        self.assertEqual(client.get("/health").json(),{"status":"ok"})
+        # Existing legacy company authority is unaffected by optional local
+        # lifecycle registration; it still sees only its existing grant.
+        self.assertEqual(client.get(URL,headers=self.headers).json(),
+                         TestClient(create_app(settings)).get(URL,headers=self.headers).json())
+
     def test_bootstrap(self):
         self.assertEqual(self.first.name, "Ithute Digital Solutions")
         self.assertEqual(str(self.first.id), "5724528b-0a0c-41e5-9459-8871701f3a07")

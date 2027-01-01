@@ -165,5 +165,149 @@ class Offline(unittest.TestCase):
             wheel_metadata(linked)
 
 
+
+class InstalledOperatorCapsuleTests(unittest.TestCase):
+    def test_only_sealed_exact_fixture_files_are_staged_and_read(self):
+        from offline_operator_capsule import SUPPORT, SELECTED_WORKFLOWS, SECURITY_PROFILES, fixture_paths, stage_capsule, verify_capsule
+        with TemporaryDirectory() as temp:
+            root = Path(temp) / "repo"
+            root.mkdir()
+            subprocess.run(["git", "init", "-q", "--object-format=sha1", str(root)], check=True)
+            for path in {path for product in SUPPORT for path in fixture_paths(product)}:
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("# " + path + "\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
+                            "user.email=fixture@example.invalid", "commit", "-qm", "Fixture"], check=True)
+            commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+            destination = Path(temp) / "capsule"
+            blobs = stage_capsule(root, destination, "customer_operations", commit)
+            self.assertEqual(set(blobs), set(fixture_paths("customer_operations")))
+            manifest = sha256((destination / "manifest.json").read_bytes()).hexdigest()
+            verify_capsule(destination, "customer_operations", commit, manifest)
+            developer = Path(temp) / "developer-capsule"
+            dev_blobs = stage_capsule(root, developer, "developer", commit)
+            self.assertEqual(set(dev_blobs), set(fixture_paths("developer")))
+            self.assertNotIn("scripts/independence/customer_claim_browser.py", dev_blobs)
+            self.assertNotIn("scripts/independence/developer_stage_browser.py", blobs)
+            self.assertIn("scripts/independence/customer_claim_browser.py", blobs)
+            self.assertIn("scripts/independence/developer_stage_browser.py", dev_blobs)
+            verify_capsule(developer, "developer", commit,
+                           sha256((developer / "manifest.json").read_bytes()).hexdigest())
+            # Changing both the file and its declared manifest hash cannot
+            # substitute a different capsule after the parent's exact seal.
+            original = (destination / "manifest.json").read_bytes()
+            (destination / "manifest.json").write_bytes(original + b" ")
+            with self.assertRaisesRegex(ValueError, "manifest integrity"):
+                verify_capsule(destination, "customer_operations", commit, manifest)
+            (destination / "manifest.json").write_bytes(original)
+            (destination / "unexpected.py").write_text("# unexpected")
+            with self.assertRaisesRegex(ValueError, "Unreviewed source"):
+                verify_capsule(destination, "customer_operations", commit, manifest)
+            (destination / "unexpected.py").unlink()
+            (destination / "scripts/independence/fixture_login.py").write_text("# changed")
+            with self.assertRaisesRegex(ValueError, "integrity mismatch"):
+                verify_capsule(destination, "customer_operations", commit, manifest)
+            fixture = root / "scripts/independence/fixture_login.py"
+            original_fixture = fixture.read_bytes()
+            fixture.write_text("# changed")
+            with self.assertRaisesRegex(ValueError, "differs from exact checkout"):
+                stage_capsule(root, Path(temp) / "changed-capsule", "customer_operations", commit)
+            fixture.write_bytes(original_fixture)
+            for product in ("hosting", "billing"):
+                folder = Path(temp) / (product+"-capsule")
+                inventory = stage_capsule(root, folder, product, commit)
+                self.assertEqual(set(inventory), set(fixture_paths(product)))
+                verify_capsule(folder, product, commit, sha256((folder / "manifest.json").read_bytes()).hexdigest())
+                for name in SELECTED_WORKFLOWS[product]:
+                    self.assertIn("scripts/independence/"+name+".py", inventory)
+                self.assertNotIn("scripts/independence/developer_stage_browser.py", inventory)
+            self.assertEqual(SECURITY_PROFILES, {"billing": 2, "customer_operations": 2,
+                                                "developer": 2, "hosting": 1})
+            with self.assertRaises(ValueError):
+                fixture_paths("office")
+
+    def test_sealed_module_provenance_and_real_numeric_loopback(self):
+        from offline_operator_capsule import verify_loaded_modules
+        from types import SimpleNamespace
+        import sys
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "capsule"
+            installed = Path(temp).resolve() / "site"
+            mods = {
+                "ithute_developer": SimpleNamespace(__file__=str(installed/"ithute_developer/__init__.py")),
+                "ithute_shared": SimpleNamespace(__file__=str(installed/"ithute_shared/__init__.py")),
+                "scripts": SimpleNamespace(__file__=None, __path__=[str(root/"scripts")]),
+                "scripts.independence": SimpleNamespace(__file__=None, __path__=[str(root/"scripts/independence")]),
+                "scripts.independence.rehearse": SimpleNamespace(__file__=str(root/"scripts/independence/rehearse.py")),
+            }
+            verify_loaded_modules(mods, installed, root, "developer")
+            for name, wrong in (
+                ("ithute_developer", SimpleNamespace(__file__=str(root/"ithute_developer/__init__.py"))),
+                ("ithute_billing", SimpleNamespace(__file__=str(installed/"ithute_billing/__init__.py"))),
+                ("scripts.independence.rehearse", SimpleNamespace(__file__=str(installed/"scripts/independence/rehearse.py"))),
+                ("scripts.independence.extra", SimpleNamespace(__file__=str(root/"scripts/independence/extra.py"))),
+                ("scripts.independence", SimpleNamespace(__file__=None, __path__=[str(root/"scripts/independence"), str(installed)])),
+            ):
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    verify_loaded_modules({**mods, name: wrong}, installed, root, "developer")
+        module_dir = Path(__file__).resolve().parent
+        script = r"""
+import sys
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+sys.path.insert(0, sys.argv[1])
+from offline_operator_capsule import restrict_network
+sys.addaudithook(restrict_network)
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"synthetic")
+    def log_message(self, *args): pass
+# HTTPServer does a reverse lookup of the bound address, so retain the numeric
+# loopback guard while allowing exactly that synthetic local lookup.
+with HTTPServer(("127.0.0.1",0), Handler) as server:
+    work = Thread(target=server.handle_request, daemon=True)
+    work.start()
+    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    try:
+        conn.request("GET","/fixture")
+        response = conn.getresponse()
+        assert response.status == 200 and response.read() == b"synthetic"
+    finally:
+        conn.close()
+        work.join(timeout=5)
+        assert not work.is_alive()
+"""
+        subprocess.run([sys.executable, "-I", "-c", script, str(module_dir)],
+                       check=True, timeout=15)
+
+    def test_only_local_numeric_address_and_selected_installed_distribution(self):
+        from offline_operator_capsule import InstalledOnly, restrict_network
+        with TemporaryDirectory() as temp:
+            p = Path(temp)
+            (p / "ithute_developer").mkdir()
+            (p / "ithute_developer/__init__.py").write_text("VALUE = 1")
+            (p / "ithute_billing").mkdir()
+            (p / "ithute_billing/__init__.py").write_text("VALUE = 2")
+            finder = InstalledOnly(p.resolve(), "developer")
+            self.assertEqual(Path(finder.find_spec("ithute_developer").origin),
+                             p / "ithute_developer/__init__.py")
+            with self.assertRaises(ImportError):
+                finder.find_spec("ithute_billing")
+            with self.assertRaises(ImportError):
+                finder.find_spec("ithute_shared")
+        restrict_network("socket.connect", (None, ("127.0.0.1", 1)))
+        restrict_network("socket.getaddrinfo", ("127.0.0.1", 1))
+        for event, args in (("socket.connect", (None, ("192.0.2.1", 1))),
+                            ("socket.bind", (None, ("0.0.0.0", 1))),
+                            ("socket.getaddrinfo", ("fixture.invalid", 1))):
+            with self.subTest(event=event), self.assertRaises(RuntimeError):
+                restrict_network(event, args)
+
+
 if __name__ == "__main__":
     unittest.main()

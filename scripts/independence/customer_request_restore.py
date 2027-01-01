@@ -133,7 +133,7 @@ def app(engine, login, tenants, *, licensed=True, browser=False):
     return api
 
 
-def run(secured, *, browser=False):
+def run(secured, *, browser=False, client_factory=TestClient):
     assert not (secured and browser)
     with disposable() as (fresh, pg):
         engines = [fresh("customer_request_" + part) for part in
@@ -184,7 +184,7 @@ def run(secured, *, browser=False):
                 return {"Authorization": "Bearer " + token}
 
             scope = request_path(org)
-            with TestClient(app(source, login, tenants)) as client:
+            with client_factory(app(source, login, tenants)) as client:
                 history = signin(client, "history")
                 owner = signin(client, "owner")
                 foreign_h = signin(client, "foreign")
@@ -207,7 +207,7 @@ def run(secured, *, browser=False):
             assert incomplete.keys() == before.keys()
             for table in before:
                 assert incomplete[table] == ([] if table == TABLES["audit"] else before[table])
-            with TestClient(app(partial, login, tenants)) as client:
+            with client_factory(app(partial, login, tenants)) as client:
                 assert read(client, scope, history, old_request["request_id"]).status_code == 409
                 assert client.post(scope, headers=history, json=old_request).status_code == 409
             assert snapshot(partial) == incomplete
@@ -218,11 +218,11 @@ def run(secured, *, browser=False):
                     with _loopback(app(runtime, login, tenants, browser=True)) as origin:
                         receipt = exercise_browser(origin, org, actors["requester"][2], login)
                     delta(before, snapshot(restored), receipt)
-                    with TestClient(app(runtime, login, tenants)) as cleanup:
+                    with client_factory(app(runtime, login, tenants)) as cleanup:
                         for headers in (history, owner, foreign_h):
                             assert cleanup.post(ROOT + "/auth/logout", headers=headers).status_code == 200
                 else:
-                    with TestClient(app(runtime, login, tenants), raise_server_exceptions=False) as client:
+                    with client_factory(app(runtime, login, tenants), raise_server_exceptions=False) as client:
                         requester = signin(client, "requester")
                         peer = signin(client, "peer")
                         owner_only = signin(client, "owner_only")
@@ -232,7 +232,7 @@ def run(secured, *, browser=False):
                         assert read(client, scope, foreign_h, old_request["request_id"]).status_code == 403
                         assert read(client, scope, cross_header, old_request["request_id"]).status_code in (401, 403)
                         assert read(client, scope, owner_only, old_request["request_id"]).status_code == 403
-                        with TestClient(app(runtime, login, tenants, licensed=False)) as denied:
+                        with client_factory(app(runtime, login, tenants, licensed=False)) as denied:
                             assert denied.post(scope, headers=requester, json=payload()).status_code == 403
                         failed = payload()
                         key = ticket_identity(org, actors["requester"][1], UUID(failed["request_id"]))
@@ -247,7 +247,7 @@ def run(secured, *, browser=False):
                         same = payload()
                         barrier = Barrier(2)
                         def submit(_):
-                            with TestClient(app(runtime, login, tenants)) as competing:
+                            with client_factory(app(runtime, login, tenants)) as competing:
                                 barrier.wait(timeout=10)
                                 return verified(competing.post(scope, headers=requester, json=same))
                         with ThreadPoolExecutor(max_workers=2) as pool:

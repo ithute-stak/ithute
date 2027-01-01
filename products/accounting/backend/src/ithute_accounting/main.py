@@ -6,9 +6,19 @@ from .configuration.settings import Settings, load
 from .persistence.repository import DatabaseDirectory
 
 
-def create_app(settings: Settings | None = None, *, login=None, manual_journals: bool = False) -> FastAPI:
+def create_app(settings: Settings | None = None, *, login=None, manual_journals: bool = False, account_lifecycle=None) -> FastAPI:
     if type(manual_journals) is not bool:
         raise ValueError("Manual journal flag must be an explicit boolean")
+    # Optional operator-supplied adapter, just like the existing login
+    # dependency. Accounting never imports a sibling product or creates
+    # accounts/tickets on startup. The same authority must serve both.
+    if account_lifecycle is not None and (
+        login is None or getattr(login, "product", None) != "accounting"
+        or getattr(account_lifecycle, "login", None) is not login
+        or getattr(account_lifecycle, "withdrawal", None) is not None
+        or not callable(getattr(account_lifecycle, "install", None))
+    ):
+        raise ValueError("Account lifecycle must use Accounting's configured local login")
     config = settings or load()
     directory = Directory(config.catalog.companies, config.access.members)
     if config.database_url is not None:
@@ -35,6 +45,8 @@ def create_app(settings: Settings | None = None, *, login=None, manual_journals:
         raise ValueError("Manual journals require local login and a dedicated Accounting database")
     if login is not None:
         access = login.install(app, "accounting")
+        if account_lifecycle is not None:
+            account_lifecycle.install(app)
         if manual_journals:
             from .api.manual_journals import routes as manual_routes
 

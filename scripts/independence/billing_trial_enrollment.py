@@ -153,7 +153,7 @@ def app(engine, login, policy, tenants, meter, *, licensed=True, browser=False):
     return api
 
 
-def run(secured, *, browser=False):
+def run(secured, *, browser=False, client_factory=TestClient):
     if secured and browser:
         raise ValueError("Browser uses separate unsecured local mode")
     with disposable() as (fresh, pg):
@@ -232,7 +232,7 @@ def run(secured, *, browser=False):
                 legacy_sub = service.assign_subscription(db, legacy, paid, SubscriptionStatus.active)
                 assert legacy_sub.id is not None
             policy = TrialOffers({t: {ident: 14} for t in (tenant, historical, legacy)})
-            with TestClient(app(source, login, policy, tenants, meter)) as client:
+            with client_factory(app(source, login, policy, tenants, meter)) as client:
                 h = signin(client, "history")
                 scope = path(historical)
                 prior = checked(client.get(scope+"/preview", headers=h, params={"operation": "start", "plan_id": str(ident)}))
@@ -258,7 +258,7 @@ def run(secured, *, browser=False):
                         start, cancel = exercise_browser(origin, tenant, actor["writer"][2], login, ident)
                     delta(before, snapshot(restored), tenant, start, cancel)
                 else:
-                    with TestClient(api) as client:
+                    with client_factory(api) as client:
                         scope = path(tenant)
                         assert client.get(scope).status_code == 401
                         headers = signin(client, "writer")
@@ -272,10 +272,10 @@ def run(secured, *, browser=False):
                         assert client.get(path(legacy)+"/preview", headers=legacy_h,
                             params={"operation": "start", "plan_id": str(ident)}).status_code == 409
                         assert client.get(path(foreign), headers=other).json()["options"] == []
-                        with TestClient(app(runtime, login, policy, tenants, meter, licensed=False)) as expired:
+                        with client_factory(app(runtime, login, policy, tenants, meter, licensed=False)) as expired:
                             assert expired.get(scope, headers=headers).status_code == 403
                         disabled = create_app(verify=login, sessions=sessionmaker(runtime), meter=meter)
-                        with TestClient(disabled) as no_feature:
+                        with client_factory(disabled) as no_feature:
                             assert no_feature.get(scope, headers=headers).status_code == 404
                         listing = checked(client.get(scope, headers=headers))
                         assert listing["options"] == [{"plan_id": str(ident), "name": PLAN, "code": "fixture-eval", "days": 14}]
@@ -302,7 +302,7 @@ def run(secured, *, browser=False):
                         gate = Barrier(2)
                         def race(pair):
                             h, value = pair
-                            with TestClient(api) as other_client:
+                            with client_factory(api) as other_client:
                                 gate.wait(timeout=10)
                                 res = other_client.post(scope, headers={**h, "x-fixture-lost": "yes"}, json=payload(value))
                                 return res.status_code

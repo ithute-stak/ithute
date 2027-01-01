@@ -110,7 +110,7 @@ def restricted(restored):
         runtime.dispose()
 
 
-def run(secured, *, browser=False):
+def run(secured, *, browser=False, client_factory=TestClient):
     assert not (secured and browser)
     with disposable() as (fresh, pg):
         engines = [fresh("developer_request_" + part) for part in ("source", "restore", "auth", "cross", "partial")]
@@ -201,7 +201,7 @@ def run(secured, *, browser=False):
                 return {"Authorization": "Bearer " + token}
 
             path = scope(tenant)
-            with TestClient(app(source)) as client:
+            with client_factory(app(source)) as client:
                 history = signin(client, "history")
                 reviewer = signin(client, "reviewer")
                 foreign_h = signin(client, "foreign")
@@ -227,7 +227,7 @@ def run(secured, *, browser=False):
             assert incomplete.keys() == baseline.keys()
             for table in baseline:
                 assert incomplete[table] == ([] if table == AUDIT else baseline[table])
-            with TestClient(app(partial)) as client:
+            with client_factory(app(partial)) as client:
                 assert read(client, path, history, old["request_id"]).status_code == 409
                 assert client.post(path, headers=history, json=old).status_code == 409
             assert snapshot(partial) == incomplete
@@ -240,11 +240,11 @@ def run(secured, *, browser=False):
                         receipt = exercise_browser(origin, tenant, actors["requester"][2], login)
                     delta(baseline, snapshot(restored), receipt)
                     assert len(calls) == calls_before + 1 and unavailable.is_set()
-                    with TestClient(app(runtime)) as cleanup:
+                    with client_factory(app(runtime)) as cleanup:
                         for headers in (history, reviewer, foreign_h):
                             assert cleanup.post(ROOT + "/auth/logout", headers=headers).status_code == 200
                 else:
-                    with TestClient(app(runtime)) as client:
+                    with client_factory(app(runtime)) as client:
                         requester = signin(client, "requester")
                         peer = signin(client, "peer")
                         reader = signin(client, "reader")
@@ -257,7 +257,7 @@ def run(secured, *, browser=False):
                         for denied_h in (reader, write_only):
                             assert client.post(path, headers=denied_h, json=payload()).status_code == 403
                             assert read(client, path, denied_h, old["request_id"]).status_code == 403
-                        with TestClient(app(runtime, licensed=False)) as denied:
+                        with client_factory(app(runtime, licensed=False)) as denied:
                             assert denied.post(path, headers=requester, json=payload()).status_code == 403
                             assert read(denied, path, history, old["request_id"]).status_code == 403
                         assert snapshot(restored) == baseline
@@ -272,7 +272,7 @@ def run(secured, *, browser=False):
                         same = payload()
                         barrier = Barrier(2)
                         def submit(_):
-                            with TestClient(app(runtime)) as competing:
+                            with client_factory(app(runtime)) as competing:
                                 barrier.wait(timeout=10)
                                 return accepted(competing.post(path, headers=requester, json=same))
                         with ThreadPoolExecutor(max_workers=2) as pool:

@@ -28,6 +28,7 @@ from packaging.version import Version
 
 from verify_backend_wheels import build_wheels
 from verify_release_candidate import ROOT, build_candidate, install_candidate, digest_file
+from offline_operator_capsule import SUPPORT, SECURITY_PROFILES, SELECTED_WORKFLOWS, stage_capsule
 
 
 @dataclass(frozen=True)
@@ -251,8 +252,12 @@ def verify(root, temp, product, revision):
     # This is the same explicit test-only HTTP transport already present
     # in standalone CI. Identity's existing security extra is checked too.
     roots = runtime_roots + ["httpx==0.28.1"]
-    if product == "identity":
+    if product == "identity" or SECURITY_PROFILES.get(product) == 2:
         roots.append("ithute-shared[security]==0.1.0")
+    if product == "hosting":
+        # Existing, pinned test-only crypto used by the disposable synthetic
+        # reservation fixture; the runtime-only closure stays unchanged.
+        roots.append("cryptography==50.0.2")
 
     def lookup(name):
         if name in first_party:
@@ -301,13 +306,40 @@ def verify(root, temp, product, revision):
          "--probe-web-tests", product, str(site), str(extracted / "web"), str(package / "tests")],
         cwd=work, env=env, check=True, timeout=240,
     )
+    # The actual product workflows run again OUTSIDE the checkout, using
+    # only this product's verified wheels and selected local Security extra.
+    # The original base-only runtime and installed test gate remain intact.
+    operator_profiles = 0
+    if product in SUPPORT:
+        capsule = work / "operator-fixtures"
+        fixture_hashes = stage_capsule(root, capsule, product, revision)
+        capsule_digest = digest_file(capsule / "manifest.json")
+        pg_bin = Path(subprocess.check_output(
+            ["pg_config", "--bindir"], cwd=work, env=env, text=True, timeout=10).strip())
+        if not pg_bin.is_absolute() or any(not (pg_bin / name).is_file() for name in
+            ("initdb", "pg_ctl", "createdb", "pg_dump", "pg_restore")):
+            raise RuntimeError("Disposable PostgreSQL tools are unavailable")
+        private_env = {**env, "PATH": str(pg_bin) + os.pathsep + os.defpath}
+        subprocess.run(
+            [str(python), "-I", str(capsule / "offline_operator_capsule.py"),
+             product, str(site), revision, capsule_digest],
+            cwd=work, env=private_env, check=True, timeout=420,
+        )
+        operator_profiles = SECURITY_PROFILES[product]
+        print(json.dumps({"installed_operator_product": product,
+            "checkout": revision, "security_profiles": operator_profiles,
+            "fixture_blobs": fixture_hashes, "fixture_manifest_sha256": capsule_digest,
+            "actual_loopback_http": True,
+            "only_product_and_shared_packages": True,
+            "selected_operator_workflows": SELECTED_WORKFLOWS[product]}, sort_keys=True), flush=True)
     assert digest_file(bundle) == digest
     print(json.dumps({
         "product": product, "checkout": revision, "archive_sha256": digest,
         "python": sys.version.split()[0], "platform": sys.platform,
         "runtime": sorted(runtime), "probe_or_selected_extra_only": sorted(set(plan) - set(runtime)),
         "runtime_bootstrap": runtime_bootstrap, "test_bootstrap": bootstrap,
-        "runtime_only_real_http": True, "wheel_count": len(verified),
+        "runtime_only_real_http": True, "installed_operator_security_profiles": operator_profiles,
+        "wheel_count": len(verified),
         "wheels": {name: {"version": node.version, "file": path.name,
                           "sha256": manifest["files"]["wheels/" + path.name]["sha256"]}
                    for name, (node, path) in installed_plan.items()},

@@ -412,7 +412,7 @@ def mail_repository(engine, *, sustained=False):
     )
 
 
-def accounting_fixture(login, tenant, other, subject):
+def accounting_fixture(login, tenant, other, subject, *, account_lifecycle=None):
     """Read the product's configured company directory, without loading runtime settings."""
     from ithute_accounting.main import create_app
     from ithute_accounting.configuration.settings import Settings
@@ -442,7 +442,7 @@ def accounting_fixture(login, tenant, other, subject):
             ]
         ),
     )
-    return create_app(settings=settings, login=login)
+    return create_app(settings=settings, login=login, account_lifecycle=account_lifecycle)
 
 
 def measure(product, engine, *, sustained=False):

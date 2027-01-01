@@ -70,7 +70,7 @@ def restricted(engine):
 
 
 
-def run(browser=True):
+def run(browser=True, *, client_factory=TestClient):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored, auth = [fresh("customer_claim_" + suffix)
                                    for suffix in ("source", "restore", "auth")]
@@ -137,7 +137,7 @@ def run(browser=True):
             return client.get(path + "/receipt", params={"number": ticket["ticket_number"]}, headers=headers[actor])
         def assign(client, reviewed, actor="operator"):
             return client.post(claim, json=reviewed, headers=headers[actor])
-        with TestClient(app_for(source)) as client:
+        with client_factory(app_for(source)) as client:
             prior = add(client, "prior")
             prior_review = review(client, prior)
             prior_save = assign(client, prior_review)
@@ -157,7 +157,7 @@ def run(browser=True):
         assert snapshot(restored) == baseline
         with restricted(restored) as runtime:
             app = app_for(runtime)
-            with TestClient(app, raise_server_exceptions=False) as client:
+            with client_factory(app, raise_server_exceptions=False) as client:
                 offline.set()
                 count = len(directory_calls)
                 assert receipt(client, prior).json() == prior_receipt
@@ -165,7 +165,7 @@ def run(browser=True):
                 assert receipt(client, prior, "peer").status_code == 409
                 assert receipt(client, prior, "foreign").status_code == 403
                 assert receipt(client, prior, "foreign", path=foreign_base + "/ticket-assignment").status_code == 404
-                with TestClient(app_for(runtime, licensed=False)) as denied:
+                with client_factory(app_for(runtime, licensed=False)) as denied:
                     assert receipt(denied, prior).status_code == 403
                 assert len(directory_calls) == count and snapshot(restored) == baseline
                 offline.clear()
@@ -249,23 +249,33 @@ def run(browser=True):
                         expected = record
                     run_local(ROOT, (origin,), exercise, [200, 503, 200, 200, 200])
             else:
-                with TestClient(app_for(runtime)) as client:
+                # The HTTP-only installed workflow exercises the same
+                # committed unavailable reply and GET-only receipt as the UI.
+                with client_factory(app_for(runtime, lose=True)) as client:
                     payload = review(client, target)
                     result = assign(client, payload)
-                    assert result.status_code == 200
-                    expected = result.json()
-                    offline.set()
+                    assert result.status_code == 503
+                    assert committed == [200] and offline.is_set()
                     count = len(directory_calls)
-                    assert receipt(client, target).json() == expected
+                    recovered = receipt(client, target)
+                    assert recovered.status_code == 200
+                    assert "no-store" in recovered.headers["cache-control"]
+                    expected = recovered.json()
+                    assert expected == payload | {"assigned": True, "audit_id": expected["audit_id"]}
                     assert len(directory_calls) == count
             exact_delta(before, snapshot(restored), expected)
             committed_state = snapshot(restored)
-            with TestClient(app_for(runtime)) as client:
+            with client_factory(app_for(runtime)) as client:
                 assert receipt(client, target).json() == expected
                 assert assign(client, {key: value for key, value in expected.items()
                                        if key not in ("audit_id", "assigned")}).status_code == 409
                 assert receipt(client, target, "peer").status_code == 409
             assert snapshot(restored) == committed_state
+            assert snapshot(source) == baseline
+        for header in headers.values():
+            token = header["Authorization"].removeprefix("Bearer ")
+            login.logout(token)
+            assert login.resolve(token) is None
         print("Customer support claim: restored restricted PostgreSQL, rollback, one-winner race, exact receipt and whole-store reconciliation passed", flush=True)
         if browser:
             print("Compiled Customer Operations claim passed masked committed 503, exact review, GET-only recovery and fresh sign-in", flush=True)
