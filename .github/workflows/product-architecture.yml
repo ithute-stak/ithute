@@ -203,6 +203,21 @@ jobs:
           python -m playwright install --with-deps chromium
           python -m unittest scripts.independence.test_domain_certificate_delta
           python -m scripts.independence.domains_certificate_browser
+      - name: Measure complete reviewed Hosting and Domains control-plane workloads
+        if: matrix.product == 'hosting' || matrix.product == 'domains'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_reviewed_control_plane_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.control_plane_restore_workload "${{ matrix.product }}"
+      - name: Measure restored Mail Operations review and decision workloads with isolated queue fixtures
+        if: matrix.product == 'mail_operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_mail_queue_workload_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.mail_queue_restore_workload
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
         run: python scripts/independence/verify_offline_closure.py "${{ matrix.product }}"

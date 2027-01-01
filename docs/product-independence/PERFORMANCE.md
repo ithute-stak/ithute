@@ -897,3 +897,47 @@ In each fresh forward/reverse disposable source/restore group: two tenants, four
 | reverse | 56.45 / 67.24 / 71.31 | 65.74 / 75.40 / 80.60 | 3.65 / 14.76 / 33.43 | 164.79 |
 
 All predeclared bounds held (zero unexpected errors, zero timed samples above 2,000 ms, Python process ≤512 MiB). The actual bounded mixed multi-tenant workload meets the existing criterion 13 6→7 candidate definition. This review awards one performance point (132→133 total), does not establish production throughput, operator or provider acceptance, recipient acceptance or historical authority, and does not change backup/recovery: independent historical mapping, Maildir custody and restricted full historical restore acceptance remain open.
+
+### Restored Mail Operations reviewed decision workload — candidate
+
+The prior mixed source-database benchmark does not prove bounded performance
+from restricted restored history. This additional acceptance uses two tenants,
+512 existing requests per tenant (including 32 prior terminal decisions each),
+48 reviewed independent decisions (alternating approval/rejection and retry/delete
+intent), and 384 concurrent receipt reads per run. Run all four combinations of
+security off/on (enrolled synthetic factors) and forward/reverse order. Existing request IDs, actors, audit
+timestamps, terminal history and unrelated tables are exact; append exactly one
+new decision audit per reviewed request, read each requester's original receipt,
+reconcile whole source/restored tables and require no write on same-decision
+replay, opposite decision, wrong tenant/product, requester self-review or
+unavailable simulated queue. No transport executes. The predeclared bounds are
+2,000 ms for each measured complete five-call decision workflow or receipt read
+and 512 MiB Python-process peak RSS, not a total service capacity or real queue
+SLA. Report every mode with median, p95, max, counts, errors and peak RSS.
+No points or performance result before actual exact-head disposable CI.
+
+### Restored Hosting and Domains local review workload — candidate
+
+Once the exact independently reviewed project and renewal workflows pass,
+run the same predeclared four security/order modes for each product:
+two tenants with 512 existing project/claim records each, 48 actual
+GET-review / deliberate POST / exact GET-receipt transactions and 384
+concurrent independent review reads per mode. Use restricted runtime roles,
+repository schemas and synthetic local packages; enforce complete original
+and restored table equality before work, exact per-receipt deltas afterward,
+no unrelated row changes and no additional writes on replay or denied reads.
+Hosting changes only local project metadata; Domains records pending renewal
+intent, never issues a certificate or changes DNS. Report every mode with
+counts, median, p95, max and Python-process peak RSS. The existing boundaries
+are 2,000 ms per complete operation and 512 MiB process peak RSS. Prove
+enrolled synthetic factor authentication when security is enabled, and
+product/tenant/actor scope in both modes. No production capacity, provider
+acceptance, or score is claimed until exact hosted evidence is reviewed.
+
+Each of the twelve modes also restores an intentionally audit-data-incomplete
+archive into a separate new disposable database. Exact comparison must reject
+that archive (all unrelated rows preserved, a known nonempty audit table
+missing its data), quarantine it from the restricted runtime and verify the
+complete source is unchanged before opening the valid restored store. This
+is an additional recovery acceptance candidate, not production history,
+approved retention/backup custody or a point award.

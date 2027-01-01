@@ -29,3 +29,25 @@ Use **Check saved decision** after an uncertain approval or rejection. The separ
 A request audit identifies the tenant, queue ID and request time. It does not identify a snapshot. The pending list, exact status, decision and replay routes require one request and one matching audit for that instant. The creator and action must agree. Different snapshots can reuse a queue ID at different times.
 
 On HTTP 409, leave the queue disconnected. Check the affected request and the saved audit against the independently captured snapshot. Do not change an actor, remove a duplicate or resubmit a decision to make the review pass. A conflicting pending list returns no partial list. Use the exact status lookup for unaffected requests with known IDs. See the [isolated checks](../../docs/product-independence/ISOLATED_OPERATIONS.md#queue-request-evidence).
+
+### Restored queue decision workload (disposable acceptance)
+
+Run `python -m unittest scripts.independence.test_mail_queue_workload_delta scripts.independence.test_workload_archive` and
+`python -m scripts.independence.mail_queue_restore_workload` from the repository
+root on an isolated runner with PostgreSQL executables, the installed
+Mail Operations product and shared security dependencies. This starts its own
+loopback-only PostgreSQL and HTTP services. It does not accept a server or
+database URL and never calls a transport or actual queue. The source is a
+synthetic two-tenant review journal with matching queue IDs and separately
+identified operators/reviewers. Restore into a separate database, then use a
+restricted append-only role. Reject and quarantine a separate audit-data-incomplete
+archive without touching the source. Both security modes (enrolled synthetic
+factors when enabled) and forward/reverse orders
+must pass exact reviewing, decision, receipt and concurrent historical-read
+checks; each pending approval or rejection is a local decision only, never a
+delivery, retry or deletion. Compare all restored tables including prior
+terminal history, unrelated rows, foreign tenant and mailbox/node state;
+terminal replay and outage recovery must not append another event. The
+predeclared timing/memory ceilings and actual hosted evidence are tracked in
+[Performance](../../docs/product-independence/PERFORMANCE.md). No readiness
+points or operator/transport acceptance are inferred before exact results.

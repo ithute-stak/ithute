@@ -114,3 +114,31 @@ hosting_tmp, test role postgres and explicit PGPORT. Run
 `python -I scripts/regression/hosting.py`. This exercises competing requests,
 tenant isolation, audit records and repeat provisioning. The host regression
 suite separately verifies existing Billing, placement and agent integrations.
+
+## Restored representative control-plane workload (disposable acceptance)
+
+On an isolated runner, install this product, the shared security extra and
+the repository's pinned PostgreSQL dependencies. From the repository root run:
+
+```sh
+python -m unittest scripts.independence.test_reviewed_control_plane_delta scripts.independence.test_workload_archive
+python -m scripts.independence.control_plane_restore_workload hosting
+```
+
+The executable creates a new loopback database cluster for each mode. It
+does not take an external database URL. Two tenants each have 512 synthetic
+subjects. The deliberately incomplete archive has missing audit data, must
+be detected and quarantined from runtime; the complete archive must match
+the untouched source. After the valid restore, actual local reviewed project metadata suspension/resumption
+uses restricted grants, two simultaneous writers and two concurrent
+reader lanes. Check 48 exact reviewed transactions and 384 scoped reads per
+mode, both security modes (enrolled synthetic factors when enabled) and
+both execution orders, exact actor-bound receipts, same-reference replay
+and whole-table reconciliation. No credential is printed or persisted by the
+fixture outside its disposable auth store/in-memory factor provider. No
+infrastructure, DNS, TLS, provider, purchase, payment or deployment occurs.
+
+The predeclared bounds and actual hosted evidence are tracked in
+[Performance](../../docs/product-independence/PERFORMANCE.md). A failed,
+incomplete or mismatched restore is not a passing workload; do not replay
+changes or use a real server to get a passing result.
