@@ -50,6 +50,17 @@ class Ledger:
         ).fetchall()
         return row
 
+    def manual_reference(self, reference: str) -> UUID:
+        """Resolve one tenant-local manual reference without mutation."""
+        row = self._conn.execute(
+            """SELECT id FROM accounting.journals
+            WHERE company_id=%s AND reference=%s AND kind='manual'""",
+            (self._id, reference),
+        ).fetchone()
+        if not row:
+            raise LookupError("Journal unavailable")
+        return row["id"]
+
     def pending(self):
         return self._conn.execute(
             """SELECT id,reference,description,submitted_by,posted_on

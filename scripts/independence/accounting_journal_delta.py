@@ -54,6 +54,9 @@ def verify_journal_delta(journals, lines, audits, expected):
         else:
             posted = heads[event[:2]]
             pending = {**posted, "status": "pending", "decided_by": None, "decided_at": None}
+            # Rejected entries have a reason only after the separate decision.
+            if "rejection" in posted:
+                pending["rejection"] = None
             if row["state"] != pending or row["previous"] is not None:
                 raise ValueError("Pending audit does not match journal")
     return len(heads)

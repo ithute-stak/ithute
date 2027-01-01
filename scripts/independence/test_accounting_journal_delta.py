@@ -55,6 +55,18 @@ class AccountingJournalDelta(TestCase):
         with self.assertRaisesRegex(ValueError, "does not preserve submitted"):
             self.check()
 
+    def test_exact_rejection_with_unmodified_submitted_state(self):
+        self.heads[0].update(status="rejected", rejection="Synthetic reason")
+        self.expected[("A", "J")]["header"].update(status="rejected", rejection="Synthetic reason")
+        self.audit[0]["state"]["rejection"] = None
+        self.audit[1]["previous"]["rejection"] = None
+        self.audit[1]["state"] = deepcopy(self.heads[0])
+        self.assertEqual(self.check(), 1)
+        self.audit[0]["state"]["rejection"] = "Synthetic reason"
+        self.audit[1]["previous"]["rejection"] = "Synthetic reason"
+        with self.assertRaisesRegex(ValueError, "Pending audit"):
+            self.check()
+
     def test_reject_wrong_company(self):
         self.heads[0]["company_id"] = "B"
         with self.assertRaisesRegex(ValueError, "Unexpected committed journal"):

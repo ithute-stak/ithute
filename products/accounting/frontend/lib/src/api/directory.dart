@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../companies/company.dart';
 import 'identity_tab.dart';
+import 'manual_journals.dart';
 
 class ChartAccount {
   final String code, name, kind;
@@ -242,6 +243,71 @@ class CompanyDirectory {
       throw const FormatException('Inconsistent statements');
     }
     return amounts;
+  }
+
+  Future<http.Response> _journalRequest(
+    String token, Company company, String suffix, {Map<String, String>? body}
+  ) async {
+    _secureOrigin();
+    final request = http.Request(body == null ? 'GET' : 'POST',
+        origin.resolve('/api/v1/accounting/companies/${company.id}/manual-journals$suffix'))
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $token';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.bodyBytes = utf8.encode(jsonEncode(body));
+    }
+    final response = await client.send(request).then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode == 401 || response.statusCode == 403 ||
+        (body != null && response.statusCode == 404)) throw const JournalAccessLost();
+    return response;
+  }
+
+  Future<JournalCapabilities?> journalCapabilities(String token, Company company) async {
+    final response = await _journalRequest(token, company, '/capabilities');
+    if (response.statusCode == 403 || response.statusCode == 404) return null;
+    if (response.statusCode != 200) throw StateError('Journal access unavailable');
+    return JournalCapabilities.fromJson(jsonDecode(utf8.decode(response.bodyBytes)), company);
+  }
+
+  Future<ManualJournalReceipt?> findJournal(String token, Company company, String reference) async {
+    if (!validJournalReference(reference)) throw const FormatException('Invalid reference');
+    final query = Uri(queryParameters: {'reference': reference}).query;
+    final response = await _journalRequest(token, company, '?$query');
+    if (response.statusCode == 404) return null;
+    if (response.statusCode != 200) throw StateError('Journal lookup unavailable');
+    final receipt = ManualJournalReceipt.fromJson(jsonDecode(utf8.decode(response.bodyBytes)), company);
+    if (receipt.draft.reference != reference) throw const FormatException('Wrong reference');
+    return receipt;
+  }
+
+  Future<ManualJournalReceipt> prepareJournal(
+    String token, Company company, ManualJournalDraft draft, String subject,
+  ) async {
+    final response = await _journalRequest(token, company, '', body: draft.toJson());
+    if (response.statusCode != 201) throw StateError('Preparation unconfirmed');
+    final receipt = ManualJournalReceipt.fromJson(jsonDecode(utf8.decode(response.bodyBytes)), company);
+    if (!receipt.draft.same(draft) || receipt.status != 'pending' ||
+        receipt.submittedBy != subject) throw const FormatException('Wrong prepared journal');
+    return receipt;
+  }
+
+  Future<ManualJournalReceipt> decideJournal(
+    String token, Company company, ManualJournalReceipt reviewed, String actor,
+    bool approve, String? reason,
+  ) async {
+    final response = await _journalRequest(token, company, '/${reviewed.id}/decision', body: {
+      'reference': reviewed.draft.reference, 'decision': approve ? 'approve' : 'reject',
+      if (reason != null) 'reason': reason,
+    });
+    if (response.statusCode != 200) throw StateError('Decision unconfirmed');
+    final receipt = ManualJournalReceipt.fromJson(jsonDecode(utf8.decode(response.bodyBytes)), company);
+    if (receipt.id != reviewed.id || !receipt.draft.same(reviewed.draft) ||
+        receipt.submittedBy != reviewed.submittedBy || receipt.decidedBy != actor ||
+        receipt.status != (approve ? 'posted' : 'rejected') ||
+        receipt.rejection != reason) throw const FormatException('Wrong journal decision');
+    return receipt;
   }
 
   Future<Company> select(String token, Company requested) async {

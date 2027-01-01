@@ -153,6 +153,10 @@ jobs:
         if: matrix.product == 'accounting'
         working-directory: products/accounting/frontend
         run: flutter test --no-pub --platform chrome test/app_test.dart
+      - name: Test Accounting manual journal review and recovery in Chrome
+        if: matrix.product == 'accounting'
+        working-directory: products/accounting/frontend
+        run: flutter test --no-pub --platform chrome test/manual_journal_test.dart
       - name: Test standalone Office editors in Chrome
         if: matrix.product == 'office'
         working-directory: products/office/frontend
@@ -609,6 +613,12 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.accounting_browser
+
+      - name: Verify Accounting manual journals on restored disposable PostgreSQL and compiled Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.accounting_manual_browser
 
       - name: Verify signed-in Hardware maintenance in isolated Chromium
         timeout-minutes: 6

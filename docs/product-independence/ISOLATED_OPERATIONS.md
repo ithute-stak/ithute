@@ -1163,3 +1163,66 @@ python -m scripts.independence.customer_claim_browser
 ```
 
 Expected evidence: restricted restored customer database, exact before/after contents, one successful competing claim, a late audit insertion failure restoring the whole table state, protection of tenant, note and previous claim history, license/member/other-actor denials, and read-only exact lookup during simulated staff directory outage. In compiled Chromium, verify the actual reviewed priority, revision and message count before one explicit submission. Mask the committed reply as a synthetic 503, check the visible unconfirmed notice, recover the exact receipt using GET only, sign out and sign in anew, recover again with the same reference, and compare all restored tables. No delivery, communication, commercial decision, production access or current-directory-authority assertion is involved. A legacy random-ID claim, changed revision/message count or reassignment deliberately returns no exact current receipt. Retain original audit IDs; do not retrofit historic claim review data.
+
+## Accounting restricted standalone manual journal review
+
+This candidate is deliberately not enabled by the default factory or host
+composition. Do not use live settings, production credentials, historic
+records or real payments. The following commands assume the reviewed local
+test dependencies and Flutter are installed, and only use a new random
+loopback PostgreSQL cluster with isolated temporary archive and credentials.
+
+```sh
+cd products/accounting/frontend
+flutter pub get
+flutter analyze --no-pub
+flutter test --no-pub
+flutter test --no-pub --platform chrome test/app_test.dart test/manual_journal_test.dart
+flutter build web --release --no-pub --no-web-resources-cdn
+cd ../../..
+python -m scripts.independence.accounting_manual_browser --http-only
+python -m scripts.independence.accounting_manual_browser
+```
+
+The native gate runs twice with security disabled/enabled. It creates only
+synthetic chart accounts, open/closed periods, retained two-company journals,
+local operator accounts and an explicitly configured synthetic licence. It
+dumps and restores the disposable source, checks every stored table before
+the first operation, and signs in through the actual local login. The API is
+bound to the ordinary restricted Accounting runtime role. That role cannot
+write the journal/line/audit tables directly, create schema objects or connect
+to the source and authentication databases after restore. The existing
+controlled ledger functions own all financial mutations.
+
+Tests reject default-disabled and unlicensed operation, directory tokens,
+wrong-product sessions, repeated authorization, missing read or write grant,
+viewer and clerk-review roles, foreign account/tenant values, invalid
+dates/amounts, closed periods, exact and conflicting duplicate references,
+incorrect decision reference, self-review and withdrawal of current fixture
+permissions without modifying the restored ledger. Synthetic late write/decision failures leave the
+whole store unchanged, and concurrent preparation and independent approval
+each have one winner. A rejection retains its reason and the two original
+entry lines but does not affect the independent statement totals. Exact
+append-only head, line and audit transitions (including rejected decisions)
+are reconciled with retained source rows and every unchanged table.
+
+Native and Chrome widgets also verify a 43-account chart can be searched,
+paged and selected from the draft without losing previously entered data.
+The actual compiled Flutter path loads the already repository-licensed local
+font bundle, signs in as a fixture clerk, enters an amount beyond JavaScript's
+safe integer range as an exact decimal string, reviews the two account lines,
+corrects the reviewed draft and asserts no write before confirmation. A
+simulated unavailable response follows one committed pending submission.
+Read-only lookup retrieves the exact pending receipt. A different signed-in
+approver reviews the same entry and deliberately approves it; another
+synthetic committed unavailable reply is reconciled through GET only.
+A fresh clerk sign-in retrieves the same posted receipt and reads the
+statement including exactly the two synthetic posted entries; the rejected
+entry and foreign tenant remain unchanged. Sign-outs revoke the local
+sessions. No real transaction, provider, external delivery, release or
+production migration is involved.
+
+This is a proposed criterion-6 acceptance package, not an awarded point.
+The restored runtime and exact browser checks must pass at the same draft
+revision, together with all existing gates; independent historical and
+operator authority and physical accessibility remain outside this exercise.

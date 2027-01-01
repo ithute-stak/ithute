@@ -71,6 +71,9 @@ class _StatementState extends State<StatementPanel> {
     }),
   );
 
+  Widget exact(String value) => Semantics(container: true, label: value,
+      excludeSemantics: true, child: Text(value));
+
   @override
   Widget build(BuildContext context) {
     if (!expanded) {
@@ -92,15 +95,15 @@ class _StatementState extends State<StatementPanel> {
           Text('${widget.company.currency} · integer minor units',
               style: Theme.of(context).textTheme.titleMedium),
           Text('Income statement · $starts to $ends'),
-          Text('Income · ${amounts!["income"]}'),
-          Text('Expenses · ${amounts!["expenses"]}'),
-          Text('Profit · ${amounts!["profit"]}'),
+          exact('Income · ${amounts!["income"]}'),
+          exact('Expenses · ${amounts!["expenses"]}'),
+          exact('Profit · ${amounts!["profit"]}'),
           const Divider(),
           Text('Balance sheet · $ends'),
-          Text('Assets · ${amounts!["assets"]}'),
-          Text('Liabilities · ${amounts!["liabilities"]}'),
-          Text('Equity · ${amounts!["equity"]}'),
-          Text('Unclosed earnings · ${amounts!["unclosed_earnings"]}'),
+          exact('Assets · ${amounts!["assets"]}'),
+          exact('Liabilities · ${amounts!["liabilities"]}'),
+          exact('Equity · ${amounts!["equity"]}'),
+          exact('Unclosed earnings · ${amounts!["unclosed_earnings"]}'),
         ],
       ],
     );

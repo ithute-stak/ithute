@@ -4,6 +4,7 @@ import '../api/directory.dart';
 import 'account_setup.dart';
 import 'company.dart';
 import 'statements.dart';
+import 'manual_journals.dart';
 
 class CompanySelector extends StatefulWidget {
   const CompanySelector(this.directory, {super.key});
@@ -28,6 +29,7 @@ class _SelectorState extends State<CompanySelector> {
   Company? current;
   List<ChartAccount>? chart;
   bool unavailable = false;
+  bool manualOpen = false;
   String? token, error;
   bool busy = false;
 
@@ -72,6 +74,7 @@ class _SelectorState extends State<CompanySelector> {
     current = null;
     chart = null;
     unavailable = false;
+    manualOpen = false;
     error = null;
     action = null;
     notice = null;
@@ -245,6 +248,7 @@ class _SelectorState extends State<CompanySelector> {
       busy = true;
       error = null;
       current = null;
+      manualOpen = false;
       chart = null;
       unavailable = false;
       input.clear();
@@ -459,6 +463,24 @@ class _SelectorState extends State<CompanySelector> {
                             Text('Base currency · ${company.currency}'),
                             Text('Time zone · ${company.timezone}'),
                             const Divider(height: 32),
+                            if (local) OutlinedButton(
+                              onPressed: () => setState(() {
+                                manualOpen = !manualOpen;
+                                chart = null;
+                                unavailable = false;
+                              }),
+                              child: Text(manualOpen ? 'Close manual journals' : 'Open manual journals'),
+                            ),
+                            if (manualOpen)
+                              ManualJournalPanel(
+                                key: ValueKey(company.id),
+                                directory: widget.directory, company: company, token: token!,
+                                onAccessLost: () => setState(() {
+                                  reset();
+                                  error = 'Manual journal access changed. Sign in again.';
+                                }),
+                              )
+                            else ...[
                             OutlinedButton(
                               onPressed: () => showChart(company),
                               child: Text(chart == null ? 'Chart of accounts' : 'Refresh accounts'),
@@ -480,6 +502,7 @@ class _SelectorState extends State<CompanySelector> {
                                 error = 'Unable to verify statements. Check access and try again.';
                               }),
                             ),
+                            ],
                             if (companies!.length > 1)
                               OutlinedButton(
                                 onPressed: () => load(),

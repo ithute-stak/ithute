@@ -480,3 +480,43 @@ with transaction(url, owner) as books:
   payload. A conflicting retry, stale quantity, insufficient stock or
   posting failure rolls back the transaction. Correct errors with new
   documented movements. Stock history is append-only for the runtime role.
+
+## Explicit standalone manual-journal rehearsal (non-production)
+
+The narrow new manual journal workspace is **off by default**. Existing
+directory-token and read-only APIs, native repository callers, statements and
+migration revisions are unchanged. Only a trusted local composition using
+`create_app(settings, login=login, manual_journals=True)` with an explicitly
+configured dedicated Accounting database enables these routes. The current
+host composition does not enable them. Do not enable this candidate against
+production data, historical account mappings or a live deployment.
+
+A signed-in local Accounting user must have `accounting.read` and the explicit
+`accounting.journal.prepare` or `accounting.journal.review` permission and a
+matching active company membership. A clerk, approver, admin or owner can
+prepare; only an approver, admin or owner with review permission can decide.
+A viewer and a directory credential cannot write. When a product licence is
+installed it must permit read and explicitly map and permit each new action.
+The existing ledger SQL still controls company scope, account ownership,
+open period, distinct reviewer, balance, uniqueness and append-only audit.
+
+Choose **Open manual journals**, enter a unique reference (letters, digits,
+dot, underscore or hyphen), description, posting date, two distinct chart
+account codes and an exact positive integer amount in company minor units.
+For larger charts, expand the configured-account picker, search by name or
+code, page through results and choose the debit or credit code without leaving
+the draft. Review the debit, credit, currency and date before intentionally selecting
+**Submit pending journal**. The entry does not affect statements until a
+separate authorised operator checks its reference and independently approves.
+A rejection must include its reason and never changes posted statements.
+After an unavailable reply use **Check stored journal**; it is GET-only and
+does not retry the action. A mismatched reference, amount, preparer, reviewer,
+decision or reason cannot confirm the uncertain write. A later sign-in can
+look up an accessible immutable reference. No credentials are stored in
+browser storage or returned with journal receipts.
+
+The narrow form does not support multi-line, opening, source, reversal, trade,
+stock, cash or bank operations; those established repository contracts are
+not weakened or implicitly exposed. This is not real operator approval,
+production reconciliation or a migration. See the [disposable acceptance
+rehearsal](../../docs/product-independence/ISOLATED_OPERATIONS.md#accounting-restricted-standalone-manual-journal-review).
