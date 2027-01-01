@@ -207,13 +207,21 @@ class _InventoryPanelState extends State<InventoryPanel> {
     child: SelectableText(label),
   );
 
+  // Keep each reviewed value separately navigable and exactly named in the
+  // accessibility tree instead of allowing the surrounding column to merge
+  // its plain Text labels into one node.
+  Widget exactDetail(String label) => Semantics(
+    container: true, excludeSemantics: true, label: label,
+    child: Text(label),
+  );
+
   Widget details(Map<String, dynamic> fields) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       for (final key in const ['name', 'hostname', 'region', 'role'])
-        Text('${switch (key) {'name' => 'Name', 'hostname' => 'Hostname',
+        exactDetail('${switch (key) {'name' => 'Name', 'hostname' => 'Hostname',
           'region' => 'Region', _ => 'Role'}} · ${fields[key]}'),
-      const Text('Status · disabled'),
+      exactDetail('Status · disabled'),
       exactReference('Reference · ${fields['request_id']}'),
     ],
   );

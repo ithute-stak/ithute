@@ -67,8 +67,11 @@ void main() {
       expect(Focus.of(tester.element(heading)).hasPrimaryFocus, isTrue);
       for (final line in ['Name · Reviewed fixture', 'Hostname · node.example.invalid',
         'Region · maseru', 'Role · application', 'Status · disabled']) {
-        expect(find.text(line), findsOneWidget);
-        expect(find.bySemanticsLabel(line), findsOneWidget);
+        final visible = find.text(line);
+        expect(visible, findsOneWidget);
+        await tester.ensureVisible(visible);
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel(line), findsOneWidget, reason: line);
       }
       expect(find.byType(TextField), findsNothing);
       expect(find.textContaining('Reference · '), findsOneWidget);
@@ -88,8 +91,12 @@ void main() {
       });
       expect(find.text('Stored disabled registration'), findsOneWidget);
       expect(find.text('Reference · ${saves.single['request_id']}'), findsOneWidget);
+      await tester.ensureVisible(find.text('Reference · ${saves.single['request_id']}'));
+      await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Reference · ${saves.single['request_id']}'), findsOneWidget);
       expect(find.text('Audit reference · $audit'), findsOneWidget);
+      await tester.ensureVisible(find.text('Audit reference · $audit'));
+      await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Audit reference · $audit'), findsOneWidget);
       expect(find.text('Confirm disabled registration'), findsNothing);
       await press(tester, 'Start another registration');
