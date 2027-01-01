@@ -326,6 +326,11 @@ def exercise(secured=False, browser=False):
                     assert get(new).json()["receipt"] == receipt
                     assert client.post(ROOT+"/auth/logout", headers=auth(new)).status_code == 200
                 else:
+                    # The middleware observes all preflight POSTs, not just
+                    # Chromium's confirmed save. Require the exact denial
+                    # history and preserve it in the final count.
+                    preflight = (401, 403, 403, 403, 403, 422, 422, 422)
+                    assert tuple(saved) == preflight, ("Preflight POST statuses", saved)
                     verify_compiled_fonts(BUILD)
                     app.mount("/", StaticFiles(directory=BUILD, html=True))
                     origin = stack.enter_context(_loopback(app))
@@ -352,7 +357,13 @@ def exercise(secured=False, browser=False):
                         assert recover.value.status == 200 and "no-store" in recover.value.headers.get("cache-control", "")
                         receipt = validate_receipt(recover.value.json(), TENANT, SUBJECT)
                         assert receipt["review"] == review["review"] and receipt["sessions"] == 2
-                        assert snapshot(restored) == committed and saved == [200]
+                        after_read = snapshot(restored)
+                        assert after_read == committed, (
+                            "Receipt GET changed restored tables",
+                            sorted(str(key) for key in committed.keys() | after_read.keys()
+                                   if committed.get(key) != after_read.get(key)),
+                        )
+                        assert tuple(saved) == (*preflight, 200), ("Exact POST statuses", saved)
                         reconcile(before, committed, {fingerprint(pending), fingerprint(active)}, receipt, False)
                         require_visible_review(page, page.get_by_role("button", name="Check my Identity binding", exact=True),
                                                ("Identity withdrawal receipt: 2 optional sessions retired",))
@@ -364,7 +375,7 @@ def exercise(secured=False, browser=False):
                         require_visible_review(page, page.get_by_role("button", name="Check my Identity binding", exact=True),
                                                ("Identity withdrawal receipt: 2 optional sessions retired",))
                         sign_out(page, origin, ROOT, new, login)
-                        assert saved == [200]
+                        assert tuple(saved) == (*preflight, 200), ("Exact POST statuses", saved)
                         fonts()
                     run_local(ROOT, (origin,), interact, [200, 503, 200, 200, 200])
                 assert login.resolve(operator) is not None and login.resolve(outsider) is not None

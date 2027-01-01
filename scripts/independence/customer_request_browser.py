@@ -1,7 +1,8 @@
 """Compiled customer-facing request acceptance against actual loopback service."""
 from uuid import UUID
 
-from .browser_controls import (enter_field, reply, require_visible_review, run_local,
+from .browser_controls import (enter_field, reply, require_visible_reference,
+                               require_visible_review, run_local,
                                sign_in, sign_out, track_compiled_fonts, verify_compiled_fonts)
 from .customer_request_restore import BUILD, FIELDS, ROOT, request_path
 
@@ -30,9 +31,10 @@ def exercise_browser(origin, tenant, password, login):
         button("Review support request").click()
         confirm = button("Confirm support request")
         confirm.wait_for(state="visible")
-        reference = page.locator('flt-semantics[aria-label^="Request reference "]')
-        reference.wait_for(state="visible")
-        request_id = reference.get_attribute("aria-label").removeprefix("Request reference ")
+        # SelectableText may expose the label as Chromium's AX name/value
+        # or real semantics text, rather than an aria-label on the wrapper.
+        # Discover only the exact visibly rendered UUIDv4, never API data.
+        request_id = require_visible_reference(page, confirm, "Request reference ")
         assert str(UUID(request_id)) == request_id and UUID(request_id).version == 4
         expected = dict(FIELDS, request_id=request_id)
         labels = ["Review local support request", "Subject: " + FIELDS["subject"],

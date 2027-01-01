@@ -26,3 +26,17 @@ class ReferenceDiscovery(TestCase):
         self.assertEqual(_review_reference_candidates(
             [self.prefix + self.reference, self.prefix + self.other], self.prefix),
             {self.reference, self.other})
+
+    def test_customer_request_reference_is_distinct_from_other_uuid_labels(self):
+        prefix = "Request reference "
+        label = prefix + self.reference
+        self.assertEqual(_review_reference_candidates(
+            ["Creation reference " + self.other,
+             "Reference · " + self.other, "Original request reference " + self.other,
+             "Review local support request\n" + label, label], prefix),
+            {self.reference})
+        self.assertEqual(_review_reference_candidates(
+            [label, prefix + self.other], prefix), {self.reference, self.other})
+        self.assertEqual(_review_reference_candidates(
+            [label + " extra", "prefix " + label, prefix + self.reference[:-1]], prefix),
+            set())
