@@ -28,12 +28,12 @@ void main() {
     ...option, 'version':1, 'tenant_id':tenant, 'actor':'operator', 'operation':'start',
     'terms':firstHash, 'review':firstHash, 'usage':usage, 'limits':limits, 'prior':null,
   };
-  const cancel = <String,dynamic>{...start, 'operation':'cancel',
+  final cancel = <String,dynamic>{...start, 'operation':'cancel',
     'review':cancelHash, 'usage':null, 'prior':recordHash};
   const first = <String,dynamic>{...start, 'subscription_id':subscription, 'receipt_digest':recordHash,
     'start':'2027-01-01T00:00:00.000000+00:00', 'end':'2027-01-15T00:00:00.000000+00:00',
     'recorded':'2027-01-01T00:00:00.000000+00:00'};
-  const second = <String,dynamic>{...cancel, 'subscription_id':subscription, 'receipt_digest':canceledRecordHash,
+  final second = <String,dynamic>{...cancel, 'subscription_id':subscription, 'receipt_digest':canceledRecordHash,
     'start':'2027-01-01T00:00:00.000000+00:00', 'end':'2027-01-15T00:00:00.000000+00:00',
     'recorded':'2027-01-02T00:00:00.000000+00:00'};
   Map<String,dynamic> index(int count) => {
