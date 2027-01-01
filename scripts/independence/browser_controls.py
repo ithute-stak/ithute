@@ -2,6 +2,7 @@
 
 from hashlib import file_digest
 import json
+import re
 from urllib.parse import urlsplit
 
 
@@ -207,6 +208,61 @@ def require_visible_review(page, anchor, labels):
         raise
     finally:
         cdp.detach()
+
+
+def _review_reference_candidates(values, prefix):
+    """Discover only complete canonical v4 references on a review label."""
+    pattern = re.compile(re.escape(prefix) +
+                         r"([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})")
+    return {match.group(1) for value in values if isinstance(value, str)
+            for line in value.splitlines()
+            if (match := pattern.fullmatch(line.strip()))}
+
+
+def require_visible_reference(page, anchor, prefix="Reference · "):
+    """Read a synthetic exact reference from the real accessible DOM or AX.
+
+    A Flutter label is not necessarily an aria-label on a flt-semantics
+    element (in particular selectable text). Discover a canonical reference
+    in the same rendered accessibility sources used by require_visible_review,
+    then require that *exact* displayed value to be visibly accessible before
+    allowing confirmation. No API or fixture value can supply the reference.
+    """
+    viewport = page.viewport_size
+    assert viewport is not None and prefix
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Accessibility.enable")
+    found = set()
+    try:
+        anchor.wait_for(state="visible")
+        bounds = anchor.bounding_box()
+        assert bounds is not None
+        page.mouse.move(
+            max(1, min(viewport["width"] - 1, bounds["x"] + bounds["width"] / 2)),
+            max(1, min(viewport["height"] - 1, bounds["y"] + bounds["height"] / 2)),
+        )
+        for movement in (0, -280, -280, 280, 280):
+            if movement:
+                page.mouse.wheel(0, movement)
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            # Read only existing accessible DOM nodes; no injection or mutation.
+            values = page.locator("flt-semantics").evaluate_all(
+                """nodes => nodes.filter(e => !e.closest('[aria-hidden=true]'))
+                    .flatMap(e => [e.getAttribute('aria-label'), e.textContent])"""
+            )
+            for node in cdp.send("Accessibility.getFullAXTree")["nodes"]:
+                if not node.get("ignored"):
+                    values.extend(node.get(k, {}).get("value") for k in ("name", "value"))
+            found.update(_review_reference_candidates(values, prefix))
+            assert len(found) <= 1, "Ambiguous exact synthetic review references"
+            if found:
+                break
+    finally:
+        cdp.detach()
+    assert len(found) == 1, "No exact synthetic UUIDv4 review reference in accessible DOM or AX"
+    reference = next(iter(found))
+    require_visible_review(page, anchor, [prefix + reference])
+    return reference
 
 
 def verify_compiled_fonts(build):

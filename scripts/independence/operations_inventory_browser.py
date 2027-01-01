@@ -24,7 +24,7 @@ from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.login.storage import accounts
 from .browser_controls import (enter_field, reply,
-    require_visible_review, run_local, sign_in, sign_out,
+    require_visible_reference, require_visible_review, run_local, sign_in, sign_out,
     track_compiled_fonts, verify_compiled_fonts)
 from .measure_tenant_sessions import _loopback
 from .operations_inventory_delta import exact_delta
@@ -248,11 +248,8 @@ def exercise(*, secured=False, browser=False):
                                           "Region · maseru", "Role · application", "Status · disabled"]
                         require_visible_review(page, confirm, ["Check disabled registration", *visible_fields])
                         # Inspect the real exact reference displayed before the POST.
-                        label = page.locator('flt-semantics[aria-label^="Reference · "]')
-                        label.wait_for(state="visible")
-                        reference = label.get_attribute("aria-label").removeprefix("Reference · ")
+                        reference = require_visible_reference(page, confirm)
                         assert UUID(reference).version == 4
-                        require_visible_review(page, confirm, [f"Reference · {reference}"])
                         body = dict(request_id=reference, name="Synthetic browser",
                                     hostname="browser.example.invalid", region="maseru", role="application")
                         with reply(page, origin, target, "POST") as saved:
