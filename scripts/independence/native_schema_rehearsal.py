@@ -25,7 +25,7 @@ from sqlalchemy.orm import sessionmaker
 
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize as initialize_login
-from ithute_shared.schema_migrations import JOURNAL, MigrationConflict, ident
+from ithute_shared.schema_migrations import JOURNAL, MigrationConflict, ident, _catalog
 from .rehearse import disposable, snapshot
 from .fixture_login import fixture_login
 from . import native_portfolio_schema as portfolio
@@ -393,6 +393,38 @@ class IntentionalRollback(Exception):
     pass
 
 
+def compare_restored_catalog(source, restored, product):
+    """Bounded diagnostics from schema metadata of this disposable fixture.
+
+    Keep the migration reference verification mandatory. Never print rows,
+    credentials, connection strings, or metadata from an external database.
+    """
+    for engine in (source, restored):
+        require(engine.url.host == "127.0.0.1" and
+                engine.url.database in {"native_source", "native_restore"},
+                "Catalog comparison requires the disposable native fixture")
+    for schema in (product, "public"):
+        catalogs = []
+        for engine in (source, restored):
+            with engine.begin() as db:
+                db.exec_driver_sql("SET LOCAL search_path TO pg_catalog")
+                catalogs.append(_catalog(db, schema))
+        expected, found = catalogs
+        for category in expected:
+            if expected[category] == found[category]:
+                continue
+            # Schema definition metadata only. Bound both row count and size;
+            # the unchanged versioned fingerprint remains the acceptance gate.
+            encode = lambda values: [json.dumps(row, sort_keys=True, default=str) for row in values]
+            before, after = encode(expected[category]), encode(found[category])
+            missing = sorted(set(before)-set(after))
+            added = sorted(set(after)-set(before))
+            print(json.dumps(dict(native_catalog_difference=schema+"."+category,
+                expected_count=len(before), restored_count=len(after),
+                missing=[row[:500] for row in missing[:8]],
+                added=[row[:500] for row in added[:8]]),sort_keys=True),flush=True)
+
+
 def exercise(product):
     migrations = import_module("ithute_"+product+".migrations")
     m, plan = migrations.storage, migrations.PLAN
@@ -541,8 +573,15 @@ def exercise(product):
         recovered = connect_runtime(restored, role, password)
         stack.callback(recovered.dispose)
         verify_runtime_permissions(recovered, product, plan, journal_exists=True)
-        require(not apply(restored, plan, reference, 2) and history(restored, plan) == journal,
-                "Restored history failed exact replay")
+        # Compare native definition metadata before replay. On a mismatch
+        # the pre-existing exact replay still fails; do not normalize away
+        # inconsistent catalog entries merely to make recovery green.
+        try:
+            require(not apply(restored, plan, reference, 2) and history(restored, plan) == journal,
+                    "Restored history failed exact replay")
+        except MigrationConflict:
+            compare_restored_catalog(source, restored, product)
+            raise
         require(reads(recovered) == before_read, "Restored native reads changed")
         for args in auth_cases:
             read_workflow(product, recovered, *args, expired=True)

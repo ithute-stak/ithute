@@ -142,7 +142,7 @@ def exercise(product,secured,extras=()):
         login=make(source)
         for t,active in TENANTS.items():
             login.organisations.create(t,"Synthetic "+t)
-        credentials={};tokens={}
+        credentials={};tokens={};retired=[]
         def signin(c,t,n,instant,*,code=True):
             password=credentials[t,n]
             data=dict(tenant=t,username=n,password=password)
@@ -169,6 +169,18 @@ def exercise(product,secured,extras=()):
                     req=checked(c.post(path,json={"subject":"owner","role":"observer"},headers=auth(tokens[t,"maker"])),201)
                     checked(c.post(path+"/"+req["id"]+"/decision",json={"approve":True},headers=auth(tokens[t,"maker"])),403)
                     assert checked(c.post(path+"/"+req["id"]+"/decision",json={"approve":True},headers=auth(tokens[t,"approver"])))=={"status":"approved"}
+                    # Approval invalidates the target's sessions by design. A
+                    # new authenticated operator must acquire the new role
+                    # using a fresh authenticator step before inbox actions.
+                    revoked=tokens[t,"owner"]
+                    retired.append(revoked)
+                    assert login.resolve(revoked) is None
+                    checked(c.get(root+"/tenants/"+t+"/account",headers=auth(revoked)),401)
+                    tokens[t,"owner"]=checked(signin(c,t,"owner",T0+30))["token"]
+                    assert tokens[t,"owner"]!=revoked
+                    grant=login.resolve(tokens[t,"owner"])
+                    assert grant and (grant.tenant,grant.subject)==(t,"owner")
+                    assert grant.permissions==frozenset([product+".read",product+".inspect"])
                 if not active:
                     active_state=snapshot(source)
                     account=next(r["id"] for r in map(json.loads,active_state["product_login","accounts"])
@@ -219,7 +231,7 @@ def exercise(product,secured,extras=()):
         accounts=list(map(json.loads,before["product_login","accounts"]))
         def reopen(engine):
             persisted=make(engine)
-            assert all(persisted.resolve(token) is None for token in tokens.values())
+            assert all(persisted.resolve(token) is None for token in (*tokens.values(),*retired))
             with engine.connect() as db:
                 states={t:persisted.organisations.active(db,t) for t in TENANTS}
                 assert states==TENANTS
@@ -276,7 +288,7 @@ def exercise(product,secured,extras=()):
         recovered=make(runtime)
         with patch.object(Identity,"exchange",side_effect=AssertionError("External issuer prohibited")) as exchange:
             with TestClient(app(product,recovered,extras),base_url=ORIGIN,follow_redirects=False) as c:
-                assert all(recovered.resolve(token) is None for token in tokens.values())
+                assert all(recovered.resolve(token) is None for token in (*tokens.values(),*retired))
                 c.cookies.set("__Host-"+product+"-login",cookie)
                 checked(c.get(root+"/auth/sso/callback",params={"state":state,"code":"synthetic-abandoned"}),401)
                 assert exchange.call_count==0
@@ -284,9 +296,10 @@ def exercise(product,secured,extras=()):
                     if not active:
                         checked(signin(c,t,"owner",T0+30),401)
                         continue
-                    checked(signin(c,t,"owner",T0,code=True),401) if secured else None
-                    result=checked(signin(c,t,"owner",T0+30));token=result["token"]
-                    assert token not in tokens.values()
+                    if secured:
+                        checked(signin(c,t,"owner",T0+30,code=True),401)
+                    result=checked(signin(c,t,"owner",T0+60 if secured else T0+30));token=result["token"]
+                    assert token not in (*tokens.values(),*retired)
                     grant=recovered.resolve(token)
                     assert grant and (grant.tenant,grant.subject)==(t,"owner")
                     assert grant.permissions==frozenset([product+".read"]+([product+".inspect"] if secured else []))
@@ -328,7 +341,9 @@ def exercise(product,secured,extras=()):
             new_factors=indexed(after,"security_factors","account")
             for key,old_factor in prior_factors.items():
                 expected=dict(old_factor)
-                if accounts[key]["subject"] in ("owner",extensions.WITHDRAWER):
+                if accounts[key]["subject"]=="owner":
+                    expected.update(last_step=(T0+(60 if TENANTS[accounts[key]["tenant"]] else 30))//30,failures=0,retry=0)
+                elif accounts[key]["subject"]==extensions.WITHDRAWER:
                     expected.update(last_step=(T0+30)//30,failures=0,retry=0)
                 assert new_factors[key]==expected
             old_events=indexed(before,"security_events","id")
