@@ -19,3 +19,11 @@ Grant the independent reviewer both `customer.read` and `platform.owner` in the 
 If the reply is lost, use **Check recorded decision**. The GET status route does not contact the plan adapter. Another reviewer may have acted first, even with exactly the same terms. A matching request from another reviewer returns 409. Stop on inconsistent history and compare the local submission, trial and audit records using the [recovery procedure](../../docs/product-independence/ISOLATED_OPERATIONS.md#verify-a-customer-operations-decision-after-an-interrupted-reply).
 
 Run python -m unittest discover -s products/customer_operations/backend/tests. Run scripts/regression/customer_operations.py only against a fresh loopback customer_operations_tmp database with PGPORT set. No production data is required.
+
+## Recovering a new support-ticket assignment
+
+Use **Check ticket** with an open, unassigned ticket number. Review its priority, revision and message count, then explicitly choose **Assign to me**. Both platform ownership and customer read access must be present and licensed. The staff adapter must approve the actor at review and commit. The new claim uses an audit identifier bound to the exact reviewed tenant, ticket, staff, priority, history revision and message count; no schema changes or legacy audit rewriting are required.
+
+If the reply is unavailable, select **Check recorded assignment**; the signed-in operator may also enter the ticket number in a fresh session. This GET-only route verifies the same actor, tenant, current open assignment, exact unchanged review snapshot and the stored claim audit. It does not consult the staff directory or claim that current directory authority has been verified. Older random-ID claims, a reassignment, later message or changed audit history cannot return an exact claim receipt. No automatic retry is made. If no matching receipt exists, review current ticket state through the ordinary product workflow before taking any action.
+
+The new receipt adds no ticket content to the response and does not send communications. See the [disposable restricted restore and compiled browser rehearsal](../../docs/product-independence/ISOLATED_OPERATIONS.md#verify-a-new-support-ticket-claim-after-an-unavailable-reply).

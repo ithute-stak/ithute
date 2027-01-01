@@ -1,6 +1,7 @@
 from datetime import datetime
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid5
+import json
 from typing import Literal
 from fastapi import Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator, ConfigDict
@@ -92,6 +93,18 @@ class Assignment(Input):
     priority: SupportTicketPriority
     revision: int = Field(strict=True, gt=0)
     messages: int = Field(strict=True, ge=0)
+
+
+def claim_event_id(reviewed: Assignment) -> UUID:
+    """Bind the existing immutable audit identifier to the exact new claim review.
+
+    This is a versioned record identity, not a credential or authorization proof.
+    Legacy random audit identifiers are preserved and not presented as exact reviews.
+    """
+    canonical = json.dumps(
+        reviewed.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    )
+    return uuid5(reviewed.ticket_id, "customer_operations.ticket_claim.v1:" + canonical)
 
 
 class IncidentCreate(Input):
@@ -260,27 +273,19 @@ def install(app, access, service):
     claim = root + "/ticket-assignment"
     staff_scope = scoped("platform.owner", True, require_read=True)
 
-    def candidate(scope, number):
-        db, tenant, actor = scope
-        # All ticket writers serialize on the tenant account. Review changes
-        # include notes, new replies and an assignment followed by removal.
-        ticket = db.scalar(
-            select(m.SupportTicket)
-            .where(
-                m.SupportTicket.tenant_id == tenant,
-                m.SupportTicket.ticket_number == number,
-            )
-            .with_for_update()
+    def ticket_by_number(scope, number, *, lock=False):
+        db, tenant, _ = scope
+        query = select(m.SupportTicket).where(
+            m.SupportTicket.tenant_id == tenant,
+            m.SupportTicket.ticket_number == number,
         )
+        ticket = db.scalar(query.with_for_update() if lock else query)
         if ticket is None:
             raise HTTPException(404, "Support ticket not found")
-        if (
-            ticket.status != SupportTicketStatus.open
-            or ticket.assigned_to_user_id is not None
-            or ticket.closed_at is not None
-        ):
-            raise HTTPException(409, "Ticket unavailable for assignment")
-        require_staff(tenant, actor.id)
+        return ticket
+
+    def claim_snapshot(scope, ticket, *, already_claimed=False):
+        db, tenant, actor = scope
         revision = db.scalar(
             select(func.count())
             .select_from(m.AuditLog)
@@ -289,23 +294,58 @@ def install(app, access, service):
                 m.AuditLog.resource_type == "support_ticket",
                 m.AuditLog.resource_id == str(ticket.id),
             )
-        )
-        if not revision:
+        ) - int(already_claimed)
+        if revision < 1:
             raise HTTPException(409, "Ticket history unavailable")
         messages = db.scalar(
             select(func.count())
             .select_from(m.SupportTicketMessage)
             .where(m.SupportTicketMessage.ticket_id == ticket.id)
         )
-        return ticket, Assignment(
-            tenant_id=tenant,
-            ticket_id=ticket.id,
-            ticket_number=ticket.ticket_number,
-            staff_id=actor.id,
-            priority=ticket.priority,
-            revision=revision,
-            messages=messages,
+        return Assignment(
+            tenant_id=tenant, ticket_id=ticket.id,
+            ticket_number=ticket.ticket_number, staff_id=actor.id,
+            priority=ticket.priority, revision=revision, messages=messages,
         )
+
+    def candidate(scope, number):
+        # All ticket writers serialize on the tenant account. Review changes
+        # include notes, new replies and an assignment followed by removal.
+        ticket = ticket_by_number(scope, number, lock=True)
+        if (
+            ticket.status != SupportTicketStatus.open
+            or ticket.assigned_to_user_id is not None
+            or ticket.closed_at is not None
+        ):
+            raise HTTPException(409, "Ticket unavailable for assignment")
+        require_staff(scope[1], scope[2].id)
+        return ticket, claim_snapshot(scope, ticket)
+
+    @app.get(claim + "/receipt")
+    def recorded_claim(
+        number: str = Query(pattern=r"^MD-[0-9]{8}-[0-9A-F]{8}$"),
+        scope=review_read,
+    ):
+        # Shared tenant lock excludes every ticket writer until the proof has
+        # been read. No directory call and no retry of the original mutation.
+        db, tenant, actor = scope
+        ticket = ticket_by_number(scope, number)
+        if (
+            ticket.assigned_to_user_id != actor.id
+            or ticket.status != SupportTicketStatus.open
+            or ticket.closed_at is not None
+        ):
+            raise HTTPException(409, "Exact claim receipt unavailable")
+        reviewed = claim_snapshot(scope, ticket, already_claimed=True)
+        event = db.get(m.AuditLog, claim_event_id(reviewed))
+        if event is None or (
+            event.tenant_id, event.actor_user_id, event.action,
+            event.resource_type, event.resource_id
+        ) != (tenant, actor.id, "support.ticket.claim", "support_ticket", str(ticket.id)):
+            # A legacy assignment, intervening event or changed message count
+            # never masquerades as an exact recovered review.
+            raise HTTPException(409, "Exact claim receipt unavailable")
+        return dict(**reviewed.model_dump(), audit_id=event.id, assigned=True)
 
     @app.get(claim)
     def review_assignment(
@@ -323,6 +363,7 @@ def install(app, access, service):
             raise HTTPException(409, "Ticket changed")
         ticket.assigned_to_user_id = actor.id
         event = m.AuditLog(
+            id=claim_event_id(reviewed),
             tenant_id=tenant,
             actor_user_id=actor.id,
             action="support.ticket.claim",

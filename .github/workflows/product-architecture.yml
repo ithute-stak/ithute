@@ -667,6 +667,14 @@ jobs:
           )
           python -m scripts.independence.customer_browser
 
+      - name: Verify Customer Operations exact ticket-claim recovery on restored disposable PostgreSQL and isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_customer_claim_delta
+          python -m scripts.independence.customer_claim_browser --http-only
+          python -m scripts.independence.customer_claim_browser
+
       - name: Verify Hosting cancellation recovery in isolated narrow Chromium
         timeout-minutes: 6
         env:

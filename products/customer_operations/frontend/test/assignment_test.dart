@@ -151,4 +151,56 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('unavailable reply recovers exact reviewed assignment without another save', (tester) async {
+    final reads = <List<String>>[];
+    var writes = 0;
+    var correct = false;
+    await tester.pumpWidget(panel((path, query) async {
+      expect(query, {'number': number});
+      reads.add(path);
+      if (path.length == 1) return review;
+      expect(path, ['ticket-assignment', 'receipt']);
+      return correct ? receipt : {...receipt, 'messages': 4};
+    }, (data) async {
+      expect(data, review);
+      writes++;
+      throw const ProductRejected(503);
+    }));
+    await tester.enterText(find.byType(TextField), number);
+    await press(tester, 'Check ticket');
+    expect(find.text('Revision 7 · 3 messages'), findsOneWidget);
+    await press(tester, 'Assign to me');
+    expect(find.textContaining('unconfirmed'), findsOneWidget);
+    await press(tester, 'Check recorded assignment');
+    expect(find.textContaining('Could not verify'), findsOneWidget);
+    expect(find.text('Recorded support assignment'), findsNothing);
+    correct = true;
+    await press(tester, 'Check recorded assignment');
+    expect(find.text('Recorded support assignment'), findsOneWidget);
+    expect(find.text('Priority urgent · reviewed revision 7 · 3 messages'), findsOneWidget);
+    expect(find.text('Assignment reference ${receipt["audit_id"]}'), findsOneWidget);
+    expect(find.text('Assign to me'), findsNothing);
+    expect(writes, 1);
+    expect(reads, [['ticket-assignment'], ['ticket-assignment', 'receipt'], ['ticket-assignment', 'receipt']]);
+  });
+
+  testWidgets('fresh lookup after sign out cannot claim and rejects missing proof', (tester) async {
+    var valid = false;
+    await tester.pumpWidget(panel((path, query) async {
+      expect(path, ['ticket-assignment', 'receipt']);
+      expect(query, {'number': number});
+      if (!valid) throw const ProductRejected(409);
+      return receipt;
+    }, (_) async => fail('Read-only lookup must not submit a claim')));
+    await tester.enterText(find.byType(TextField), number);
+    await press(tester, 'Check recorded assignment');
+    expect(find.textContaining('No exact current claim receipt'), findsOneWidget);
+    valid = true;
+    await press(tester, 'Check recorded assignment');
+    expect(find.text('Recorded support assignment'), findsOneWidget);
+    expect(find.textContaining('No assignment was sent.'), findsOneWidget);
+    expect(find.text('Assign to me'), findsNothing);
+  });
+
 }

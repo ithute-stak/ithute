@@ -590,3 +590,86 @@ class CustomerCases(TestCase):
             self.assertEqual(event.actor_user_id, self.staff)
             self.assertEqual(event.tenant_id, self.tenant)
             self.assertEqual(event.resource_id, fresh["ticket_id"])
+
+
+    def test_exact_claim_receipt_is_read_only_and_fails_closed(self):
+        from unittest.mock import Mock
+
+        path = self.ticket()
+        number = self.c.get(path).json()["ticket_number"]
+        self.login("owner")
+        claim = self.root + "/ticket-assignment"
+        receipt_path = claim + "/receipt?number=" + number
+        self.assertEqual(self.c.get(receipt_path).status_code, 409)
+        self.assertEqual(self.c.post(path + "/notes", json={"body": "Private fixture"}).status_code, 201)
+        reviewed = self.c.get(claim + "?number=" + number).json()
+        saved = self.c.post(claim, json=reviewed).json()
+        self.assertEqual(saved["messages"], 1)
+        self.available_staff = Mock(side_effect=OSError("Synthetic directory outage"))
+        for token in ("member", "other", "owner_only", "billing"):
+            self.login(token)
+            self.assertEqual(self.c.get(receipt_path).status_code, 403)
+        self.login("other")
+        self.assertEqual(self.c.get(receipt_path.replace(str(self.tenant), str(self.other))).status_code, 404)
+        self.login("alternate")
+        self.assertEqual(self.c.get(receipt_path).status_code, 409)
+        self.login("owner")
+        for denied in ("platform.owner", "customer.read"):
+            self.c.app.state.access.licenses = Mock(
+                permits=Mock(side_effect=lambda tenant, key: key != denied)
+            )
+            self.assertEqual(self.c.get(receipt_path).status_code, 403)
+        self.c.app.state.access.licenses = None
+        for _ in range(2):
+            recorded = self.c.get(receipt_path)
+            self.assertEqual(recorded.status_code, 200)
+            self.assertEqual(recorded.json(), saved)
+            self.assertIn("no-store", recorded.headers["cache-control"])
+            self.assertNotIn("Private fixture", recorded.text)
+        self.available_staff.assert_not_called()
+        with self.sessions() as db:
+            self.assertEqual(len(db.scalars(select(AuditLog).filter_by(action="support.ticket.claim")).all()), 1)
+        self.assertEqual(self.c.post(claim, json=reviewed).status_code, 409)
+        self.assertEqual(self.c.post(path + "/messages", json={"body": "New fixture reply"}).status_code, 201)
+        self.assertEqual(self.c.get(receipt_path).status_code, 409)
+
+    def test_random_legacy_claim_event_cannot_be_presented_as_new_exact_receipt(self):
+        path = self.ticket()
+        number = self.c.get(path).json()["ticket_number"]
+        self.login("owner")
+        claim = self.root + "/ticket-assignment"
+        reviewed = self.c.get(claim + "?number=" + number).json()
+        saved = self.c.post(claim, json=reviewed).json()
+        with self.sessions.begin() as db:
+            event = db.scalars(select(AuditLog).filter_by(action="support.ticket.claim")).one()
+            self.assertEqual(str(event.id), saved["audit_id"])
+            event.id = uuid4()
+        self.assertEqual(self.c.get(claim + "/receipt?number=" + number).status_code, 409)
+        self.assertEqual(self.c.get(path).json()["assigned_to_user_id"], str(self.staff))
+
+    def test_versioned_claim_event_is_bound_to_every_review_field(self):
+        from ithute_customer_operations.api import Assignment, claim_event_id
+
+        path = self.ticket()
+        number = self.c.get(path).json()["ticket_number"]
+        self.login("owner")
+        claim = self.root + "/ticket-assignment"
+        payload = self.c.get(claim + "?number=" + number).json()
+        review = Assignment.model_validate(payload)
+        event = claim_event_id(review)
+        self.assertEqual(event.version, 5)
+        self.assertEqual(event, claim_event_id(
+            Assignment.model_validate(dict(reversed(list(payload.items()))))
+        ))
+        for key, replacement in (
+            ("tenant_id", str(uuid4())), ("ticket_id", str(uuid4())),
+            ("staff_id", str(uuid4())), ("ticket_number", "MD-20261231-11111111"),
+            ("priority", "low"), ("revision", payload["revision"] + 1),
+            ("messages", payload["messages"] + 1),
+        ):
+            self.assertNotEqual(event, claim_event_id(
+                Assignment.model_validate(payload | {key: replacement})
+            ))
+        saved = self.c.post(claim, json=payload)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["audit_id"], str(event))
