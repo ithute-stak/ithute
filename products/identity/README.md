@@ -198,3 +198,41 @@ authentication end-to-end latency) and Python process peak RSS. The existing
 2-second sample and 512 MiB process limits apply; the actual hosted report is
 required before reviewing any criterion. No raw tokens/passwords in output or
 real issuer/communication, no production migration or human acceptance.
+
+### Reviewed withdrawal of an optional Identity binding (explicit opt-in)
+
+This is not a new account-linking or issuer administration API. An operator
+can explicitly enable reviewed self-withdrawal for a selected local account
+after independently reviewing account ownership and the existing local
+password sign-in. Initialize the version-1 receipt store explicitly on an
+authorized disposable Identity database with
+`Lifecycle.initialize_reviewed_withdrawal(engine)`, then configure the
+existing Identity factory with `Lifecycle(login, reviewed_withdrawals=[(tenant, subject)])`.
+Do not configure this on a production database during this implementation.
+The default factory and ordinary invitation/recovery configuration remain
+unchanged; a missing receipt table fails closed. Only the configured account
+with a current non-SSO password session, direct `identity.manage`, active
+tenant (when registry configured) and matching license (when installed) may
+access the route. Optional Security requires a verified current password
+device. Existing trusted provision/link and issuer-event APIs are unchanged.
+
+The standalone client checks its binding, displays an exact reviewed
+count of pending and active optional sessions, and asks for deliberate
+confirmation. A bounded versioned review binds the exact account, issuer,
+external subject and set of affected session fingerprints, but returns
+none of the latter credential-related inputs. Confirming changed state
+fails closed. A matching review is committed with the existing local
+unlink operation and immutable v1 receipt in one transaction; the local
+session, account ID, roles, other product accounts and other tenant
+bindings remain unchanged. If confirmation is unavailable, only an exact
+read-only receipt check is offered before another action. Fresh local
+sign-in can read the historical receipt. A subsequent trusted re-link
+is not authorized by this receipt and requires separate operator handling.
+
+Rehearse with `python -m scripts.independence.identity_withdrawal` using
+the Identity package, shared `[security,test,sso]` extras and PostgreSQL
+tools; after the standalone web build, run the same module with
+`--browser` with Playwright Chromium. Tests run against freshly created
+synthetic stores and restricted restore roles only, not an existing server.
+An actual issuer exchange, real identity/consent mapping, operator and
+physical accessibility acceptance remain external.

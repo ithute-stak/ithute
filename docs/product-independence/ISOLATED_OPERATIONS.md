@@ -1565,3 +1565,93 @@ operator review and approved source mapping are external evidence. This
 optional versioned table is not added to existing databases at startup and
 does not expand Phase 71 source mappings; those still require independent
 approved historical mappings.
+
+### Identity reviewed local link withdrawal — non-production acceptance candidate
+
+The explicit `Lifecycle.initialize_reviewed_withdrawal(engine)` addition is
+version 1, not startup DDL. Use only a disposable Identity store, and configure
+`Lifecycle(login, reviewed_withdrawals=[(tenant, subject)])` in an isolated
+factory after the fixture's local password and optional binding exist.
+An omitted policy must expose no route; a configured policy without the
+receipt store must fail closed. Existing trusted linking and token exchange
+remain unchanged. Do not transfer source passwords, issuer tokens or private
+records. Historical consent, ownership and source mapping require independent
+review; no real issuer, production migration or sale is authorized.
+
+The rehearsal builds two tenants with separate bindings, a reader and an
+unlisted manager, plus a genuine different-product local account in another
+disposable database. It explicitly initializes the receipt table and includes
+it in a complete synthetic archive; compare all table contents before and
+after restoration. An archive excluding the receipt table must fail closed
+before any operator action. Also retain a paused organisation and deny its
+retired login. The runtime role is limited to reads, local password
+failure/retry fields, binding removal fields, local session insert/delete
+and expiry row-lock privilege, the existing organisation name-only SHARE
+row-lock privilege (not organisation status), and an append-only receipt
+insertion; no source, incomplete or different-product database access, no
+account grant or credential changes, receipt updates/deletion, creation,
+truncate or source connectivity. Security-enabled mode adds only existing
+device, event and MFA progression permissions. Do not broaden the role.
+Original tables, IDs, permission state, foreign binding and sessions, and
+other-product store must remain identical except the selected exact expected
+deltas. PostgreSQL sequences may have gaps after rolled-back inserts; the
+audit rows themselves must reconcile.
+
+Run the new script without arguments in both optional Security modes, with
+the real local password flow and generated synthetic MFA secret in memory.
+Deny wrong product, tenant, role, allowlist, unverified MFA and unavailable
+license; reject wrong/duplicate/oversized review, and a changed set of
+pending/active optional sessions. Force a late receipt insert failure
+after local unlink and compare a complete rollback. Race two exact
+same-review confirmations: one mutation, one immutable receipt, both
+return the same record. Check wrong receipt, replay, fresh local sign-in
+and sign-out. No issuer request is permitted (exchange trap and loopback).
+
+Run the actual compiled Identity web app (bundled fonts, narrow native and
+Chrome widgets, loopback browser) with `python -m scripts.independence.identity_withdrawal --browser`.
+Verify exact visible accessible review text, deliberately submit by keyboard,
+inject one synthetic unavailable reply only after the committed POST,
+perform the exact GET read-only receipt, validate persisted count/tenant/
+subject/digest, reconcile every restored table, then sign in afresh and
+retrieve the historical receipt. All existing regression tests remain
+required. This is a pending C8 acceptance package, not an independently
+approved historical consent, issuer or production migration.
+
+### Reviewed customer-facing support request with exact read-only recovery
+
+Run the existing Customer Operations native and Chrome widget suites, build the
+standalone Flutter web client, and in an isolated runner with dependencies
+installed run:
+
+```sh
+python -m unittest scripts.independence.test_ticket_request_identity
+python -m scripts.independence.customer_request_restore
+python -m scripts.independence.customer_request_restore --browser
+```
+
+The new additive customer-facing route uses the pre-existing ticket creation
+transaction and tenant account lock. A v1 requester-scoped request reference
+binds the deterministic ticket ID and immutable creation audit to the exact
+subject, normalized category, description, original priority and ticket
+number. The reference is not an authorization credential. Existing legacy ticket
+APIs and randomly assigned IDs/audits remain unchanged. Only the same local
+requester with current customer read permission and entitlement can check the
+exact receipt. A changed payload conflicts; a missing/inconsistent historical
+audit fails closed. The read-only receipt deliberately survives subsequent
+legacy priority/status changes without claiming current ticket state.
+
+The disposable restore script exercises fresh product login with and without
+optional Security, licensed and denied actors, two tenants, a separate product,
+an incomplete historical audit quarantine, late failure rollback, concurrent
+exact replay and committed unavailable reply. It compares every modeled service
+table, specifically one ticket, one local in-app notification and one creation
+audit per accepted reference, and rejects unexpected changes. The compiled
+loopback Chromium path deliberately enters and reviews exact synthetic fields,
+keeps the displayed reference, confirms one POST, recovers through GET after
+synthetic 503, signs out, signs in again and recovers the same reference. All
+fonts must be local. No messages or notifications are dispatched externally.
+
+This candidate does not establish independent real operator acceptance, live
+support, historical mappings or commercial/provider evidence. Do not rescore
+until actual restored PostgreSQL, native/Chrome, compiled Chromium and all
+mandatory exact-revision workflows pass.

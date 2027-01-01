@@ -673,3 +673,60 @@ class CustomerCases(TestCase):
         saved = self.c.post(claim, json=payload)
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json()["audit_id"], str(event))
+
+    def test_reviewed_support_request_is_private_exact_and_replayable(self):
+        from ithute_customer_operations.storage import SupportTicket, SupportTicketMessage
+        request = self.root + "/ticket-request"
+        record = dict(request_id=str(uuid4()), subject=" Synthetic help ",
+                      category=" SUPPORT ", description=" Review disposable workflow ",
+                      priority="urgent")
+        self.assertEqual(self.c.get(request + "/receipt", params={
+            "request_id": record["request_id"]}).status_code, 404)
+        self.login("owner_only")
+        self.assertEqual(self.c.post(request, json=record).status_code, 403)
+        self.login("member")
+        for data in (dict(record, subject="x"), dict(record, description=" " * 10),
+                     dict(record, request_id="bad"), dict(record, unexpected=True)):
+            self.assertEqual(self.c.post(request, json=data).status_code, 422)
+        reply = self.c.post(request, json=record)
+        self.assertEqual(reply.status_code, 200)
+        receipt = reply.json()
+        self.assertEqual({k: receipt[k] for k in record}, dict(
+            record, subject="Synthetic help", category="support",
+            description="Review disposable workflow"))
+        self.assertTrue(receipt["created"])
+        self.assertEqual(self.c.post(request, json=record).json(), receipt)
+        self.assertEqual(self.c.post(request, json=dict(record, priority="low")).status_code, 409)
+        def read():
+            return self.c.get(request + "/receipt", params={"request_id": record["request_id"]})
+        self.assertEqual(read().json(), receipt)
+        self.login("alternate")
+        self.assertEqual(read().status_code, 404)
+        self.login("other")
+        self.assertEqual(read().status_code, 403)
+        self.assertEqual(self.c.get(
+            f"/api/v1/customer_operations/tenants/{self.other}/ticket-request/receipt",
+            params={"request_id": record["request_id"]}).status_code, 404)
+        self.login("owner")
+        self.assertEqual(read().status_code, 404)
+        # Existing operations can change priority, add internal notes and
+        # resolve a ticket. The original requester receipt stays immutable.
+        detail = self.root + "/tickets/" + receipt["ticket_id"]
+        self.assertEqual(self.c.patch(detail, json={
+            "priority": "low", "status": "resolved"}).status_code, 200)
+        self.assertEqual(self.c.post(detail + "/notes", json={
+            "body": "Synthetic internal note"}).status_code, 201)
+        self.login("member")
+        self.assertEqual(read().json(), receipt)
+        self.assertEqual(self.c.post(request, json=record).json(), receipt)
+        current = self.c.get(detail).json()
+        self.assertEqual(current["priority"], "low")
+        self.assertEqual(current["status"], "resolved")
+        self.assertEqual(current["messages"], [])
+        with self.sessions() as db:
+            self.assertEqual(len(db.scalars(select(SupportTicket)).all()), 1)
+            self.assertEqual(len(db.scalars(select(SupportTicketMessage)).all()), 1)
+            self.assertEqual(len(db.scalars(select(Notification)).all()), 1)
+            events = db.scalars(select(AuditLog).where(AuditLog.action == "support.ticket.create")).all()
+            self.assertEqual(len(events), 1)
+            self.assertEqual(str(events[0].id), receipt["audit_id"])

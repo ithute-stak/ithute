@@ -4,7 +4,7 @@ from uuid import UUID, uuid5
 import json
 from typing import Literal
 from fastapi import Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field, model_validator, ConfigDict
+from pydantic import BaseModel, Field, model_validator, ConfigDict, UUID4
 from ithute_shared import ProductSession
 from sqlalchemy import func, select
 from . import storage as m
@@ -25,6 +25,7 @@ from .service import (
 )
 from .profiles import ProfileUpdate
 from .desk import CustomerDesk, _profile_out
+from .ticket_request import creation_identity, reviewed_fields, ticket_identity
 
 
 class Input(BaseModel):
@@ -73,6 +74,16 @@ class TicketCreate(Input):
     category: str = Field(default="general", min_length=2, max_length=80)
     description: str = Field(min_length=10, max_length=20_000)
     priority: SupportTicketPriority = SupportTicketPriority.normal
+
+
+class ReviewedTicketRequest(TicketCreate):
+    request_id: UUID4
+
+    @model_validator(mode="after")
+    def normalized_category(self):
+        if not 2 <= len(self.category.lower()) <= 80:
+            raise ValueError("Invalid normalized category")
+        return self
 
 
 class TicketMessageCreate(Input):
@@ -226,6 +237,59 @@ def install(app, access, service):
     def create(payload: TicketCreate, scope=member):
         db, tenant, actor = scope
         return desk.create_support_ticket(tenant, payload, db, actor)
+
+    # A separate customer-facing flow; the legacy ticket routes and payloads
+    # remain unchanged. Every writer takes the existing tenant account lock.
+    request_path = root + "/ticket-request"
+    request_read = scoped("customer.read", consistent=True)
+
+    def request_receipt(scope, reference):
+        db, tenant, actor = scope
+        key = ticket_identity(tenant, actor.id, reference)
+        ticket = db.get(m.SupportTicket, key)
+        if ticket is None or (ticket.tenant_id, ticket.created_by_user_id) != (tenant, actor.id):
+            raise HTTPException(404, "Support request not found")
+        # Mutable priority/status may change after creation. Recover the
+        # immutable original reviewed priority from the exact creation event,
+        # not from the current ticket or a legacy random audit identifier.
+        matches = []
+        for priority in SupportTicketPriority:
+            fields = reviewed_fields(ticket.subject, ticket.category, ticket.description, priority.value)
+            event = db.get(m.AuditLog, creation_identity(key, ticket.ticket_number, fields))
+            if event is not None and (
+                event.tenant_id, event.actor_user_id, event.action,
+                event.resource_type, event.resource_id
+            ) == (tenant, actor.id, "support.ticket.create", "support_ticket", str(key)):
+                matches.append(dict(fields, audit_id=event.id))
+        if len(matches) != 1:
+            raise HTTPException(409, "Exact support request receipt unavailable")
+        return dict(
+            **matches[0], request_id=reference, tenant_id=tenant, requester_id=actor.id,
+            ticket_id=key, ticket_number=ticket.ticket_number, created=True,
+        )
+
+    @app.get(request_path + "/receipt")
+    def recorded_request(request_id: UUID, scope=request_read):
+        return request_receipt(scope, request_id)
+
+    @app.post(request_path)
+    def create_reviewed_request(payload: ReviewedTicketRequest, scope=member):
+        db, tenant, actor = scope
+        key = ticket_identity(tenant, actor.id, payload.request_id)
+        fields = reviewed_fields(
+            payload.subject, payload.category, payload.description, payload.priority.value
+        )
+        if db.get(m.SupportTicket, key) is not None:
+            recorded = request_receipt(scope, payload.request_id)
+            if any(recorded[k] != v for k, v in fields.items()):
+                raise HTTPException(409, "Request reference already used for different details")
+            return recorded
+        saved = desk.create_support_ticket(tenant, payload, db, actor, reviewed_id=key)
+        audit_id = creation_identity(key, saved["ticket_number"], fields)
+        return dict(
+            **fields, request_id=payload.request_id, tenant_id=tenant, requester_id=actor.id,
+            ticket_id=key, ticket_number=saved["ticket_number"], audit_id=audit_id, created=True,
+        )
 
     @app.get(tickets)
     def listing(scope=read):

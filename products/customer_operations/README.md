@@ -39,3 +39,18 @@ python -m scripts.independence.reviewed_business_restore_workload customer_opera
 ```
 
 Support claims with original customer ownership, public and private messages, prior note/audit history, an exact read-only historical staff receipt, and an unchanged pending request when the synthetic staff directory is unavailable. Each of four separately provisioned runs uses two tenants × 512 synthetic records, forward and reverse order with independent local sign-in and with enrolled synthetic MFA, two concurrent writers and two receipt readers (48 exact reviewed writes and 384 timed reads per run). Compare the complete restricted-role restore and unchanged source, deliberately reject a separate incomplete audit archive and revoke runtime access to it, check application permissions, product/tenant and actor scope, licensing, replay and the simulated outage path. Report actual median/p95/max, two-second threshold, errors and 512 MiB Python process peak RSS ceiling. Do not use personal or production data, connect a provider or use a production database. This is an executable acceptance exercise, not a production migration, release artifact or operating SLA.
+
+### Open a local support request independently
+
+A signed-in customer with the existing `customer.read` permission and active
+license can review subject, category, description and priority in the standalone
+client, save the generated request reference, deliberately confirm, and recover
+the exact creation receipt from the same account after an unavailable reply.
+The additive `ticket-request` POST and `ticket-request/receipt` GET use the
+existing tenant account transaction and scoped local store. Repeating an
+identical reference and review is idempotent; changed details conflict. The
+receipt is historical creation evidence, not current ticket status. Staff can
+still claim, revise, resolve and add internal notes via existing routes; private
+notes never enter the requester receipt. There is no external dispatch or new
+startup schema. Do not substitute simulated support for actual operator
+acceptance.

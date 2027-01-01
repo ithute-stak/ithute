@@ -4,7 +4,6 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | Product | Current | To 152 | To 159 | Local next-step candidates | Mixed | External next-step cells |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| billing | 127 | 25 | 32 | 12 | 2 | 2 |
 | business_documents | 127 | 25 | 32 | 12 | 2 | 2 |
 | customer_operations | 127 | 25 | 32 | 12 | 2 | 2 |
 | developer | 127 | 25 | 32 | 12 | 2 | 2 |
@@ -14,6 +13,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | identity | 127 | 25 | 32 | 11 | 2 | 3 |
 | mail_operations | 127 | 25 | 32 | 12 | 2 | 2 |
 | operations | 127 | 25 | 32 | 12 | 2 | 2 |
+| billing | 128 | 24 | 31 | 11 | 3 | 2 |
 | security | 128 | 24 | 31 | 11 | 2 | 3 |
 | office | 132 | 20 | 27 | 7 | 3 | 6 |
 | accounting | 134 | 18 | 25 | 5 | 3 | 8 |
@@ -65,7 +65,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 7 | Configuration | 8 → 9 | local candidate | Start from a clean disposable product-specific configuration, load validated settings and optional simulated adapters, reject missing or conflicting settings without host defaults; repeat setup and disabled-provider path. |
 | 8 | Business functionality | 8 → 9 | local candidate | Deliver the selected product-owned business workflow end to end including validation, authorization, failure/recovery, owner-visible results and durable audit history; simulate external execution only. |
 | 9 | Integration flexibility | 8 → 9 | local candidate | Exercise the selected core workflow with central components unavailable, then optional simulated composition; verify fault containment, idempotent recovery, no cross-product token or data dependence, and explicit contracts. |
-| 10 | Commercial readiness | 6 → 7 | local candidate | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. |
+| 10 | Commercial readiness | 7 → 8 | mixed | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. Also require Independent commercial, support, contractual and payment/provider acceptance. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
 | 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |

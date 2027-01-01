@@ -639,3 +639,32 @@ Full modeled data and authentication recovery, restricted restart, immutable his
 ### Exact 69773d8 Mail Operations reviewed local state acceptance
 
 All sixteen pull-request workflows and twenty [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53162823648) passed on [69773d8](https://github.com/ithute-stak/ithute/commit/69773d86cc5f9b2e0b7e6856a1b3956454af64fd). Checkout 402d8c512d1be62dfddf1c3ec777d5c76777e448 has the exact draft as its second parent and the same tree bf439328b6bbf26f14c33517ff49e6b83bd2c855. [Mail Operations standalone job 164627583277](https://github.com/ithute-stak/ithute/actions/runs/53162823648/job/164627583277) exercised actual isolated PostgreSQL with and without optional Security: two tenants, two rolled-back attempts, two concurrent exact replays, one committed lost reply, two historical receipts, separate full modeled restricted service/login recovery with two exact lost replies per mode, no transport activation. Native/Chrome and compiled loopback Chromium recorded exact reviewed mailbox desired state suspended at revision 8, committed synthetic POST 503, read-only GET 200, historical receipt after fresh sign-in and all four bundled Roboto fonts with zero external hosts. No delivery, provider synchronization or production activity. Together with the earlier independent receipt, queue review, quota and separate decision workflow, this is substantial product-owned functionality with limited delivery/provider dependencies under the existing criterion 8 rubric: C8 7→8, product 126→127. Not a broad live-provider workflow or C8=9; no other score changed. Program total 1798/2240, 428 points short of individual 159 gates; 152 milestone retained. Browser and runtime warnings (Node action/punycode and Starlette test-client deprecations) remain visible in the hosted logs. Billing evaluation package is not scored pending its own full acceptance.
+
+### Next Identity workflow gate (unscored)
+After the Billing trial acceptance/full regression gate, evaluate the new
+reviewed optional-link withdrawal. Run the pure contract and actual
+`scripts.independence.identity_withdrawal` restored API rehearsal in both
+Security modes, native/Chrome frontend and the compiled loopback
+`--browser` review/committed-unavailable-reply/receipt/fresh login cycle.
+Require exact product-owned scope and whole-table evidence, not a simulated
+issuer outcome. Reassess Identity C8=7 only after terminal exact 16 workflows
+and 20 architecture jobs and reproducible criterion evidence; C8=8 is a
+candidate, not a promise. Other next-level cells, independent issuer and
+consent linkage, physical accessibility, real operators, production-scale
+recovery and approved source mappings remain separately tracked. The
+152 historical milestone and 159 individual target remain intact.
+
+### Customer Operations requester workflow acceptance candidate
+
+On the same independently scoped candidate as the Identity acceptance, verify the
+reviewed local support request workflow with explicit receipt recovery and all
+existing claim/decision/history suites. Inspect exact PostgreSQL, native,
+Chrome and compiled-browser evidence, then review C8/C6 individually against
+the unchanged rubric. Do not treat the candidate as broad operator or real
+commercial acceptance. No new point before verified evidence.
+
+### Exact cf2cd14 Billing local trial enrollment and cancellation acceptance
+
+All sixteen pull-request workflows and all twenty [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53171667112) passed on [cf2cd14](https://github.com/ithute-stak/ithute/commit/cf2cd141f49c8fee62756938f7ac5e9df003c217). The temporary checkout 14864e980c76eeac326a135160a2f26c1b9d8ffa has the exact draft as its second parent and the same tree f71aa0bcffa155db12325dec12dd5802d46d24f9. [Billing standalone 164655611305](https://github.com/ithute-stak/ithute/actions/runs/53171667112/job/164655611305) passed all 20 backend tests, Flutter analysis, native and Chrome widgets, compiled web build, both unpublished offline installation checks (20 cases, zero skips), the existing verified representative workload, and the new restricted restored PostgreSQL trial start/cancel acceptance with and without optional Security. Exact CI exercised tenant/licensing and cross-product denials, prior trial and paid subscription history, missing archive history, failed meter, stale review/entitlement, rollback and competing enrollment requests; one new local trial and cancellation, with other tables unchanged and no invoices or payments. Actual compiled Chromium exercised the exact visible synthetic 14-day evaluation and limits, two committed synthetic 503 replies (start and cancel), exact read-only 200 receipts and historical receipts after fresh sign-in. All four bundled Roboto fonts loaded and no external fallback hosts. The prior d879551 immediate-interaction failure was resolved by waiting for the real receipt control and detached confirmation controls; no requirement skipped or weakened. Product-specific unrelated matrix steps remained explicitly conditional skips, and the Node/punycode and Starlette TestClient deprecation warnings remain visible in hosted logs.
+
+This completes the existing C10 6→7 criterion (identifiable standalone offering with trial controls) for Billing, from 127→128/160. The trial is local, explicitly configured, free and nonrenewing, with a verified cancellation and entitlement lifecycle; it is not real commercial conversion, independent customer/operator acceptance, real subscription/payment/provider interoperability or approved historical migration. C8, C6 and other cells remain unchanged pending evidence meeting their broader rubric. Program total 1799/2240 (+83 vs d5c7b5f), 427 points short across individual 159 completion gates. No product has reached the original 152 milestone or 159 target.

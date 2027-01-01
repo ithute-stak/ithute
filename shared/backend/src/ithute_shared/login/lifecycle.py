@@ -53,11 +53,24 @@ def cancel_pending(db, account):
 class Lifecycle:
     """Issue only after independently verifying the person and tenant."""
 
-    def __init__(self, login, *, lifetime=900):
+    def __init__(self, login, *, lifetime=900, reviewed_withdrawals=None):
         if type(lifetime) is not int or not 60 <= lifetime <= 3600:
             raise ValueError("Invalid ticket lifetime")
         self.login = login
         self.lifetime = lifetime
+        self.withdrawal = None
+        if reviewed_withdrawals is not None:
+            from .withdrawal import ReviewedWithdrawal
+            from .withdrawal_policy import WithdrawalPolicy
+
+            self.withdrawal = ReviewedWithdrawal(login, WithdrawalPolicy(reviewed_withdrawals))
+
+    @staticmethod
+    def initialize_reviewed_withdrawal(engine):
+        """Explicit Identity-only schema addition before configuring withdrawal."""
+        from .withdrawal import initialize as initialize_withdrawal
+
+        initialize_withdrawal(engine)
 
     def _audit(self, db, tenant, subject, action):
         if self.login.security:
@@ -177,12 +190,17 @@ class Lifecycle:
             return ticket.subject
 
     def install(self, app):
-        """Expose redemption only. Issuance stays in the trusted operator process."""
+        """Expose redemption and explicitly configured self-withdrawal only.
+
+        Issuance and account linking stay in the trusted operator process.
+        """
         enabled = dict(getattr(app.state, "account_lifecycle", {}))
         if self.login.product in enabled:
             raise ValueError("Account lifecycle already installed")
         enabled[self.login.product] = self.login
         app.state.account_lifecycle = enabled
+        if self.withdrawal is not None:
+            self.withdrawal.install(app, app.state.access)
         capacity = BoundedSemaphore(2)
         headers = {"Cache-Control": "no-store"}
 

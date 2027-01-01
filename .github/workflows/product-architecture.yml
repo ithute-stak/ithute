@@ -258,6 +258,16 @@ jobs:
           python -m pip install "./shared/backend[security]"
           python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_customer_claim_delta scripts.independence.test_developer_stage_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
           python -m scripts.independence.reviewed_business_restore_workload "${{ matrix.product }}"
+      - name: Verify customer-facing reviewed support requests and exact restored receipts
+        if: matrix.product == 'customer_operations'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_ticket_request_identity
+          python -m scripts.independence.customer_request_restore
+          python -m scripts.independence.customer_request_restore --browser
       - name: Measure restored Billing and Hardware reviewed local workloads
         if: matrix.product == 'billing' || matrix.product == 'hardware'
         timeout-minutes: 12
@@ -299,6 +309,15 @@ jobs:
           python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6"
           python -m unittest scripts.independence.test_identity_batch_delta scripts.independence.test_identity_lifecycle_delta scripts.independence.test_workload_archive
           python -m scripts.independence.identity_restore_workload
+      - name: Verify reviewed local Identity withdrawal, restored rollback and exact Chromium receipt
+        if: matrix.product == 'identity'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test,sso]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m scripts.independence.identity_withdrawal
+          python -m scripts.independence.identity_withdrawal --browser
       - name: Measure restored Security role review and exact historical receipt workloads
         if: matrix.product == 'security'
         timeout-minutes: 12

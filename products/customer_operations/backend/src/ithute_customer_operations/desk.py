@@ -4,6 +4,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy import or_
+from .ticket_request import creation_identity, reviewed_fields
 
 
 def _ticket_number() -> str:
@@ -189,8 +190,12 @@ class CustomerDesk:
         db.commit()
         return {"updated": len(rows)}
 
-    def create_support_ticket(self, tenant_id, payload, db, current):
+    def create_support_ticket(self, tenant_id, payload, db, current, *, reviewed_id=None):
+        # Existing callers retain the original random ID and audit behavior.
+        # The explicitly reviewed route supplies a requester-scoped ID so an
+        # unavailable committed reply can never create another ticket.
         ticket = self.models.SupportTicket(
+            **({"id": reviewed_id} if reviewed_id is not None else {}),
             ticket_number=_ticket_number(),
             tenant_id=tenant_id,
             created_by_user_id=current.id,
@@ -212,8 +217,15 @@ class CustomerDesk:
                 action_url="/support",
             )
         )
+        creation = {}
+        if reviewed_id is not None:
+            fields = reviewed_fields(
+                ticket.subject, ticket.category, ticket.description, ticket.priority.value
+            )
+            creation["id"] = creation_identity(ticket.id, ticket.ticket_number, fields)
         db.add(
             self.models.AuditLog(
+                **creation,
                 tenant_id=tenant_id,
                 actor_user_id=current.id,
                 action="support.ticket.create",

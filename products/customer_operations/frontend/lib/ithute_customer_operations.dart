@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/review.dart';
 import 'src/assignment.dart';
+import 'src/ticket_request.dart';
 
 class CustomerOperationsApp extends StatelessWidget {
   const CustomerOperationsApp({super.key});
@@ -19,6 +20,7 @@ class CustomerOperationsApp extends StatelessWidget {
         path: ['review'], permission: 'platform.owner'),
       additionalEditors: [
         ProductEditor('ticket-assignment', assignTicket, permission: 'platform.owner'),
+        ProductEditor('ticket-request', requestTicket, permission: 'customer.read'),
       ],
       overview: ProductOverview('Company profile', 'profile', {
         'country': 'Country',
