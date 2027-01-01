@@ -2,6 +2,7 @@ import 'package:ithute_shared/ithute_shared.dart';
 import 'package:flutter/widgets.dart';
 
 import 'src/capacity.dart';
+import 'src/catalog_proposals.dart';
 import 'src/plan_draft.dart';
 
 class BillingApp extends StatelessWidget {
@@ -11,9 +12,13 @@ class BillingApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const ProductSessionView(
       product: 'billing',
+      fontFamily: 'Roboto',
       title: 'Billing',
-      integerResponses: {'plan-draft', 'plan-draft/status'},
+      integerResponses: {'plan-draft', 'plan-draft/status', 'catalog-proposals',
+        'catalog-proposals/preview', 'catalog-proposals/receipt'},
       editor: ProductEditor('plan-draft', draftPanel, permission: 'billing.manage'),
+      additionalEditors: [ProductEditor('catalog-proposals', catalogProposalPanel,
+        permission: 'billing.manage')],
       workspace: capacityPanel,
       overview: ProductOverview('Invoices', 'invoices', {
         'invoice_number': 'Invoice',

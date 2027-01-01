@@ -66,3 +66,43 @@ Use the entitlement endpoint for a decision. The usage comparison and the stored
 Sign in with a licensed Billing account with `billing.read`. In **Trial period**, choose **Check trial dates**. The workspace shows the last check in UTC and, for trials, the inclusive start and exclusive end. It clears the previous answer on refresh. The dates can be checked even when the usage meter is down. An open trial alone does not guarantee capacity. Use **Check capacity** for the resource you intend to add.
 
 The read-only `GET /api/v1/billing/tenants/{tenant_id}/trial-review` returns the tenant ID, checked time, state and nullable start and end. A missing subscription and a non-trial have distinct states without dates. A conflict needs reconciliation by a billing administrator. This endpoint never changes a plan, extends a trial or contacts a payment provider.
+
+## Internal catalog proposals (optional standalone workflow)
+
+Two licensed Billing managers can independently prepare and decide a private
+proposal for amended terms of an existing public plan. The workflow records the
+proposed name, currency (from the source), monthly amount in integer minor
+units, mailbox/domain allowances and minimum term. It does not let a tenant
+edit the global catalog, publish a commercial offer, activate a subscription,
+issue/charge an invoice, dispatch a payment, or change entitlements. Hidden,
+legacy, retired and effective-only plans are not eligible sources. The review
+binds the source identifier and all persisted source terms, applicant, tenant
+and proposed values; a changed source requires a new review before approval.
+A stale proposal can be independently rejected without editing history.
+
+This workflow is disabled by default. Only in an explicitly initialized
+disposable Billing database, call
+`ithute_billing.catalog_proposals.provision(engine)` once. It creates
+`billing.catalog_proposals_v1` and `billing.catalog_proposal_decisions_v1` in
+one transaction; a repeated provision does not overwrite existing tables. Add
+`catalog_proposals=True` to the standalone factory. Grant the dedicated runtime
+SELECT on Billing tables and INSERT only on these two proposal tables, not
+UPDATE, DELETE or TRUNCATE. Existing applications, schemas and routes retain
+their behavior when the option is off. Both `billing.read` and `billing.manage`
+and their license features are required. A different manager must decide
+the request. A proposal identifier is deterministic for the exact versioned
+review; replay is read-only rather than a second submission. Source references
+are historical snapshots rather than foreign keys that could change the
+existing catalog's deletion/retirement behavior.
+
+Choose **Load catalog proposals**, select a source, enter all five fields, and
+review the exact terms. Edit or cancel before **Submit internal proposal**.
+The independent reviewer signs in separately, reloads, checks the saved proposal
+and confirms approval or rejection. If a reply is unavailable, check the
+exact proposal receipt before trying another action. Keep the reference for
+read-only lookup in a fresh session. The list shows the latest 50 tenant
+proposals; an older receipt is available by reference. No meter is required for
+these read or proposal operations. The checked API paths under the tenant
+prefix are `catalog-proposals`, `catalog-proposals/preview` and
+`catalog-proposals/receipt`. See
+[isolated acceptance](../../docs/product-independence/ISOLATED_OPERATIONS.md#billing-private-catalog-proposal-rehearsal).

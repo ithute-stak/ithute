@@ -343,6 +343,15 @@ class _ProductSessionState extends State<ProductSessionView> {
           });
           return;
         }
+        if (action == 'account/redeem' && const {400, 429}.contains(response.statusCode)) {
+          setState(() {
+            busy = false;
+            error = response.statusCode == 400
+                ? 'Account request rejected. Check the code or request a new one.'
+                : 'Account service is busy. Request a new code if needed.';
+          });
+          return;
+        }
         if (action == 'account/redeem' && response.statusCode == 204) {
           setState(() {
             busy = false;
@@ -419,10 +428,13 @@ class _ProductSessionState extends State<ProductSessionView> {
       if (mounted && generation == attempt) {
         setState(() {
           busy = false;
+          if (action == 'account/redeem') {
+            notice = 'Password result unconfirmed. Sign in with the new password before requesting another code. Do not resubmit the same code.';
+            return;
+          }
           error = switch (action) {
             null => 'Unable to verify this session.',
             'logout' => 'Local session cleared. Server sign-out could not be confirmed.',
-            'account/redeem' => 'Unable to save the password. Check the code or request a new one.',
             'methods' => 'Product sign-in is unavailable.',
             _ => 'Sign-in failed.',
           };
@@ -459,7 +471,8 @@ class _ProductSessionState extends State<ProductSessionView> {
                   ),
                   const SizedBox(height: 20),
                   if (account != null) Text(account!),
-                  if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+                  if (notice != null) Semantics(container: true, liveRegion: true,
+                    label: notice!, excludeSemantics: true, child: Text(notice!)),
                   if (purpose != null && !busy) ...[
                     Text(purpose == 'register' ? 'Accept invitation' : 'Reset password'),
                     TextField(controller: tenant, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Tenant ID')),

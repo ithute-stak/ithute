@@ -7,7 +7,7 @@ from time import time
 
 from fastapi import HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy import (
     Column,
     Integer,
@@ -215,6 +215,13 @@ class Lifecycle:
             except (ValueError, TypeError, RecursionError, IntegrityError):
                 raise HTTPException(
                     400, "Account request rejected", headers=headers
+                ) from None
+            except SQLAlchemyError:
+                # Storage failures can leave the client uncertain about the
+                # outcome. Do not expose driver diagnostics or imply that
+                # retrying an account code is safe.
+                raise HTTPException(
+                    503, "Account result unavailable", headers=headers
                 ) from None
             finally:
                 capacity.release()

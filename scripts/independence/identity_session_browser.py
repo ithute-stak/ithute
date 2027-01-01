@@ -23,7 +23,7 @@ from ithute_shared.security import ProductSecurity, initialize as controls
 from ithute_shared.security.storage import events
 
 from .browser_controls import (
-    activate, enter_field, reply, run_local, sign_in, sign_out,
+    activate, enter_field, reply, require_visible_review, run_local, sign_in, sign_out,
     track_compiled_fonts, verify_compiled_fonts,
 )
 from .measure_tenant_sessions import _loopback
@@ -34,7 +34,7 @@ ROOT = "/api/v1/" + PRODUCT
 BUILD = Path(__file__).resolve().parents[2] / "products/identity/frontend/build/web"
 
 
-def run(browser=True):
+def run(browser=True, lost_redemption_reply=False):
     if not __debug__:
         raise RuntimeError("Assertions required")
     with disposable() as (fresh, pg), ExitStack() as stack:
@@ -92,6 +92,8 @@ def run(browser=True):
             prefix + path for path in ("sessions", "session-status", "sign-out-others")
         )
         saves = []
+        redemptions = []
+        redeem_path = ROOT + "/auth/account/redeem"
         lifecycle = Lifecycle(login)
         app = create_app(verify=login, lifecycle=lifecycle)
 
@@ -102,6 +104,11 @@ def run(browser=True):
                 saves.append(result.status_code)
                 if result.status_code == 200:
                     return JSONResponse({"detail": "Synthetic reply unavailable"}, 503)
+            if request.method == "POST" and request.url.path == redeem_path and result.status_code == 204:
+                redemptions.append(204)
+                if lost_redemption_reply:
+                    return JSONResponse({"detail": "Synthetic redemption response unavailable"}, 503,
+                                        headers={"Cache-Control": "no-store"})
             return result
 
         if browser:
@@ -152,7 +159,6 @@ def run(browser=True):
                 ).all() == [(tenant, subject, requested["selected"][0])]
 
         auth_path = ROOT + "/auth"
-        redeem_path = auth_path + "/account/redeem"
 
         def unauthenticated():
             return stack.enter_context(
@@ -341,9 +347,15 @@ def run(browser=True):
                     enter_field(page, editors[index], value, obscured=index > 0)
                 with reply(page, origin, redeem_path, "POST") as result:
                     save.click()
-                assert result.value.status == 204
+                assert result.value.status == (503 if lost_redemption_reply else 204)
                 assert result.value.request.post_data_json == body
                 button("Sign in to this product").wait_for()
+                if lost_redemption_reply:
+                    require_visible_review(page, button("Sign in to this product"), (
+                        "Password result unconfirmed. Sign in with the new password before requesting another code. Do not resubmit the same code.",
+                    ))
+                    assert not button("Save password").count()
+
 
             cycle(
                 claim,
@@ -355,7 +367,8 @@ def run(browser=True):
 
         if browser:
             run_local(
-                ROOT, (origin,), exercise, [200, 503, 200, 204, 200, 200, 204, 200, 200]
+                ROOT, (origin,), exercise, [200, 503, 200, 503 if lost_redemption_reply else 204,
+                    200, 200, 503 if lost_redemption_reply else 204, 200, 200]
             )
         else:
             with Client(
@@ -378,7 +391,9 @@ def run(browser=True):
             assert login.resolve(token) is None
 
             def claim(body):
-                assert unauthenticated().post(redeem_path, json=body).status_code == 204
+                assert unauthenticated().post(redeem_path, json=body).status_code == (
+                    503 if lost_redemption_reply else 204
+                )
 
             def signin(name, secret):
                 result = unauthenticated().post(
@@ -392,16 +407,20 @@ def run(browser=True):
                 assert client(active).post(auth_path + "/logout").status_code == 200
 
             cycle(claim, signin, logout)
+        assert redemptions == [204, 204]
         for token in (linux, other):
             login.logout(token)
         assert before == snapshot(source)
     print(
         "Identity selective revocation, lost-reply check, invitation and recovery passed;",
         "compiled Chromium" if browser else "local HTTP",
+        "committed redemption replies unavailable" if lost_redemption_reply else "normal redemption replies",
     )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--http-only", action="store_true")
-    run(browser=not parser.parse_args().http_only)
+    parser.add_argument("--lost-redemption-reply", action="store_true")
+    args = parser.parse_args()
+    run(browser=not args.http_only, lost_redemption_reply=args.lost_redemption_reply)

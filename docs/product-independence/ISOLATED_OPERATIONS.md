@@ -1068,3 +1068,76 @@ a substitute for the pending native PostgreSQL, widget and compiled CI gates.
 ### Hardware reviewed registration receipt after an unavailable response
 
 Run the source-free Hardware API/widget suites and offline compiled browser build, then `python -m unittest scripts.independence.test_hardware_registration_delta` and `python -m scripts.independence.hardware_registration_browser`. The latter uses only the repository's disposable cluster helper. Its optional `--http-only` mode is diagnostic and cannot satisfy compiled-browser acceptance. The runtime role has product schema SELECT, equipment/audit INSERT and the account lock's column UPDATE, no historical equipment/audit changes or source/auth database connectivity. The synthetic source contains existing active and retired inventory; full source and restore contents must match before confirmation. A targeted constraint rejects only a newly proposed registration event so rollback is tested after insert, without excluding valid original history. Check exact preview/name/source/asset/tag, deliberate keyboard/mouse confirmation, one committed registration with a synthetic 503, a matching read-only receipt after directory outage, later sign-in with no cache of the old preview, exact tenant/actor/audit checks and no other changed tables. Two independent concurrent foreign sessions must obtain one matching receipt and one insert/audit, not two. Legacy registrations are not retroactively attributed to a reviewed receipt. Stop on any inconsistent receipt. No real device, telemetry, source mapping, production data or provider acceptance is claimed; the evidence remains pending until the exact gate passes.
+
+### Billing private catalog proposal rehearsal
+
+Use a disposable PostgreSQL cluster created by the existing `disposable()`
+helper. Do not connect to a production store. The factory's optional
+`catalog_proposals=True` requires explicit one-time provision after the base
+schema, never initialization at startup. Give the fixture runtime SELECT on
+Billing and INSERT only on the two proposal tables. The fixture revokes access
+to the original store and independent login store. Synthetic earlier tenant
+and foreign history, trial subscriptions, draft invoices, usage and unverified
+payment events are reconciled before and after restore. No real payment or
+communication occurs.
+
+Run `python -m scripts.independence.billing_catalog_acceptance --http-only`
+with the existing Billing/shared/security/PG development dependencies; it
+checks no-security and security modes, scoped licensing and roles, exact
+receipt, concurrent replay and opposed decisions, changed source terms,
+rollback of a late decision constraint, repeat recovery and unchanged financial
+tables. The two browser actors must differ. Build the standalone Billing web
+app with `flutter build web --release --no-pub --no-web-resources-cdn`, then run
+`python -m scripts.independence.billing_catalog_acceptance`. Chromium is routed
+only to the loopback app and uses bundled licensed fonts. Require the exact
+visible amount and allowances in review, explicit submission, independent
+approval, one committed unavailable reply for each, read-only exact receipts
+(including fresh sign-in), whole table reconciliation and sign-out. No live
+catalog publication or financial execution.
+
+The strict local delta oracle runs with
+`python -m unittest scripts.independence.test_billing_catalog_delta`.
+Both standalone native and Chrome widget suites and the full architecture
+workflow are required before claiming acceptance. Human/commercial authority,
+public offering approval and independent historic source mapping remain open.
+
+## Identity restored outstanding invitation and recovery receipts
+
+Use only the repository disposable cluster generator. The new
+`python -m scripts.independence.identity_lifecycle_restore` rehearsal issues
+synthetic invitation and recovery codes through the existing trusted local
+issuer before a PostgreSQL archive. It never creates an anonymous issuance
+route or touches an external issuer. Restore the complete login schema into
+another disposable database and run Identity with separate restricted runtime
+credentials: no database/schema creation, source access, existing membership
+change, event mutation or ticket issuance; limited credential-state updates,
+session/device lifecycle, and append-only audit insertion. The application
+still owns tenant and permission enforcement; this is not a database RLS or
+independent historical issuer attestation.
+
+Run security disabled and enabled, including an enrolled synthetic factor,
+old sessions, separate-tenant pending codes and decisions, and one expired
+code. Both actual restored ticket claims must reject the wrong scope, roll
+back all tables on an injected late target failure, then have exactly one
+winner in two concurrent claim requests. Compare every restored table against
+the ticket-bound expected delta using `identity_lifecycle_delta`; preserve
+account identifiers/permissions, unrelated tenants and prior audit events,
+revoke only selected sessions/devices, and preserve the factor with replay
+rejection. Sign in explicitly, never automatically from a redemption; no
+secret or fixture credential is recorded in logs. The fixture does not prove
+an old backup containing a previously consumed real code is safe to restart.
+Independent current ticket and grant provenance is still required before a
+real recovery.
+
+Run `python -m scripts.independence.test_identity_lifecycle_delta` for the
+pure exact row reconciliation oracle and its negative cases. In addition to
+the existing compiled Chromium lifecycle check, use
+`python -m scripts.independence.identity_session_browser --lost-redemption-reply`
+against the actual standalone Identity build. The loopback proxy masks each of
+two committed successful redemption replies with a synthetic 503; the UI
+must visibly announce an unconfirmed result and guide the operator to a fresh
+sign-in, not claim a failed save or retry. Existing exact request, replay,
+foreign tenant, account grant, restored audit and sign-out checks remain.
+A transient database failure returns private 503 with no diagnostic or secret
+and no automatic retry. The native/Chrome shared and Identity suites and actual
+compiled/browser/restore tests remain the acceptance gate.

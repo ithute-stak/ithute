@@ -1323,3 +1323,36 @@ changing any scores. The 224-cell matrix and threshold are unchanged.
 ### Developer registration standalone analyzer correction (1 January 2027)
 
 Exact `2bfdd6650073e045aabfa0e3ce9d6c8520a79c37`, [Product architecture 53053643476](https://github.com/ithute-stak/ithute/actions/runs/53053643476), completed 15/16 workflows and 19/20 architecture jobs. Boundary, backend, persistence, shared and compiled frontend jobs succeeded. The actual compiled frontend [164281712552](https://github.com/ithute-stak/ithute/actions/runs/53053643476/job/164281712552) confirmed Hardware's exact visible reviewed registration and stored receipt and Developer's exact visible staged client receipt, fresh session, restored append-only history and isolated races after the prior rollback fixture fix. Hardware standalone [164282384149](https://github.com/ithute-stak/ithute/actions/runs/53053643476/job/164282384149) passed 47 native and 47 Chrome widgets, 20 installed service tests, analyze and build. Business Documents standalone and its compiled browser regression passed. However Developer standalone [164282384103](https://github.com/ithute-stak/ithute/actions/runs/53053643476/job/164282384103) failed analysis at `test/staged_client_test.dart:16:5` with `equal_keys_in_const_map` after 15 installed backend cases passed; the subsequent native/Chrome/build cases did not execute. The corrective test uses one immutable identity binding and separate approved/requested scope lists, preserving every widget assertion and all application code. No score changes: rerun all required workflows/jobs and review the full acceptance evidence before closing criteria 6 or 8. No production, release, deployment, credentials, payments or real communications.
+
+- Billing internal catalog proposal acceptance prepared: separate opt-in
+  versioned tenant-private proposal and independent decision records; receipt
+  recovery across fresh session; no public catalog, subscription, usage or
+  financial mutation. Exact restored PostgreSQL, both authentication modes,
+  concurrent replay/decision, stale source, injected rollback, browser and
+  all previous checks are required on the eventual published revision. No
+  additional readiness points assigned from local source or syntax checks.
+
+- Identity uncertain-redemption acceptance prepared: retain the original
+  normal invitation/recovery browser; add two committed unavailable replies,
+  explicit visible unconfirmed guidance, deliberate fresh sign-in, private
+  storage-error response and no replay. The restricted source/restore exercise
+  retains original pre-issued synthetic tickets, isolates runtime from source,
+  tests both security modes, late rollback, scope/expiry, concurrent single
+  redemption, exact account/session/device/request/audit delta, enrolled
+  factor replay and sign-out. Actual hosted PostgreSQL and compiled Flutter
+  evidence required; no points assigned from local syntax and pure oracle.
+
+### Exact 1736972 terminal acceptance review — Hardware and Developer
+
+[Product architecture run 53057987699](https://github.com/ithute-stak/ithute/actions/runs/53057987699) for exact draft 1736972c9a9b93b7d31e58c3d51e44a7a0cd0a3d completed 16/16 workflows and 20/20 architecture jobs, checked 1 January 2027 02:16 Maseru. [Persistence 164296580376](https://github.com/ithute-stak/ithute/actions/runs/53057987699/job/164296580376) succeeded including all restored workloads, restricted offline comparisons, all fourteen Identity link/withdrawal rehearsals and disposable wheel sign-ins.
+
+[Frontend 164295777209](https://github.com/ithute-stak/ithute/actions/runs/53057987699/job/164295777209) completed the real compiled Chromium steps. Hardware exact visible review “Reviewed station · LAB-NEW” and fresh-session “Stored registration for LAB-NEW.” appeared with all four local Roboto faces and no external font host. Developer exact visible “Check disabled client details”, “Name · Synthetic stage”, “fixture.stage · email · mail.read” and “Staged client receipt: fixture.stage · email · mail.read” appeared together across review and fresh receipt. Both completed the actual synthetic unavailable-response and restricted PostgreSQL append-only restoration and actor/tenant isolation checks, including prior rows, replay/concurrent single commit and late rollback tests. Business Documents explicitly confirmed DOM and accessibility tree “2 × Parcel” and not “1 × Parcel”, exact reviewed delivery after one committed unavailable reply and restore; Identity and Operations later browser steps also passed.
+
+[Hardware standalone 164296580574](https://github.com/ithute-stak/ithute/actions/runs/53057987699/job/164296580574): analyzer clean, 20 installed backend cases (zero skipped), 47 native and 47 Chrome widgets, compiled web build and first-party offline closure. [Developer standalone 164296580652](https://github.com/ithute-stak/ithute/actions/runs/53057987699/job/164296580652): analyzer clean after the duplicate const map correction, 15 installed backend cases (zero skipped), 23 native and 23 Chrome widgets, compiled web build and offline closure. Business Documents standalone also passed (15 installed backend, 37 native, 37 Chrome, analyze/build).
+
+- Hardware criterion 6 **7 → 8**: substantial standalone registration editor with reviewed corrected input, accessible visible description, explicit save and fresh receipt recovery; criterion 8 **7 → 8**: existing product-owned equipment/telemetry/maintenance plus actual standalone inventory creation, exact restricted restored history, operator and tenant isolation, conflict/replay and rollback, without external device effects.
+- Developer criterion 6 **7 → 8**: substantial standalone disabled client staging editor with separately reviewed intent and approved binding, accessible visible reviewed name and scopes, exact fresh receipt; criterion 8 **7 → 8**: existing access approval/revocation plus actual scoped disabled client inventory workflow, conflict/replay/rollback and restored local product-owned history, without issuing client credentials or executing a provider operation.
+- **Hardware 123 → 125/160; Developer 123 → 125/160.** Exactly four of 224 matrix cells change; other 220 unchanged. This is local workflow evidence, not physical inventory acceptance, credential issuance, independent historical source mapping, human accessibility or live operator/provider acceptance. All 14 remain below 152 and 159.
+- Backend host regression 1,168 passed with three warnings plus seven additional tests. Shared backend ran 68 and shared frontend ran 50 native and 8 Chrome cases. Across all 14 source-free installed backend suites, one identical repeat counted: 413 cases, 309 passed, 104 explicit service-dependent skips (Accounting 71; iMail 33). Accounting's separate disposable PostgreSQL suite ran all 121. These build/test counts do not independently award points. Existing Node.js action deprecation, Starlette/httpx and punycode warnings remain visible in the exact logs.
+
+The two new Billing and Identity candidate acceptance packages are integrated as one reviewable batch; their own points stay unchanged pending exact hosted results. Keep the 152 and 159 gates unchanged.

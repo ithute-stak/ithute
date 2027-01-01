@@ -470,6 +470,13 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m scripts.independence.test_identity_recovery
 
+      - name: Verify restricted restored Identity account lifecycle and exact rollback reconciliation
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_identity_lifecycle_delta
+          python -m scripts.independence.identity_lifecycle_restore
+
       - name: Rehearse reviewed inactive owner mappings for all products
         timeout-minutes: 8
         run: |
@@ -637,6 +644,14 @@ jobs:
           )
           python -m scripts.independence.billing_browser
 
+      - name: Verify Billing tenant catalog proposals, independent decisions and restored receipts
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_billing_catalog_delta
+          python -m scripts.independence.billing_catalog_acceptance --http-only
+          python -m scripts.independence.billing_catalog_acceptance
+
       - name: Verify Customer Operations conflicting approvals in isolated Chromium
         timeout-minutes: 6
         env:
@@ -749,6 +764,7 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.identity_session_browser
+          python -m scripts.independence.identity_session_browser --lost-redemption-reply
 
 
       - name: Verify Operations threshold comparison after an unavailable reply in isolated Chromium

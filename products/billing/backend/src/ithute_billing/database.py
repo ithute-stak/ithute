@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from sqlalchemy import (
     CheckConstraint,
+    ForeignKeyConstraint,
     Column,
     DateTime,
     Integer,
@@ -13,7 +14,7 @@ from sqlalchemy import (
     select,
     create_engine,
 )
-from sqlalchemy.dialects.postgresql import UUID as PgUUID, insert
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID, insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from sqlalchemy.engine import make_url
@@ -159,3 +160,72 @@ def append_draft(db, tenant, revision, actor, plan_id, terms, review):
         )
         .returning(draft_history.c.revision)
     ).scalar_one_or_none()
+
+
+# Explicit tenant-private catalog proposal storage.
+catalog_metadata = MetaData(schema="billing")
+proposals = Table(
+    "catalog_proposals_v1", catalog_metadata,
+    Column("tenant_id", PgUUID, primary_key=True),
+    Column("proposal_id", PgUUID, primary_key=True),
+    Column("snapshot", JSONB, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+decisions = Table(
+    "catalog_proposal_decisions_v1", catalog_metadata,
+    Column("tenant_id", PgUUID, primary_key=True),
+    Column("proposal_id", PgUUID, primary_key=True),
+    Column("reviewer", String, nullable=False),
+    Column("outcome", String(8), nullable=False),
+    Column("review", String(64), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    ForeignKeyConstraint(["tenant_id", "proposal_id"],
+                         ["billing.catalog_proposals_v1.tenant_id",
+                          "billing.catalog_proposals_v1.proposal_id"]),
+    CheckConstraint("outcome IN ('approved', 'rejected')", name="catalog_proposal_outcome"),
+)
+
+
+def provision_catalog_proposals(engine):
+    """Explicit optional one-time addition; never called at server startup."""
+    with engine.begin() as db:
+        if db.dialect.name != "postgresql":
+            raise ValueError("Dedicated PostgreSQL store required")
+        db.execute(select(BillingPlan.id).limit(0))
+        catalog_metadata.create_all(db, checkfirst=False)
+
+
+def catalog_scope(table, tenant, proposal_id):
+    return (table.c.tenant_id == tenant, table.c.proposal_id == proposal_id)
+
+
+def catalog_proposal(db, tenant, proposal_id):
+    return db.execute(select(proposals).where(*catalog_scope(proposals, tenant, proposal_id))).first()
+
+
+def catalog_decision(db, tenant, proposal_id):
+    return db.execute(select(decisions).where(*catalog_scope(decisions, tenant, proposal_id))).first()
+
+
+def recent_catalog_proposals(db, tenant):
+    return db.execute(select(proposals).where(proposals.c.tenant_id == tenant)
+        .order_by(proposals.c.created_at.desc(), proposals.c.proposal_id.desc()).limit(50)).all()
+
+
+def catalog_decisions_for(db, tenant, ids):
+    if not ids:
+        return {}
+    return {row.proposal_id: row for row in db.execute(select(decisions).where(
+        decisions.c.tenant_id == tenant, decisions.c.proposal_id.in_(ids)))}
+
+
+def append_catalog_proposal(db, tenant, ident, checked):
+    db.execute(insert(proposals).values(tenant_id=tenant, proposal_id=ident,
+        snapshot=checked).on_conflict_do_nothing(
+            index_elements=[proposals.c.tenant_id, proposals.c.proposal_id]))
+
+
+def append_catalog_decision(db, tenant, ident, actor, outcome, review):
+    db.execute(insert(decisions).values(tenant_id=tenant, proposal_id=ident,
+        reviewer=actor, outcome=outcome, review=review)
+        .on_conflict_do_nothing(index_elements=[decisions.c.tenant_id, decisions.c.proposal_id]))

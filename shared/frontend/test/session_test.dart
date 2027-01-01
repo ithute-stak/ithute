@@ -597,6 +597,56 @@ void main() {
     });
   }
 
+  for (final mode in ['register', 'recover']) {
+    for (final transportError in [false, true]) {
+      testWidgets('$mode uncertain password result never replays ($transportError)', (tester) async {
+        var claims = 0;
+        var methods = 0;
+        final client = MockClient((request) async {
+          if (request.url.path.endsWith('/methods')) {
+            methods++;
+            return http.Response('{"local":true,"lifecycle":true}', 200);
+          }
+          expect(request.url.path, '/api/v1/billing/auth/account/redeem');
+          expect(request.followRedirects, isFalse);
+          expect(jsonDecode(request.body), {
+            'tenant': 'a', 'purpose': mode, 'token': 'test-code',
+            'password': 'synthetic replacement',
+          });
+          claims++;
+          if (transportError) throw http.ClientException('synthetic offline');
+          return http.Response('{"detail":"Account result unavailable"}', 503);
+        });
+        addTearDown(client.close);
+        await tester.pumpWidget(view(client));
+        await tester.tap(find.text('Sign in to this product'));
+        await tester.pumpAndSettle();
+        final button = find.text(mode == 'register' ? 'Use invitation' : 'Use recovery code');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        for (final entry in ['a', 'test-code', 'synthetic replacement'].asMap().entries) {
+          await tester.enterText(find.byType(TextField).at(entry.key), entry.value);
+        }
+        await tester.ensureVisible(find.text('Save password'));
+        await tester.tap(find.text('Save password'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Password result unconfirmed.'), findsOneWidget);
+        expect(find.text('Password saved. Sign in to continue.'), findsNothing);
+        expect(find.text('Save password'), findsNothing);
+        expect(find.text('test-code'), findsNothing);
+        expect(find.text('synthetic replacement'), findsNothing);
+        expect(claims, 1);
+        await tester.tap(find.text('Sign in to this product'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sign in'), findsOneWidget);
+        expect(methods, 2);
+        expect(claims, 1);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   for (final product in ['operations', 'hardware']) {
     testWidgets('$product keyboard session clears a rejected review', (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 640));

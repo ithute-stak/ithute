@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.exc import OperationalError
 
 from ithute_shared.login import ProductLogin
 from ithute_shared.login.storage import metadata, deployment
@@ -107,3 +108,26 @@ class LifecycleTests(TestCase):
             self.assertEqual(replay.status_code, 400)
             self.assertNotIn(payload["token"], replay.text)
             self.assertEqual(replay.headers["cache-control"], "no-store")
+
+    def test_unavailable_storage_returns_private_uncertain_result(self):
+        app = FastAPI()
+        self.login.install(app, "billing")
+        self.service.install(app)
+        code = self.service.invite("one", "Fixture")
+        payload = dict(tenant="one", purpose="register", token=code, password=self.secret)
+        url = "/api/v1/billing/auth/account/redeem"
+        with TestClient(app) as client:
+            with patch.object(self.service, "redeem", side_effect=OperationalError(
+                "private", (), Exception("synthetic storage unavailable")
+            )):
+                reply = client.post(url, json=payload)
+            self.assertEqual(reply.status_code, 503)
+            self.assertEqual(reply.headers["cache-control"], "no-store")
+            self.assertEqual(reply.json(), {"detail": "Account result unavailable"})
+            self.assertNotIn(code, reply.text)
+            self.assertNotIn(self.secret, reply.text)
+            self.assertNotIn("private", reply.text)
+            # The failed fixture operation did not consume the code; only an
+            # explicitly chosen subsequent request can complete registration.
+            self.assertEqual(client.post(url, json=payload).status_code, 204)
+            self.assertEqual(client.post(url, json=payload).status_code, 400)
