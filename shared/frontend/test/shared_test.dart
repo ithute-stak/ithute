@@ -109,4 +109,51 @@ void main() {
     await tester.tap(find.text('Retry'));
     expect(calls, 1);
   });
+
+  testWidgets('status lookup preserves default and opt-in field labels', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      var separate = false;
+      var calls = 0;
+      Future<void> show() => tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: StatusLookup(
+          key: ValueKey(separate),
+          label: 'Reference',
+          button: 'Find',
+          individualResultLabels: separate,
+          search: (value) async {
+            calls++;
+            if (value == 'missing') return [];
+            expect(value, 'fixture');
+            return ['Exact name', 'ID · fixture'];
+          },
+        )),
+      ));
+      Future<void> lookup(String value) async {
+        await tester.enterText(find.byType(TextField), value);
+        await tester.tap(find.text('Find'));
+        await tester.pumpAndSettle();
+      }
+      await show();
+      await lookup('fixture');
+      expect(find.text('Exact name\nID · fixture'), findsOneWidget);
+      expect(calls, 1);
+      separate = true;
+      await show();
+      await lookup('fixture');
+      expect(find.text('Exact name'), findsOneWidget);
+      expect(find.text('ID · fixture'), findsOneWidget);
+      expect(find.bySemanticsLabel('Exact name'), findsOneWidget);
+      expect(find.bySemanticsLabel('ID · fixture'), findsOneWidget);
+      expect(calls, 2);
+      await lookup('missing');
+      expect(find.text('No matching record in this organisation.'), findsOneWidget);
+      expect(find.bySemanticsLabel('No matching record in this organisation.'), findsOneWidget);
+      expect(find.text('Exact name'), findsNothing);
+      expect(calls, 3);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
 }

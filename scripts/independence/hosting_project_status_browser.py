@@ -302,6 +302,19 @@ def exercise(*, secured, browser):
                         with reply(page, local_origin, base + "/projects", "GET") as listing:
                             button("Find local project").click()
                         assert listing.value.status == 200
+                        # Check the actual response before attributing a missing
+                        # visible label to rendering; no synthetic DOM changes.
+                        rows = listing.value.json()["items"]
+                        matching = [row for row in rows if row["slug"] == "fixture-project"]
+                        assert len(matching) == 1, "Unexpected exact synthetic project slug count"
+                        row = matching[0]
+                        actual = {key: row[key] for key in
+                                  ("id", "name", "slug", "status", "storage_mb", "node_id", "domain_id")}
+                        assert actual == {"id": main_id, "name": "Fixture project",
+                                          "slug": "fixture-project", "status": "configured",
+                                          "storage_mb": 512, "node_id": str(node),
+                                          "domain_id": str(domain)}, "Unexpected synthetic listed project metadata"
+                        print("Actual exact synthetic local project lookup values verified", flush=True)
                         require_visible_review(page, button("Find local project"),
                             ["Fixture project · configured", f"Project ID · {main_id}",
                              "Slug · fixture-project · 512 MB reserved"])

@@ -269,6 +269,7 @@ class _ProjectStatusPanelState extends State<ProjectStatusPanel> {
 Widget projectLookupPanel(ProductRead read) => StatusLookup(
   label: 'Project name, slug or ID',
   button: 'Find local project',
+  individualResultLabels: true,
   search: (query) async {
     final result = await read(['projects'], {});
     final items = (result['items'] as List).cast<Map<String, dynamic>>();

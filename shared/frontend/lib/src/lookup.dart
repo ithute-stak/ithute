@@ -7,10 +7,14 @@ class StatusLookup extends StatefulWidget {
     required this.label,
     required this.button,
     required this.search,
+    this.individualResultLabels = false,
   });
   final String label;
   final String button;
   final Future<List<String>> Function(String query) search;
+  /// Opt in when individual result fields are meaningful accessible labels.
+  /// Existing callers retain their combined live-region presentation.
+  final bool individualResultLabels;
 
   @override
   State<StatusLookup> createState() => _StatusLookupState();
@@ -68,9 +72,24 @@ class _StatusLookupState extends State<StatusLookup> {
           if (result.isNotEmpty)
             Semantics(
               liveRegion: true,
+              container: widget.individualResultLabels,
+              explicitChildNodes: widget.individualResultLabels,
               child: Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text(result.join('\n')),
+                child: widget.individualResultLabels
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final line in result)
+                            Semantics(
+                              container: true,
+                              excludeSemantics: true,
+                              label: line,
+                              child: Text(line),
+                            ),
+                        ],
+                      )
+                    : Text(result.join('\n')),
               ),
             ),
         ],

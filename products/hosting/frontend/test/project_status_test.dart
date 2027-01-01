@@ -190,11 +190,27 @@ void main() {
     )));
     await tester.enterText(find.byType(TextField).first, 'fixture-project');
     await press(tester, 'Find local project');
-    expect(find.text('Fixture project · configured\nProject ID · $id\n'
-        'Slug · fixture-project · 512 MB reserved\n'
-        'Placement unassigned. Independent review required.\n'
-        'Local metadata only. No workload status test was run.'), findsOneWidget);
-    expect(find.textContaining('fixture-hidden'), findsNothing);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpAndSettle();
+      for (final label in [
+        'Fixture project · configured',
+        'Project ID · $id',
+        'Slug · fixture-project · 512 MB reserved',
+        'Placement unassigned. Independent review required.',
+        'Local metadata only. No workload status test was run.',
+      ]) {
+        final displayed = find.text(label);
+        expect(displayed, findsOneWidget, reason: label);
+        await tester.ensureVisible(displayed);
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+      }
+      expect(find.textContaining('fixture-hidden'), findsNothing);
+      expect(find.bySemanticsLabel('fixture-hidden'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
   });
   testWidgets('exact slug resolves one scoped project before review', (tester) async {
     var reads = 0;
