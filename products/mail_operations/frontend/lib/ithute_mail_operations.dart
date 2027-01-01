@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'src/queue_review.dart';
 
 import 'src/queue_request.dart';
+import 'src/mailbox_desired_state.dart';
 
 class MailOperationsApp extends StatelessWidget {
   const MailOperationsApp({super.key});
@@ -22,6 +23,8 @@ class MailOperationsApp extends StatelessWidget {
       additionalEditors: [
         ProductEditor('queue', requestPanel,
           path: ['reviews', 'request'], permission: 'mail.queue.review'),
+        ProductEditor('mailboxes', mailboxDesiredStatePanel,
+          path: ['desired-state'], permission: 'mail.manage'),
       ],
       overview: ProductOverview('Mailboxes', 'mailboxes', {
         'address': 'Address',

@@ -274,6 +274,14 @@ jobs:
           python -m pip install "./shared/backend[security]"
           python -m unittest scripts.independence.test_mailbox_state_delta scripts.independence.test_workload_archive
           python -m scripts.independence.mailbox_state_restore
+      - name: Verify restored Mail Operations reviewed mailbox state and exact historical receipt in Chromium
+        if: matrix.product == 'mail_operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python -m scripts.independence.mailbox_state_restore --review-browser
       - name: Measure restored independent Identity registration and recovery workloads
         if: matrix.product == 'identity'
         timeout-minutes: 15

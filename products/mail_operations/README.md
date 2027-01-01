@@ -73,3 +73,25 @@ one new pending revision and one audit. Two concurrent quota increases on separa
 both tenants; verify source unchanged and revoke fresh sessions at completion.
 A recovered desired state or routing preview is not proof of real mailbox
 provisioning, credential migration, routing, delivery or historical ownership.
+
+### Reviewed local mailbox state (no transport)
+
+An operator with scoped `mail.manage` and the existing product entitlement
+can look up one exact mailbox address in the standalone app, review its
+current state and revision, then explicitly confirm only the local
+active/suspended desired-state change. The review is not a dispatch command.
+No message, DNS change, synchronization, or credential action is sent. Old
+mailbox lifecycle endpoints remain compatible.
+
+The preview returns a new UUID4 review reference. Confirmation accepts the
+exact mailbox ID, review reference, expected revision and target state; one
+transaction changes mailbox metadata, increments pending sync and records
+an immutable versioned audit receipt. Missing/mismatched history, archived
+mailboxes, stale revisions and conflicting requests fail closed. Restoration
+requires the existing verified, mail-enabled domain contract. After a lost
+or malformed reply, use the read-only receipt check (or retain mailbox ID
+and review reference for a fresh session); a historical receipt reflects
+the original committed revision even if the mailbox subsequently changes.
+Never use a second local change to discover whether the first succeeded.
+These endpoints do not establish historical production authority or prove
+delivery, actual provider sync or live mailbox availability.

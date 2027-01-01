@@ -1777,3 +1777,27 @@ abandoned SSO callback. Run the new bounded disposable standalone gates with
 the existing full regression suite. Verify exact hosted results before any
 further award. Native Business Documents review/accounting engine assertions
 do not substitute for standalone browser workflows or external acceptance.
+
+### Reviewed Mail Operations local mailbox lifecycle (candidate; unscored)
+
+The standalone operator can now explicitly confirm a versioned active/suspended
+local mailbox desired-state review and recover the exact historical receipt
+without repeating the write. Reuses the existing tenant lock, audited
+pending sync and domain checks; does not dispatch anything. Preserve all
+earlier queue and mailbox tests. The next review concerns C8 (partial
+business workflow → substantial product-owned workflow) only once actual
+compiled Chromium, restored PostgreSQL, strict reconciliation, negative
+cases, replay/race, Security modes and all mandatory workflows are verified.
+See [reproducible acceptance](ISOLATED_OPERATIONS.md#review-local-mailbox-desired-state-and-recover-the-exact-saved-reference).
+No points awarded by implementation, mocks or local syntax tests. Real
+transport/provider operation and approved historical authority still unverified.
+
+### Exact 9bfe685 complete disposable Business Documents, Identity and Security recovery
+
+At [9bfe685](https://github.com/ithute-stak/ithute/commit/9bfe6850b9951f2217df342f0ac37e82392cb44f) all sixteen pull-request workflows and all twenty [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53154820849) passed. Checkout 2f438dcb9461c2d0ed1e3a8a1a5533ddec5e8276 includes the exact draft as its second parent and has identical tree f8a15b1d49a5860b9ad021f5936b4fe6453ce14c. Compiled frontend 164601957132 and Business Documents standalone 164602837683 passed.
+
+- Business Documents C12 8→9 (126→127): [standalone 164602837683](https://github.com/ithute-stak/ithute/actions/runs/53154820849/job/164602837683) passed. Both optional Security modes: all seven encrypted service tables and separate restricted authentication restored, 5/9 fresh actors and 38 reconciled Security events. Source and independent expected inventory unchanged, incomplete archive rejected, two provider-outage checks, rollback after a failed first save, two simultaneous same-request saves, one committed lost reply, two exact deliveries and two prior historical receipts per mode. No extra replay writes or external actions.
+- Identity C12 8→9 (126→127): [standalone 164602837682](https://github.com/ithute-stak/ithute/actions/runs/53154820849/job/164602837682) passed. Both optional Security modes: all 6/11 modeled authority tables including organisation registry, prior local accounts and Security history when enabled; two active and one paused synthetic tenant; prior sessions and devices retired, abandoned SSO callback denied before exchange, incomplete registry rejected, source untouched. Restricted fresh login and exact scope/history checked. This complements the earlier verified complete local registration/recovery restore workload; no provider calls.
+- Security C12 8→9 (127→128): [standalone 164602837660](https://github.com/ithute-stak/ithute/actions/runs/53154820849/job/164602837660) passed. Both optional Security modes: all 5/10 modeled authority tables including organisation registry, prior local accounts and Security history when enabled; two active and one paused synthetic tenant; prior sessions and devices retired, abandoned SSO callback denied before exchange, incomplete registry rejected, source untouched. Restricted fresh login and exact scope/history checked. This complements the earlier verified complete local role request/decision restore workload; no provider calls.
+
+Full modeled data and authentication recovery, restricted restart, immutable history reconciliation and incomplete-store quarantine meet the existing C12 9 precedent. For Identity/Security this supplements the earlier scoped lifecycle/review recovery with the otherwise missing optional organisation/SSO registry and session/device retirement. There is no claim of real issuer availability, historical authority, independently approved mappings, production-volume recovery or operator acceptance. No other points changed: aggregate 1797/2240, 429 points short across individual 159 targets (+81 vs extension baseline); none at 152 or 159. Mail Operations review is the next unscored candidate.

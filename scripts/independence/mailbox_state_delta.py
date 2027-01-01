@@ -2,6 +2,7 @@
 import json
 from collections import Counter
 from datetime import datetime
+from uuid import UUID, uuid5
 
 MAILBOXES = ("mail_operations", "mailboxes")
 PENDING = ("mail_operations", "pending_sync")
@@ -16,7 +17,7 @@ def _rows(snapshot, table, key):
     return result
 
 
-def reconcile(before, after, *, mailbox_id, tenant_id, actor_id, action, changes):
+def reconcile(before, after, *, mailbox_id, tenant_id, actor_id, action, changes, request_id=None):
     """All service rows except expected metadata, revision and one audit are immutable.
 
     Inputs are in-memory synthetic snapshots. Never include row values in errors.
@@ -26,7 +27,7 @@ def reconcile(before, after, *, mailbox_id, tenant_id, actor_id, action, changes
     after = {k: v for k, v in after.items() if k[0] == "mail_operations"}
     if before.keys() != after.keys() or not {MAILBOXES, PENDING, AUDIT} <= before.keys():
         raise ValueError("Incomplete mailbox store")
-    if action not in {"mailbox.update", "mailbox.suspend", "mailbox.restore"}:
+    if request_id is None and action not in {"mailbox.update", "mailbox.suspend", "mailbox.restore"}:
         raise ValueError("Unsupported local mailbox update")
     permitted = {"display_name", "quota_bytes"} if action == "mailbox.update" else {"status"}
     if not changes or not set(changes) <= permitted:
@@ -55,6 +56,18 @@ def reconcile(before, after, *, mailbox_id, tenant_id, actor_id, action, changes
     revision = pending[mailbox_id]["revision"]
     if type(revision) is not int or revision < 1 or pending[mailbox_id]["status"] != previous_status:
         raise ValueError("Invalid prior desired-state revision")
+    if request_id is not None:
+        target = changes.get("status")
+        if (set(changes) != {"status"} or target not in {"active", "suspended"}
+                or target == previous_status or action != f"mailbox.desired-state.v1.{target}.{revision}"):
+            raise ValueError("Invalid reviewed transition")
+        try:
+            reference = UUID(request_id)
+            if reference.version != 4:
+                raise ValueError()
+            expected_audit = str(uuid5(UUID(mailbox_id), "mailbox-desired-state-v1:" + reference.hex))
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError("Invalid reviewed request identity") from None
     pending[mailbox_id] = dict(pending[mailbox_id], revision=revision+1,
                                status=expected["status"])
     if pending != got:
@@ -66,6 +79,8 @@ def reconcile(before, after, *, mailbox_id, tenant_id, actor_id, action, changes
     if (event.get("tenant_id"), event.get("actor"), event.get("action"), event.get("resource")) != (
         tenant_id, actor_id, action, mailbox_id) or not event.get("id") or not event.get("created_at"):
         raise ValueError("Unrelated mailbox audit")
+    if request_id is not None and event["id"] != expected_audit:
+        raise ValueError("Unexpected reviewed audit identity")
     if event["id"] in _rows(before, AUDIT, "id"):
         raise ValueError("Reused mailbox audit identity")
     for table in before.keys() - {MAILBOXES, PENDING, AUDIT}:

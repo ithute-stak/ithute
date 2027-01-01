@@ -1,16 +1,17 @@
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 from typing import Literal
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Query, Response
 from ithute_shared import ProductSession
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, UUID4
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from . import storage as m
-from .service import QueueSnapshot, serialize, mailbox
+from .service import QueueSnapshot, serialize, mailbox, sync
 from .authentication import recommended_records, normalize_selector
 from .queue import _queue_id
 from .review_history import checked_states, review_clock
+from .desired_state import MAX_REVISION, audit_id, audit_action, receipt
 
 
 class Create(BaseModel):
@@ -26,6 +27,13 @@ class Create(BaseModel):
 class Update(BaseModel):
     display_name: str | None = Field(None, max_length=150)
     quota_bytes: int | None = Field(None, ge=100 * 1024**2, le=10 * 1024**4)
+
+
+class DesiredState(BaseModel, extra="forbid"):
+    mailbox_id: UUID
+    request_id: UUID4
+    expected_revision: int = Field(strict=True, ge=1, le=MAX_REVISION)
+    status: Literal["active", "suspended"]
 
 
 class Review(BaseModel):
@@ -116,6 +124,86 @@ def install(app, access, service):
     @app.post(item + "/archive")
     def archive(mailbox_id: UUID, scope=manage):
         return flows.archive_mailbox(*scope, mailbox_id)
+
+    def pending_state(db, row):
+        pending = db.get(m.PendingSync, row.id)
+        if (
+            pending is None
+            or not 1 <= pending.revision <= MAX_REVISION
+            or pending.status != row.status.value
+            or row.status not in (m.MailboxStatus.active, m.MailboxStatus.suspended)
+        ):
+            raise HTTPException(409, "Review the current mailbox state")
+        return pending
+
+    def saved_change(db, tenant, actor, mailbox_id, request_id):
+        event = db.get(m.Audit, audit_id(mailbox_id, request_id))
+        if event is None:
+            return None
+        if (event.tenant_id, event.actor, event.resource) != (tenant, actor.id, str(mailbox_id)):
+            raise HTTPException(404, "Mailbox review unavailable")
+        try:
+            return receipt(event.action, mailbox_id=mailbox_id, tenant_id=tenant, request_id=request_id)
+        except ValueError:
+            raise HTTPException(409, "Mailbox review unavailable") from None
+
+    @app.get(prefix + "/mailboxes/desired-state/preview")
+    def preview_desired_state(address: str = Query(min_length=3, max_length=320), scope=manage):
+        # A fresh exact preview never writes, reserves or dispatches anything.
+        db, tenant, _ = scope
+        row = db.scalar(select(m.Mailbox).where(
+            m.Mailbox.tenant_id == tenant, m.Mailbox.address == address.strip().lower()
+        ))
+        if row is None:
+            raise HTTPException(404, "Unknown mailbox")
+        pending = pending_state(db, row)
+        return dict(mailbox_id=row.id, tenant_id=tenant, address=row.address,
+                    status=row.status.value, revision=pending.revision,
+                    request_id=uuid4(), sync="pending", dispatched=False)
+
+    @app.post(prefix + "/mailboxes/desired-state")
+    def review_desired_state(payload: DesiredState, scope=manage):
+        # The same tenant lock serializes old lifecycle endpoints and this
+        # reviewed update. An exact prior receipt is resolved before checking
+        # current state or optional domain availability; it is historical.
+        db, tenant, actor = scope
+        row = mailbox(db, tenant, payload.mailbox_id)
+        prior = saved_change(db, tenant, actor, row.id, payload.request_id)
+        if prior is not None:
+            if (prior["expected_revision"], prior["status"]) != (payload.expected_revision, payload.status):
+                raise HTTPException(409, "Conflicting mailbox review")
+            return prior
+        pending = pending_state(db, row)
+        if pending.revision != payload.expected_revision or row.status.value == payload.status:
+            raise HTTPException(409, "Mailbox state changed; review again")
+        if payload.status == "active":
+            try:
+                service.domain(db, tenant, row.domain_id)
+            except OSError:
+                raise HTTPException(503, "Domain verification unavailable",
+                                    headers={"Cache-Control": "private, no-store"}) from None
+        action = audit_action(payload.status, payload.expected_revision)
+        result = receipt(action, mailbox_id=row.id, tenant_id=tenant, request_id=payload.request_id)
+        row.status = m.MailboxStatus(payload.status)
+        try:
+            sync(db, row)
+            db.add(m.Audit(id=audit_id(row.id, payload.request_id), tenant_id=tenant,
+                           actor=actor.id, action=action, resource=str(row.id)))
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(503, "Mailbox change unconfirmed; check the saved review",
+                                headers={"Cache-Control": "private, no-store"}) from None
+        return result
+
+    @app.get(item + "/desired-state/receipt/{request_id}")
+    def desired_state_receipt(mailbox_id: UUID, request_id: UUID4, scope=manage):
+        db, tenant, actor = scope
+        mailbox(db, tenant, mailbox_id)
+        result = saved_change(db, tenant, actor, mailbox_id, request_id)
+        if result is None:
+            raise HTTPException(404, "Mailbox review unavailable")
+        return result
 
     @app.get(prefix + "/nodes/health")
     def health(scope=read):

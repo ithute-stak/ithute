@@ -1476,3 +1476,41 @@ exact factor and audit changes and final sign-out. The archived secret provider
 is never exported. No real provider, production data or account is involved.
 Only a new full hosted gate may support new C12 point review. The actual
 historical organisations and issuer attestations remain external evidence.
+
+### Review local mailbox desired state and recover the exact saved reference
+
+Unscored acceptance candidate. With only disposable PostgreSQL, local
+restricted account roles, installed product and shared Security test extras,
+run:
+
+```sh
+python -m unittest scripts.independence.test_mailbox_state_delta
+python -m scripts.independence.mailbox_state_restore
+```
+
+Both modes must reconcile all modeled service tables, exact prior scoped
+login and optional Security, restricted restore, one rejected partial archive,
+prior unrelated node/alias/group/queue rows, legacy quota race and two
+additional exact versioned local mailbox transitions per tenant. For each
+mode, a real database audit failure rolls back both status and revision;
+one committed synthetic 503 is resolved by a read, two concurrent identical
+requests produce exactly one audit, stale/conflicting and cross-tenant
+requests are denied. Restoring through an unavailable synthetic domain
+adapter fails without mutation. Historical receipts survive later restore
+and replay without changing current state. The independent delta oracle
+compares every Mail Operations table, exact deterministic audit identity,
+unchanged password hash and unmodified source.
+
+Build the standalone Flutter web client offline (same build used by the
+existing compiled queue review gate). Run
+`python -m scripts.independence.mailbox_state_restore --review-browser`
+with disposable Chromium and local Playwright installed. In the unsecured
+fixture the actual compiled client must load offline fonts, enter an exact
+synthetic address, expose the visible review state/revision, deliberately
+submit the exact payload, receive a synthetic 503, read the original
+receipt, sign out, sign in again and read the exact reference again. The
+receipt must be visibly accessible and a second change must never occur.
+The browser is restricted to one loopback fixture. Security-enabled API
+acceptance is retained. No transport, DNS, communication or live action.
+Independent source mappings, operator/device accessibility and provider
+acceptance remain external evidence.

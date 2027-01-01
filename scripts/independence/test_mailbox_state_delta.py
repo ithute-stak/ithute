@@ -1,6 +1,7 @@
 import copy
 import json
 import unittest
+from uuid import UUID, uuid4, uuid5
 from scripts.independence.mailbox_state_delta import MAILBOXES, PENDING, AUDIT, reconcile
 
 
@@ -52,3 +53,25 @@ class MailboxStateDeltaTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.check()
             self.after[MAILBOXES][0] = saved
+
+    def test_reviewed_exact_history_and_wrong_reference(self):
+        box, ref = str(uuid4()), uuid4()
+        before, after = copy.deepcopy(self.before), copy.deepcopy(self.after)
+        for target in (before, after):
+            for table, field in ((MAILBOXES, "id"), (PENDING, "mailbox_id"), (AUDIT, "resource")):
+                target[table] = [row(**{**json.loads(raw), field: box})
+                                 if json.loads(raw).get(field) == "box" else raw for raw in target[table]]
+        action = "mailbox.desired-state.v1.active.2"
+        exact_id = str(uuid5(UUID(box), "mailbox-desired-state-v1:" + ref.hex))
+        after[AUDIT][-1] = row(id=exact_id, tenant_id="one", actor="operator", action=action,
+                              resource=box, created_at="new")
+        kwargs = dict(mailbox_id=box, tenant_id="one", actor_id="operator", action=action,
+                      changes={"status": "active"}, request_id=str(ref))
+        self.assertEqual(reconcile(before, after, **kwargs), 3)
+        for changed in (dict(kwargs, request_id=str(uuid4())), dict(kwargs, action="mailbox.desired-state.v1.active.1"),
+                        dict(kwargs, changes={"status": "suspended"})):
+            with self.assertRaises(ValueError):
+                reconcile(before, after, **changed)
+        without_reference = dict(kwargs, request_id=None)
+        with self.assertRaises(ValueError):
+            reconcile(before, after, **without_reference)

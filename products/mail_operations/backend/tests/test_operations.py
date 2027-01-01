@@ -119,6 +119,71 @@ class OperationsTest(TestCase):
                 db.scalar(select(Mailbox)).address, "sales@example.invalid"
             )
 
+    def test_reviewed_mailbox_state_and_historical_receipt(self):
+        from ithute_mail_operations.storage import Audit
+        from ithute_mail_operations.desired_state import audit_id
+        url = self.create()
+        path = self.boxes + "/desired-state"
+        preview = self.client.get(path + "/preview", params={"address": "SALES@example.invalid"})
+        self.assertEqual(preview.status_code, 200)
+        row = preview.json()
+        self.assertEqual(row["mailbox_id"], url.rsplit("/", 1)[-1])
+        self.assertEqual((row["status"], row["revision"], row["dispatched"]), ("active", 1, False))
+        self.assertNotIn("password", preview.text)
+        payload = dict(mailbox_id=row["mailbox_id"], request_id=row["request_id"],
+                       expected_revision=row["revision"], status="suspended")
+        receipt = dict(payload, tenant_id=str(self.tenant), revision=2, sync="pending", dispatched=False)
+        lookup = url + "/desired-state/receipt/" + row["request_id"]
+        self.assertEqual(self.client.get(lookup).status_code, 404)
+        for invalid in (dict(payload, expected_revision=True), dict(payload, status="archived"),
+                        dict(payload, unexpected=True), dict(payload, request_id=str(UUID(int=0)))):
+            self.assertEqual(self.client.post(path, json=invalid).status_code, 422)
+        self.assertEqual(self.client.post(path, json=payload).json(), receipt)
+        self.assertEqual(self.client.get(lookup).json(), receipt)
+        self.assertEqual(self.client.post(path, json=payload).json(), receipt)
+        self.assertEqual(self.client.post(path, json=dict(payload, status="active")).status_code, 409)
+        self.assertEqual(self.client.post(path, json=dict(payload, request_id=str(uuid4()))).status_code, 409)
+        with self.sessions() as db:
+            self.assertEqual(db.scalar(select(PendingSync)).revision, 2)
+            event = db.get(Audit, audit_id(UUID(row["mailbox_id"]), UUID(row["request_id"])))
+            self.assertEqual((event.action, event.resource), ("mailbox.desired-state.v1.suspended.1", row["mailbox_id"]))
+            self.assertEqual(len(db.scalars(select(Audit)).all()), 2)
+        self.assertEqual(self.client.get(lookup, headers={"Authorization": "Bearer reviewer"}).status_code, 404)
+        self.assertEqual(self.client.get(lookup, headers={"Authorization": "Bearer reader"}).status_code, 403)
+        self.assertEqual(self.client.post(path, json=payload, headers={"Authorization": "Bearer reader"}).status_code, 403)
+        self.assertEqual(self.client.get(lookup, headers={"Authorization": "Bearer other"}).status_code, 403)
+        self.assertEqual(self.client.get(lookup.replace(str(self.tenant), str(self.other)),
+                                         headers={"Authorization": "Bearer other"}).status_code, 404)
+        # Later legacy transitions must not misrepresent the historical receipt.
+        self.assertEqual(self.client.post(url + "/restore").status_code, 200)
+        self.assertEqual(self.client.get(url).json()["status"], "active")
+        self.assertEqual(self.client.get(lookup).json(), receipt)
+        self.assertEqual(self.client.post(path, json=payload).json(), receipt)
+        with self.sessions() as db:
+            self.assertEqual(db.scalar(select(PendingSync)).revision, 3)
+            self.assertEqual(len(db.scalars(select(Audit)).all()), 3)
+
+    def test_reviewed_state_rejects_incomplete_and_archived_history(self):
+        url = self.create()
+        path = self.boxes + "/desired-state"
+        address = {"address": "sales@example.invalid"}
+        review = self.client.get(path + "/preview", params=address).json()
+        payload = dict(mailbox_id=review["mailbox_id"], request_id=review["request_id"],
+                       expected_revision=review["revision"], status="suspended")
+        with self.sessions.begin() as db:
+            db.delete(db.scalar(select(PendingSync)))
+        self.assertEqual(self.client.get(path + "/preview", params=address).status_code, 409)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+        with self.sessions.begin() as db:
+            self.assertEqual(db.scalar(select(Mailbox)).status.value, "active")
+            db.add(PendingSync(mailbox_id=UUID(review["mailbox_id"]), revision=1, status="suspended"))
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+        with self.sessions.begin() as db:
+            db.scalar(select(PendingSync)).status = "active"
+        self.assertEqual(self.client.post(url + "/archive").status_code, 200)
+        self.assertEqual(self.client.get(path + "/preview", params=address).status_code, 409)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+
     def test_access(self):
         url = self.create()
         self.client.headers["Authorization"] = "Bearer reader"

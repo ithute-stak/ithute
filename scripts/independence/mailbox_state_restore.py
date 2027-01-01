@@ -7,6 +7,7 @@ plaintext factor, token, dump or fixture record is printed or committed.
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from datetime import datetime, timezone
 from hashlib import sha256
 from secrets import token_hex, token_urlsafe
@@ -16,6 +17,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from httpx import Client
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -104,7 +106,7 @@ def failed_audit(engine):
             db.exec_driver_sql("DROP FUNCTION mail_operations.fixture_audit_unavailable()")
 
 
-def exercise(secured):
+def exercise(secured, *, browser=False):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored, partial = [fresh(n) for n in (SOURCE, RESTORE, PARTIAL)]
         for engine in source, restored, partial:
@@ -115,8 +117,10 @@ def exercise(secured):
         secrets, factors, tokens = {}, {}, {}
         domain_rows = {t: Domain(t, d, f"fixture-{i}.invalid", "verified", True)
                        for i, (t, d) in enumerate(zip(tenants, domains, strict=True))}
-        unavailable = set()
+        unavailable, adapter_errors = set(), set()
         def lookup(tenant, domain):
+            if tenant in adapter_errors:
+                raise OSError("Synthetic domain adapter unavailable")
             value = domain_rows.get(tenant)
             return value if tenant not in unavailable and value and value.id == domain else None
         def package(tenant):
@@ -188,13 +192,13 @@ def exercise(secured):
                 result = response.json()
                 assert "password" not in response.text and "fixture:" not in response.text
                 return result
-        lost = []
-        def app(engine, login, *, lose=False):
+        lost, reviewed_lost = [], []
+        def app(engine, login, *, lose=False, web=False, expired=False):
             service = Operations(sessionmaker(engine), lookup, package, fake_hash,
                                  "gateway.invalid", "mail.invalid", queue=prohibited, signing_key=prohibited)
             result = create_app(verify=login, service=service)
             ProductLicenses(PRODUCT, {"fixture": {PRODUCT: ["read", "manage"]}},
-                [Subscription(str(t), "fixture", "active", 0, int(time())+1800) for t in tenants],
+                [Subscription(str(t), "fixture", "active", 0, 1 if expired else int(time())+1800) for t in tenants],
                 required={"mail.read": "read", "mail.manage": "manage"}).install(result)
             if lose:
                 @result.middleware("http")
@@ -203,7 +207,15 @@ def exercise(secured):
                     if request.method == "PATCH" and reply.status_code == 200:
                         lost.append(request.url.path)
                         return JSONResponse({"detail": "Synthetic unavailable reply"}, status_code=503)
+                    if (request.method == "POST" and request.url.path.endswith("/mailboxes/desired-state")
+                            and reply.status_code == 200 and (web or request.headers.get("X-Synthetic-Lost") == "1")):
+                        reviewed_lost.append(request.url.path)
+                        return JSONResponse({"detail": "Synthetic unavailable reply"}, status_code=503,
+                                            headers={"Cache-Control": "private, no-store"})
                     return reply
+            if web:
+                build = Path(__file__).resolve().parents[2] / "products/mail_operations/frontend/build/web"
+                result.mount("/", StaticFiles(directory=build, html=True), name="fixture-browser")
             return result
         def client(origin, lane, actor, grants):
             return stack.enter_context(Client(base_url=origin, trust_env=False, timeout=10,
@@ -340,6 +352,106 @@ def exercise(secured):
                 rows = check(reader.get(root(lane)+"/mailboxes"))
                 assert len(rows) == 2 and sum(row["quota_bytes"] for row in rows) == 4*QUOTA
             assert snapshot(source) == before
+        # Reviewed exact, revision-conditional transitions are tested on the
+        # same restricted restored fixture, after the legacy quota race.
+        for lane in range(2):
+            operator = client(origin, lane, writers[lane], new_tokens)
+            reader = client(origin, lane, readers[lane], new_tokens)
+            cross = client(origin, 1-lane, writers[1-lane], new_tokens)
+            path = root(lane)+"/mailboxes/desired-state"
+            address = fixture_rows[lane]["address"]
+            box = fixture_rows[lane]["id"]
+            preview_path = path+"/preview"
+            stable = snapshot(restored)
+            review = check(operator.get(preview_path, params={"address": address}))
+            assert review == dict(mailbox_id=box, tenant_id=str(tenants[lane]), address=address,
+                                  status="active", revision=review["revision"], request_id=review["request_id"],
+                                  sync="pending", dispatched=False)
+            assert review["revision"] in (4, 5)
+            payload = dict(mailbox_id=box, request_id=review["request_id"],
+                           expected_revision=review["revision"], status="suspended")
+            saved_path = root(lane)+"/mailboxes/"+box+"/desired-state/receipt/"+review["request_id"]
+            expected = dict(payload, tenant_id=str(tenants[lane]), revision=review["revision"]+1,
+                            sync="pending", dispatched=False)
+            check(operator.get(saved_path), 404)
+            check(reader.get(preview_path, params={"address": address}), 403)
+            check(reader.post(path, json=payload), 403)
+            check(cross.post(path, json=payload), 403)
+            check(cross.get(saved_path.replace(str(tenants[lane]), str(tenants[1-lane]))), 404)
+            check(cross.post(path.replace(str(tenants[lane]), str(tenants[1-lane])), json=payload), 404)
+            with failed_audit(restored):
+                failed = operator.post(path, json=payload)
+                check(failed, 503)
+                assert "no-store" in failed.headers["cache-control"]
+                check(operator.get(saved_path), 404)
+                assert snapshot(restored) == stable
+            if lane == 0:
+                unknown = operator.post(path, json=payload, headers={"X-Synthetic-Lost": "1"})
+                check(unknown, 503)
+                assert "no-store" in unknown.headers["cache-control"]
+            else:
+                barrier = Barrier(2)
+                def submit(_):
+                    with Client(base_url=race_origin, trust_env=False, timeout=10,
+                                headers=headers(new_tokens[str(tenants[lane]), str(writers[lane])])) as contender:
+                        barrier.wait(timeout=10)
+                        return check(contender.post(path, json=payload))
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    assert list(pool.map(submit, (1, 2))) == [expected, expected]
+            changed = snapshot(restored)
+            assert check(operator.get(saved_path)) == expected
+            assert reconcile(stable, changed, mailbox_id=box, tenant_id=str(tenants[lane]),
+                actor_id=str(writers[lane]), action=f"mailbox.desired-state.v1.suspended.{review['revision']}",
+                changes={"status": "suspended"}, request_id=review["request_id"]) == expected["revision"]
+            assert check(reader.get(root(lane)+"/mailboxes/"+box))["status"] == "suspended"
+            check(reader.get(saved_path), 403)
+            check(operator.post(path, json=dict(payload, status="active")), 409)
+            check(operator.post(path, json=dict(payload, request_id=str(uuid4()))), 409)
+            assert snapshot(restored) == changed
+            restore_preview = check(operator.get(preview_path, params={"address": address}))
+            assert restore_preview["status"] == "suspended" and restore_preview["revision"] == expected["revision"]
+            restore_payload = dict(mailbox_id=box, request_id=restore_preview["request_id"],
+                                   expected_revision=expected["revision"], status="active")
+            unavailable.add(tenants[lane])
+            check(operator.post(path, json=restore_payload), 404)
+            # Historical receipt does not require the current domain adapter.
+            assert check(operator.get(saved_path)) == expected
+            assert snapshot(restored) == changed
+            unavailable.remove(tenants[lane])
+            adapter_errors.add(tenants[lane])
+            unavailable_reply = operator.post(path, json=restore_payload)
+            check(unavailable_reply, 503)
+            assert "no-store" in unavailable_reply.headers["cache-control"]
+            assert check(operator.get(saved_path)) == expected
+            assert snapshot(restored) == changed
+            adapter_errors.remove(tenants[lane])
+            restored_receipt = check(operator.post(path, json=restore_payload))
+            assert restored_receipt == dict(restore_payload, tenant_id=str(tenants[lane]),
+                                            revision=expected["revision"]+1, sync="pending", dispatched=False)
+            final_review = snapshot(restored)
+            assert reconcile(changed, final_review, mailbox_id=box, tenant_id=str(tenants[lane]),
+                actor_id=str(writers[lane]), action=f"mailbox.desired-state.v1.active.{expected['revision']}",
+                changes={"status": "active"}, request_id=restore_payload["request_id"]) == restored_receipt["revision"]
+            assert check(operator.get(saved_path)) == expected
+            assert check(operator.post(path, json=payload)) == expected  # historical replay, not a second suspension
+            assert snapshot(restored) == final_review and snapshot(source) == before
+            with Client(base_url=race_origin, trust_env=False, timeout=10) as anonymous:
+                check(anonymous.get(saved_path), 401)
+                check(anonymous.post(path, json=payload), 401)
+            with _loopback(app(service_db, recovered, expired=True)) as expired_origin:
+                expired_operator = client(expired_origin, lane, writers[lane], new_tokens)
+                check(expired_operator.get(saved_path), 403)
+                check(expired_operator.post(path, json=payload), 403)
+                check(expired_operator.get(preview_path, params={"address": address}), 403)
+            assert snapshot(restored) == final_review
+        assert len(reviewed_lost) == 1
+        print(f"Reviewed mailbox transitions: Security={secured}; tenants=2; rollback=2; concurrent exact replay=2; lost reply=1; historical receipt=2; no transport", flush=True)
+        if browser:
+            from .mailbox_review_browser import exercise_browser
+            with _loopback(app(service_db, recovered, lose=True, web=True)) as browser_origin:
+                exercise_browser(browser_origin, root(0), tenants[0], writers[0],
+                    secrets[str(tenants[0]), str(writers[0])], recovered, restored, fixture_rows[0]["address"])
+            assert len(reviewed_lost) == 2
         for token in new_tokens.values():
             recovered.logout(token)
             assert recovered.resolve(token) is None
@@ -355,5 +467,12 @@ def exercise(secured):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions required")
-    for mode in (False, True):
-        exercise(mode)
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--review-browser", action="store_true")
+    args = parser.parse_args()
+    if args.review_browser:
+        exercise(False, browser=True)
+    else:
+        for mode in (False, True):
+            exercise(mode)
