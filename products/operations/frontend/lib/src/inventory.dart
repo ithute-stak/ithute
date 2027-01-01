@@ -273,10 +273,16 @@ class _InventoryPanelState extends State<InventoryPanel> {
             TextButton(onPressed: newDraft, child: const Text('Close unconfirmed registration')),
           ],
         ],
-        if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
+        if (notice != null) Semantics(
+          container: true, excludeSemantics: true, liveRegion: true,
+          label: notice!, child: Text(notice!),
+        ),
         if (receipt != null) ...[
-          Focus(focusNode: receiptFocus, child: Semantics(header: true, liveRegion: true,
-            child: const Text('Stored disabled registration'))),
+          Focus(focusNode: receiptFocus, child: Semantics(
+            container: true, excludeSemantics: true, header: true, liveRegion: true,
+            label: 'Stored disabled registration',
+            child: const Text('Stored disabled registration'),
+          )),
           details(receipt!),
           exactReference('Audit reference · ${receipt!['audit_id']}'),
           if (!busy) OutlinedButton(onPressed: newDraft, child: const Text('Start another registration')),

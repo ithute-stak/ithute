@@ -35,6 +35,24 @@ Future<void> open(WidgetTester tester, ProductRead read, ProductSave save) async
   await tester.pumpAndSettle();
 }
 
+// A status message must be visible and individually named for assistive
+// technology, not only present in a parent container or as painted text.
+Future<void> expectLiveNotice(WidgetTester tester, String label) async {
+  final handle = tester.ensureSemantics();
+  try {
+    final displayed = find.text(label);
+    expect(displayed, findsOneWidget);
+    await tester.ensureVisible(displayed);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+    expect(find.byWidgetPredicate((widget) => widget is Semantics &&
+        widget.properties.label == label && widget.properties.liveRegion == true),
+        findsOneWidget);
+  } finally {
+    handle.dispose();
+  }
+}
+
 Future<void> draft(WidgetTester tester) async {
   await enter(tester, 'Inventory name', ' Reviewed fixture ');
   await enter(tester, 'Inventory hostname', ' Node.Example.Invalid. ');
@@ -134,6 +152,8 @@ void main() {
       await draft(tester);
       await press(tester, 'Confirm disabled registration');
       expect(find.textContaining('Registration unconfirmed'), findsOneWidget);
+      await expectLiveNotice(tester,
+        'Registration unconfirmed. Retain the reference and check stored registration; do not repeat the save.');
       expect(find.text('Reference · ${saved!['request_id']}'), findsOneWidget);
       expect(find.text('Confirm disabled registration'), findsNothing);
       expect(field('Inventory name'), findsNothing);
@@ -142,9 +162,12 @@ void main() {
       expect(posts, 1);
       if (mode == 'exact') {
         expect(find.text('Stored disabled registration'), findsOneWidget);
+        await expectLiveNotice(tester, 'Stored disabled registration');
         expect(find.text('Audit reference · $audit'), findsOneWidget);
       } else {
         expect(find.textContaining('cannot be confirmed'), findsOneWidget);
+        await expectLiveNotice(tester,
+          'Stored registration cannot be confirmed. Check your reference and access; no save was sent.');
         expect(find.text('Stored disabled registration'), findsNothing);
         expect(find.text('Check stored registration'), findsOneWidget);
         expect(find.text('Confirm disabled registration'), findsNothing);
