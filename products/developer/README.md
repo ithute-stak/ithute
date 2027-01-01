@@ -92,3 +92,15 @@ The [version 2 rehearsal](../../docs/product-independence/PHASE_71_SEEDS.md#deve
 | Additional owner, altered audit or permission drift | Stop. Do not use the single-client importer to repair a partial restore. |
 
 Keep the candidate offline on any mismatch. Compare the independently reviewed capture with the source, then check inactive accounts and the restored audit receipts. Repeat with a fresh disposable candidate. The procedure never imports key material or issues a permission. It cannot establish that external integrations were disabled, that the original capture included all records, or that the historical operator was authorized.
+
+### Bounded restored independent workflow acceptance
+
+From the repository root in an empty **disposable** PostgreSQL-capable test environment, install the relevant backend and shared security test dependencies, ensure the PostgreSQL local tools are on PATH, then run:
+
+```sh
+python -m pip install './shared/backend[security]' './products/developer/backend'
+python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_workload_archive
+python -m scripts.independence.reviewed_business_restore_workload developer
+```
+
+Disabled registration against distinct approved local owner/product pairs, independent original requests and reviewer decisions, historical staged receipts, and an unchanged uncreated client when the synthetic entitlement adapter is unavailable. No client activation, key issuance, webhook or delivery. Each of four separately provisioned runs uses two tenants × 512 synthetic records, forward and reverse order with independent local sign-in and with enrolled synthetic MFA, two concurrent writers and two receipt readers (48 exact reviewed writes and 384 timed reads per run). Compare the complete restricted-role restore and unchanged source, deliberately reject a separate incomplete audit archive and revoke runtime access to it, check application permissions, product/tenant and actor scope, licensing, replay and the simulated outage path. Report actual median/p95/max, two-second threshold, errors and 512 MiB Python process peak RSS ceiling. Do not use personal or production data, connect a provider or use a production database. This is an executable acceptance exercise, not a production migration, release artifact or operating SLA.

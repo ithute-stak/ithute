@@ -27,3 +27,15 @@ Use **Check ticket** with an open, unassigned ticket number. Review its priority
 If the reply is unavailable, select **Check recorded assignment**; the signed-in operator may also enter the ticket number in a fresh session. This GET-only route verifies the same actor, tenant, current open assignment, exact unchanged review snapshot and the stored claim audit. It does not consult the staff directory or claim that current directory authority has been verified. Older random-ID claims, a reassignment, later message or changed audit history cannot return an exact claim receipt. No automatic retry is made. If no matching receipt exists, review current ticket state through the ordinary product workflow before taking any action.
 
 The new receipt adds no ticket content to the response and does not send communications. See the [disposable restricted restore and compiled browser rehearsal](../../docs/product-independence/ISOLATED_OPERATIONS.md#verify-a-new-support-ticket-claim-after-an-unavailable-reply).
+
+### Bounded restored independent workflow acceptance
+
+From the repository root in an empty **disposable** PostgreSQL-capable test environment, install the relevant backend and shared security test dependencies, ensure the PostgreSQL local tools are on PATH, then run:
+
+```sh
+python -m pip install './shared/backend[security]' './products/customer_operations/backend'
+python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_workload_archive
+python -m scripts.independence.reviewed_business_restore_workload customer_operations
+```
+
+Support claims with original customer ownership, public and private messages, prior note/audit history, an exact read-only historical staff receipt, and an unchanged pending request when the synthetic staff directory is unavailable. Each of four separately provisioned runs uses two tenants × 512 synthetic records, forward and reverse order with independent local sign-in and with enrolled synthetic MFA, two concurrent writers and two receipt readers (48 exact reviewed writes and 384 timed reads per run). Compare the complete restricted-role restore and unchanged source, deliberately reject a separate incomplete audit archive and revoke runtime access to it, check application permissions, product/tenant and actor scope, licensing, replay and the simulated outage path. Report actual median/p95/max, two-second threshold, errors and 512 MiB Python process peak RSS ceiling. Do not use personal or production data, connect a provider or use a production database. This is an executable acceptance exercise, not a production migration, release artifact or operating SLA.

@@ -51,3 +51,25 @@ terminal replay and outage recovery must not append another event. The
 predeclared timing/memory ceilings and actual hosted evidence are tracked in
 [Performance](../../docs/product-independence/PERFORMANCE.md). No readiness
 points or operator/transport acceptance are inferred before exact results.
+
+### Composite local mailbox and fresh login restore (disposable acceptance)
+
+Run `python -m unittest scripts.independence.test_mailbox_state_delta` and
+`python -m scripts.independence.mailbox_state_restore` on the isolated runner
+with PostgreSQL executables and Mail Operations/shared Security dependencies.
+The rehearsal uses two synthetic tenants and actual local mailbox state
+changes, inactive aliases/groups, separate queue review history, simulated
+verified domains and packages, and no external provider. The fixture logs
+out every source session before capturing both schemas; no password, factor
+seed or bearer token is exported. All temporary archives are confined to the
+fresh private disposable cluster and deleted by its context manager. A partial
+archive missing the pending-sync rows is rejected and made inaccessible.
+Restore with separate restricted service and login runtime roles, verify fresh
+sign-in and optional enrolled factor behavior, then exercise denied access,
+quota and unavailable-domain checks, a rolled-back audit failure, and an
+unavailable reply **after** one committed local metadata change. Read exact
+saved state without resubmitting and resume the mailbox's desired state with
+one new pending revision and one audit. Two concurrent quota increases on separate existing mailboxes within each tenant must have exactly one durable winner and one rejected request at the shared quota ceiling. Compare all prior state classes and
+both tenants; verify source unchanged and revoke fresh sessions at completion.
+A recovered desired state or routing preview is not proof of real mailbox
+provisioning, credential migration, routing, delivery or historical ownership.

@@ -218,6 +218,30 @@ jobs:
           python -m pip install "./shared/backend[security]"
           python -m unittest scripts.independence.test_mail_queue_workload_delta scripts.independence.test_workload_archive
           python -m scripts.independence.mail_queue_restore_workload
+      - name: Measure restored Customer Operations and Developer reviewed workloads
+        if: matrix.product == 'customer_operations' || matrix.product == 'developer'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_customer_claim_delta scripts.independence.test_developer_stage_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.reviewed_business_restore_workload "${{ matrix.product }}"
+      - name: Measure restored Billing and Hardware reviewed local workloads
+        if: matrix.product == 'billing' || matrix.product == 'hardware'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_billing_catalog_delta scripts.independence.test_hardware_registration_delta scripts.independence.test_hardware_reviewed_workload_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.billing_hardware_restore_workload "${{ matrix.product }}"
+      - name: Reconcile composite mailbox desired state and fresh restricted login after restore
+        if: matrix.product == 'mail_operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_mailbox_state_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.mailbox_state_restore
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
         run: python scripts/independence/verify_offline_closure.py "${{ matrix.product }}"
