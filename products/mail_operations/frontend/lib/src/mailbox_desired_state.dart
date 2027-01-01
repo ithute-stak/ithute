@@ -130,8 +130,8 @@ class _MailboxDesiredStatePanelState extends State<MailboxDesiredStatePanel> {
   Future<void> findReceipt({required bool pending}) async {
     if (busy) return;
     final expected = pending ? outstanding : null;
-    final box = pending ? expected?['mailbox_id'] : mailboxId.text.trim().toLowerCase();
-    final ref = pending ? expected?['request_id'] : requestId.text.trim().toLowerCase();
+    final box = pending ? (expected == null ? null : expected['mailbox_id']) : mailboxId.text.trim().toLowerCase();
+    final ref = pending ? (expected == null ? null : expected['request_id']) : requestId.text.trim().toLowerCase();
     if (box is! String || ref is! String || !id(box) || !request(ref)) {
       setState(() => message = 'Enter the exact mailbox ID and review reference.');
       return;
