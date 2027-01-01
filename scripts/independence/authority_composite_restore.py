@@ -6,6 +6,7 @@ cluster, or provider contact. Prior role history is created via real local API.
 """
 from collections import Counter
 from contextlib import ExitStack,contextmanager
+from dataclasses import replace
 import json
 from secrets import token_hex,token_urlsafe
 from time import time
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine,text
+from sqlalchemy.exc import DBAPIError
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
 from ithute_shared import Lifecycle
@@ -23,7 +25,12 @@ from ithute_shared.login.lifecycle import initialize as init_lifecycle
 from ithute_shared.login.organisations import Organisations,initialize as init_organisations
 from ithute_shared.login.storage import flows
 from ithute_shared.security import initialize as init_security,ProductSecurity
+from ithute_shared.login.schema_versions import AuthorityMigration, auxiliary_catalog
+from ithute_shared.schema_migrations import JOURNAL
 from .authority_inventory_delta import review
+from . import authority_profile_extensions as extensions
+from .native_schema_cycle import exercise as migration_cycle, runtime_history_denied
+from .native_schema_rehearsal import apply, connect_runtime, history, permissions, reject, role_before_upgrade
 from .rehearse import disposable,snapshot
 from .workload_archive import validate_partial_snapshot
 
@@ -64,12 +71,18 @@ def restricted(engine,secured,forbidden):
     finally:runtime.dispose()
 
 
-def app(product,login):
+def app(product,login,extras=()):
     if product=="identity":
         from ithute_identity import create_app
-        return create_app(verify=login,lifecycle=Lifecycle(login))
-    from ithute_security import create_app
-    return create_app(verify=login)
+        policy=[(extensions.ACTIVE[0],extensions.WITHDRAWER)] if "withdrawal" in extras else None
+        result=create_app(verify=login,lifecycle=Lifecycle(login,reviewed_withdrawals=policy))
+    else:
+        from ithute_security import create_app
+        result=create_app(verify=login)
+    if "notices" in extras:
+        from ithute_shared.login.notices import ProductInbox
+        ProductInbox(login).install(result)
+    return result
 
 
 def checked(r,status=200):
@@ -80,16 +93,48 @@ def checked(r,status=200):
 def auth(t):return {"Authorization":"Bearer "+t}
 
 
-def exercise(product,secured):
+def split_inventory(store, extras):
+    optional={("product_login",name) for name in extensions.extension_tables(extras)}
+    assert all(store[key] for key in optional)
+    return ({key: rows for key,rows in store.items() if key not in optional},
+            {key: store[key] for key in optional})
+
+
+def auxiliary_state(engine, secured):
+    """Preserve the actual protected-event routine, sequence and their ownership."""
+    with engine.begin() as db:
+        db.exec_driver_sql("SET LOCAL search_path TO pg_catalog")
+        definition=auxiliary_catalog(db)
+        routine=db.execute(text("""
+            SELECT p.proname,pg_get_userbyid(p.proowner),
+              ARRAY(SELECT acl::text FROM unnest(p.proacl) AS acl ORDER BY 1)
+            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='product_login' ORDER BY p.proname
+        """)).all()
+        sequence=db.execute(text("""
+            SELECT c.relname,pg_get_userbyid(c.relowner),
+              ARRAY(SELECT acl::text FROM unnest(c.relacl) AS acl ORDER BY 1)
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='product_login' AND c.relkind='S' ORDER BY c.relname
+        """)).all()
+        assert [r[0] for r in routine]==(["protect_events"] if secured else [])
+        assert [r[0] for r in sequence]==(["security_events_id_seq"] if secured else [])
+        counter=tuple(db.execute(text(
+            "SELECT last_value,is_called FROM product_login.security_events_id_seq")).one()) if secured else ()
+        return definition,routine,sequence,counter
+
+
+def exercise(product,secured,extras=()):
     life=product=="identity";root="/api/v1/"+product
     with disposable() as (fresh,pg),ExitStack() as stack:
-        source,target,partial=[fresh("authority_"+v) for v in ("source","restore","partial")]
-        for e in (source,target,partial):stack.callback(e.dispose)
+        source,target,partial,reference_db=[fresh("authority_"+v) for v in ("source","restore","partial","reference")]
+        for e in (source,target,partial,reference_db):stack.callback(e.dispose)
         initialize(source,product);init_organisations(source,product)
         if life:init_lifecycle(source,product)
         if secured:init_security(source,product)
-        provider=Identity(ISSUER,"fixture-client",rsa.generate_private_key(public_exponent=65537,key_size=2048)
-            .public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode(),ORIGIN)
+        extensions.initialize(source,product,extras)
+        signing=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        provider=Identity(ISSUER,"fixture-client",signing.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode(),ORIGIN)
         seeds={};roles={"observer":[product+".inspect"]}
         def make(engine):
             policy=ProductSecurity(product,engine,roles=roles,secret=lambda t,s,r:seeds.get((t,s,r))) if secured else None
@@ -106,9 +151,11 @@ def exercise(product,secured):
                 data["code"]=pyotp.TOTP(seeds[t,n,"fixture-factor"]).at(instant)
             with patch("ithute_shared.security.time",return_value=instant):
                 return c.post(root+"/auth/login",json=data)
-        with TestClient(app(product,login),base_url=ORIGIN,follow_redirects=False) as c:
+        with TestClient(app(product,login,extras),base_url=ORIGIN,follow_redirects=False) as c:
             for t,active in TENANTS.items():
                 names=(("maker",["guard.request"]),("approver",["guard.review"]),("owner",[product+".read"])) if active and secured else (("owner",[product+".read"]),)
+                if "withdrawal" in extras and t==extensions.ACTIVE[0]:
+                    names+=((extensions.WITHDRAWER,["identity.manage"]),)
                 for n,rights in names:
                     password=token_urlsafe(24);credentials[t,n]=password
                     login.provision(t,n,n,rights,password=password,external_id="synthetic-"+n)
@@ -137,6 +184,7 @@ def exercise(product,secured):
                         wanted=[r for r in previous if json.loads(r)["account"]!=account]
                         assert len(wanted)==len(previous)-1
                         assert Counter(wanted)==Counter(paused_state["product_login",table])
+            optional_evidence=extensions.seed(c,login,tokens,signing,extras,root,checked,auth)
             if life:
                 # Keep only a synthetic pending ticket fingerprint, not a raw
                 # code in any checkpoint or output.
@@ -154,18 +202,80 @@ def exercise(product,secured):
         with source.begin() as db:
             assert db.execute(flows.delete().where(flows.c.state==fingerprint(state))).rowcount==1
         before=snapshot(source)
-        num=review(before,before,product,secured=secured,lifecycle=life,tenant_states=TENANTS)
+        core,optional=split_inventory(before,extras)
+        num=review(core,core,product,secured=secured,lifecycle=life,tenant_states=TENANTS)
+        auxiliary=auxiliary_state(source,secured)
         pg("pg_dump","-Fc","--schema=product_login","--exclude-table-data=product_login.organisations",
            "-f","partial-authority.dump","authority_source")
         pg("pg_restore","-e","-1","-d","authority_partial","partial-authority.dump")
         validate_partial_snapshot(before,snapshot(partial),("product_login","organisations"))
-        pg("pg_dump","-Fc","--schema=product_login","-f","authority.dump","authority_source")
+        plan=AuthorityMigration(product,secured,extras)
+        read_role,secret=role_before_upgrade(source,plan.schema)
+        reader=connect_runtime(source,read_role,secret)
+        stack.callback(reader.dispose)
+        with source.begin() as db:
+            for name in ("authority_reference","authority_partial","authority_restore"):
+                db.exec_driver_sql(f"REVOKE CONNECT ON DATABASE {name} FROM PUBLIC")
+        accounts=list(map(json.loads,before["product_login","accounts"]))
+        def reopen(engine):
+            persisted=make(engine)
+            assert all(persisted.resolve(token) is None for token in tokens.values())
+            with engine.connect() as db:
+                states={t:persisted.organisations.active(db,t) for t in TENANTS}
+                assert states==TENANTS
+                rights={row["id"]:sorted(persisted.security.role_permissions(db,row["id"]))
+                        for row in accounts} if secured else {}
+                if secured:
+                    assert rights=={row["id"]:([product+".inspect"] if TENANTS[row["tenant"]]
+                                               and row["subject"]=="owner" else []) for row in accounts}
+                for name in ("authority_reference","authority_partial","authority_restore"):
+                    assert not db.scalar(text("SELECT has_database_privilege(current_user,:n,'CONNECT')"),{"n":name})
+            return states,rights
+        _,reference,journal,acl=migration_cycle(plan,plan.prepare_reference,source,reference_db,reader,reopen)
+        # An owner must use an explicit transaction, and the existing
+        # read-only product role cannot perform any migration.
+        with source.connect().execution_options(isolation_level="AUTOCOMMIT") as db:
+            with db.begin():
+                try:
+                    plan.transition(db,reference,1)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("Autocommit authority migration accepted")
+        try:
+            with reader.begin() as db:
+                plan.transition(db,reference,1)
+        except DBAPIError as error:
+            assert getattr(error.orig,"sqlstate",None)=="42501"
+        else:
+            raise AssertionError("Restricted role applied an authority schema transition")
+        assert history(source,plan)==journal
+        reject(source,plan,replace(reference,auxiliary="0"*64),lambda db:None)
+        reject(source,plan,reference,lambda db:db.exec_driver_sql(
+            "UPDATE product_login.deployment SET product='fixture-other'"))
+        if secured:
+            reject(source,plan,reference,lambda db:db.exec_driver_sql(
+                "ALTER FUNCTION product_login.protect_events() SET statement_timeout TO '1s'"))
+            reject(source,plan,reference,lambda db:db.exec_driver_sql(
+                "ALTER SEQUENCE product_login.security_events_id_seq INCREMENT BY 2"))
+        def persisted(engine):
+            state=snapshot(engine)
+            assert set(key for key in state if key[0]==plan.journal_schema)=={(plan.journal_schema,JOURNAL)}
+            assert history(engine,plan)==journal
+            return {key:rows for key,rows in state.items() if key[0]!=plan.journal_schema}
+        assert persisted(source)==before and auxiliary_state(source,secured)==auxiliary
+        pg("pg_dump","-Fc","--schema=product_login","--schema=product_login_schema_history",
+           "-f","authority.dump","authority_source")
         pg("pg_restore","-e","-1","-d","authority_restore","authority.dump")
-        assert snapshot(target)==before and snapshot(source)==before
-        runtime=stack.enter_context(restricted(target,secured,("authority_source","authority_partial")))
+        assert persisted(target)==before and persisted(source)==before
+        assert not apply(target,plan,reference,2)
+        assert auxiliary_state(target,secured)==auxiliary
+        assert permissions(target,plan.schema)==acl
+        runtime=stack.enter_context(restricted(target,secured,("authority_source","authority_partial","authority_reference")))
+        runtime_history_denied(runtime,plan)
         recovered=make(runtime)
         with patch.object(Identity,"exchange",side_effect=AssertionError("External issuer prohibited")) as exchange:
-            with TestClient(app(product,recovered),base_url=ORIGIN,follow_redirects=False) as c:
+            with TestClient(app(product,recovered,extras),base_url=ORIGIN,follow_redirects=False) as c:
                 assert all(recovered.resolve(token) is None for token in tokens.values())
                 c.cookies.set("__Host-"+product+"-login",cookie)
                 checked(c.get(root+"/auth/sso/callback",params={"state":state,"code":"synthetic-abandoned"}),401)
@@ -191,11 +301,26 @@ def exercise(product,secured):
                         if other != t:
                             checked(c.get(root+"/tenants/"+other+"/organisation",headers=auth(token)),403)
                             checked(c.get(root+"/tenants/"+other+"/account",headers=auth(token)),403)
+                    if "notices" in extras:
+                        extensions.read_notice(c,root,t,token,optional_evidence[t,"notice"],checked,auth)
+                        for other in TENANTS:
+                            if other!=t:
+                                checked(c.get(root+"/tenants/"+other+"/inbox",headers=auth(token)),403)
                     checked(c.post(root+"/auth/logout",headers=auth(token)))
                     checked(c.get(endpoint+"/account",headers=auth(token)),401)
-        assert snapshot(source)==before
-        after=snapshot(target)
-        assert review(before,after,product,secured=secured,lifecycle=life,tenant_states=TENANTS)==num
+                if "withdrawal" in extras:
+                    tenant=extensions.ACTIVE[0];name=extensions.WITHDRAWER
+                    if secured:checked(signin(c,tenant,name,T0),401)
+                    token=checked(signin(c,tenant,name,T0+30))["token"]
+                    extensions.read_withdrawal(c,root,tenant,token,optional_evidence[tenant,"withdrawal"],checked,auth)
+                    checked(c.get(root+"/tenants/"+extensions.ACTIVE[1]+"/withdrawal",headers=auth(token)),403)
+                    checked(c.post(root+"/auth/logout",headers=auth(token)))
+                    assert recovered.resolve(token) is None
+        assert persisted(source)==before and auxiliary_state(source,secured)==auxiliary
+        after=persisted(target)
+        new_core,new_optional=split_inventory(after,extras)
+        assert optional==new_optional
+        assert review(core,new_core,product,secured=secured,lifecycle=life,tenant_states=TENANTS)==num
         if secured:
             def indexed(s,table,key):return {r[key]:r for r in map(json.loads,s["product_login",table])}
             accounts=indexed(before,"accounts","id")
@@ -203,22 +328,34 @@ def exercise(product,secured):
             new_factors=indexed(after,"security_factors","account")
             for key,old_factor in prior_factors.items():
                 expected=dict(old_factor)
-                if accounts[key]["subject"]=="owner":
+                if accounts[key]["subject"] in ("owner",extensions.WITHDRAWER):
                     expected.update(last_step=(T0+30)//30,failures=0,retry=0)
                 assert new_factors[key]==expected
             old_events=indexed(before,"security_events","id")
             final_events=indexed(after,"security_events","id")
             events=[r for k,r in final_events.items() if k not in old_events]
+            expected_actors=[(tenant,"owner") for tenant,active in TENANTS.items() if active]
+            if "withdrawal" in extras:expected_actors.append((extensions.ACTIVE[0],extensions.WITHDRAWER))
             assert Counter((r["tenant"],r["actor"],r["action"]) for r in events)==Counter(
-                (tenant,"owner",action) for tenant,active in TENANTS.items() if active
+                (tenant,actor,action) for tenant,actor in expected_actors
                 for action in ("factor.failed","login.password","session.logout"))
+            with target.connect() as db:
+                end=db.execute(text("SELECT last_value,is_called FROM product_login.security_events_id_seq")).one()
+                assert end[0]==auxiliary[-1][0]+len(events) and end[1] is True
         print(json.dumps(dict(product=product,security=secured,complete_authority_inventory=num,
             retired_flow_rejected=True,source_unchanged=True,incomplete_registry_rejected=True,
-            paused_tenant_denied=True,retired_sessions=True,provider_calls=0,active_tenants=2),sort_keys=True))
+            paused_tenant_denied=True,retired_sessions=True,provider_calls=0,active_tenants=2,
+            extension_profile=list(extras),extension_tables=len(optional),
+            native_migration_version=2,history_events=len(journal),indexed_queries=len(plan.indexes),
+            concurrent_apply_once=True,rollback_reapply=True,exact_restore=True,
+            runtime_acl_unchanged=True,authority_auxiliary_preserved=True),sort_keys=True))
 
 
 if __name__=="__main__":
     import argparse
     if not __debug__:raise RuntimeError("Assertions must remain enabled")
     p=argparse.ArgumentParser();p.add_argument("product",choices=("identity","security"));args=p.parse_args()
-    for mode in (False,True):exercise(args.product,mode)
+    full=("notices","logout_receipts")+(("withdrawal",) if args.product=="identity" else ())
+    for mode in (False,True):
+        exercise(args.product,mode)
+        exercise(args.product,mode,full)

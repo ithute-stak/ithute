@@ -143,7 +143,7 @@ class Boundaries(unittest.TestCase):
     def test_native_schema_migration_api_is_explicit_and_not_runtime(self):
         code = "from ithute_shared.schema_migrations import IndexSpec, MigrationConflict, MigrationPlan"
         for own in ("developer", "customer_operations", "hardware", "operations",
-                    "hosting", "domains", "mail_operations"):
+                    "hosting", "domains", "mail_operations", "billing", "business_documents"):
             source = Path("products", own, "backend", "src", "ithute_"+own)
             source.mkdir(parents=True, exist_ok=True)
             migration = source / "migrations.py"

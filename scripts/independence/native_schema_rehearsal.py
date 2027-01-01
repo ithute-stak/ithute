@@ -29,8 +29,9 @@ from ithute_shared.schema_migrations import JOURNAL, MigrationConflict, ident
 from .rehearse import disposable, snapshot
 from .fixture_login import fixture_login
 from . import native_portfolio_schema as portfolio
+from . import native_billing_schema as billing
 
-PRODUCTS = ("developer", "customer_operations", "hardware", "operations") + portfolio.PRODUCTS
+PRODUCTS = ("developer", "customer_operations", "hardware", "operations") + portfolio.PRODUCTS + ("billing",)
 COUNT = 256
 STAMP = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -46,6 +47,8 @@ def forbidden(*args, **kwargs):
 
 def populate(engine, product, m, tenants, actors):
     """Both tenants own realistic historical rows; IDs and FKs remain intact."""
+    if product == "billing":
+        return billing.populate(engine, tenants, actors)
     if product in portfolio.PRODUCTS:
         return portfolio.populate(engine, product, m, tenants, actors, COUNT, STAMP)
     m.initialize(engine)
@@ -257,6 +260,8 @@ def api_service(product, runtime):
 def read_workflow(product, runtime, login, tenants, tokens, rows, resources, foreign,
                   limited, *, expired=False):
     """Use real mounted native endpoints with persisted local product sessions."""
+    if product == "billing":
+        return billing.read_workflow(runtime, login, tenants, tokens, rows, resources, foreign, limited, expired=expired)
     if product in portfolio.PRODUCTS:
         return portfolio.read_workflow(product, runtime, login, tenants, tokens, rows, resources,
                                        foreign, limited, expired=expired)
@@ -403,7 +408,7 @@ def exercise(product):
         with source.begin() as db:
             for database in ("native_reference","native_auth","native_auth_secured","native_cross","native_restore"):
                 db.exec_driver_sql(f"REVOKE CONNECT ON DATABASE {ident(database)} FROM PUBLIC")
-        original, acl = business_rows(source, product), permissions(source, product)
+        # Billing establishes real local draft receipts before migration baseline capture.
         runtime = connect_runtime(source, role, password)
         stack.callback(runtime.dispose)
         verify_runtime_permissions(runtime, product, plan, journal_exists=False)
@@ -412,10 +417,14 @@ def exercise(product):
             "customer_operations":["customer.read"],
             "hardware":["hardware.read","platform.owner"],
             "operations":["operations.read"],
+            "billing":billing.RIGHTS,
             **{key:list(value) for key,value in portfolio.RIGHTS.items()},
         }[product]
         sessions = [local_fixture_sessions(engine, product, tenants, actors, rights, secured=secured)
                     for engine, secured in ((auth, False), (auth_secured, True))]
+        if product == "billing":
+            billing.seed_drafts(source, sessions[0][0], tenants, sessions[0][1], resources)
+        original, acl = business_rows(source, product), permissions(source, product)
         initialize_login(cross, "identity")
         other = ProductLogin("identity", cross)
         secret = token_hex(24)

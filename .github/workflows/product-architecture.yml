@@ -185,6 +185,7 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
           python -m unittest scripts.independence.test_documents_composite_delta scripts.independence.test_composite_login_delta scripts.independence.test_workload_archive
+          python -m unittest scripts.independence.test_documents_native_schema_contract
           python -m scripts.independence.documents_composite_restore
       - name: Verify complete optional authority registry and retired session recovery
         if: matrix.product == 'identity' || matrix.product == 'security'
@@ -192,7 +193,7 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[sso,security,test]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
-          python -m unittest scripts.independence.test_authority_inventory_delta scripts.independence.test_workload_archive
+          python -m unittest scripts.independence.test_authority_inventory_delta scripts.independence.test_workload_archive scripts.independence.test_authority_native_schema_contract
           python -m scripts.independence.authority_composite_restore ${{ matrix.product }}
       - name: Verify complete Operations store and independently restored local login
         if: matrix.product == 'operations'
@@ -252,12 +253,13 @@ jobs:
           python -m unittest scripts.independence.test_mail_queue_workload_delta scripts.independence.test_workload_archive
           python -m scripts.independence.mail_queue_restore_workload
       - name: Rehearse versioned native scoped indexes and exact migration histories
-        if: matrix.product == 'developer' || matrix.product == 'customer_operations' || matrix.product == 'hardware' || matrix.product == 'operations' || matrix.product == 'hosting' || matrix.product == 'domains' || matrix.product == 'mail_operations'
+        if: matrix.product == 'developer' || matrix.product == 'customer_operations' || matrix.product == 'hardware' || matrix.product == 'operations' || matrix.product == 'hosting' || matrix.product == 'domains' || matrix.product == 'mail_operations' || matrix.product == 'billing'
         timeout-minutes: 8
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6"
           python -m unittest scripts.independence.test_native_schema_contract
+          if [ "${{ matrix.product }}" = billing ]; then python -m unittest scripts.independence.test_billing_native_schema_contract; fi
           python -m scripts.independence.native_schema_rehearsal "${{ matrix.product }}"
       - name: Measure restored Customer Operations and Developer reviewed workloads
         if: matrix.product == 'customer_operations' || matrix.product == 'developer'

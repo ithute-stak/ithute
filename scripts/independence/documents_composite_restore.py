@@ -21,7 +21,7 @@ from httpx import Client, ConnectError, Request, Response
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from ithute_business_documents import create_app, storage
+from ithute_business_documents import create_app, storage, migrations
 from ithute_business_documents.service import BusinessDocuments
 from ithute_document_engine import archive, accounting
 from ithute_document_engine.documents import Document
@@ -33,6 +33,9 @@ from .documents_composite_delta import PRODUCT, NAMES, reconcile
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 from .workload_archive import rehearse_partial
+from .native_schema_cycle import exercise as migrate_versions, runtime_history_denied
+from .native_schema_rehearsal import apply, history, permissions as native_schema_permissions, role_before_upgrade
+from ithute_shared.schema_migrations import JOURNAL, ident
 
 PREFIX = "documents_archive"
 ISSUED = "2026-01-01"
@@ -195,8 +198,8 @@ def retained(service,client,peer,other,root,row):
 
 def exercise(secured):
     with disposable() as (fresh,pg),ExitStack() as stack:
-        source,restored,auth,cross=[fresh(PREFIX+"_"+suffix) for suffix in ("source","restore","auth","cross")]
-        for e in (source,restored,auth,cross): stack.callback(e.dispose)
+        source,restored,auth,cross,reference=[fresh(PREFIX+"_"+suffix) for suffix in ("source","restore","auth","cross","reference")]
+        for e in (source,restored,auth,cross,reference): stack.callback(e.dispose)
         tenants=[uuid4(),uuid4()]
         actors,owners=[[uuid4() for _ in range(5)] for _ in range(2)]
         fixture=CompositeFixtureLogin(PRODUCT,auth,secured=secured)
@@ -237,13 +240,51 @@ def exercise(secured):
         before=snapshot(source)
         assert set(before)=={(PRODUCT,t) for t in NAMES} and all(before.values())
         partial=rehearse_partial(fresh,pg,source,PREFIX,PRODUCT,"imail_activity",before)
-        pg("pg_dump","-Fc","--schema="+PRODUCT,"-f","documents.dump",PREFIX+"_source")
+        # Migrate only the existing populated synthetic source, with all its
+        # exact encrypted data, historical owner receipts and ACLs unchanged.
+        plan=migrations.PLAN
+        role,password=role_before_upgrade(source,PRODUCT)
+        with source.begin() as db:
+            # Existing scoped GET takes a PostgreSQL row lock; grant the same
+            # single id-column lock right as the restored operator fixture.
+            db.exec_driver_sql(f"GRANT UPDATE (id) ON {PRODUCT}.mailboxes TO {role}")
+            for name in (reference.url.database,restored.url.database,auth.url.database,cross.url.database):
+                db.exec_driver_sql(f"REVOKE CONNECT ON DATABASE {ident(name)} FROM PUBLIC")
+        migration_runtime=create_engine(source.url.set(username=role,password=password),hide_parameters=True)
+        stack.callback(migration_runtime.dispose)
+        with migration_runtime.connect() as db:
+            assert not db.scalar(text("SELECT has_column_privilege(current_user,:tbl,'subject','UPDATE')"),{"tbl":PRODUCT+".mailboxes"})
+            assert not db.scalar(text("SELECT has_schema_privilege(current_user,:schema,'CREATE')"),{"schema":PRODUCT})
+            for name in (reference.url.database,restored.url.database,auth.url.database,cross.url.database):
+                assert not db.scalar(text("SELECT has_database_privilege(current_user,:name,'CONNECT')"),{"name":name})
+        def reopen(engine):
+            service=make_service(engine,cipher,digest)
+            with _loopback(make_app(fixture.login,service,tenants)) as local,ExitStack() as temp:
+                c=[temp.enter_context(Client(base_url=local,trust_env=False,timeout=10,headers=headers(t))) for t in tokens]
+                return [retained(service,c[2*i],c[2*i+1],c[2*(1-i)],root(i),rows[i]) for i in range(2)]
+        _,verified_reference,journal,source_acl=migrate_versions(
+            plan,migrations.prepare_reference,source,reference,migration_runtime,reopen)
+        assert reopen(migration_runtime)==prior and worker_calls==[False]*4
+        def persisted(engine):
+            # Preserve the original exact business table assertions while
+            # independently checking every journal row at every checkpoint.
+            all_rows=snapshot(engine)
+            assert set(k for k in all_rows if k[0]==plan.journal_schema)=={(plan.journal_schema,JOURNAL)}
+            assert history(engine,plan)==journal
+            return {k:v for k,v in all_rows.items() if k[0]!=plan.journal_schema}
+        assert persisted(source)==before
+        pg("pg_dump","-Fc","--schema="+PRODUCT,"--schema="+plan.journal_schema,
+           "-f","documents.dump",PREFIX+"_source")
         pg("pg_restore","-e","-1","-d",PREFIX+"_restore","documents.dump")
-        assert snapshot(restored)==before
+        assert persisted(restored)==before
+        assert native_schema_permissions(restored,PRODUCT)==source_acl
+        assert not apply(restored,plan,verified_reference,2) and history(restored,plan)==journal
+        migration_runtime.dispose()
         old=tokens[0]
         login,renewed,auth_dbs=fixture.recover(fresh,pg,stack,service_partial=partial)
         tokens,inactive=[renewed[t] for t in tokens],renewed[inactive]
-        runtime=stack.enter_context(restricted(restored,(PREFIX+"_source",PREFIX+"_auth",PREFIX+"_cross",partial,*auth_dbs)))
+        runtime=stack.enter_context(restricted(restored,(PREFIX+"_source",PREFIX+"_auth",PREFIX+"_cross",reference.url.database,partial,*auth_dbs)))
+        runtime_history_denied(runtime,plan)
         service=make_service(runtime,cipher,digest);lost=[]
         origin=stack.enter_context(_loopback(make_app(login,service,tenants,lost=lost)))
         clients=[stack.enter_context(Client(base_url=origin,trust_env=False,timeout=10,headers=headers(t))) for t in tokens]
@@ -258,7 +299,7 @@ def exercise(secured):
         down[0]=True
         for i in range(2):
             assert retained(service,clients[2*i],clients[2*i+1],clients[2*(1-i)],root(i),rows[i])==prior[i]
-        assert snapshot(restored)==before and worker_calls==[False]*4
+        assert persisted(restored)==before and worker_calls==[False]*4
         receipts=[]
         lane_before=before
         for lane,row in enumerate(rows):
@@ -266,7 +307,7 @@ def exercise(secured):
             path=root(lane)+"/delivery-notes"
             # The actual provider failure is confined to a synthetic quotation.
             rejected=checked(client.post(root(lane)+"/documents",json={"data":row["quote"][1].model_dump(mode="json")}),503)
-            assert rejected=={"detail":"Cannot verify document totals"} and snapshot(restored)==lane_before
+            assert rejected=={"detail":"Cannot verify document totals"} and persisted(restored)==lane_before
             original=checked(client.get(path))
             assert original["owner_id"]==str(row["owner"]) and original["tenant_id"]==str(tenants[lane])
             fields=dict(row["delivery_fields"],detail=f"Restored delivery {lane}",
@@ -274,14 +315,14 @@ def exercise(secured):
             payload=dict(original,**fields)
             checked(peer.post(path,json=payload),403)
             checked(clients[2*(1-lane)].post(path,json=payload),403)
-            current=snapshot(restored)
+            current=persisted(restored)
             if lane==0:
                 with restored.begin() as db:
                     db.exec_driver_sql(f"ALTER TABLE {PRODUCT}.imail_activity ADD CONSTRAINT synthetic_document_rollback CHECK(mailbox_id <> '{row['owner']}') NOT VALID")
                 result=checked(client.post(path,json=payload),503)
                 assert result=={"detail":"Delivery save unconfirmed. Check the stored reference"}
                 checked(client.get(path+"/receipt",params={"request_id":original["request_id"]}),404)
-                assert snapshot(restored)==current
+                assert persisted(restored)==current
                 with restored.begin() as db:
                     db.exec_driver_sql(f"ALTER TABLE {PRODUCT}.imail_activity DROP CONSTRAINT synthetic_document_rollback")
                 gate=Barrier(2)
@@ -307,15 +348,15 @@ def exercise(secured):
             checked(peer.get(path+"/receipt",params={"request_id":original["request_id"]}),404)
             expected_doc=Document(kind="delivery",reference=expected["reference"],**fields).model_dump(mode="json")
             receipts.append(dict(receipt,expected_document=expected_doc))
-            lane_before=snapshot(restored)
-        final=snapshot(restored)
-        assert reconcile(before,final,receipts,service.store.decrypt_secret)==2 and snapshot(source)==before
+            lane_before=persisted(restored)
+        final=persisted(restored)
+        assert reconcile(before,final,receipts,service.store.decrypt_secret)==2 and persisted(source)==before
         assert lost==[200] and worker_calls==[False]*4+[True]*2
         events=fixture.retire()
         checked(clients[0].get(root(0)+"/documents/"+str(rows[0]["invoice"][0])),401)
-        assert snapshot(restored)==final
+        assert persisted(restored)==final
         print(json.dumps(dict(product=PRODUCT,security=secured,service_tables=len(NAMES),
-            complete_restore=True,complete_auth_restore=True,restored_actor_count=len(fixture.actors),
+            complete_restore=True,native_migration_history_events=len(journal),native_indexes=len(plan.indexes),complete_auth_restore=True,restored_actor_count=len(fixture.actors),
             reconciled_security_events=events,incomplete_archive_rejected=True,incomplete_auth_quarantined=True,
             unchanged_source=True,ancillary_history_receipts=len(prior),exact_reconciled_deliveries=2,
             competing_same_request_saves=2,committed_lost_replies=1,provider_outage_checks=2,

@@ -421,7 +421,7 @@ def python_errors(file, own, names, *, uses_shared=False):
                     # Explicit native migration capabilities are only available
                     # to the opt-in versioned schema module, never API/startup.
                     or (uses_shared and own in {"developer", "customer_operations", "hardware", "operations",
-                                              "hosting", "domains", "mail_operations"}
+                                              "hosting", "domains", "mail_operations", "billing", "business_documents"}
                         and file == package / "migrations.py"
                         and module in {
                             "ithute_shared.schema_migrations",
