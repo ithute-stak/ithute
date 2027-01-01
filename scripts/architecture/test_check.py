@@ -140,6 +140,27 @@ class Boundaries(unittest.TestCase):
             self.errors(Path("shared/backend/helper.py"), "import app.models", None)
         )
 
+    def test_native_schema_migration_api_is_explicit_and_not_runtime(self):
+        code = "from ithute_shared.schema_migrations import IndexSpec, MigrationConflict, MigrationPlan"
+        for own in ("developer", "customer_operations", "hardware", "operations"):
+            source = Path("products", own, "backend", "src", "ithute_"+own)
+            source.mkdir(parents=True, exist_ok=True)
+            migration = source / "migrations.py"
+            runtime = source / "main.py"
+            for path in (migration, runtime):
+                path.write_text(code)
+            self.assertFalse(list(python_errors(migration, own, set(), uses_shared=True)))
+            self.assertTrue(list(python_errors(migration, own, set(), uses_shared=False)))
+            self.assertTrue(list(python_errors(runtime, own, set(), uses_shared=True)))
+            migration.write_text("from ithute_shared.schema_migrations import _shape")
+            self.assertTrue(list(python_errors(migration, own, set(), uses_shared=True)))
+        source = self.source.with_name("migrations.py")
+        source.write_text(code)
+        self.assertTrue(list(python_errors(source, "imail", set(), uses_shared=True)))
+        office = Path("products/office/backend/src/ithute_office/cloud/schema_versions.py")
+        self.assertTrue(self.errors(office, code, "office"))
+        self.assertFalse(self.errors(office, "from hashlib import sha256", "office"))
+
     def test_lifecycle_public_api_and_fixture_boundaries(self):
         runtime = Path("products/identity/backend/src/ithute_identity/main.py")
         fixture = Path("products/identity/backend/tests/test_independent_lifecycle.py")

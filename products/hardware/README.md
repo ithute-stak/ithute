@@ -76,3 +76,11 @@ The isolated acceptance gate uses disposable PostgreSQL source/restore/auth data
 #### Restored representative local inventory workflow (synthetic, unpublished acceptance)
 
 Run `python -m scripts.independence.billing_hardware_restore_workload hardware` with disposable PostgreSQL and the standalone Hardware and shared security packages installed. Four security/order combinations each restore two synthetic inventories of 512 previously reviewed registrations with original registration audits and actual service-generated synthetic prior readings/incidents. In each mode both writer lanes complete 48 new reviewed local registrations and recover two simulated committed unavailable replies by GET-only exact receipt; the two historical owner lanes verify 384 concurrent exact existing receipts. The incomplete audit-only archive is rejected and quarantined, no source rows change, and the restricted restored runtime only inserts equipment/registration audits and uses the existing account lock. Check same-tenant peer, foreign tenant/product, role/license, altered review and unavailable simulated directory; exact replay needs no lookup or second registration. Enforce full-table reconciliation including each equipment ID, tenant, actor, audit and source binding. Measure the real loopback operations using the shared 2-second / 512 MiB Python-process bounds. No physical device, execution, real agent or infrastructure contact or live evidence is involved.
+
+## Explicit native schema history (non-production rehearsal)
+
+The opt-in native V1/V2 plan has a pinned V1 source and additive scoped
+indexes, with independently constructed schema reference, transactional
+history, exact replay, rollback and disposable archive revalidation. It is
+not called by startup. See the [native schema migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md)
+for the isolated command, evidence and future reviewed mapping requirements.

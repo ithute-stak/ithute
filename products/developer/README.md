@@ -121,3 +121,11 @@ registration and revocation are separate; the request does not issue a key,
 activate a client or register a webhook.
 
 See [isolated acceptance](../../docs/product-independence/ISOLATED_OPERATIONS.md#developer-applicant-request-receipt-rehearsal).
+
+## Explicit native schema history (non-production rehearsal)
+
+The opt-in native V1/V2 plan has a pinned V1 source and additive scoped
+indexes, with independently constructed schema reference, transactional
+history, exact replay, rollback and disposable archive revalidation. It is
+not called by startup. See the [native schema migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md)
+for the isolated command, evidence and future reviewed mapping requirements.

@@ -418,6 +418,16 @@ def python_errors(file, own, names, *, uses_shared=False):
                     or (own == "billing" and root == "sqlalchemy" and (
                         file.name in {"models.py", "service.py", "database.py"} or file.is_relative_to("products/billing/backend/tests")
                     ))
+                    # Explicit native migration capabilities are only available
+                    # to the opt-in versioned schema module, never API/startup.
+                    or (uses_shared and own in {"developer", "customer_operations", "hardware", "operations"}
+                        and file == package / "migrations.py"
+                        and module in {
+                            "ithute_shared.schema_migrations",
+                            "ithute_shared.schema_migrations.IndexSpec",
+                            "ithute_shared.schema_migrations.MigrationConflict",
+                            "ithute_shared.schema_migrations.MigrationPlan",
+                        })
                     or (uses_shared and module in SHARED_API)
                     or root
                     in sys.stdlib_module_names

@@ -106,3 +106,21 @@ It is not production migration, key-custody approval, historic mapping authority
 or user acceptance. No live service, production data or real credential is
 required. Keep external access and production recovery disabled until approved
 evidence is available.
+
+
+## Explicit native V1/V2 revision-store rehearsal
+
+The versioned plan is defined in `cloud/schema_versions.py`. It is opt-in
+operator tooling only; Office's embedded and independent runtime remain
+unchanged. The dedicated encrypted version store's public table retains
+its existing schema and all ciphertext. The migration journal uses a separate
+owner-only schema, not a replacement or relaxation of the Office recovery
+contract. No production data or encryption key is included.
+
+Run `python -m scripts.independence.office_composite_restore` from a disposable
+repository environment with PostgreSQL tools, the installed Office and shared
+test packages, psycopg and cryptography. Both Security modes run the original
+complete recovery drill and the explicit migration/reference, replay,
+rollback/reapply, index, restricted-read, restored history and unchanged
+encrypted ownership assertions. See [native migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md).
+Do not run this as startup provisioning or against a production database.

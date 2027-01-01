@@ -250,6 +250,14 @@ jobs:
           python -m pip install "./shared/backend[security]"
           python -m unittest scripts.independence.test_mail_queue_workload_delta scripts.independence.test_workload_archive
           python -m scripts.independence.mail_queue_restore_workload
+      - name: Rehearse versioned native scoped indexes and exact migration histories
+        if: matrix.product == 'developer' || matrix.product == 'customer_operations' || matrix.product == 'hardware' || matrix.product == 'operations'
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6"
+          python -m unittest scripts.independence.test_native_schema_contract
+          python -m scripts.independence.native_schema_rehearsal "${{ matrix.product }}"
       - name: Measure restored Customer Operations and Developer reviewed workloads
         if: matrix.product == 'customer_operations' || matrix.product == 'developer'
         timeout-minutes: 12

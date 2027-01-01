@@ -1347,3 +1347,28 @@ Existing deprecation warnings remain. Patch replay and exact source
 verification are available locally; Flutter, Dart and a working Chromium
 binary are unavailable in this execution environment, so the new shared
 Flutter regression and compiled receipt must be proved on hosted CI.
+
+### Five native schema version/history acceptance candidate (criterion 4)
+
+Developer, Customer Operations, Hardware and Operations currently have dedicated native stores
+and additive upgrade checks but lack explicit reviewed native version history. The
+[versioned schema rehearsal](NATIVE_SCHEMA_MIGRATION_REHEARSAL.md) adds pinned
+V1 source, independently generated structural references, useful V2 scoped
+index definitions, owner-controlled transactional adoption/upgrade/rollback,
+exact ordered replay, conflict and drift checks, two concurrent migration
+attempts, complete populated row/grant comparison, actual restricted native API
+reads and complete restored history. There are no startup migrations, external
+actions or production records. C4 remains unchanged pending actual exact hosted
+acceptance and original criterion review; no performance or production claim.
+
+
+- Office C4 candidate extends the explicit native migration package to the existing encrypted revision store without changing the original public-table recovery guard or adding a mandatory shared runtime dependency. A separate owner-only migration history namespace preserves Office ciphertext, exact original ACLs, reviewed owner bindings and all existing restore tests in both optional Security modes. Native reference preparation rejects a populated source and genuine autocommit; journal ownership, schema and column grants are fail-closed. Verify the actual full composite PostgreSQL acceptance including all retained versions, concurrent migration, rollback/replay and restored history, then review C4 under the unchanged rubric. No score change or production migration is claimed.
+
+### Exact f51a75e Developer requester and Business Documents regression evidence
+
+[Developer standalone 164713080139](https://github.com/ithute-stak/ithute/actions/runs/53189838493/job/164713080139) passed on [f51a75e](https://github.com/ithute-stak/ithute/commit/f51a75ed9f4b7f8746a0868fa9111e905a9a02f0). The actual synthetic checkout db01de3b442ad21251dde63e60713ab96f7acdce has that exact draft as second parent and identical tree d62220b450ec911e6060b6774d679c4a4df1428b. The narrow shared reviewed-request envelope validation repaired the HTTP-200 exact historical receipt following the committed synthetic 503; the subsequent explicit Dart branches corrected the analysis error without broadening the transport contract. Actual restricted restored PostgreSQL passed with Security off and on. The real compiled Chromium exercise also passed (Security off), including exact reviewed request, historical receipt, independent approval and fresh sign-in. Four bundled Roboto fonts loaded on loopback; no external fallback host. Developer passed 17 backend cases, 26 native and 26 Chrome widgets, analysis and compiled build, 17/17 installed candidate cases in each offline installation, plus existing restored workload tests. No real client activation, key issue, provider action or communications. C6 and C8 remain 8: the requester workflow is substantial and complements the earlier independent review and disabled registration, but the broader complete standalone developer application/lifecycle (including independently accepted provider/credential workflows) is not yet established.
+
+[Frontend-regression 164712421748](https://github.com/ithute-stak/ithute/actions/runs/53189838493/job/164712421748) passed every step (zero skipped), including the real delivery note browser rendered DOM/AX exact `2 × Parcel` (not `1 × Parcel`), deliberate save, synthetic committed POST 503 followed by GET 200, read-only receipt and existing restored/isolation/sign-out assertions. [Business Documents standalone 164713080011](https://github.com/ithute-stak/ithute/actions/runs/53189838493/job/164713080011) passed 15 backend, 37 native/37 Chrome widgets, compiled build and both 15-case offline installation suites with zero skips; unrelated matrix steps remain explicitly conditional. Shared backend 76, shared native 59 and shared Chrome 8 passed; host backend 1,168 passed with three warnings. Retain Node action/punycode, Starlette TestClient and Pydantic alias warnings in their exact logs. No weakened test, artificial score, production action or new point claims.
+
+
+Terminal exact f51a75e baseline: all 16 pull-request workflows and all 20 [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53189838493) succeeded, including [iMail persistence 164713079815](https://github.com/ithute-stak/ithute/actions/runs/53189838493/job/164713079815), the corrected Developer job and both Business Documents checks. No failing or pending job; conditional unrelated matrix steps and existing warnings remain in logs. The verified baseline clears publication of the five-product C4 candidate. The candidate scores remain unchanged until its own exact hosted acceptance, including all retained checks and restored native migration histories. Total remains 1800/2240, 426 individual points to 159; original 152 milestone and completion gate unchanged.

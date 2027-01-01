@@ -54,3 +54,11 @@ still claim, revise, resolve and add internal notes via existing routes; private
 notes never enter the requester receipt. There is no external dispatch or new
 startup schema. Do not substitute simulated support for actual operator
 acceptance.
+
+## Explicit native schema history (non-production rehearsal)
+
+The opt-in native V1/V2 plan has a pinned V1 source and additive scoped
+indexes, with independently constructed schema reference, transactional
+history, exact replay, rollback and disposable archive revalidation. It is
+not called by startup. See the [native schema migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md)
+for the isolated command, evidence and future reviewed mapping requirements.

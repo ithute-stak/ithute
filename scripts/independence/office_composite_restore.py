@@ -135,11 +135,16 @@ def unavailable_insert(engine):
 
 
 def exercise(secured):
+    # All original owner/storage recovery assertions still execute on the
+    # same fully populated fixture, now after a verified native V1/V2 cycle.
+    from .native_schema_rehearsal import apply, history, permissions, role_before_upgrade
+    from .office_native_schema import exercise as migrate_versions, runtime_history_denied
+
     with disposable() as (fresh, pg), ExitStack() as stack:
-        auth, auth_restore, auth_partial, versions, version_restore, version_partial = [
-            fresh(name) for name in (AS, AR, AP, DS, DR, DP)
+        auth, auth_restore, auth_partial, versions, version_restore, version_partial, reference_db = [
+            fresh(name) for name in (AS, AR, AP, DS, DR, DP, "office_versions_reference")
         ]
-        for engine in (auth, auth_restore, auth_partial, versions, version_restore, version_partial):
+        for engine in (auth, auth_restore, auth_partial, versions, version_restore, version_partial, reference_db):
             stack.callback(engine.dispose)
         cipher = Fernet(Fernet.generate_key())
         def cloud(engine):
@@ -302,6 +307,41 @@ def exercise(secured):
                             receipt = check(operator.post(root(owner), json=body(owner, kind, revision)))
                             assert receipt["revision"] == revision
                             opened(operator, owner, kind, revision)
+        # A separate restricted source role may read the actual encrypted
+        # version store but has no authority over the migration history,
+        # document rows, owner directory or the other disposable databases.
+        with versions.begin() as db:
+            db.exec_driver_sql(
+                f"REVOKE CONNECT ON DATABASE {AS},{AR},{AP},{DR},{DP},office_versions_reference FROM PUBLIC")
+        role, password = role_before_upgrade(versions, "public")
+        migration_runtime = create_engine(versions.url.set(username=role, password=password),
+                                          hide_parameters=True)
+        stack.callback(migration_runtime.dispose)
+        with migration_runtime.connect() as db:
+            assert not db.scalar(text("SELECT has_schema_privilege(current_user,'public','CREATE')"))
+            for name in (AS, AR, AP, DR, DP, "office_versions_reference"):
+                assert not db.scalar(text("SELECT has_database_privilege(current_user,:name,'CONNECT')"), {"name":name})
+            for wanted in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                assert not db.scalar(text("SELECT has_table_privilege(current_user,'public.imail_office_versions',:op)"), {"op":wanted})
+
+        def reopened_library(runtime):
+            results = []
+            with _loopback(app(initial, cloud(runtime), directory)) as origin:
+                for lane, owner in enumerate(owners):
+                    peer = owners[1-lane]
+                    with client(origin, old_tokens[owner.tenant, owner.subject]) as operator:
+                        for kind in KINDS:
+                            library = check(operator.get(root(owner), params=dict(action="list", kind=kind)))
+                            assert [row["document"] for row in library["items"]] == [ids[kind]]
+                            results.append(library)
+                            for revision in range(1, KEEP+1):
+                                results.append(opened(operator, owner, kind, revision))
+                        check(operator.get(root(peer), params=dict(action="list", kind="docx")), 403)
+                        check(operator.get(root(owner), params=dict(action="open", **fields(peer, "docx"), revision=KEEP)), 403)
+            return results
+
+        plan, migration_reference, migration_history, migration_acl = migrate_versions(
+            versions, reference_db, migration_runtime, reopened_library)
         for token in old_tokens.values():
             initial.logout(token)
             assert initial.resolve(token) is None
@@ -328,9 +368,16 @@ def exercise(secured):
             assert snapshot(target) == source_baseline
         rejected(lambda: verify_restore(versions, version_partial, sealed))
         assert verify_restore(versions, version_restore, sealed) == dict(owners=2, documents=6, revisions=30)
+        # The independently validated history survives the exact archive.
+        # Do not infer the record just from restored indexes, or update it on replay.
+        assert not apply(version_restore, plan, migration_reference, 2)
+        assert history(version_restore, plan) == migration_history
+        assert permissions(version_restore, "public") == migration_acl
+        assert snapshot(version_restore) == version_before
         assert snapshot(auth) == auth_before and snapshot(versions) == version_before
 
         directory_db, login_db, documents_db = role_engines(auth_restore, version_restore, secured=secured)
+        runtime_history_denied(documents_db, plan)
         for engine in directory_db, login_db, documents_db:
             stack.callback(engine.dispose)
         recovered_directory = OwnerDirectory(directory_db)
@@ -432,8 +479,11 @@ def exercise(secured):
         if secured:
             assert not final_auth["product_login", "security_devices"]
         assert snapshot(auth) == auth_before and snapshot(versions) == version_before
+        assert history(version_restore, plan) == migration_history
+        runtime_history_denied(documents_db, plan)
         assert len(lost) == 2
         print(f"Office complete encrypted owner/login and version recovery passed: Security={secured}; owners=2; documents=6; retained revisions=30; lost replies=2; conflicting races=2; source unchanged; no live actions", flush=True)
+        print(f"Office native migration history: Security={secured}; V1→V2, exact concurrent replay, rollback/reapply, 2 indexes, 4 events, ciphertext and ACLs preserved, restricted restored API passed", flush=True)
 
 
 if __name__ == "__main__":
