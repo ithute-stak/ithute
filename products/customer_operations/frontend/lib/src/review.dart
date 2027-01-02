@@ -226,14 +226,25 @@ class _ApplicationReviewState extends State<ApplicationReview> {
     }
   }
 
+  // Keep each reviewed value independently navigable by assistive technology.
+  // Flutter web may otherwise combine adjacent static text into the route's
+  // accessibility node, obscuring the specific terms a reviewer must confirm.
+  Widget exactDetail(String value, {TextStyle? style}) => Semantics(
+    container: true,
+    excludeSemantics: true,
+    label: value,
+    child: Text(value, style: style),
+  );
+
   Widget details(Map<String, dynamic> row) {
     final days = row['trial_days'];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(row['company_name'] as String, style: Theme.of(context).textTheme.titleMedium),
-      SelectableText('Applicant · ${row['applicant']}'),
-      Text('Plan · ${row['plan_code']}'),
-      Text('Submitted · ${row['created_at']}'),
-      Text(days == null ? 'Trial unavailable. Reload before approving.'
+      exactDetail(row['company_name'] as String, style: Theme.of(context).textTheme.titleMedium),
+      Semantics(container: true, explicitChildNodes: true,
+        child: SelectableText('Applicant · ${row['applicant']}')),
+      exactDetail('Plan · ${row['plan_code']}'),
+      exactDetail('Submitted · ${row['created_at']}'),
+      exactDetail(days == null ? 'Trial unavailable. Reload before approving.'
           : 'Approval requests a $days-day trial.'),
       if (choice == null)
         Wrap(spacing: 8, children: [

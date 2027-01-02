@@ -53,8 +53,25 @@ void main() {
     await press(tester, 'Approve');
     await press(tester, 'Cancel');
     expect(writes, isEmpty);
-    await press(tester, 'Approve');
-    await press(tester, 'Confirm approval');
+    final semantics = tester.ensureSemantics();
+    try {
+      await press(tester, 'Approve');
+      for (final value in [
+        'Synthetic',
+        'Plan · test',
+        'Submitted · 2026-01-01T00:00:00Z',
+        'Approval requests a 21-day trial.',
+      ]) {
+        expect(find.text(value), findsOneWidget);
+        await tester.ensureVisible(find.text(value));
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel(value), findsOneWidget);
+      }
+      expect(writes, isEmpty);
+      await press(tester, 'Confirm approval');
+    } finally {
+      semantics.dispose();
+    }
     expect(writes.single, {...row, 'status': 'approved'});
     expect(find.text('Application approved.'), findsOneWidget);
     expect(find.text('Synthetic'), findsNothing);
