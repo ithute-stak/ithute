@@ -92,10 +92,10 @@ compatible. The prior audit does not contain the original old/new deadline and
 must never be converted to a made-up historical receipt.
 
 For a **disposable** product store, independently create a fresh reference
-using `ithute_hardware.maintenance_receipts.prepare_reference(reference_engine)`.
+using `ithute_hardware.migrations.prepare_receipt_reference(reference_engine)`.
 Use the existing dedicated native V1 or reviewed V2 schema (the original
 storage and index plan remain unchanged). In an explicit owner-operated
-transaction call `stage(connection, approved_reference)`. Roll back on
+transaction call `stage_receipts(connection, approved_reference)`. Roll back on
 unexpected shape or ownership; an exact replay returns false without altering
 data. This creates a separate, versioned `hardware_receipts_v1` schema only;
 it does not infer or import history, change existing grants, or run at startup.

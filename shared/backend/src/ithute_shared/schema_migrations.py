@@ -387,6 +387,40 @@ class MigrationPlan:
             raise MigrationConflict("Native schema differs from recorded version")
         return len(rows), current, previous
 
+    def verify_current(self, db, reference):
+        """Lock and verify the exact current native shape without adopting it.
+
+        For explicitly staged related product-owned extensions. The caller
+        owns the transaction and retains the same lock through staging.
+        An unjournaled base is accepted only at exact V1; a journaled base
+        must have owner-only grants and a valid recorded V1/V2 history.
+        This does not create a journal, alter indexes or write data.
+        """
+        if not isinstance(reference, Reference) or reference.plan != self.identity:
+            raise MigrationConflict("Reference belongs to a different migration plan")
+        self._lock(db)
+        if self._journal_exists(db):
+            self._verify_journal(db, reference)
+            _, version, _ = self._history(db, reference)
+            return version
+        if self._fingerprints(db)[0] != reference.v1:
+            raise MigrationConflict("Unrecorded native schema drift")
+        return 1
+
+    def extension_fingerprint(self, db, schema):
+        """Compare a separately named extension of this product's schema.
+
+        This is a shape comparison, not an owner/grant decision. Call
+        only after preparing or verifying the native reference in the
+        same owner-operated transaction; do not expose the raw catalog.
+        """
+        ident(schema)
+        if (not schema.startswith(self.schema + "_")
+                or schema == self.journal_schema or schema.startswith("pg_")):
+            raise ValueError("Expected a separate product-owned extension schema")
+        self._transaction(db)
+        return digest(_catalog(db, schema))
+
     def transition(self, db, reference, target_version):
         """Apply/revert only V2 indexes, with atomic, replay-safe history.
 

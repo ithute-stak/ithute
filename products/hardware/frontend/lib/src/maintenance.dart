@@ -231,16 +231,22 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     }
   }
 
+  // Reviewed data must expose independent accessible labels, rather than
+  // letting Flutter Web merge several exact values into a single group.
+  Widget exact(String value, {bool selectable = false, bool live = false}) =>
+      Semantics(container: true, excludeSemantics: true, label: value, liveRegion: live,
+        child: selectable ? SelectableText(value) : Text(value));
+
   Widget historicalReceipt(Map<String, dynamic> receipt) {
     final previous = receipt['previous'] as int?;
     final until = receipt['until'] as int?;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('${receipt['name']} · ${receipt['tag']}'),
-      SelectableText('Server · ${receipt['server_id']}'),
-      Text('Reviewed equipment revision · ${receipt['revision']}'),
-      Text(previous == null ? 'Previous deadline · none' : 'Previous deadline · ${stamp(previous)} UTC'),
-      Text(until == null ? 'Confirmed deadline · cleared' : 'Confirmed deadline · ${stamp(until)} UTC'),
-      SelectableText('Audit reference · ${receipt['audit_id']}'),
+      exact('${receipt['name']} · ${receipt['tag']}'),
+      exact('Server · ${receipt['server_id']}', selectable: true),
+      exact('Reviewed equipment revision · ${receipt['revision']}'),
+      exact(previous == null ? 'Previous deadline · none' : 'Previous deadline · ${stamp(previous)} UTC'),
+      exact(until == null ? 'Confirmed deadline · cleared' : 'Confirmed deadline · ${stamp(until)} UTC'),
+      exact('Audit reference · ${receipt['audit_id']}', selectable: true),
     ]);
   }
 
@@ -248,10 +254,10 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     final previous = row['maintenance_until'] as int?;
     final next = pending?['until'] as int?;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('${row['name']} · ${row['tag']}'),
-      SelectableText('Server · ${row['server_id']}'),
-      if (widget.reviewed) Text('Equipment revision · ${row['revision']}'),
-      Text(previous == null ? 'No maintenance deadline.' : 'Recorded deadline · ${stamp(previous)} UTC'),
+      exact('${row['name']} · ${row['tag']}'),
+      exact('Server · ${row['server_id']}', selectable: true),
+      if (widget.reviewed) exact('Equipment revision · ${row['revision']}'),
+      exact(previous == null ? 'No maintenance deadline.' : 'Recorded deadline · ${stamp(previous)} UTC'),
       if (pending == null) ...[
         TextField(
           controller: deadline,
@@ -265,11 +271,8 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
             TextButton(onPressed: () => review(true), child: const Text('Clear window')),
         ]),
       ] else ...[
-        Semantics(
-          liveRegion: true,
-          child: Text(next == null ? 'End maintenance now?' :
-              'Suppress open incident alerts until ${stamp(next)} UTC? Readings continue.'),
-        ),
+        exact(next == null ? 'End maintenance now?' :
+            'Suppress open incident alerts until ${stamp(next)} UTC? Readings continue.', live: true),
         CallbackShortcuts(
           bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancelReview},
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -300,7 +303,7 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
           OutlinedButton(onPressed: lookup, child: const Text('Check equipment')),
         if (!busy && unconfirmed != null)
           OutlinedButton(onPressed: checkReceipt, child: const Text('Check maintenance receipt')),
-        if (message != null) Semantics(liveRegion: true, child: Text(message!)),
+        if (message != null) exact(message!, live: true),
         if (recovered != null) historicalReceipt(recovered!),
         if (current != null) details(current!),
       ]),

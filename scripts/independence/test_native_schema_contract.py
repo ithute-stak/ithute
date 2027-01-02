@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 import unittest
+from unittest.mock import Mock, patch
 
 # The pure plan objects require no database driver or installed app. Hosted
 # native_schema_rehearsal separately imports the actual installed packages.
@@ -92,6 +93,59 @@ class NativeSchemaContract(unittest.TestCase):
         for values in ((), ("start","start"), ("x' OR true",), ["start"]):
             with self.assertRaises(ValueError):
                 migration.VarcharAnyCheck("fixture", "checked", "operation", values)
+
+    def test_verify_current_does_not_adopt_unjournaled_or_modify_native_history(self):
+        plan = migration.MigrationPlan("hardware", "a"*64,
+            (migration.IndexSpec("ix_native_v2_fixture", "audit", ("tenant_id",)),))
+        ref = migration.Reference(plan.identity, "0"*64, "1"*64, "2"*64)
+        with self.assertRaises(migration.MigrationConflict):
+            plan.verify_current(None, replace(ref, plan="wrong"))
+        db = Mock()
+        with patch.object(migration.MigrationPlan, "_lock") as lock, \
+             patch.object(migration.MigrationPlan, "_journal_exists", return_value=False), \
+             patch.object(migration.MigrationPlan, "_fingerprints", return_value=(ref.v1, ref.journal)), \
+             patch.object(migration.MigrationPlan, "_create_journal") as create, \
+             patch.object(migration.MigrationPlan, "_append") as append:
+            self.assertEqual(plan.verify_current(db, ref), 1)
+            lock.assert_called_once_with(db)
+            create.assert_not_called()
+            append.assert_not_called()
+        with patch.object(migration.MigrationPlan, "_lock"), \
+             patch.object(migration.MigrationPlan, "_journal_exists", return_value=False), \
+             patch.object(migration.MigrationPlan, "_fingerprints", return_value=(ref.v2, ref.journal)):
+            with self.assertRaises(migration.MigrationConflict):
+                plan.verify_current(db, ref)
+        with patch.object(migration.MigrationPlan, "_lock"), \
+             patch.object(migration.MigrationPlan, "_journal_exists", return_value=True), \
+             patch.object(migration.MigrationPlan, "_verify_journal") as verify, \
+             patch.object(migration.MigrationPlan, "_history", return_value=(2,2,"receipt")) as history:
+            self.assertEqual(plan.verify_current(db, ref), 2)
+            verify.assert_called_once_with(db, ref)
+            history.assert_called_once_with(db, ref)
+        with patch.object(migration.MigrationPlan, "_lock"), \
+             patch.object(migration.MigrationPlan, "_journal_exists", return_value=True), \
+             patch.object(migration.MigrationPlan, "_verify_journal", side_effect=migration.MigrationConflict("grant drift")):
+            with self.assertRaises(migration.MigrationConflict):
+                plan.verify_current(db, ref)
+
+    def test_extension_fingerprint_requires_private_transaction_and_product_prefix(self):
+        plan = migration.MigrationPlan("hardware", "a"*64,
+            (migration.IndexSpec("ix_native_v2_fixture", "audit", ("tenant_id",)),),
+            journal_schema="hardware_journal")
+        for schema in ("public", "hardware", "hardware_journal", "office_receipts", "hardware.foo"):
+            with self.subTest(schema=schema), self.assertRaises(ValueError):
+                plan.extension_fingerprint(None, schema)
+        db = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"),
+            in_transaction=lambda: True,
+            connection=SimpleNamespace(driver_connection=SimpleNamespace(autocommit=True)),
+            engine=SimpleNamespace(hide_parameters=True))
+        with self.assertRaises(ValueError):
+            plan.extension_fingerprint(db, "hardware_receipts_v1")
+        db.connection.driver_connection.autocommit = False
+        with patch.object(migration, "_catalog", return_value={"tables":[["maintenance"]]}) as catalog:
+            self.assertEqual(plan.extension_fingerprint(db, "hardware_receipts_v1"),
+                             migration.digest({"tables":[["maintenance"]]}))
+            catalog.assert_called_once_with(db,"hardware_receipts_v1")
 
     def test_wrong_reference_stops_before_database_operation(self):
         index = migration.IndexSpec("ix_native_v2_fixture", "audit", ("tenant_id",))

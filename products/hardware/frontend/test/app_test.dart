@@ -250,44 +250,66 @@ void main() {
     final changes = <Map<String, dynamic>>[];
     var receiptReads = 0;
     const audit = 'ef455e2e-9261-4333-8ae0-41e600aa279c';
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
-      child: reviewedMaintenancePanel((path, query) async {
-        if (path.length == 1) return reviewed;
-        expect(path, ['maintenance-review', 'receipt']);
-        expect(query, {'equipment_id': reviewed['equipment_id'], 'revision': '4'});
-        receiptReads++;
-        if (receiptReads == 1) throw const ProductRejected(404);
-        if (receiptReads == 2) return {...changes.single, 'audit_id': audit, 'previous': null};
-        return {...changes.single, 'audit_id': audit};
-      }, (payload) async {
-        changes.add(payload);
-        throw const ProductRejected(503);
-      }),
-    ))));
-    await tester.enterText(find.byType(TextField).first, 'LAB');
-    await press(tester, 'Check equipment');
-    await press(tester, 'Clear window');
-    await press(tester, 'Confirm change');
-    expect(changes.single, {...reviewed, 'until': null});
-    expect(find.textContaining('unconfirmed'), findsOneWidget);
-    for (var attempt = 0; attempt < 2; attempt++) {
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+        child: reviewedMaintenancePanel((path, query) async {
+          if (path.length == 1) return reviewed;
+          expect(path, ['maintenance-review', 'receipt']);
+          expect(query, {'equipment_id': reviewed['equipment_id'], 'revision': '4'});
+          receiptReads++;
+          if (receiptReads == 1) throw const ProductRejected(404);
+          if (receiptReads == 2) return {...changes.single, 'audit_id': audit, 'previous': null};
+          return {...changes.single, 'audit_id': audit};
+        }, (payload) async {
+          changes.add(payload);
+          throw const ProductRejected(503);
+        }),
+      ))));
+      await tester.enterText(find.byType(TextField).first, 'LAB');
+      await press(tester, 'Check equipment');
+      await press(tester, 'Clear window');
+      final stamp = DateTime.fromMillisecondsSinceEpoch(2000000000 * 1000, isUtc: true)
+          .toIso8601String().substring(0, 19).replaceFirst('T', ' ');
+      Future<void> exactLabel(String label) async {
+        final visible = find.text(label);
+        expect(visible, findsOneWidget);
+        await tester.ensureVisible(visible);
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+      }
+      for (final label in ['End maintenance now?', 'Equipment revision · 4',
+          'Recorded deadline · $stamp UTC']) {
+        await exactLabel(label);
+      }
+      await press(tester, 'Confirm change');
+      expect(changes.single, {...reviewed, 'until': null});
+      expect(find.textContaining('unconfirmed'), findsOneWidget);
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await press(tester, 'Check maintenance receipt');
+        expect(find.textContaining('Exact historical receipt unavailable'), findsOneWidget);
+        expect(find.textContaining('receipt recovered'), findsNothing);
+        expect(find.text('Confirm change'), findsNothing);
+        expect(changes.length, 1);
+      }
       await press(tester, 'Check maintenance receipt');
-      expect(find.textContaining('Exact historical receipt unavailable'), findsOneWidget);
-      expect(find.textContaining('receipt recovered'), findsNothing);
-      expect(find.text('Confirm change'), findsNothing);
+      expect(find.textContaining('historical result, not current equipment state'), findsOneWidget);
+      expect(find.text('Confirmed deadline · cleared'), findsOneWidget);
+      expect(find.text('Audit reference · $audit'), findsOneWidget);
+      for (final label in ['Maintenance receipt recovered for LAB. This is a historical result, not current equipment state.',
+          'Previous deadline · $stamp UTC', 'Confirmed deadline · cleared', 'Audit reference · $audit']) {
+        await exactLabel(label);
+      }
+      expect(find.text('Check maintenance receipt'), findsNothing);
+      expect(receiptReads, 3);
       expect(changes.length, 1);
+      await tester.enterText(find.byType(TextField).first, 'OTHER');
+      await tester.pumpAndSettle();
+      expect(find.text('Audit reference · $audit'), findsNothing);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
     }
-    await press(tester, 'Check maintenance receipt');
-    expect(find.textContaining('historical result, not current equipment state'), findsOneWidget);
-    expect(find.text('Confirmed deadline · cleared'), findsOneWidget);
-    expect(find.text('Audit reference · $audit'), findsOneWidget);
-    expect(find.text('Check maintenance receipt'), findsNothing);
-    expect(receiptReads, 3);
-    expect(changes.length, 1);
-    await tester.enterText(find.byType(TextField).first, 'OTHER');
-    await tester.pumpAndSettle();
-    expect(find.text('Audit reference · $audit'), findsNothing);
-    expect(tester.takeException(), isNull);
   });
 
 }

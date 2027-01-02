@@ -2455,3 +2455,40 @@ The prior Business Documents native and compiled browser regressions both passed
 These three cells satisfy native and service regressions plus installed product integration, not independent live acceptance. No other criterion changes. Aggregate 1849→1852/2240; 374 points remain to the separate 159/160 targets; all products remain below 152. The other test cases, security profiles, warnings and previously documented unavailable evidence remain in scope. The three job-level zero-skip statements are not suite-wide skip counts; in particular the earlier recorded Accounting/iMail installation and historical review exclusions are not cleared by these results.
 
 This change also prepares an explicit optional Hardware reviewed-maintenance historical receipt v1 feature. The existing native V1/V2 schema and default reviewed POST response are retained. The separate product-owned receipt table has pinned schema, owner and grant validation, explicit staging (caller-owned transaction), no startup migration, atomic state, original old/new deadline and audit persistence, and a scoped read-only operator receipt. A pending uncertain Flutter submission is recovered only by read, matching tenant/device/reference/action/original and new deadline and audit; editing/sign-out discards the attempt, and old activity is not reconstructed. New isolated integration exercises both Security profiles, deliberate rollback, unprepared schema refusal, concurrent replay and stale reference, origin/foreign denial, later state change, backup and restricted restore, unchanged source, and genuine compiled browser receipt. No new score for this feature until exact revision CI and criterion review. Local syntax, discovery and package replay are supplementary, not PostgreSQL or browser proof. No deployment, production credentials/data, release, real communication or purchase.
+
+### Exact 624dbd0 architecture-boundary correction
+
+[Boundary job 165023412898](https://github.com/ithute-stak/ithute/actions/runs/53287252504/job/165023412898)
+on [624dbd0661b3f5abbb695940a1244151879ea3d9](https://github.com/ithute-stak/ithute/commit/624dbd0661b3f5abbb695940a1244151879ea3d9)
+rejected the new Hardware receipt runtime's imports of private shared
+migration helpers. The architecture rule is correct. Standalone/shared
+jobs depending on that gate did not run; no new Hardware acceptance
+point. The correction keeps only runtime append/read in
+maintenance_receipts.py, puts owner-operated staging in the existing
+product migrations.py module, and adds explicit public MigrationPlan
+verification and product-prefixed extension fingerprint methods. Both
+guard the private PostgreSQL transaction; verification locks and checks
+exact unjournaled V1 or valid journaled V1/V2 without adopting/mutating it.
+The fresh reference is staged under the original native migration lock.
+No architecture allowlist, workflow trigger, base schema or grant
+standard is changed. Local contract tests verify drift, wrong-plan,
+journal validation, invalid extension schema and transaction rejection,
+plus actual-path import checks. Full exact hosted checks remain required.
+
+The same 624dbd0 run also completed with frontend-regression
+[job 165023412889](https://github.com/ithute-stak/ithute/actions/runs/53287252504/job/165023412889)
+red in the added compiled Hardware receipt flow, before a new receipt POST.
+The prior Hardware compiled maintenance workflow still passed, and the
+new flow received the exact reviewed GET 200. The bounded actual
+accessibility diagnostic found all three exact synthetic review labels
+inside one merged role=group (not three independently accessible labels).
+Expose each review/receipt value as a separate, visible Semantics
+container with the original rendered text and live announcement for
+confirmation/status. Keep the compiled exact label assertions, original
+payload/503/recovery checks, and local fixture state unchanged. The narrow
+widget adds the same exact review and receipt semantic labels and disposes
+the semantics handle in-body. No browser DOM injection or relaxed selector.
+The corrected revision needs actual compiled proof. The exact failed run
+finished 15/16 workflows: backend-regression and iMail desktop passed,
+boundaries and frontend-regression failed, dependent standalone matrix,
+shared and iMail persistence were skipped.

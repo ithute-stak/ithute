@@ -18,7 +18,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from ithute_hardware import create_app, storage as m
-from ithute_hardware.maintenance_receipts import prepare_reference, stage, SCHEMA
+from ithute_hardware.migrations import (prepare_receipt_reference as prepare_reference,
+                                        stage_receipts as stage, RECEIPT_SCHEMA as SCHEMA)
 from ithute_hardware.migrations import PLAN
 from ithute_hardware.service import Binding, Hardware
 from ithute_shared.licensing import ProductLicenses, Subscription
