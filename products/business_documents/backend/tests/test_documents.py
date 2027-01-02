@@ -157,6 +157,109 @@ class Workflows(unittest.TestCase):
         ]
         return response.json() | doc
 
+    def quotation(self):
+        scope = self.call("quotations")
+        self.assertEqual(scope.status_code, 200)
+        self.assertIn("no-store", scope.headers["cache-control"])
+        return scope.json() | dict(company="Synthetic", party="Example Buyer",
+            issued="2026-12-10", detail="2026-12-20", currency="LSL", tax="15.00",
+            items=[dict(description="Parcel wrapping", quantity=2, price="12.50"),
+                   dict(description="Label", quantity=1, price="0.05")])
+
+    def quotation_snapshot(self):
+        with self.sessions() as db:
+            return [list(db.execute(select(table))) for table in tables]
+
+    def quote_totals(self):
+        values = dict(gross="25.05", deductions="0.00", tax="3.76", total="28.81")
+        self.worker.return_value.json.return_value = values
+        return values
+
+    def test_reviewed_quotation_replays_and_exact_receipt_without_worker(self):
+        before = self.quotation_snapshot()
+        body = self.quotation()
+        path = "quotations/receipt?request_id=" + body["request_id"]
+        self.assertEqual(self.call(path).status_code, 404)
+        self.assertEqual(self.quotation_snapshot(), before)
+        expected_totals = self.quote_totals()
+        response = self.call("quotations", body)
+        self.assertEqual(response.status_code, 200, response.text)
+        receipt = response.json()
+        self.assertEqual(receipt, body | dict(id=str(uuid5(UUID(body["owner_id"]),
+            "quotation:" + UUID(body["request_id"]).hex)), revision=1,
+            reference="QTN-2026-000001", totals=expected_totals))
+        self.worker.assert_called_once_with("http://totals.invalid/v1/documents/totals",
+            data={"items": "2:12.50:0;1:0.05:0", "tax": "15.00"}, timeout=5)
+        saved = self.quotation_snapshot()
+        # A committed lost reply must remain recoverable during the worker outage.
+        self.worker.reset_mock()
+        self.worker.side_effect = RuntimeError("synthetic outage")
+        for token in ("writer", "read-only"):
+            result = self.call(path, token=token)
+            self.assertEqual(result.status_code, 200)
+            self.assertIn("no-store", result.headers["cache-control"])
+            self.assertEqual(result.json(), receipt)
+        self.assertEqual(self.call("quotations", body).json(), receipt)
+        self.assertEqual(self.call("quotations", body | {"tax": "0"}).status_code, 409)
+        for token, code in (("other", 404), ("write-only", 403), ("inactive", 403)):
+            self.assertEqual(self.call(path, token=token).status_code, code)
+        self.assertEqual(self.call(path, tenant=uuid4()).status_code, 403)
+        self.assertEqual(self.call("quotations", body, token="read-only").status_code, 403)
+        self.assertEqual(self.call("quotations", body | {"owner_id": str(uuid4())}).status_code, 403)
+        self.assertEqual(self.call("quotations", body | {"request_id": str(UUID(int=0))}).status_code, 422)
+        self.worker.assert_not_called()
+        self.assertEqual(self.quotation_snapshot(), saved)
+        self.assertEqual(self.service.reminders.transactional_mail.mock_calls, [])
+        self.worker.side_effect = None
+        self.worker.return_value.json.return_value = expected_totals
+        edited = self.call("document-detail", dict(id=receipt["id"], revision=1,
+            kind="quotation", reference=receipt["reference"], previous=body["detail"], detail="2026-12-21"))
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(self.call(path).status_code, 409)
+        self.assertEqual(self.call("quotations", body).status_code, 409)
+        second = self.call("quotations", self.quotation()).json()
+        self.assertEqual(second["reference"], "QTN-2026-000002")
+        self.assertEqual(self.call("delivery-notes", self.delivery()).json()["reference"], "DLV-2026-000001")
+
+    def test_quotation_worker_failure_and_invalid_values_never_consume_reference(self):
+        body = self.quotation()
+        before = self.quotation_snapshot()
+        for replacement in ({"detail": "2026-12-01"}, {"issued": "2026-02-30"},
+                            {"tax": "101"}, {"currency": "INVALID"},
+                            {"items": [{"description": "Sample", "quantity": True, "price": "1.00"}]},
+                            {"items": [{"description": "Sample", "quantity": 1, "price": "-1"}]},
+                            {"payment_url": "https://example.invalid"}):
+            self.assertEqual(self.call("quotations", body | replacement).status_code, 422)
+            self.assertEqual(self.quotation_snapshot(), before)
+        self.worker.assert_not_called()
+        self.worker.side_effect = RuntimeError("synthetic worker outage")
+        self.assertEqual(self.call("quotations", body).status_code, 503)
+        self.assertEqual(self.quotation_snapshot(), before)
+        self.worker.side_effect = None
+        self.worker.return_value.json.return_value = dict(gross="25.05", tax="3.75",
+            deductions="0.00", total="28.80")
+        self.assertEqual(self.call("quotations", body).status_code, 503)
+        self.assertEqual(self.quotation_snapshot(), before)
+        self.quote_totals()
+        self.assertEqual(self.call("quotations", body).json()["reference"], "QTN-2026-000001")
+
+    def test_quotation_receipt_rejects_imported_projection_and_does_not_dispatch(self):
+        body = self.quotation()
+        self.quote_totals()
+        key = uuid5(UUID(body["owner_id"]), "quotation:" + UUID(body["request_id"]).hex)
+        doc = {k: v for k, v in body.items() if k not in ("tenant_id", "owner_id", "request_id")}
+        with self.sessions() as db:
+            self.service.store.save(db, UUID(body["owner_id"]), archive.Save(data=dict(
+                kind="quotation", reference="QTN-2026-000001", notes="Different history", **doc)),
+                create_id=key)
+        before = self.quotation_snapshot()
+        self.worker.reset_mock()
+        self.assertEqual(self.call("quotations/receipt?request_id=" + body["request_id"]).status_code, 409)
+        self.assertEqual(self.call("quotations", body).status_code, 409)
+        self.worker.assert_not_called()
+        self.assertEqual(self.quotation_snapshot(), before)
+        self.assertEqual(self.service.reminders.transactional_mail.mock_calls, [])
+
     def test_reviewed_delivery_retries_preserve_number_and_history(self):
         body = self.delivery()
         result = self.call("delivery-notes", body)

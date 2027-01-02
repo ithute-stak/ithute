@@ -107,7 +107,7 @@ def make_app(login,service,tenants,*,licensed=True,lost=None):
         @app.middleware("http")
         async def unavailable(request,call_next):
             response=await call_next(request)
-            if (request.method=="POST" and request.url.path.endswith("/delivery-notes")
+            if (request.method=="POST" and request.url.path.endswith(("/delivery-notes", "/quotations"))
                 and request.headers.get("X-Synthetic-Lost")=="1" and response.status_code==200):
                 lost.append(200)
                 return JSONResponse({"detail":"Synthetic committed response unavailable"},503)
@@ -221,15 +221,20 @@ def exercise(secured):
         cipher=Fernet(Fernet.generate_key());key=token_bytes(32)
         digest=lambda value:hmac_new(key,value.encode(),sha256).hexdigest()
         origin_service=make_service(source,cipher,digest)
-        worker_calls=[];down=[False]
+        worker_calls=[];quote_calls=[];down=[False]
         def worker(url,*,data,timeout):
             assert url=="http://unused.invalid/v1/documents/totals" and timeout==5
-            assert data=={"tax":"0","items":"1:25.00:0"}
-            worker_calls.append(down[0])
+            if data=={"tax":"0","items":"1:25.00:0"}:
+                worker_calls.append(down[0])
+                totals={"gross":"25.00","deductions":"0.00","tax":"0.00","total":"25.00"}
+            elif data=={"tax":"15.00","items":"2:12.50:0;1:0.05:0"}:
+                quote_calls.append(down[0])
+                totals={"gross":"25.05","deductions":"0.00","tax":"3.76","total":"28.81"}
+            else:
+                raise AssertionError("Unexpected synthetic totals fixture")
             if down[0]:
                 raise ConnectError("Synthetic totals unavailable")
-            return Response(200,json={"gross":"25.00","deductions":"0.00","tax":"0.00","total":"25.00"},
-                            request=Request("POST",url))
+            return Response(200,json=totals,request=Request("POST",url))
         stack.enter_context(patch("ithute_document_engine.documents.httpx.post",side_effect=worker))
         rows=seed(source,origin_service,tenants,actors,owners)
         assert worker_calls==[False]*4
@@ -352,14 +357,78 @@ def exercise(secured):
         final=persisted(restored)
         assert reconcile(before,final,receipts,service.store.decrypt_secret)==2 and persisted(source)==before
         assert lost==[200] and worker_calls==[False]*4+[True]*2
+        # Extend the already reconciled delivery state with independently
+        # confirmed priced quotations. Preserve every previous assertion.
+        quote_before=final; quote_receipts=[]
+        totals={"gross":"25.05","deductions":"0.00","tax":"3.76","total":"28.81"}
+        for lane,row in enumerate(rows):
+            client,peer=clients[2*lane:2*lane+2]
+            path=root(lane)+"/quotations"
+            scope=checked(client.get(path))
+            fields=dict(company=f"Fixture issuer {lane}",party=f"Fixture quotation {lane}",
+                issued=ISSUED,detail="2026-02-01",currency="LSL",tax="15.00",
+                items=[dict(description="Synthetic wrapping",quantity=2,price="12.50"),
+                       dict(description="Label",quantity=1,price="0.05")])
+            payload=dict(scope,**fields); query={"request_id":scope["request_id"]}
+            assert scope["tenant_id"]==str(tenants[lane]) and scope["owner_id"]==str(row["owner"])
+            current=persisted(restored)
+            checked(client.get(path+"/receipt",params=query),404)
+            checked(peer.post(path,json=payload),403)
+            checked(clients[2*(1-lane)].post(path,json=payload),403)
+            with _loopback(make_app(login,service,tenants,licensed=False)) as expired:
+                with Client(base_url=expired,trust_env=False,headers=headers(tokens[2*lane])) as c:
+                    checked(c.get(path),403);checked(c.post(path,json=payload),403)
+            down[0]=True
+            checked(client.post(path,json=payload),503)
+            checked(client.get(path+"/receipt",params=query),404)
+            assert persisted(restored)==current
+            down[0]=False
+            if lane==0:
+                with restored.begin() as db:
+                    db.exec_driver_sql(f"ALTER TABLE {PRODUCT}.imail_activity ADD CONSTRAINT synthetic_quote_rollback CHECK(mailbox_id <> '{row['owner']}') NOT VALID")
+                checked(client.post(path,json=payload),503)
+                checked(client.get(path+"/receipt",params=query),404)
+                assert persisted(restored)==current
+                with restored.begin() as db:
+                    db.exec_driver_sql(f"ALTER TABLE {PRODUCT}.imail_activity DROP CONSTRAINT synthetic_quote_rollback")
+                gate=Barrier(2)
+                def submit_quote(index):
+                    gate.wait(timeout=10)
+                    with Client(base_url=origin,trust_env=False,timeout=10,headers=headers(tokens[0])) as contender:
+                        return contender.post(path,json=payload)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    responses=[checked(r) for r in pool.map(submit_quote,(0,1))]
+                assert responses[0]==responses[1]
+            else:
+                checked(client.post(path,json=payload,headers={"X-Synthetic-Lost":"1"}),503)
+                responses=None
+            down[0]=True
+            receipt=checked(client.get(path+"/receipt",params=query))
+            key=str(uuid5(row["owner"],"quotation:"+UUID(scope["request_id"]).hex))
+            expected=dict(payload,id=key,revision=1,reference="QTN-2026-000002",totals=totals)
+            assert receipt==expected
+            if responses: assert responses[0]==expected
+            assert checked(client.post(path,json=payload))==expected
+            checked(client.post(path,json=dict(payload,tax="0")),409)
+            checked(peer.get(path+"/receipt",params=query),404)
+            checked(clients[2*(1-lane)].get(path+"/receipt",params=query),403)
+            doc=Document(kind="quotation",reference=expected["reference"],**fields).model_dump(mode="json")
+            assert checked(client.get(root(lane)+"/documents/"+key))==dict(id=key,revision=1,tracked=False,data=doc)
+            quote_receipts.append(dict(receipt,expected_document=doc))
+        final=persisted(restored)
+        assert reconcile(quote_before,final,quote_receipts,service.store.decrypt_secret,kind="quotation")==2
+        assert persisted(source)==before and lost==[200,200]
+        assert worker_calls==[False]*4+[True]*2 and quote_calls==[True,False,False,True,False]
         events=fixture.retire()
+        checked(clients[0].get(root(0)+"/quotations/receipt",params={"request_id":quote_receipts[0]["request_id"]}),401)
         checked(clients[0].get(root(0)+"/documents/"+str(rows[0]["invoice"][0])),401)
         assert persisted(restored)==final
         print(json.dumps(dict(product=PRODUCT,security=secured,service_tables=len(NAMES),
             complete_restore=True,native_migration_history_events=len(journal),native_indexes=len(plan.indexes),complete_auth_restore=True,restored_actor_count=len(fixture.actors),
             reconciled_security_events=events,incomplete_archive_rejected=True,incomplete_auth_quarantined=True,
-            unchanged_source=True,ancillary_history_receipts=len(prior),exact_reconciled_deliveries=2,
+            unchanged_source=True,ancillary_history_receipts=len(prior),exact_reconciled_deliveries=2,exact_reconciled_quotations=2,
             competing_same_request_saves=2,committed_lost_replies=1,provider_outage_checks=2,
+            quotation_same_request_races=2,quotation_lost_replies=1,quotation_outage_checks=2,
             atomic_rollback=True,zero_extra_replay_writes=True,external_actions=0),sort_keys=True),flush=True)
 
 

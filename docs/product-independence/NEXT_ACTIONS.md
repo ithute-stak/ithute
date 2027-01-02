@@ -1086,3 +1086,79 @@ read-only receipt assertions. Native and Chrome widgets now independently
 require the full audit label and selectable text. Exact hosted retest pending;
 no readiness points for the new lifecycle until its full gate passes. No
 production data, provider dispatch, merge, release or deployment.
+
+
+### Exact Customer Operations conversation acceptance — criterion review (2 January 2027)
+
+The exact draft [81c574f](https://github.com/ithute-stak/ithute/commit/81c574f881db79e4254da64345183ad728f0c3bf)
+passed all 16 workflows and all 20 [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53240336360).
+The actual runner checkout `6f79f571af30d9713b8230a637312a072a415272` has that
+draft as second parent and identical tree `73a80ad8789db438d278de03312cdf8c681b1c4f`.
+Both original Business Documents regressions passed: [standalone 164874503472](https://github.com/ithute-stak/ithute/actions/runs/53240336360/job/164874503472)
+with 15 backend, 37 native and 37 Chrome widget cases; [frontend 164873880427](https://github.com/ithute-stak/ithute/actions/runs/53240336360/job/164873880427)
+confirmed the real DOM and AX exact 2 × Parcel (not 1), committed unavailable reply and read-only receipt.
+[Customer Operations standalone 164874503498](https://github.com/ithute-stak/ithute/actions/runs/53240336360/job/164874503498)
+passed 23/23 backend and installed regressions, 27/27 native and 27/27 Chrome
+widgets, four conversation identity contract tests and both restricted restored
+PostgreSQL profiles (Security off/on): 52-message paging, exact reply/resolve/reopen,
+rollback, replay, concurrent stale review, licence/tenant/actor restriction and
+whole-store reconciliation. Actual compiled Chromium (Security off) passed
+the exact accessible review including both references, one committed synthetic
+503, GET-only receipt, fresh sign-in, sign-out and whole-store reconciliation.
+The previous exact audit-label failure remains recorded above.
+
+Under unchanged criterion 5, the standalone native Customer Operations API
+is now substantial (9): it combines existing scoped applications and
+separate decisions, profile, support creation and assignment, notifications
+and incidents with the newly verified complete public support conversation
+lifecycle including paged history, transitions, transactional review/replay
+and immutable exact recovery. It no longer offers merely scoped individual
+support operations. C5 **8→9**, Customer Operations **130→131/160**.
+C6 remains 8 (substantial editor, not a full independently accepted application);
+C8 remains 8 (broader onboarding/profile/trial follow-through, attachments
+and real support/operator acceptance not established). All other 223 cells,
+rubric, weights and 152/159 gates are unchanged. Aggregate **1838→1839/2240**,
+387 points remain to the individual 159 targets. Installed regressions
+360/465 passed with 105 explicit service-dependent skips (71 Accounting,
+34 iMail); separate Accounting native 127/127 and iMail persistence gates
+passed. Host backend 1168 passed with three warnings. Conditional
+product-matrix steps are intentionally inapplicable, not waived tests.
+This is synthetic isolated operation, not live customer, commercial,
+provider, historical source or physical accessibility acceptance.
+
+### Offline prior-version rollback and priced quotation acceptance candidate
+
+Following the exact `81c574f881db79e4254da64345183ad728f0c3bf` draft checkpoint,
+prepare two coherent acceptance packages. The fourteen-product offline
+package builds a second exact previously verified checkout at `d5c7b5f`,
+validates version-specific first-party source bytes, complete offline wheel
+closure, independent installations, exact local runtime/compiled assets and
+four checked version selections. A local two-real-wheel fixture tests switching
+without reinstall, rejected changed archives or extracted files, immutable
+reviewed identity, stale CAS, concurrency and failed selected artifact recovery.
+All rollback proof is disposable and unpublished; independent release and live
+cutover acceptance remain external. No C11 increase is assigned preemptively.
+
+Business Documents gains a complete priced quotation workflow rather than a
+read-only editor. It preserves the original independent totals worker check
+on save, confines uncertain first-revision receipt recovery to read-only
+local calculation, protects exact ownership, reference, quantity, price, tax
+and totals, and preserves existing routes. The restored native acceptance
+extends the existing both-Security-profile delivery fixture with quote-specific
+worker outage, atomic series/audit rollback, two same-request concurrent saves,
+committed 503, receipt during worker outage, replay, licence and tenant denial,
+and complete encrypted-table reconciliation. The compiled browser deliberately
+reviews exact line/total labels, writes once, reads an exact receipt after 503,
+and checks restored restricted records and sign-out. Native and Chrome widget
+tests check actual exact user-visible quote review and lost-reply recovery;
+all original delivery, migration and provider checks remain mandatory.
+
+Local Python syntax, pure quote amounts and reconciliation tests and isolated
+real synthetic-wheel tests pass; actual Business Documents native PostgreSQL,
+Flutter/Chrome, compiled Chromium and all 14 actual prior-version artifact
+rehearsals require the exact hosted gate. Review the existing 224-cell rubric
+only after the full 16-workflow/20-job gate; do not award points for preparation,
+mocked provider results, or a green build alone. The comparison remains
+1839/2240, 387 points short of individual target scores; the preceding
+Customer Operations criterion review is separate from these unscored candidates. No production data, real payment, real email,
+release, deployment or migration.

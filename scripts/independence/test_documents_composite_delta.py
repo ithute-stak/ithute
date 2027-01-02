@@ -1,7 +1,7 @@
 from copy import deepcopy
 import json
 import unittest
-from uuid import uuid4,uuid5
+from uuid import UUID,uuid4,uuid5
 from scripts.independence.documents_composite_delta import PRODUCT,NAMES,reconcile
 
 
@@ -56,6 +56,28 @@ class DocumentsCompositeDeltaTest(unittest.TestCase):
         self.receipt["reference"]="DLV-2026-000003"
         self.change("imail_archive","caption","Delivery note DLV-2026-000003 · Synthetic customer")
         with self.assertRaises(ValueError):self.verify()
+
+    def test_quotation_exact_price_tax_and_reference(self):
+        owner=UUID(self.receipt['owner_id'])
+        request=UUID(self.receipt['request_id'])
+        old_key=self.key; self.key=str(uuid5(owner,"quotation:"+request.hex))
+        doc=dict(kind="quotation",party="Synthetic customer",tax="15.00",currency="LSL",
+            items=[dict(description="Service",quantity=2,price="12.50")])
+        self.receipt.update(id=self.key,reference="QTN-2026-000002",expected_document=doc)
+        self.before[PRODUCT,"imail_series"]=[row(mailbox_id=str(owner),series="QTN-2026",number=1)]
+        self.after[PRODUCT,"imail_series"]=[row(mailbox_id=str(owner),series="QTN-2026",number=2)]
+        self.change("imail_archive","id",self.key)
+        self.change("imail_archive","caption","Quotation QTN-2026-000002 · Synthetic customer")
+        self.change("imail_archive","payload",json.dumps(doc))
+        event=json.loads(json.loads(self.after[PRODUCT,"imail_activity"][-1])["event"])
+        self.assertEqual(event["document"],old_key);event["document"]=self.key
+        self.change("imail_activity","event",row(**event))
+        self.assertEqual(reconcile(self.before,self.after,[self.receipt],lambda s:s,kind="quotation"),1)
+        with self.assertRaises(ValueError):self.verify()
+        altered=deepcopy(doc);altered["items"][0]["price"]="12.51"
+        self.change("imail_archive","payload",json.dumps(altered))
+        with self.assertRaises(ValueError):
+            reconcile(self.before,self.after,[self.receipt],lambda s:s,kind="quotation")
 
 
 if __name__=="__main__":unittest.main()

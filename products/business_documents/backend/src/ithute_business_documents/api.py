@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ithute_shared import ProductSession
 from ithute_document_engine import archive, documents, reports
 from .storage import Owner, Status
+from .quotation import install_quotations
 
 
 class Parcel(BaseModel):
@@ -205,6 +206,8 @@ def install(app, access, service):
             reference=document.reference,
             **fields,
         )
+
+    install_quotations(app, prefix, creator=creator, read=read, get=get, store=store)
 
     @app.post(prefix + "/delivery-detail")
     def edit_delivery(change: DeliveryDetail, scope=write):

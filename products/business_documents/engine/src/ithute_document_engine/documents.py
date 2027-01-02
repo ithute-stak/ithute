@@ -2,7 +2,7 @@
 
 import base64
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .pdf import BusinessPDF, logo_image
+from .amounts import calculate_totals
 
 KINDS = {
     "invoice": ("Invoice", "INV", "Bill to", "Due date", "Amount due"),
@@ -171,23 +172,12 @@ def money(value):
 
 
 def totals(doc, *, worker_url):
-    gross = deductions = Decimal(0)
-    rows = []
-    for line in doc.items:
-        amount = Decimal(line.price) * line.quantity
-        if line.deduction:
-            deductions += amount
-        else:
-            gross += amount
-        rows.append(f"{line.quantity}:{line.price}:{int(line.deduction)}")
-    tax = (gross * Decimal(doc.tax) / 100).quantize(
-        Decimal(".01"), rounding=ROUND_HALF_UP
-    )
-    total = gross - deductions + tax
-    if total < 0 or (doc.kind == "receipt" and total == 0):
-        raise ValueError("Check payment or deductions")
-    values = {"gross": gross, "deductions": deductions, "tax": tax, "total": total}
+    values = calculate_totals(doc)
+    # Existing independent totals worker remains mandatory for priced
+    # documents before saving or rendering. The local calculation is also
+    # available for an already-committed immutable receipt, not a fallback.
     if doc.kind != "delivery":
+        rows = [f"{line.quantity}:{line.price}:{int(line.deduction)}" for line in doc.items]
         response = httpx.post(
             worker_url + "/v1/documents/totals",
             data={"tax": doc.tax, "items": ";".join(rows)},

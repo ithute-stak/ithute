@@ -39,9 +39,9 @@ ownership from the verified subject. Requests cannot select another owner.
 
 | Permission | Routes |
 | --- | --- |
-| documents.read | GET documents, documents/{key}, documents/{key}/pdf and POST reports |
+| documents.read | GET documents, documents/{key}, documents/{key}/pdf, delivery-notes/receipt, quotations/receipt and POST reports |
 | documents.write | POST preview, documents and delivery-detail |
-| documents.read and documents.write | GET and POST delivery-notes, POST document-detail |
+| documents.read and documents.write | GET and POST delivery-notes and quotations, POST document-detail |
 
 Preview returns a PDF and allocates a reference when blank. Save the document
 with that reference in the data field. Include the previous id and revision
@@ -55,7 +55,7 @@ and existing encrypted tables. Its old module paths re-export the engine.
 The independent database does not synchronise with the existing tables.
 The existing iMail Flutter editor remains available. The standalone Flutter
 entry point supports creation and review of delivery notes, destination changes
-and quotation deadline edits.
+and quotation creation, exact receipt recovery and deadline edits.
 
 ## Create a delivery note
 
@@ -79,3 +79,40 @@ called documents_tmp, a test postgres role and PGPORT. Run
 `python -I scripts/regression/business_documents.py` with the dependencies
 above. The test creates synthetic delivery notes and checks concurrent
 numbering, owner retention and repeat provisioning.
+
+
+## Create and recover a quotation
+
+Choose **New quotation**. Enter the issuer, intended customer, issue and validity
+dates, currency, tax percentage and up to 50 lines with whole quantities and
+non-negative unit prices (at most two decimal places). Choose **Review quotation**
+to view the exact line prices, subtotal, tax and quoted total before saving.
+The frontend calculates integer cents and rounds tax half up once; the existing
+product-owned document engine independently verifies the priced document against
+the configured totals worker before any archive or series commit. There is no
+fallback that substitutes local arithmetic for a failed verification.
+
+The preparation GET `/quotations` returns the current verified owner and a fresh
+request ID without reserving a reference. Confirm with the same payload using
+POST `/quotations`. The owner-scoped annual QTN series, encrypted document and
+one archive activity commit together. A failed verification or failed insert
+rolls back without consuming a number. No invoice is tracked and no payment,
+ledger posting or email is initiated by this action.
+
+After an uncertain reply, **Check saved quotation** retrieves the original first
+revision using GET `/quotations/receipt?request_id=...` rather than writing again.
+The exact stored details, reference, revision and totals must match the reviewed
+payload. This read does not contact the worker. A matching repeated POST returns
+the same receipt; a changed request or later revision conflicts. If there is no
+matching receipt, retry only the unchanged request in that form. Before starting
+another after closing, check the document list. Keep one request per intended
+quotation. Access is limited to the existing licensed product subject and owner;
+read-only users can recover only their own archived quotes. Existing document
+listing, quotation deadline editing, preview, invoice and linked iMail routes
+remain independent.
+
+The acceptance suite uses `test_quote_totals.py` and `test_documents.py`, native
+and Chrome `create_quotation_test.dart`, the restricted restored two-profile
+`documents_composite_restore` rehearsal, and actual compiled
+`quotation_browser` on a disposable runner. The totals provider is synthetic;
+no production operator, customer, financial or provider acceptance is asserted.

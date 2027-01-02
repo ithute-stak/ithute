@@ -1886,3 +1886,98 @@ Exactly fourteen cells rise by one: total 1824→1838/2240; sum of per-product g
 ### Customer Operations support conversation acceptance candidate
 
 The additive standalone requester/assigned licensed staff workflow provides public discussion paging, explicit reply/resolve/reopen, exact local message and audit transaction, stale and duplicate detection, immutable historical receipt and recovery after unavailable reply; legacy routes and schema unchanged. No provider dispatch. Local actual source policy and syntax, four identity contract tests, six invalid Pydantic model cases, 193 lightweight independence and 17 architecture tests passed, and the workflow adds only one disposable acceptance step without changing the existing jobs/triggers/permissions/checks. Four Flutter widget cases and the restricted PostgreSQL (Security disabled/enabled) and compiled Chromium exact review/503/fresh receipt tests are included but cannot be executed in this local toolchain. All require actual hosted testing on the publication SHA; do not award C5/C6/C8 before review. Onboarding/trial acceptance and external operator evidence remain separate.
+
+
+## Repeat an unpublished exact-version candidate rollback
+
+This is an acceptance **rehearsal**, not a deployment or release tool. Use an
+empty disposable CI checkout of the current draft and a separate disposable
+checkout at the previously verified extension baseline
+`d5c7b5fefecc383e3ea16bb944a66670859d5f0d`, Git tree
+`ecc24506ddede6893e60df742a6fc88eb0f06e50`. Do not point the script at an
+installed service, existing user directory or production environment. The
+existing standalone workflow builds the current Flutter web assets and then
+independently compiles that exact previous product using the warmed dependency
+cache (`flutter pub get --offline`, release web build with no web-resources CDN).
+It checks the catalog, Git source identity and clean tracked package inputs.
+
+The existing complete offline wheel-closure verification now accepts
+`--rollback-source` for this exact prior checkout. It independently builds the
+old product, its declared shared packages and document engine where required,
+reusing only the already verified current external wheel files. No additional
+registry downloads are performed for the previous package. The verified old
+artifact and current artifact have separate private archives, manifests,
+extracted directories and fresh offline virtual environments. Each package's
+actual installed bytes and dependency closure are reconciled. The prior
+installed test counts and explicit skips are printed, not claimed as all
+passing cases. The four local selections prior→current→prior→current each
+reopen an actual isolated loopback app and compare its served compiled assets
+and base API probe against the selected verified artifact. Truncated archive,
+changed extracted bytes, stale or concurrent selections and unrelated product
+identities fail without replacing the earlier artifact. No database changes,
+production runtime cutover, release publication, or cross-process deployment
+contract is implied. The receipt is private to this rehearsal and both artifact
+trees are retained only for the duration of the disposable test.
+
+Use `python -m unittest discover -s scripts/independence -p test_candidate_rollback.py`
+for the fast real synthetic-wheel and selection tests. The hosted per-product
+standalone step is the separate actual 14-product checkpoint. Review all
+reported SHA-256 receipts, prior source files, installed test/skip counts and
+four loopback probes before considering the deployment criterion. Independent
+release artifact approval, applicable real operating/cutover acceptance and
+production-scale rollback evidence remain unavailable under the draft scope.
+
+## Review a priced Business Documents quotation after an unavailable reply
+
+In a synthetic isolated licensed owner session use **New quotation**, review
+issuer, customer, currency, dates, exact quantity/price and tax, and deliberately
+save once. The actual compiled test fixture uses two units at LSL 12.50 and
+15% tax; quoted total LSL 28.75. The separate restored native exercise uses a
+second LSL 0.05 line and verifies half-up rounded LSL 28.81. The fixture totals
+worker is simulated and fails closed; no actual provider is used. Keep the
+original request reference. After the synthetic committed 503, select **Check
+saved quotation**; require the exact saved document, reference and totals while
+the worker is unavailable, without a new write. Verify the restored restricted
+owner archive, single activity, continuous series, unrelated table preservation,
+concurrent/replay behavior, expired licensing and another-owner/tenant denial,
+and sign-out. `quotation_browser` and `documents_composite_restore` implement
+these checks with disposable databases only. No payment, communications or
+production migration.
+
+### Exact Customer Operations conversation acceptance — criterion review (2 January 2027)
+
+The exact draft [81c574f](https://github.com/ithute-stak/ithute/commit/81c574f881db79e4254da64345183ad728f0c3bf)
+passed all 16 workflows and all 20 [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53240336360).
+The actual runner checkout `6f79f571af30d9713b8230a637312a072a415272` has that
+draft as second parent and identical tree `73a80ad8789db438d278de03312cdf8c681b1c4f`.
+Both original Business Documents regressions passed: [standalone 164874503472](https://github.com/ithute-stak/ithute/actions/runs/53240336360/job/164874503472)
+with 15 backend, 37 native and 37 Chrome widget cases; [frontend 164873880427](https://github.com/ithute-stak/ithute/actions/runs/53240336360/job/164873880427)
+confirmed the real DOM and AX exact 2 × Parcel (not 1), committed unavailable reply and read-only receipt.
+[Customer Operations standalone 164874503498](https://github.com/ithute-stak/ithute/actions/runs/53240336360/job/164874503498)
+passed 23/23 backend and installed regressions, 27/27 native and 27/27 Chrome
+widgets, four conversation identity contract tests and both restricted restored
+PostgreSQL profiles (Security off/on): 52-message paging, exact reply/resolve/reopen,
+rollback, replay, concurrent stale review, licence/tenant/actor restriction and
+whole-store reconciliation. Actual compiled Chromium (Security off) passed
+the exact accessible review including both references, one committed synthetic
+503, GET-only receipt, fresh sign-in, sign-out and whole-store reconciliation.
+The previous exact audit-label failure remains recorded above.
+
+Under unchanged criterion 5, the standalone native Customer Operations API
+is now substantial (9): it combines existing scoped applications and
+separate decisions, profile, support creation and assignment, notifications
+and incidents with the newly verified complete public support conversation
+lifecycle including paged history, transitions, transactional review/replay
+and immutable exact recovery. It no longer offers merely scoped individual
+support operations. C5 **8→9**, Customer Operations **130→131/160**.
+C6 remains 8 (substantial editor, not a full independently accepted application);
+C8 remains 8 (broader onboarding/profile/trial follow-through, attachments
+and real support/operator acceptance not established). All other 223 cells,
+rubric, weights and 152/159 gates are unchanged. Aggregate **1838→1839/2240**,
+387 points remain to the individual 159 targets. Installed regressions
+360/465 passed with 105 explicit service-dependent skips (71 Accounting,
+34 iMail); separate Accounting native 127/127 and iMail persistence gates
+passed. Host backend 1168 passed with three warnings. Conditional
+product-matrix steps are intentionally inapplicable, not waived tests.
+This is synthetic isolated operation, not live customer, commercial,
+provider, historical source or physical accessibility acceptance.

@@ -1,4 +1,4 @@
-"""Independently reconcile exact first delivery inserts on a complete encrypted store."""
+"""Independently reconcile exact first reviewed delivery or quotation inserts on a complete encrypted store."""
 from collections import Counter
 import json
 from uuid import UUID, uuid5
@@ -8,7 +8,14 @@ NAMES = {"mailboxes", "imail_archive", "imail_series", "imail_receivables",
          "imail_reviews", "imail_activity", "imail_accounting"}
 
 
-def reconcile(before, after, receipts, decrypt):
+def reconcile(before, after, receipts, decrypt, *, kind="delivery"):
+    kinds = {"delivery": ("DLV", "Delivery note"), "quotation": ("QTN", "Quotation")}
+    if kind not in kinds:
+        raise ValueError("Unreviewed document kind")
+    prefix, caption = kinds[kind]
+    if any(r["expected_document"].get("kind") != kind or
+           not r["reference"].startswith(prefix + "-") for r in receipts):
+        raise ValueError("Wrong document kind or series")
     if set(before) != set(after) or set(before) != {(PRODUCT, n) for n in NAMES}:
         raise ValueError("Unexpected inventory")
     if not all(before.values()) or not receipts:
@@ -31,7 +38,7 @@ def reconcile(before, after, receipts, decrypt):
         raise ValueError("Wrong delivery identity")
     for key, r in expected.items():
         row = records[key]
-        if key != str(uuid5(UUID(r["owner_id"]), "delivery:" + UUID(r["request_id"]).hex)):
+        if key != str(uuid5(UUID(r["owner_id"]), kind + ":" + UUID(r["request_id"]).hex)):
             raise ValueError("Wrong request identity")
         if (row["mailbox_id"], row["revision"], row["category"]) != (r["owner_id"],1,"document"):
             raise ValueError("Wrong archived owner or revision")
@@ -40,7 +47,7 @@ def reconcile(before, after, receipts, decrypt):
         # the caller's validated model rather than by decrypting the source.
         if doc != r["expected_document"]:
             raise ValueError("Wrong encrypted contents")
-        if decrypt(row["caption"]) != f'Delivery note {r["reference"]} · {doc["party"]}':
+        if decrypt(row["caption"]) != f'{caption} {r["reference"]} · {doc["party"]}':
             raise ValueError("Wrong encrypted caption")
     events = Counter((e["mailbox_id"], json.dumps(json.loads(decrypt(e["event"])), sort_keys=True))
                      for e in additions["imail_activity"])

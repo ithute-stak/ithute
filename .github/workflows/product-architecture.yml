@@ -34,7 +34,9 @@ jobs:
           python -m unittest discover -s scripts/independence -p test_criterion_gaps.py
           python -m unittest discover -s scripts/independence -p test_release_candidate.py
       - name: Exercise complete offline dependency-closure verification
-        run: python -m unittest discover -s scripts/independence -p test_offline_closure.py
+        run: |
+          python -m unittest discover -s scripts/independence -p test_offline_closure.py
+          python -m unittest discover -s scripts/independence -p test_candidate_rollback.py
       - name: Verify product session isolation
         run: |
           python -m pip install "./shared/backend[test]"
@@ -355,9 +357,26 @@ jobs:
           python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6"
           python -m unittest scripts.independence.test_security_batch_delta scripts.independence.test_security_decision_delta scripts.independence.test_workload_archive
           python -m scripts.independence.security_restore_workload
+      - name: Read the exact previously verified revision into a disposable second checkout
+        uses: actions/checkout@v4
+        with:
+          ref: d5c7b5fefecc383e3ea16bb944a66670859d5f0d
+          path: rollback-baseline
+          persist-credentials: false
+          sparse-checkout: |
+            shared
+            products/${{ matrix.product }}
+            products/business_documents/engine
+      - name: Build separately compiled prior rollback candidate without provider access
+        timeout-minutes: 8
+        working-directory: rollback-baseline/products/${{ matrix.product }}/frontend
+        run: |
+          flutter pub get --offline
+          flutter build web --no-pub --release --no-web-resources-cdn
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
-        run: python scripts/independence/verify_offline_closure.py "${{ matrix.product }}"
+        run: |
+          python scripts/independence/verify_offline_closure.py "${{ matrix.product }}" --rollback-source "$GITHUB_WORKSPACE/rollback-baseline"
 
   imail-desktop:
     runs-on: ubuntu-latest
@@ -963,6 +982,12 @@ jobs:
             flutter build web --release --no-pub --no-web-resources-cdn
           )
           python -m scripts.independence.delivery_browser
+
+      - name: Verify priced quotation review and recovered receipt in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.quotation_browser
 
       - name: Verify Identity selective sign-out, invitation and recovery in isolated Chromium
         timeout-minutes: 6

@@ -13,6 +13,7 @@ from email.parser import BytesParser
 from importlib.metadata import distribution
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -28,6 +29,7 @@ from packaging.version import Version
 
 from verify_backend_wheels import build_wheels
 from verify_release_candidate import ROOT, build_candidate, install_candidate, digest_file
+from candidate_rollback import Selection, Slot
 from offline_operator_capsule import SUPPORT, SECURITY_PROFILES, SELECTED_WORKFLOWS, stage_capsule
 
 
@@ -248,7 +250,223 @@ def candidate_roots(product, version):
     return runtime_roots, roots
 
 
-def verify(root, temp, product, revision):
+# Exact, previously verified extension baseline, not an arbitrary branch/tag.
+# This pins the rollback exercise to the repository's known comparison point.
+ROLLBACK_REVISION = "d5c7b5fefecc383e3ea16bb944a66670859d5f0d"
+ROLLBACK_TREE = "ecc24506ddede6893e60df742a6fc88eb0f06e50"
+
+
+def assert_prior_checkout(root, product):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(root), *args], text=True, timeout=30
+        ).strip()
+
+    if (root.is_symlink() or not (root / ".git").exists()
+            or git("rev-parse", "--show-toplevel") != str(root.resolve())
+            or git("rev-parse", "HEAD^{commit}") != ROLLBACK_REVISION
+            or git("rev-parse", "HEAD^{tree}") != ROLLBACK_TREE):
+        raise ValueError("Rollback requires the exact reviewed prior checkout")
+    roots = ["shared/backend", "shared/frontend", "products/catalog.toml",
+             f"products/{product}/backend", f"products/{product}/frontend",
+             "products/business_documents/engine"]
+    subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD", "--", *roots],
+                   check=True, timeout=30)
+    # Build only previously tracked Python package and Dart source. Flutter's
+    # untracked build output and generated cache/lock metadata are separate.
+    for subpath in ("shared/backend/src", "products/business_documents/engine/src",
+                    f"products/{product}/backend/src", "shared/frontend/lib",
+                    f"products/{product}/frontend/lib"):
+        if not (root / subpath).is_dir():
+            continue
+        # Do not silently accept ignored code or resource files. Only the
+        # pre-existing build helper's ignored cache and .egg-info entries
+        # may exist in Python sources; Dart source has no such exception.
+        unknown = git("ls-files", "--others", "--", subpath).splitlines()
+        if any(not (subpath.endswith("/src") and
+                    ("__pycache__" in Path(path).parts or
+                     any(part.endswith(".egg-info") for part in Path(path).parts)))
+               for path in unknown):
+            raise ValueError("Unexpected rollback source file")
+
+
+def verify_installed_sources(site, sources):
+    """Compare prior wheel contents to the exact reviewed build inputs."""
+    expected = {}
+    for mapping in sources.values():
+        for relative, contents in mapping.items():
+            if relative in expected:
+                raise ValueError("Overlapping prior package source files")
+            expected[relative] = contents
+    if not expected:
+        raise ValueError("Empty previous package")
+    actual = {}
+    # All first-party roots are explicitly known; third-party packages do
+    # not contribute any ithute_ modules. The clean venv inventory is also
+    # verified separately by install_venv.
+    for folder in site.glob("ithute_*"):
+        if folder.name.endswith(".dist-info"):
+            continue
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError("Unexpected prior first-party entry")
+        for file in folder.rglob("*"):
+            if file.is_symlink():
+                raise ValueError("Linked installed prior-code entry")
+            if file.is_file():
+                actual[file.relative_to(site)] = file.read_bytes()
+    if expected != actual:
+        raise ValueError("Installed prior-code bytes differ from build source")
+    return len(actual)
+
+
+def verify_version_rollback(root, prior_root, temp, product, revision, installed_plan,
+                            current_slot, current_runtime):
+    """Build, install and rehearse selecting two actual exact-revision kits.
+
+    The prior compiled web tree is built independently from the pinned
+    checkout on the same runner. We reuse only the already verified external
+    wheel files; no new dependency download, production service or upgrade of
+    an existing environment is performed in this acceptance step.
+    """
+    if revision == ROLLBACK_REVISION:
+        raise ValueError("Forward and previous candidate must differ")
+    assert_prior_checkout(prior_root, product)
+    prior_catalog = tomllib.loads((prior_root / "products/catalog.toml").read_text())["products"]
+    if prior_catalog != tomllib.loads((root / "products/catalog.toml").read_text())["products"]:
+        raise ValueError("Prior product ownership catalog changed")
+    package = prior_root / "products" / product / "backend"
+    declared = tomllib.loads((package / "pyproject.toml").read_text())["project"]["dependencies"]
+    folders = {}
+    for key, relative in (("shared", "shared/backend"),
+                          ("document_engine", "products/business_documents/engine")):
+        if any(req.startswith("ithute-" + key.replace("_", "-") + "==") for req in declared):
+            folders[key] = prior_root / relative
+    folders[product] = package
+    prior_space = temp / "previous-candidate"
+    prior_space.mkdir()
+    built, sources, dependencies, versions = build_wheels(prior_space, folders)
+    if {product, *dependencies[product]} != set(folders):
+        raise ValueError("Incorrect prior first-party closure")
+    first_party = wheel_inventory(built.glob("*.whl"))
+    runtime_roots, roots = candidate_roots(product, versions[product])
+
+    def lookup(name):
+        if name in first_party:
+            return first_party[name][0]
+        if name.startswith("ithute-") or name not in installed_plan:
+            raise ValueError("Prior dependency absent from independently verified wheel closure")
+        return installed_plan[name][0]
+
+    runtime = dependency_graph(runtime_roots, lookup)
+    plan = dependency_graph(roots, lookup)
+    if set(first_party) != {name for name in plan if name.startswith("ithute-")}:
+        raise ValueError("Undeclared prior first-party dependency")
+    artifacts = [first_party[name][1] if name in first_party else installed_plan[name][1]
+                 for name in sorted(plan)]
+    compare_closure(roots, plan, artifacts)
+    prior_web = prior_root / "products" / product / "frontend/build/web"
+    bundle = prior_space / "reviewed-prior.zip"
+    manifest, digest = build_candidate(prior_web, artifacts, product, ROLLBACK_REVISION, bundle)
+    extracted = prior_space / "verified"
+    install_candidate(bundle, manifest, digest, extracted)
+    verified = sorted((extracted / "wheels").glob("*.whl"))
+    resolved = compare_closure(roots, plan, verified)
+
+    runtime_space = prior_space / "base-only"
+    runtime_space.mkdir()
+    python, site, work, env, _ = install_venv(
+        runtime_space, [resolved[name][1] for name in sorted(runtime)], runtime
+    )
+    previous_runtime = (python, site, work, env)
+    files = verify_installed_sources(site, sources)
+    if plan != runtime:
+        test_space = prior_space / "with-test-extras"
+        test_space.mkdir()
+        testing, tests_site, tests_work, tests_env, _ = install_venv(test_space, verified, plan)
+        assert verify_installed_sources(tests_site, sources) == files
+    else:
+        testing, tests_site, tests_work, tests_env = previous_runtime
+
+    previous_slot = Slot(product, ROLLBACK_REVISION, manifest, bundle, digest, extracted)
+    selection = Selection(prior_space / "local-selection", [previous_slot, current_slot])
+    runtimes = {ROLLBACK_REVISION: previous_runtime, revision: current_runtime}
+
+    def probe_selected(expected):
+        selected = selection.current()
+        assert selected is not None and selected.revision == expected
+        interpreter, installed, cwd, own_env = runtimes[selected.revision]
+        subprocess.run(
+            [str(interpreter), "-I", str(root / "scripts/independence/offline_runtime_probe.py"),
+             product, str(installed), str(selected.extracted / "web")],
+            cwd=cwd, env=own_env, check=True, timeout=60,
+        )
+        return selected.validate()
+
+    receipts = []
+    receipts.append(selection.activate(ROLLBACK_REVISION, expected=None))
+    assert probe_selected(ROLLBACK_REVISION) == receipts[-1]
+    prior_test = subprocess.run(
+        [str(testing), "-I", str(root / "scripts/independence/verify_backend_wheels.py"),
+         "--probe-web-tests", product, str(tests_site), str(extracted / "web"),
+         str(package / "tests")],
+        cwd=tests_work, env=tests_env, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, timeout=240,
+    )
+    print(prior_test.stdout, end="", flush=True)
+    prior_test.check_returncode()
+    matches = re.findall(r"^" + re.escape(product) +
+        r" installed candidate regressions: (\d+) cases, (\d+) skipped$",
+        prior_test.stdout, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError("Missing or ambiguous prior regression inventory")
+    cases, skipped = map(int, matches[0])
+    if cases <= skipped or not cases:
+        raise ValueError("No previous installed regression actually passed")
+
+    # An actual corrupted archive cannot be staged or alter the earlier kit.
+    corrupted = prior_space / "truncated.zip"
+    with current_slot.archive.open("rb") as src:
+        corrupted.write_bytes(src.read(512))
+    rejected = prior_space / "must-not-exist"
+    try:
+        install_candidate(corrupted, current_slot.manifest, current_slot.digest, rejected)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Corrupted future candidate was staged")
+    assert not rejected.exists() and selection.current() == previous_slot
+    # First-party/API and actual compiled assets from the forward candidate,
+    # then the old independently installed runtime, then the forward again.
+    for target, expected in ((revision, ROLLBACK_REVISION),
+                             (ROLLBACK_REVISION, revision),
+                             (revision, ROLLBACK_REVISION)):
+        receipts.append(selection.activate(target, expected=expected))
+        assert probe_selected(target) == receipts[-1]
+    try:
+        selection.activate(ROLLBACK_REVISION, expected=ROLLBACK_REVISION)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Stale local selection succeeded")
+    assert selection.current() == current_slot
+    assert previous_slot.validate() == receipts[0] == receipts[2]
+    assert current_slot.validate() == receipts[1] == receipts[3]
+    assert_prior_checkout(prior_root, product)
+    print(json.dumps({
+        "unpublished_rollback_product": product, "prior_revision": ROLLBACK_REVISION,
+        "current_revision": revision, "prior_tree": ROLLBACK_TREE,
+        "receipts": receipts, "prior_source_files_verified": files,
+        "prior_wheels": len(verified), "actual_compiled_asset_and_loopback_probes": 4,
+        "prior_installed_regression_cases": cases,
+        "prior_installed_regression_skips": skipped,
+        "prior_installed_regression_passed": cases - skipped,
+        "corrupted_archive_rejected": True,
+        "stale_selection_rejected": True, "both_artifact_trees_preserved": True,
+        "only_disposable_targets": True, "database_migration": False,
+    }, sort_keys=True), flush=True)
+
+
+def verify(root, temp, product, revision, *, rollback_source=None):
     catalog = tomllib.loads((root / "products/catalog.toml").read_text())["products"]
     if len(catalog) != 14 or product not in catalog:
         raise ValueError("Unknown catalog product")
@@ -301,6 +519,7 @@ def verify(root, temp, product, revision):
          product, str(site), str(extracted / "web")],
         cwd=work, env=env, check=True, timeout=60,
     )
+    current_runtime = (python, site, work, env)
     if set(runtime) != set(plan):
         full_space = temp / "probe-and-tests"
         full_space.mkdir()
@@ -342,6 +561,10 @@ def verify(root, temp, product, revision):
             "only_declared_first_party_packages": True,
             "owned_document_engine": product == "business_documents",
             "selected_operator_workflows": SELECTED_WORKFLOWS[product]}, sort_keys=True), flush=True)
+    if rollback_source is not None:
+        verify_version_rollback(root, rollback_source, temp, product, revision,
+            installed_plan, Slot(product, revision, manifest, bundle, digest, extracted),
+            current_runtime)
     assert digest_file(bundle) == digest
     print(json.dumps({
         "product": product, "checkout": revision, "archive_sha256": digest,
@@ -360,6 +583,7 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("product")
+    parser.add_argument("--rollback-source", type=Path)
     args = parser.parse_args()
     catalog = tomllib.loads((ROOT / "products/catalog.toml").read_text())["products"]
     if args.product not in catalog:
@@ -379,7 +603,7 @@ def main():
         check=True,
     )
     with TemporaryDirectory(prefix="ithute-offline-closure-") as space:
-        verify(ROOT, Path(space), args.product, revision)
+        verify(ROOT, Path(space), args.product, revision, rollback_source=args.rollback_source)
 
 
 if __name__ == "__main__":
