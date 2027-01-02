@@ -247,7 +247,7 @@ class _QuotationPanelState extends State<_QuotationPanel> {
 
   Widget editor() => FocusTraversalGroup(policy: WidgetOrderTraversalPolicy(),
     child: Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Focus(focusNode: heading, child: const Semantics(header: true, child: Text('Quotation details'))),
+      Focus(focusNode: heading, child: Semantics(header: true, child: const Text('Quotation details'))),
       input(company, companyFocus, 'Issuing company'),
       input(party, partyFocus, 'Prepared for'),
       input(issued, issuedFocus, 'Issue date', date: true),
@@ -282,8 +282,8 @@ class _QuotationPanelState extends State<_QuotationPanel> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Semantics(container: true, explicitChildNodes: true,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Focus(focusNode: reviewHeading, child: const Semantics(container: true, header: true,
-              liveRegion: true, child: Text('Check quotation details'))),
+            Focus(focusNode: reviewHeading, child: Semantics(container: true, header: true,
+              liveRegion: true, child: const Text('Check quotation details'))),
             Text('From ${request['company']} · ${request['issued']}'),
             Text('Prepared for ${request['party']} · valid until ${request['detail']}'),
             for (final item in request['items'] as List)

@@ -1162,3 +1162,15 @@ mocked provider results, or a green build alone. The comparison remains
 1839/2240, 387 points short of individual target scores; the preceding
 Customer Operations criterion review is separate from these unscored candidates. No production data, real payment, real email,
 release, deployment or migration.
+
+### Quotation analyzer correction — exact 627b383 acceptance gate
+
+Architecture run 53244733688 standalone Business Documents job 164888446874
+passed 21 backend tests, then Flutter 3.32.8 analysis rejected two non-const
+Semantics constructors in create_quotation.dart (250:40, 285:52); native,
+Chrome, compiled receipt and prior-version installation steps remain unverified
+on this head. Move const to the immutable Text children, preserving both
+heading, focus, live-region and exact-review assertions. Re-run the entire
+draft regression gate; no score is changed. Flutter/Chromium are unavailable
+in the preparation environment. Prior verified 81c574f evidence remains
+unchanged; no production or external action.
