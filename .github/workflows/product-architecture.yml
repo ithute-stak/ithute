@@ -36,6 +36,7 @@ jobs:
       - name: Exercise complete offline dependency-closure verification
         run: |
           python -m unittest discover -s scripts/independence -p test_offline_closure.py
+          python -m unittest discover -s scripts/independence -p test_composite_native_sessions.py
           python -m unittest discover -s scripts/independence -p test_candidate_rollback.py
       - name: Verify product session isolation
         run: |

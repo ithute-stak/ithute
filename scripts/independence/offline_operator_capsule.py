@@ -24,18 +24,34 @@ SUPPORT = {
                "office_native_workload", "reviewed_workload"),
     "accounting": ("accounting_manual_browser", "accounting_journal_delta", "reviewed_workload"),
     "customer_operations": ("customer_request_restore", "customer_claim_browser", "customer_claim_delta",
-                            "customer_conversation_restore", "customer_onboarding_restore"),
+                            "customer_conversation_restore", "customer_onboarding_restore",
+                            "reviewed_business_restore_workload", "reviewed_business_delta",
+                            "reviewed_workload", "workload_archive", "composite_fixture_login",
+                            "composite_login_delta", "composite_native_sessions"),
     "developer": ("developer_request_restore", "developer_stage_browser", "developer_stage_delta",
-                  "developer_webhook_restore"),
+                  "developer_webhook_restore", "reviewed_business_restore_workload",
+                  "reviewed_business_delta", "reviewed_workload", "workload_archive",
+                  "composite_fixture_login", "composite_login_delta", "composite_native_sessions"),
     "billing": ("billing_trial_enrollment", "workload_archive",
-                "billing_catalog_acceptance", "billing_catalog_delta"),
+                "billing_catalog_acceptance", "billing_catalog_delta",
+                "billing_hardware_restore_workload", "reviewed_workload",
+                "composite_fixture_login", "composite_login_delta", "composite_native_sessions"),
     "hosting": ("hosting_reservation_browser", "hosting_reservation_delta", "hosting_browser",
-                "hosting_project_status_browser", "hosting_project_status_delta"),
+                "hosting_project_status_browser", "hosting_project_status_delta",
+                "control_plane_restore_workload", "reviewed_control_plane_delta",
+                "reviewed_workload", "workload_archive", "composite_fixture_login",
+                "composite_login_delta", "composite_native_sessions"),
     "domains": ("domains_order_browser", "domain_order_delta", "domains_certificate_browser",
-                "domain_certificate_delta", "domain_address_replacement_browser", "reviewed_http_sessions"),
+                "domain_certificate_delta", "domain_address_replacement_browser", "reviewed_http_sessions",
+                "control_plane_restore_workload", "reviewed_control_plane_delta",
+                "reviewed_workload", "workload_archive", "composite_fixture_login",
+                "composite_login_delta", "composite_native_sessions"),
     "hardware": ("hardware_registration_browser", "hardware_registration_delta",
                  "hardware_lifecycle_restore", "hardware_lifecycle_delta", "reviewed_http_sessions",
-                 "reviewed_workload", "hardware_maintenance_receipt"),
+                 "reviewed_workload", "hardware_maintenance_receipt",
+                 "billing_hardware_restore_workload", "hardware_reviewed_workload_delta",
+                 "workload_archive", "composite_fixture_login", "composite_login_delta",
+                 "composite_native_sessions"),
     "mail_operations": ("mailbox_state_restore", "mailbox_state_delta",
                         "mailbox_review_browser", "workload_archive", "mail_queue_recovery_browser",
                         "mail_queue_review_delta", "reviewed_http_sessions",
@@ -43,12 +59,12 @@ SUPPORT = {
                         "reviewed_workload", "workload_fixture_login"),
     "operations": ("operations_inventory_browser", "operations_inventory_delta", "operations_browser",
                    "operations_composite_restore", "operations_composite_delta",
-                   "composite_fixture_login", "composite_login_delta", "workload_archive"),
+                   "composite_fixture_login", "composite_login_delta", "composite_native_sessions", "workload_archive"),
     "identity": ("identity_lifecycle_restore", "identity_lifecycle_delta", "identity_withdrawal"),
     "security": ("security_decision_browser", "security_decision_delta"),
     "business_documents": ("delivery_browser", "documents_composite_restore",
                            "documents_composite_delta", "composite_fixture_login",
-                           "composite_login_delta", "workload_archive", "native_schema_cycle",
+                           "composite_login_delta", "composite_native_sessions", "workload_archive", "native_schema_cycle",
                            "native_schema_rehearsal", "native_portfolio_schema", "native_billing_schema",
                            "quotation_browser", "reviewed_workload", "reviewed_http_sessions"),
 }
@@ -76,6 +92,17 @@ SELECTED_WORKFLOWS = {
     "identity": ("identity_lifecycle_restore", "identity_withdrawal"),
     "security": ("security_decision_browser",),
     "business_documents": ("delivery_browser", "documents_composite_restore", "quotation_browser"),
+}
+# Additional bounded, representative acceptance on the exact installed wheels.
+# Run separately from the unchanged operator capsule so both have their own
+# existing 420-second hard limit, rather than lengthening either acceptance.
+INSTALLED_REPRESENTATIVE = {
+    "billing": ("billing_hardware_restore_workload", "run"),
+    "hardware": ("billing_hardware_restore_workload", "run"),
+    "hosting": ("control_plane_restore_workload", "exercise"),
+    "domains": ("control_plane_restore_workload", "exercise"),
+    "customer_operations": ("reviewed_business_restore_workload", "exercise"),
+    "developer": ("reviewed_business_restore_workload", "exercise"),
 }
 COMMON = ("fixture_login", "rehearse", "measure_tenant_sessions", "measure", "browser_controls", "fixture_runtime")
 
@@ -527,7 +554,18 @@ def run_selected_workflows(product, sealed_module):
         raise ValueError("No reviewed installed operator workflow")
     return selected
 
-def run(product, installed, revision, expected_manifest):
+def run_representative_workload(product, sealed_module):
+    if product not in INSTALLED_REPRESENTATIVE:
+        raise ValueError("No reviewed installed representative workload")
+    name, entry = INSTALLED_REPRESENTATIVE[product]
+    workload = getattr(sealed_module(name), entry)
+    for secured in (False, True):
+        for reverse in (False, True):
+            workload(product, secured=secured, reverse=reverse, native_http_login=True)
+    return name
+
+
+def run(product, installed, revision, expected_manifest, *, representative=False):
     root = Path(__file__).resolve().parent
     installed = installed.resolve()
     if not sys.flags.isolated or sys.prefix == sys.base_prefix or not installed.is_relative_to(Path(sys.prefix).resolve()):
@@ -548,6 +586,17 @@ def run(product, installed, revision, expected_manifest):
         if Path(fixture.__file__).resolve() != root / ("scripts/independence/" + name + ".py"):
             raise RuntimeError("Operator fixture escaped its sealed capsule")
         return fixture
+
+    if representative:
+        workload = run_representative_workload(product, sealed_module)
+        verify_loaded_modules(sys.modules, installed, root, product)
+        print(json.dumps({"product": product, "checkout": revision,
+                          "installed_representative_workload": workload,
+                          "actual_native_http_login": True,
+                          "security_modes": 2, "ordered_workload_modes": 4,
+                          "external_providers": 0,
+                          "first_party": sorted(expected)}, sort_keys=True), flush=True)
+        return
 
     if product == "imail":
         # The native hosted Config is exercised by the real cookie workload;
@@ -572,6 +621,8 @@ def run(product, installed, revision, expected_manifest):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 5:
+    if (not __debug__ or len(sys.argv) not in (5, 6)
+            or sys.argv[5:] not in ([], ["--representative"])):
         raise RuntimeError("Assertions and reviewed product, installation and revision required")
-    run(sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4])
+    run(sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4],
+        representative=len(sys.argv) == 6)

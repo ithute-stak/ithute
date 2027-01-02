@@ -11,11 +11,13 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Client
 from sqlalchemy import create_engine, text
 from .fixture_login import configured_fixture_login
 from ithute_shared.login import initialize
 from ithute_shared.security import ProductSecurity, initialize as controls
 from .composite_login_delta import validate_inventory, reconcile_retired
+from .composite_native_sessions import NativeRestoredSessions, require_loopback_origin
 from .rehearse import snapshot
 from .workload_archive import validate_partial_snapshot
 
@@ -106,6 +108,7 @@ class CompositeFixtureLogin:
         self.login = self._login(engine)
         self.restored = self.baseline = None
         self.expected_events = []
+        self.native_origin = None
 
     def _login(self, engine):
         security = ProductSecurity(self.product, engine, roles=self.roles,
@@ -236,14 +239,49 @@ class CompositeFixtureLogin:
         assert snapshot(self.source) == self.baseline
         return self.login, dict(zip(prior_tokens, (a.token for a in self.actors), strict=True)), (restore_name, partial_name)
 
+    def rotate_native(self, origin):
+        """Retire the recovery tokens and issue actual native HTTP sessions.
+
+        Keep the established independent full-restore checks; this added
+        installed workload mode then checks every actor using the real
+        product auth/session routes over the restored restricted authority.
+        """
+        assert self.restored is not None and self.baseline is not None
+        assert self.native_origin is None
+        require_loopback_origin(origin)
+        instant = RECOVERED + 30
+        prior = [actor.token for actor in self.actors]
+        with Client(base_url=origin, trust_env=False, timeout=10, follow_redirects=False) as client:
+            sessions = NativeRestoredSessions(self.product, client, self.login.resolve, self._event)
+            # Login admission remains bounded by performing native sign-ins
+            # serially. Concurrent authenticated workload requests are not
+            # serialized. The synthetic security clock is scoped to these
+            # requests only, not to the timed load or session expiry.
+            for actor in self.actors:
+                sessions.logout(actor)
+                with patch("ithute_shared.security.time", return_value=instant):
+                    sessions.sign_in(actor, code=self._code(actor, instant))
+            assert not set(prior) & {actor.token for actor in self.actors}
+            assert all(self.login.resolve(token) is None for token in prior)
+            assert snapshot(self.source) == self.baseline
+        self.native_origin = origin
+        return dict(zip(prior, (a.token for a in self.actors), strict=True))
+
     def retire(self):
         assert self.restored is not None and self.baseline is not None
-        for actor in self.actors:
-            self.login.logout(actor.token)
-            assert self.login.resolve(actor.token) is None
-            self._event(actor, "session.logout")
+        if self.native_origin is None:
+            for actor in self.actors:
+                self.login.logout(actor.token)
+                assert self.login.resolve(actor.token) is None
+                self._event(actor, "session.logout")
+        else:
+            with Client(base_url=self.native_origin, trust_env=False, timeout=10,
+                        follow_redirects=False) as client:
+                sessions = NativeRestoredSessions(self.product, client, self.login.resolve, self._event)
+                for actor in self.actors:
+                    sessions.logout(actor)
         current = snapshot(self.restored)
         assert snapshot(self.source) == self.baseline
         return reconcile_retired(self.baseline, current, product=self.product, secured=self.secured,
-            actors=len(self.actors), reviewers=2, last_step=RECOVERED//30 if self.secured else None,
+            actors=len(self.actors), reviewers=2, last_step=(RECOVERED//30 + int(self.native_origin is not None)) if self.secured else None,
             expected_events=self.expected_events)

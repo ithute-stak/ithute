@@ -2048,3 +2048,103 @@ matrix and 369 points to individual targets unchanged until exact
 corrected CI and complete workload evidence pass. Do not integrate the
 prepared six-product installed workload acceptance while this red gate
 remains open. No deployment, real actions or production migration.
+
+### Exact 5cf2cfb installed Office and Mail Operations workload review (C13 7→8 each)
+
+[5cf2cfbe27923060d858dc57ca9ee0c0d2b83afb](https://github.com/ithute-stak/ithute/commit/5cf2cfbe27923060d858dc57ca9ee0c0d2b83afb)
+passed all 16 workflows and all 20 Product architecture jobs in
+[53301461384](https://github.com/ithute-stak/ithute/actions/runs/53301461384);
+hosted checkout e20c4845b177bfc937f7b0d12e473121c07307a5 compared to the draft
+has zero changed files. Both Business Documents standalone and compiled
+frontend regression passed. The prior Mail Operations failed installed
+fixture initialization is corrected on this exact revision; actual
+native loopback sessions and four installed workload runs all succeeded.
+Office and Mail Operations each performed 192 reviewed writes and
+1,536 exact concurrent reads across both Security profiles and
+forward/reverse orders. Two writers, two readers, 24 rounds per mode;
+predeclared 2,000 ms per sample, 512 MiB Python process RSS and zero
+unexpected errors. Reports below are milliseconds (median/p95/max)
+and MiB, not production capacity.
+
+- [office 165068735819](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735819), Security False, forward: write 152.60/167.94/199.15 ms, read 88.12/97.63/144.69 ms, peak RSS 261.79 MiB.
+- [office 165068735819](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735819), Security False, reverse: write 152.68/162.64/200.75 ms, read 88.05/97.19/146.14 ms, peak RSS 261.79 MiB.
+- [office 165068735819](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735819), Security True, forward: write 154.10/169.28/213.83 ms, read 89.09/98.11/113.68 ms, peak RSS 291.86 MiB.
+- [office 165068735819](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735819), Security True, reverse: write 153.77/166.21/209.27 ms, read 88.13/98.29/151.50 ms, peak RSS 291.86 MiB.
+- [mail_operations 165068735841](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735841), Security False, forward: write 166.68/174.70/223.36 ms, read 52.90/69.75/139.95 ms, peak RSS 252.38 MiB.
+- [mail_operations 165068735841](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735841), Security False, reverse: write 164.88/173.51/190.05 ms, read 51.88/71.58/113.97 ms, peak RSS 256.44 MiB.
+- [mail_operations 165068735841](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735841), Security True, forward: write 173.50/185.05/197.16 ms, read 53.97/72.73/78.12 ms, peak RSS 256.44 MiB.
+- [mail_operations 165068735841](https://github.com/ithute-stak/ithute/actions/runs/53301461384/job/165068735841), Security True, reverse: write 173.77/201.03/254.07 ms, read 54.05/74.44/124.71 ms, peak RSS 256.44 MiB.
+
+All eight actual installed reports satisfied declared bounds and zero
+unexpected errors. Office: per mode 120 synthetic documents, 630 prior
+ciphertext rows, 48 exact new revisions and 48 historical lost-reply
+readbacks/replay conflicts, independent restored restricted roles and
+unchanged source. Mail Operations: per mode 1,024 historical queue
+reviews, 48 exact decisions/recovered receipts, incomplete-archive
+rejection, exact restored owner/tenant isolation and seven native local
+actor sessions (seven enrolled with Security enabled), simulated outage
+and no dispatch. Both source and complete installed regressions passed.
+This substantiates the next representative non-production performance
+point, not actual capacity acceptance. Office 134→135, Mail Operations
+131→132; aggregate 1857→1859/2240; 367 points remain to all individual
+159 thresholds. Every product remains below 152 and 159; no other
+criterion changed.
+
+Baseline full hosted backend 1,168 passed, 3 warnings. Current native
+candidate regressions 374/479 passed, 105 explicit service-dependent
+skips (34 iMail; 71 Accounting); prior-version installed 244/347 passed,
+103 explicit service-dependent skips (32 iMail; 71 Accounting). Other
+12 product installed tests had zero skips. Conditional unrelated steps
+remain visible in exact job logs. No live provider/human accessibility,
+production data, historical authority or capacity proof claimed.
+
+### Installed Billing, Hardware, Hosting, Domains, Customer Operations and Developer representative workloads (C13 candidate)
+
+The existing exact source-tree mixed workloads retain every prior assertion and
+the unchanged 2-second sample / 512 MiB Python-process limits. Run the six
+selected workloads again inside their own sealed, fresh, unpublished
+wheel-only runtime; no sibling product package or source checkout is
+available. The original offline operator and version rollback gates are
+preserved. A separate 420-second bounded subprocess uses the same sealed
+fixture hashes, exact installed distribution inventory, and numeric IPv4
+loopback-only network guard; the workflow’s existing 15-minute step remains
+unchanged. Previous exact closure steps measured 71–132 seconds, before this
+additional independently bounded test, based on the 3632042 hosted job logs.
+
+For each product, both optional Security profiles and both workload orders
+must succeed. Each run restores complete service and separate login stores,
+rejects deliberately incomplete archives, holds restricted runtime roles,
+and reconciles the exact synthetic inventory and prior auxiliary histories.
+Then retire the freshly recovered direct tokens through actual native HTTP
+logout, require 401 on their session read, and issue new native login sessions
+for every scoped synthetic actor. Check actual MFA missing-factor and
+same-step replay denials when enabled; exact tenant/product/subject/rights,
+expiry, no-store and native session response; no authority or credential
+leak. Login establishment remains serial to respect the actual two-slot
+admission gate; workload operations remain concurrent. Native logout must
+revoke the same tokens and yield 401, with exact append-only Security events,
+factor counters, source and both restored store inventories reconciled.
+
+Each of the twenty-four new installed modes requires 1,024 historical service
+records (512 per tenant), 48 reviewed writer operations, 384 concurrent
+historical reader checks, and exact receipt, isolation, denial, replay,
+source immutability and recovery assertions from the previously reviewed
+workload. Billing and Hardware preserve committed synthetic unavailable-reply
+receipt reconciliation. Hosting and Domains preserve exact local configured
+and pending synthetic states without dispatch. Customer Operations and Developer
+retain exact claimed support tickets and disabled client metadata, prior owner
+receipts and provider-outage denials without issuance or dispatch. No external provider calls, production
+capacity claims, or real licensing/commercial acceptance. Source tests remain
+in place; synthetic protocol negatives only verify fixture assertions, not
+installed product/runtime acceptance.
+
+Run the full exact hosted 16 workflows / 20 architecture jobs, inspect all
+twenty-four measured installed reports (including p50/p95/max, errors, RSS,
+native actor count and exact state reconciliation), and review C13 7→8
+individually only if the existing rubric and evidence support it. No score
+award in this candidate.
+
+The four focused fixture-protocol tests (including real loopback socket
+transport with a synthetic authority) additionally run within the existing
+boundaries offline-closure step. Its original commands, triggers, jobs and
+limits are preserved. This fixture test is not product or live evidence.

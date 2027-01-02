@@ -19,8 +19,6 @@ from sqlalchemy.orm import sessionmaker
 
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize as initialize_login
-from .hardware_reviewed_workload_delta import expected_id, exact_registrations
-from .billing_catalog_delta import validate_delta
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 from .reviewed_workload import ROUNDS, evidence, measure_batches, reader_indices
@@ -105,6 +103,7 @@ def billing_seed(engine, tenants, writers, reviewers):
 
 
 def hardware_seed(engine, tenants, readers, writers):
+    from .hardware_reviewed_workload_delta import expected_id
     from ithute_hardware import storage as m
 
     m.initialize(engine)
@@ -134,9 +133,10 @@ def hardware_seed(engine, tenants, readers, writers):
     return history, planned, directory
 
 
-def run(product, *, secured, reverse):
+def run(product, *, secured, reverse, native_http_login=False):
     if product == "billing":
         from .billing_catalog_acceptance import restricted, submitted, decided
+        from .billing_catalog_delta import validate_delta
         from ithute_billing import create_app
 
         prefix, restore_db, cross_name = "catalog", "catalog_restored", "catalog_other_auth"
@@ -147,6 +147,7 @@ def run(product, *, secured, reverse):
         table, omission, endpoint = "catalog_proposals_v1", "catalog_proposal_decisions_v1", "catalog-proposals"
     else:
         from .hardware_registration_browser import restricted
+        from .hardware_reviewed_workload_delta import exact_registrations
         from ithute_hardware import create_app
         from ithute_hardware.service import Binding, Hardware, VerifiedReading
 
@@ -331,6 +332,11 @@ def run(product, *, secured, reverse):
                 "Authorization": "Bearer "+writer_tokens[0]}, timeout=10) as expired:
                 get_receipt(expired, 0, history[0][0], 403)
         origin = stack.enter_context(_loopback(app(runtime, lose_first=True)))
+        if native_http_login:
+            native = fixture_login.rotate_native(origin)
+            writer_tokens = [native[token] for token in writer_tokens]
+            reviewer_tokens = [native[token] for token in reviewer_tokens]
+            limited = native[limited]
         makers = [client(origin, token) for token in writer_tokens]
         deciders = [client(origin, token) for token in reviewer_tokens]
         anon, foreign_product, readonly = [client(origin, token) for token in (None, cross_token, limited)]
@@ -462,6 +468,8 @@ def run(product, *, secured, reverse):
                       committed_lost_replies=len(lost_responses), external_actions=0,
                       complete_auth_restore=True, incomplete_auth_quarantined=True,
                       retired_source_sessions=True, auth_source_unchanged=True,
+                      native_http_login=native_http_login,
+                      native_http_actor_count=len(fixture_login.actors) if native_http_login else 0,
                       restored_actor_count=len(fixture_login.actors),
                       reconciled_security_events=auth_events, service_tables=len(expected_tables),
                       ancillary_history_receipts=len(prior_aux))
@@ -472,10 +480,12 @@ def run(product, *, secured, reverse):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("product", choices=("billing", "hardware"))
+    parser.add_argument("--native-http-login", action="store_true")
     args = parser.parse_args()
     for secured in (False, True):
         for reverse in (False, True):
-            run(args.product, secured=secured, reverse=reverse)
+            run(args.product, secured=secured, reverse=reverse,
+                native_http_login=args.native_http_login)
 
 
 if __name__ == "__main__":

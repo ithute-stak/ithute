@@ -397,6 +397,43 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             call(secured=False, browser=False, client_factory=actual_loopback),
             call(secured=True, browser=False, client_factory=actual_loopback)])
 
+    def test_installed_representative_dispatch_and_product_seals(self):
+        from offline_operator_capsule import (INSTALLED_REPRESENTATIVE, SUPPORT,
+            fixture_paths, run_representative_workload)
+        from unittest.mock import Mock, call
+
+        self.assertEqual(set(INSTALLED_REPRESENTATIVE), {"billing", "hardware", "hosting", "domains",
+                                                        "customer_operations", "developer"})
+        for product, (name, entry) in INSTALLED_REPRESENTATIVE.items():
+            with self.subTest(product=product):
+                fixture = Mock()
+                sealed = Mock(return_value=fixture)
+                self.assertEqual(run_representative_workload(product, sealed), name)
+                sealed.assert_called_once_with(name)
+                self.assertEqual(getattr(fixture, entry).call_args_list, [
+                    call(product, secured=secured, reverse=reverse, native_http_login=True)
+                    for secured in (False, True) for reverse in (False, True)])
+                files = {Path(path).stem for path in fixture_paths(product)}
+                for common in (name, "reviewed_workload", "workload_archive",
+                               "composite_fixture_login", "composite_login_delta",
+                               "composite_native_sessions"):
+                    self.assertIn(common, files)
+                for owner, excluded in {
+                    "billing": ("hardware_registration_browser", "hardware_reviewed_workload_delta"),
+                    "hardware": ("billing_catalog_acceptance", "billing_catalog_delta"),
+                    "hosting": ("domains_certificate_browser", "domain_certificate_delta"),
+                    "domains": ("hosting_project_status_browser", "hosting_project_status_delta"),
+                    "customer_operations": ("developer_stage_browser", "developer_stage_delta"),
+                    "developer": ("customer_claim_browser", "customer_claim_delta"),
+                }.items():
+                    if owner == product:
+                        self.assertTrue(set(excluded).isdisjoint(files))
+        for product in set(SUPPORT)-set(INSTALLED_REPRESENTATIVE):
+            sealed = Mock()
+            with self.assertRaises(ValueError):
+                run_representative_workload(product, sealed)
+            sealed.assert_not_called()
+
     def test_rollback_read_uses_new_http_connection_without_retry(self):
         # A real synthetic server returns a 500 and deliberately closes the
         # transport. Keep the next receipt read independent and verify the

@@ -30,7 +30,8 @@ from packaging.version import Version
 from verify_backend_wheels import build_wheels
 from verify_release_candidate import ROOT, build_candidate, install_candidate, digest_file
 from candidate_rollback import Selection, Slot
-from offline_operator_capsule import SUPPORT, SECURITY_PROFILES, SELECTED_WORKFLOWS, TEST_ONLY_SHARED, stage_capsule
+from offline_operator_capsule import (SUPPORT, SECURITY_PROFILES, SELECTED_WORKFLOWS,
+                                      INSTALLED_REPRESENTATIVE, TEST_ONLY_SHARED, stage_capsule)
 
 
 @dataclass(frozen=True)
@@ -575,6 +576,15 @@ def verify(root, temp, product, revision, *, rollback_source=None):
             cwd=work, env=private_env, check=True, timeout=420,
         )
         operator_profiles = SECURITY_PROFILES[product]
+        if product in INSTALLED_REPRESENTATIVE:
+            # Same exact verified installation and sealed source root; a
+            # separate bounded process preserves the original operator gate
+            # and avoids re-installation or sharing a running database.
+            subprocess.run(
+                [str(python), "-I", str(capsule / "offline_operator_capsule.py"),
+                 product, str(site), revision, capsule_digest, "--representative"],
+                cwd=work, env=private_env, check=True, timeout=420,
+            )
         print(json.dumps({"installed_operator_product": product,
             "checkout": revision, "security_profiles": operator_profiles,
             "fixture_blobs": fixture_hashes, "fixture_manifest_sha256": capsule_digest,
@@ -586,7 +596,9 @@ def verify(root, temp, product, revision, *, rollback_source=None):
             "native_cookie_profiles": int(product == "imail"),
             "test_only_shared_authority": bool(test_only),
             "base_runtime_excludes_test_only_authority": bool(test_only) and "ithute-shared" not in runtime,
-            "selected_operator_workflows": SELECTED_WORKFLOWS[product]}, sort_keys=True), flush=True)
+            "selected_operator_workflows": SELECTED_WORKFLOWS[product],
+            "installed_representative_workload": INSTALLED_REPRESENTATIVE[product][0]
+                if product in INSTALLED_REPRESENTATIVE else None}, sort_keys=True), flush=True)
     if rollback_source is not None:
         verify_version_rollback(root, rollback_source, temp, product, revision,
             installed_plan, Slot(product, revision, manifest, bundle, digest, extracted),

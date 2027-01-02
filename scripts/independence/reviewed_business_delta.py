@@ -4,8 +4,6 @@ from hashlib import sha256
 import json
 from uuid import UUID, uuid5
 
-from .customer_claim_delta import exact_delta
-
 TICKETS = ("customer_operations", "support_tickets")
 AUDIT = ("customer_operations", "audit")
 
@@ -35,6 +33,8 @@ def indexed(rows):
 
 def reconcile_claims(before, after, receipts):
     """Check every independent receipt, complete history and final table multiset."""
+    from .customer_claim_delta import exact_delta
+
     if before.keys() != after.keys() or not {TICKETS, AUDIT} <= before.keys():
         raise AssertionError("Unexpected product table layout")
     ids = [row["ticket_id"] for row in receipts]

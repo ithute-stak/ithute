@@ -196,7 +196,7 @@ def require(response, status=200):
     return response.json()
 
 
-def exercise(product, *, secured, reverse):
+def exercise(product, *, secured, reverse, native_http_login=False):
     if product == "hosting":
         from .hosting_project_status_browser import restricted
         prefix, cross_name, cross_product = "project_status", "cross", "domains"
@@ -311,6 +311,10 @@ def exercise(product, *, secured, reverse):
                     assert item["cipher"].decrypt(sealed.encode()) == item["credential"]
         app, changed, added, subject, single_delta = configuration(product, login, runtime, tenants)
         origin = stack.enter_context(_loopback(app))
+        if native_http_login:
+            native = fixture_login.rotate_native(origin)
+            tokens = [native[token] for token in tokens]
+            limited = native[limited]
         clients = [stack.enter_context(Client(base_url=origin, trust_env=False, timeout=10,
                    headers={"Authorization": "Bearer "+token})) for token in tokens]
         def path(lane):
@@ -427,6 +431,8 @@ def exercise(product, *, secured, reverse):
                       incomplete_archive_rejected=True,
                       complete_auth_restore=True, incomplete_auth_quarantined=True,
                       retired_source_sessions=True, auth_source_unchanged=True,
+                      native_http_login=native_http_login,
+                      native_http_actor_count=len(fixture_login.actors) if native_http_login else 0,
                       restored_actor_count=len(fixture_login.actors),
                       reconciled_security_events=auth_events, service_tables=len(expected_tables),
                       ancillary_history_receipts=len(prior_aux))
@@ -437,11 +443,13 @@ def exercise(product, *, secured, reverse):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("product", choices=("hosting", "domains"))
+    parser.add_argument("--native-http-login", action="store_true")
     args = parser.parse_args()
     # Never short-circuit a failed mode or hide it under a successful mode.
     for secured in (False, True):
         for reverse in (False, True):
-            exercise(args.product, secured=secured, reverse=reverse)
+            exercise(args.product, secured=secured, reverse=reverse,
+                     native_http_login=args.native_http_login)
 
 
 if __name__ == "__main__":

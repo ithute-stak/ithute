@@ -278,7 +278,7 @@ def auth_header(token):
     return {"Authorization": "Bearer " + token}
 
 
-def exercise(product, *, secured, reverse):
+def exercise(product, *, secured, reverse, native_http_login=False):
     if product == CUSTOMER:
         from .customer_claim_browser import restricted
         prefix = "customer_claim"
@@ -367,6 +367,9 @@ def exercise(product, *, secured, reverse):
         args = (product, login, runtime, tenants, eligible, writers, readers, down, calls)
         app = product_app(*args)
         origin = stack.enter_context(_loopback(app))
+        if native_http_login:
+            native = fixture_login.rotate_native(origin)
+            tokens = [native[token] for token in tokens]
         clients = [stack.enter_context(Client(base_url=origin, trust_env=False,
                     timeout=10, headers=auth_header(token))) for token in tokens]
         for lane in range(2):
@@ -499,6 +502,8 @@ def exercise(product, *, secured, reverse):
                       service_tables=len(expected_tables), ancillary_history_receipts=len(prior_receipts),
                       complete_auth_restore=True, incomplete_auth_quarantined=True,
                       retired_source_sessions=True, auth_source_unchanged=True,
+                      native_http_login=native_http_login,
+                      native_http_actor_count=len(fixture_login.actors) if native_http_login else 0,
                       restored_actor_count=len(fixture_login.actors),
                       reconciled_security_events=auth_events)
         print(json.dumps(report, sort_keys=True), flush=True)
@@ -510,7 +515,9 @@ if __name__ == "__main__":
         raise RuntimeError("Acceptance assertions must remain enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("product", choices=(CUSTOMER, DEVELOPER))
+    parser.add_argument("--native-http-login", action="store_true")
     args = parser.parse_args()
     for secured in (False, True):
         for reverse in (False, True):
-            exercise(args.product, secured=secured, reverse=reverse)
+            exercise(args.product, secured=secured, reverse=reverse,
+                     native_http_login=args.native_http_login)
