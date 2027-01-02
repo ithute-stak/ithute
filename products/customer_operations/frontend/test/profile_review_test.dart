@@ -24,10 +24,13 @@ void main() {
   const request = <String, dynamic>{
     'request_id':key,'review_token':digest,'changes':{'city':'Hlotse','phone':null},
   };
-  const receipt = <String, dynamic>{
-    ...state,'revision':2,'profile':{...fields,'city':'Hlotse','phone':null},
+  final updatedFields = Map<String, dynamic>.of(fields)..addAll({
+    'city':'Hlotse','phone':null,
+  });
+  final receipt = Map<String, dynamic>.of(state)..addAll({
+    'revision':2,'profile':updatedFields,
     'review_token':nextDigest,'request_id':key,'audit_id':audit,
-  };
+  });
 
   Widget panel(ProductRead read, ProductSave save) => MaterialApp(home:Scaffold(
       body:SingleChildScrollView(child:ProfileReviewPanel(read:read,save:save,referenceFactory:()=>key))));

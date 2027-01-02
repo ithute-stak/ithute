@@ -22,10 +22,10 @@ void main() {
     'reason': null, 'trial_days': null, 'submission_verified': true,
     'submission_reference': '32345678-1234-5234-9234-123456789abc',
   };
-  const approved = <String, dynamic>{
-    ...pending, 'status': 'approved', 'trial_days': 21,
+  final approved = Map<String, dynamic>.of(pending)..addAll({
+    'status': 'approved', 'trial_days': 21,
     'decided_at': '2027-01-01T00:01:00Z',
-  };
+  });
 
   Widget panel(ProductRead read, ProductSave save) => MaterialApp(
     home: Scaffold(body: SingleChildScrollView(child: ApplicationRequest(read: read, save: save))),
