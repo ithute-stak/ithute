@@ -100,6 +100,31 @@ def replace_focused_field(page, previous, value):
 
 
 
+def _stable_review_anchor(page, anchor):
+    """Resolve the real button across Flutter semantics rebuilds.
+
+    A visible locator may detach before bounding_box() when an async reply
+    changes the widget's semantics. Re-resolve, then require two consecutive
+    positive identical boxes on rendered frames. Never replace the anchor
+    with a different control or recover using fixture coordinates.
+    """
+    previous = None
+    for _ in range(6):
+        anchor.wait_for(state="visible")
+        bounds = anchor.bounding_box()
+        if (bounds is not None and bounds["width"] > 0
+                and bounds["height"] > 0):
+            if previous == bounds:
+                return bounds
+            previous = bounds
+        else:
+            previous = None
+        page.evaluate(
+            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
+    raise AssertionError("Exact review anchor did not stabilize across rendered frames")
+
+
 def require_visible_review(page, anchor, labels):
     """Require exact, visible fixture labels in actual rendered DOM/AX.
 
@@ -169,9 +194,7 @@ def require_visible_review(page, anchor, labels):
 
     observed = set()
     try:
-        anchor.wait_for(state="visible")
-        bounds = anchor.bounding_box()
-        assert bounds is not None
+        bounds = _stable_review_anchor(page, anchor)
         page.mouse.move(
             max(1, min(viewport["width"] - 1, bounds["x"] + bounds["width"] / 2)),
             max(1, min(viewport["height"] - 1, bounds["y"] + bounds["height"] / 2)),
@@ -234,9 +257,7 @@ def require_visible_reference(page, anchor, prefix="Reference · "):
     cdp.send("Accessibility.enable")
     found = set()
     try:
-        anchor.wait_for(state="visible")
-        bounds = anchor.bounding_box()
-        assert bounds is not None
+        bounds = _stable_review_anchor(page, anchor)
         page.mouse.move(
             max(1, min(viewport["width"] - 1, bounds["x"] + bounds["width"] / 2)),
             max(1, min(viewport["height"] - 1, bounds["y"] + bounds["height"] / 2)),
