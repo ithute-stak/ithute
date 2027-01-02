@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID, uuid5
 import json
@@ -24,8 +24,12 @@ from .service import (
     reviewed_status,
 )
 from .profiles import ProfileUpdate
-from .desk import CustomerDesk, _profile_out
+from .desk import CustomerDesk, _profile_out, _ticket_out
 from .ticket_request import creation_identity, reviewed_fields, ticket_identity
+from .ticket_conversation import (
+    ACTIONS as CONVERSATION_ACTIONS, audit_identity, message_identity,
+    permitted_actions, result_status, review_token, role_for,
+)
 
 
 class Input(BaseModel):
@@ -90,6 +94,14 @@ class TicketMessageCreate(Input):
     body: str = Field(min_length=1, max_length=20_000)
 
 
+class ReviewedConversation(Input):
+    ticket_number: str = Field(pattern=r"^MD-[0-9]{8}-[0-9A-F]{8}$")
+    request_id: UUID4
+    review_token: str = Field(pattern=r"^[a-f0-9]{64}$")
+    action: Literal["reply", "resolve", "reopen"]
+    body: str = Field(min_length=1, max_length=20_000)
+
+
 class TicketUpdate(Input):
     status: SupportTicketStatus | None = None
     priority: SupportTicketPriority | None = None
@@ -136,7 +148,7 @@ def install(app, access, service):
     tickets = root + "/tickets"
     desk = CustomerDesk(m)
 
-    def scoped(permission, write=False, *, require_read=False, consistent=False):
+    def scoped(permission, write=False, *, require_read=False, consistent=False, conversation=False):
         def session(
             response: Response,
             grant: ProductSession = Depends(access.require(permission)),
@@ -158,6 +170,11 @@ def install(app, access, service):
                 )
             except ValueError:
                 raise HTTPException(403, "Invalid customer identity") from None
+            if conversation:
+                actor.conversation_staff = actor.is_platform_owner and (
+                    access.licenses is None
+                    or access.licenses.permits(grant.tenant, "platform.owner")
+                )
             with service.sessions() as db:
                 query = select(m.Account).where(m.Account.tenant_id == tenant)
                 if write:
@@ -437,6 +454,144 @@ def install(app, access, service):
         db.add(event)
         db.flush()
         receipt = dict(**reviewed.model_dump(), audit_id=event.id, assigned=True)
+        db.commit()
+        return receipt
+
+    # Additive operator conversation. Legacy ticket endpoints remain intact.
+    # Every read takes the shared account lock; every write takes the exclusive
+    # account lock already used by request creation, claims and legacy replies.
+    conversation = root + "/ticket-conversation"
+    conversation_read = scoped("customer.read", consistent=True, conversation=True)
+    conversation_write = scoped("customer.read", True, conversation=True)
+
+    def conversation_ticket(scope, number, *, lock=False):
+        ticket = ticket_by_number(scope, number, lock=lock)
+        actor = scope[2]
+        role = role_for(ticket.created_by_user_id, ticket.assigned_to_user_id,
+                        actor.id, actor.conversation_staff)
+        if role is None:
+            raise HTTPException(404, "Support conversation not found")
+        return ticket, role
+
+    def canonical_time(value):
+        return value.astimezone(timezone.utc).isoformat() if value is not None else None
+
+    def public_message(row):
+        return dict(id=str(row.id), author_role=row.author_role,
+                    body=row.body, created_at=canonical_time(row.created_at))
+
+    def conversation_review(scope, ticket, role, *, offset=0):
+        db, tenant, actor = scope
+        # The audit revision also detects assignment/reversion. Legacy reply
+        # writers update ticket.updated_at and insert a new public message.
+        revision = db.scalar(select(func.count()).select_from(m.AuditLog).where(
+            m.AuditLog.tenant_id == tenant, m.AuditLog.resource_type == "support_ticket",
+            m.AuditLog.resource_id == str(ticket.id),
+        ))
+        if revision < 1:
+            raise HTTPException(409, "Support conversation history unavailable")
+        filters = (m.SupportTicketMessage.ticket_id == ticket.id,
+                   m.SupportTicketMessage.is_internal.is_(False))
+        total = db.scalar(select(func.count()).select_from(m.SupportTicketMessage).where(*filters))
+        newest = select(m.SupportTicketMessage).where(*filters).order_by(
+            m.SupportTicketMessage.created_at.desc(), m.SupportTicketMessage.id.desc()
+        )
+        # Preview and token always bind the newest page. Older messages are
+        # immutable via the API; pagination never silently truncates history.
+        latest = [public_message(row) for row in db.scalars(newest.limit(50))]
+        page = latest if offset == 0 else [] if offset >= total else [
+            public_message(row) for row in db.scalars(newest.offset(offset).limit(50))
+        ]
+        metadata = _ticket_out(ticket)
+        for field in ("created_at", "updated_at", "closed_at"):
+            metadata[field] = canonical_time(getattr(ticket,field))
+        token = review_token(metadata, role, actor.id, revision,
+                             {"count": total, "latest": latest})
+        return dict(**metadata, role=role, actor_id=str(actor.id),
+                    review_token=token, allowed_actions=permitted_actions(role, ticket.status.value),
+                    messages=page, message_count=total,
+                    next_offset=offset + len(page) if offset + len(page) < total else None)
+
+    def conversation_receipt(scope, ticket, role, reference):
+        db, tenant, actor = scope
+        key = message_identity(ticket.id, tenant, actor.id, reference)
+        message = db.get(m.SupportTicketMessage, key)
+        if message is None:
+            raise HTTPException(404, "Conversation receipt not found")
+        if (message.ticket_id, message.author_user_id, message.author_role, message.is_internal) != (
+            ticket.id, actor.id, role, False
+        ):
+            raise HTTPException(409, "Exact conversation receipt unavailable")
+        matches = []
+        for action in CONVERSATION_ACTIONS:
+            try:
+                status = result_status(role, action)
+            except ValueError:
+                continue
+            event = db.get(m.AuditLog, audit_identity(key, role, action, message.body))
+            if event is not None and (
+                event.tenant_id, event.actor_user_id, event.action,
+                event.resource_type, event.resource_id
+            ) == (tenant, actor.id, f"support.ticket.conversation.{action}.v1",
+                  "support_ticket", str(ticket.id)):
+                matches.append((action, status, event.id))
+        if len(matches) != 1:
+            raise HTTPException(409, "Exact conversation receipt unavailable")
+        action, status, event_id = matches[0]
+        return dict(request_id=reference, ticket_number=ticket.ticket_number,
+                    ticket_id=ticket.id, tenant_id=tenant, actor_id=actor.id,
+                    message_id=key, audit_id=event_id, role=role, action=action,
+                    body=message.body, result_status=status,
+                    created_at=canonical_time(message.created_at), recorded=True)
+
+    @app.get(conversation)
+    def review_conversation(
+        number: str = Query(pattern=r"^MD-[0-9]{8}-[0-9A-F]{8}$"),
+        offset: int = Query(default=0, ge=0, le=2147483647),
+        scope=conversation_read,
+    ):
+        ticket, role = conversation_ticket(scope, number)
+        return conversation_review(scope, ticket, role, offset=offset)
+
+    @app.get(conversation + "/receipt")
+    def recorded_conversation(
+        number: str = Query(pattern=r"^MD-[0-9]{8}-[0-9A-F]{8}$"),
+        request_id: UUID4 = Query(), scope=conversation_read,
+    ):
+        ticket, role = conversation_ticket(scope, number)
+        return conversation_receipt(scope, ticket, role, request_id)
+
+    @app.post(conversation)
+    def append_conversation(payload: ReviewedConversation, scope=conversation_write):
+        db, tenant, actor = scope
+        ticket, role = conversation_ticket(scope, payload.ticket_number, lock=True)
+        key = message_identity(ticket.id, tenant, actor.id, payload.request_id)
+        if db.get(m.SupportTicketMessage, key) is not None:
+            receipt = conversation_receipt(scope, ticket, role, payload.request_id)
+            if (receipt["action"], receipt["body"]) != (payload.action, payload.body):
+                raise HTTPException(409, "Conversation reference already used for different details")
+            return receipt
+        reviewed = conversation_review(scope, ticket, role)
+        if payload.review_token != reviewed["review_token"]:
+            raise HTTPException(409, "Support conversation changed; review again")
+        if payload.action not in reviewed["allowed_actions"]:
+            raise HTTPException(409, "Conversation action unavailable")
+        status = result_status(role, payload.action)
+        now = datetime.now(timezone.utc)
+        ticket.status = SupportTicketStatus(status)
+        ticket.updated_at = now
+        ticket.closed_at = now if status == "resolved" else None
+        db.add(m.SupportTicketMessage(
+            id=key, ticket_id=ticket.id, author_user_id=actor.id,
+            author_role=role, body=payload.body, is_internal=False, created_at=now,
+        ))
+        db.add(m.AuditLog(
+            id=audit_identity(key, role, payload.action, payload.body), tenant_id=tenant,
+            actor_user_id=actor.id, action=f"support.ticket.conversation.{payload.action}.v1",
+            resource_type="support_ticket", resource_id=str(ticket.id),
+        ))
+        db.flush()
+        receipt = conversation_receipt(scope, ticket, role, payload.request_id)
         db.commit()
         return receipt
 

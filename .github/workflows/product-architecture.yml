@@ -289,6 +289,14 @@ jobs:
           python -m unittest scripts.independence.test_ticket_request_identity
           python -m scripts.independence.customer_request_restore
           python -m scripts.independence.customer_request_restore --browser
+      - name: Verify requester and assigned staff conversation lifecycle on restored PostgreSQL and compiled Chromium
+        if: matrix.product == 'customer_operations'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_ticket_conversation_identity
+          python -m scripts.independence.customer_conversation_restore
+          python -m scripts.independence.customer_conversation_restore --browser
       - name: Measure restored Billing and Hardware reviewed local workloads
         if: matrix.product == 'billing' || matrix.product == 'hardware'
         timeout-minutes: 12

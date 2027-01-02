@@ -62,3 +62,67 @@ indexes, with independently constructed schema reference, transactional
 history, exact replay, rollback and disposable archive revalidation. It is
 not called by startup. See the [native schema migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md)
 for the isolated command, evidence and future reviewed mapping requirements.
+
+### Reviewed local support conversation
+
+Open a support request and retain its ticket number. The original requester
+or the currently assigned staff member with both customer-read and licensed
+platform-owner access can load the **Support conversation** panel. Unassigned
+staff, same-tenant peers and unrelated tenants cannot access this reviewed
+route. Existing legacy ticket APIs and their historical contracts remain
+unchanged. Public discussion excludes internal notes even for assigned staff;
+the separate legacy staff note workflow is not altered.
+
+The latest 50 public messages are shown newest first. Use **Load older support
+messages** for previous pages. A changed review invalidates pagination and
+requires a fresh read. An active ticket accepts a requester reply (open), an
+assigned staff reply (pending customer), or an assigned staff resolution
+(resolved); the original requester can reopen a resolved ticket with further
+information. Closed tickets are terminal in this reviewed flow. Every action
+requires nonempty message text, explicit review, and deliberate confirmation.
+No email, SMS, payment, or remote provider dispatch occurs.
+
+The additive standalone API under
+`/api/v1/customer_operations/tenants/{tenant_id}/ticket-conversation`:
+
+- GET with `number` and optional `offset` returns exact ticket scope, role,
+  current status, public messages/count and next offset, permitted actions and
+  a versioned review token. The token binds the current ticket and discussion
+  revision; it is not a credential.
+- POST with `ticket_number`, `request_id` (UUIDv4), `review_token`, one of
+  `reply`, `resolve`, `reopen`, and `body` records one local message, one
+  versioned audit event, and the matching ticket transition in a single
+  transaction. Stale reviews and changed details for an already-recorded
+  reference are rejected. Same actor/ticket/reference/action/body replay
+  returns the immutable original receipt, without another write, even after a
+  later valid state transition.
+- GET `/receipt?number=...&request_id=...` recovers the original recorded
+  action only for its currently authorised scoped actor. It never resubmits.
+  A missing message is 404; missing or conflicting audit history is 409 and
+  requires authorised investigation. Keep the action reference; after an
+  unavailable response verify the receipt before considering a retry.
+  If no exact receipt exists, reload and explicitly review the **same**
+  reference and message/action; never create a replacement blindly.
+
+No new schema, startup seed, migration, change to legacy records or new
+provider is required. Use the existing product-owned tables and tenant
+account serialization. The intended non-production evidence is reproducible
+in a disposable PostgreSQL cluster with restricted runtime grants, synthetic
+actors and no external network:
+
+```sh
+python -m unittest scripts.independence.test_ticket_conversation_identity
+python -m scripts.independence.customer_conversation_restore
+# After compiling the Customer Operations frontend with offline assets and
+# installing Chromium dependencies in disposable CI:
+python -m scripts.independence.customer_conversation_restore --browser
+```
+
+The native rehearsal covers secured and non-secured local sessions, same- and
+cross-tenant/actor/product denial, licence denial, historical public discussion
+paging, hidden notes, audit rollback, concurrent/replayed requests, stale
+reviews, reply/resolve/reopen, lost response and read-only receipt recovery,
+whole-store reconciliation, and sign-out. The compiled rehearsal requires
+exact accessible review values, deliberate POST, synthetic committed 503,
+read-only receipt, a fresh session and sign-out. These acceptance commands
+are not deployment or production-migration instructions.
