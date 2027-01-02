@@ -326,7 +326,8 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         self.assertEqual(reader.run.call_args_list, [call(pages=True, mixed=True, client_factory=native_tls_loopback)])
         self.assertEqual(restore.run.call_args_list, [call()])
         office, = captures("office")
-        self.assertEqual(office.exercise.call_args_list, [call(False), call(True)])
+        self.assertEqual(office.exercise.call_args_list, [
+            call(False, native_workload=True), call(True, native_workload=True)])
         accounting, = captures("accounting")
         self.assertEqual(accounting.run.call_args_list, [
             call(False, browser=False, client_factory=actual_loopback),
@@ -342,11 +343,14 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         self.assertEqual(hardware_lifecycle.exercise.call_args_list, [call(False), call(True)])
         self.assertEqual(maintenance_receipt.run.call_args_list, [
             call(False, browser=False), call(True, browser=False)])
-        mailbox, queue = captures("mail_operations")
+        mailbox, queue, mixed_queue = captures("mail_operations")
         self.assertEqual(mailbox.exercise.call_args_list, [
             call(False, browser=False), call(True, browser=False)])
         self.assertEqual(queue.run.call_args_list, [
             call(browser=False, secured=False), call(browser=False, secured=True)])
+        self.assertEqual(mixed_queue.exercise.call_args_list, [
+            call(secured=secured, reverse=reverse, native_http_login=True)
+            for secured in (False, True) for reverse in (False, True)])
         inventory, thresholds, composite_operations = captures("operations")
         self.assertEqual(inventory.exercise.call_args_list, [
             call(secured=False, browser=False, client_factory=actual_loopback),

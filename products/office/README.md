@@ -147,3 +147,35 @@ native source, restricted migration reads and restored runtime. Wrong
 product/empty/mixed schemas must be rejected without database changes. Actual
 operator approval, reviewed historical owner mappings and key custody are
 still separate requirements.
+
+### Native mixed encrypted restore acceptance (disposable only)
+
+The optional `python -m scripts.independence.office_composite_restore --native-workload`
+rehearsal exercises the actual standalone tenant GET/POST document API,
+not the legacy host adapter. It takes no database URL, documents, owners,
+key or credentials from the operator. The fixture creates its own PostgreSQL
+cluster, two synthetic owner bindings with a shared local subject, restores
+the complete authority and encrypted version stores, and uses the existing
+separate restricted login, read-only owner directory and document roles.
+
+The existing six-document composite drill stays intact. The additional
+120 synthetic documents (60 per owner, all three formats) have 600 retained
+encrypted revisions, separately checked before backup and after restore.
+In each Security profile run forward and reverse orders against two disjoint
+sets of 48 reviewed edits, two writer and two reader lanes, and 384 measured
+read/history pairs per order; stable readers never read an edited document.
+Every new version loses a simulated committed reply, is recovered by exact
+native read, and an explicit identical replay and conflicting edit are checked.
+The full ciphertext delta, unchanged source, retained revision content,
+library heads, tenant isolation and selective sign-out are reconciled.
+The inherited composite also checks denied permissions/entitlement, wrong
+product, directory outage, forced rollback and native migration history.
+
+The inherited 2-second per sample and 512 MiB Python process peak-RSS
+bounds are unchanged; report counts, median/p95/max and errors separately.
+The sealed installed-wheel Office fixture additionally runs the extended
+exercise outside the checkout, retaining the original native compiled,
+base-runtime package, prior rollback and legacy source workload checks.
+No new provider, document export, startup seed, live action or production
+capacity claim. Review C13 only after exact hosted evidence; the Python
+RSS limit does not measure PostgreSQL or total deployment memory.

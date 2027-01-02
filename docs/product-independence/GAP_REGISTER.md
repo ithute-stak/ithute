@@ -4,13 +4,13 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | Product | Current | To 152 | To 159 | Local next-step candidates | Mixed | External next-step cells |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| domains | 131 | 21 | 28 | 8 | 2 | 6 |
 | hosting | 131 | 21 | 28 | 8 | 2 | 6 |
 | mail_operations | 131 | 21 | 28 | 8 | 2 | 6 |
 | operations | 131 | 21 | 28 | 8 | 2 | 6 |
 | billing | 132 | 20 | 27 | 7 | 3 | 6 |
 | business_documents | 132 | 20 | 27 | 7 | 2 | 7 |
 | developer | 132 | 20 | 27 | 7 | 2 | 7 |
+| domains | 132 | 20 | 27 | 7 | 2 | 7 |
 | hardware | 132 | 20 | 27 | 7 | 2 | 7 |
 | identity | 132 | 20 | 27 | 7 | 2 | 7 |
 | security | 132 | 20 | 27 | 7 | 2 | 7 |
@@ -168,7 +168,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
-| 5 | Backend | 8 → 9 | local candidate | Complete the selected business workflow through a standalone API, including validation, licensing, transaction ownership, duplicate/replay and concurrent updates; verify exact resulting records and unchanged siblings. |
+| 5 | Backend | 9 → 10 | external | Independently accepted service behavior and actual provider/operator integration, where required. |
 | 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
 | 7 | Configuration | 9 → 10 | external | Independently approved provider/transport policies and real operator configuration acceptance. |
 | 8 | Business functionality | 8 → 9 | local candidate | Deliver the selected product-owned business workflow end to end including validation, authorization, failure/recovery, owner-visible results and durable audit history; simulate external execution only. |

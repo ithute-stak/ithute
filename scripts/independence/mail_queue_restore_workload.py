@@ -26,6 +26,7 @@ from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 from .reviewed_workload import ROUNDS, evidence, measure_batches, reader_indices
 from .workload_fixture_login import FixtureLogin
+from .reviewed_http_sessions import ReviewedHttpSessions
 from .workload_archive import rehearse_partial
 
 PRODUCT = "mail_operations"
@@ -91,36 +92,53 @@ def check(response, status=200):
     return response.json()
 
 
-def exercise(*, secured, reverse):
+def exercise(*, secured, reverse, native_http_login=False):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored, auth, cross = [fresh("queue_recovery_" + n) for n in
                                          ("source", "restore", "auth", "cross")]
         for engine in (source, restored, auth, cross):
             stack.callback(engine.dispose)
         tenants, snapshots, requesters, reviewers, readers = [[uuid4(), uuid4()] for _ in range(5)]
-        fixture_login = FixtureLogin(PRODUCT, auth, secured=secured)
+        fixture_login = (ReviewedHttpSessions(PRODUCT, auth, secured=secured)
+                         if native_http_login else FixtureLogin(PRODUCT, auth, secured=secured))
         login = fixture_login.login
         initialize_login(cross, "domains")
         foreign_login = ProductLogin("domains", cross)
-        tokens = []
+        tokens, actors = [], []
         for lane, tenant in enumerate(tenants):
             for label, actor, rights in (
                 ("requester", requesters[lane], [READ, REQUEST, APPROVE]),
                 ("reviewer", reviewers[lane], [READ, APPROVE]),
                 ("reader", readers[lane], [READ, APPROVE]),
             ):
-                tokens.append(fixture_login.provision_and_sign_in(
-                    tenant, actor, label, rights))
-        limited = fixture_login.provision_and_sign_in(
-            tenants[0], uuid4(), "read-only", [READ])
+                actors.append((tenant, actor, label, rights))
+        actors.append((tenants[0], uuid4(), "read-only", [READ]))
+        native_actors = []
+        for tenant, actor, label, rights in actors:
+            if native_http_login:
+                password = token_urlsafe(24)
+                login.provision(str(tenant), str(actor), label, rights, password=password)
+                fixture_login.enroll(tenant, actor)
+                native_actors.append((tenant, actor, label, password, rights))
+            else:
+                tokens.append(fixture_login.provision_and_sign_in(tenant, actor, label, rights))
+        limited = tokens.pop() if not native_http_login else None
         foreign_password = token_urlsafe(24)
         foreign_login.provision(str(tenants[0]), str(reviewers[0]), "foreign", [READ, APPROVE],
                                 password=foreign_password)
         cross_token = foreign_login.local(str(tenants[0]), "foreign", foreign_password)["token"]
         def logout():
-            for token in [*tokens, limited]:
-                login.logout(token)
-                assert login.resolve(token) is None
+            if not native_http_login:
+                for token in [*tokens, limited]:
+                    login.logout(token)
+                    assert login.resolve(token) is None
+            else:
+                # Each real loopback login context must already have issued
+                # its own signed-out response and verified resolver denial.
+                for token in tokens:
+                    assert login.resolve(token) is None
+                if limited is not None:
+                    assert login.resolve(limited) is None
             foreign_login.logout(cross_token)
             assert foreign_login.resolve(cross_token) is None
         stack.callback(logout)
@@ -162,8 +180,16 @@ def exercise(*, secured, reverse):
                                                 APPROVE: "decide"}).install(app)
             return app
         origin = stack.enter_context(_loopback(application()))
-        clients = [stack.enter_context(Client(base_url=origin, trust_env=False, timeout=10,
-                   headers={"Authorization": "Bearer " + token})) for token in tokens]
+        if native_http_login:
+            signed = [stack.enter_context(fixture_login.acting(origin, *actor))
+                      for actor in native_actors]
+            clients, reader_only = signed[:-1], signed[-1]
+            tokens = [client.headers["Authorization"].removeprefix("Bearer ") for client in clients]
+            limited = reader_only.headers["Authorization"].removeprefix("Bearer ")
+            assert len(set([*tokens, limited])) == len(actors)
+        else:
+            clients = [stack.enter_context(Client(base_url=origin, trust_env=False, timeout=10,
+                       headers={"Authorization": "Bearer " + token})) for token in tokens]
         def path(lane):
             return f"{ROOT}/tenants/{tenants[lane]}/queue/reviews"
         def url(lane, i, suffix):
@@ -242,6 +268,7 @@ def exercise(*, secured, reverse):
         assert snapshot(source) == before and snapshot(restored) == final
         report = evidence(writes, reads, reverse=reverse, secured=secured)
         report.update(product=PRODUCT, tenants=2, seeded_per_tenant=SIZE,
+                      actual_native_http_login=native_http_login,
                       old_terminal_per_tenant=OLD_TERMINAL, expected_new_decisions=len(expected),
                       recovered_receipts=len(expected), queue_provider_checks=len(provider_checks),
                       simulated_outage_attempts=len(provider_attempts) - len(provider_checks),
@@ -253,6 +280,11 @@ def exercise(*, secured, reverse):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions required")
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-http-login", action="store_true",
+                        help="Use real native login/session/logout HTTP for each synthetic actor")
+    args = parser.parse_args()
     for secured in (False, True):
         for reverse in (False, True):
-            exercise(secured=secured, reverse=reverse)
+            exercise(secured=secured, reverse=reverse, native_http_login=args.native_http_login)

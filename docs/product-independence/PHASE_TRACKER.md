@@ -3129,3 +3129,100 @@ acceptance, nor a new scored point. Review the prioritized C8 workflow, C5 backe
 test evidence against the existing rubric; also consider C3, C9 and C12 if
 the complete existing next-level definitions are satisfied. Do so only after
 exact full CI; external provider/operator evidence remains unavailable.
+
+### Exact 3632042 Domains native reviewed replacement gate — 2 January 2027
+
+[36320424733803c3bea58cf675cc2c0561656634](https://github.com/ithute-stak/ithute/commit/36320424733803c3bea58cf675cc2c0561656634)
+passed all 16 pull-request workflows and all [20 Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53292075696).
+The hosted merge checkout `ace53cbcad697cc4324a35b625c7626807080118`
+has an identical tree (zero changed paths vs the exact draft).
+The [compiled frontend regression 165038583525](https://github.com/ithute-stak/ithute/actions/runs/53292075696/job/165038583525)
+and [Business Documents standalone job 165039444671](https://github.com/ithute-stak/ithute/actions/runs/53292075696/job/165039444671) both passed.
+
+The [Domains standalone job 165039444706](https://github.com/ithute-stak/ithute/actions/runs/53292075696/job/165039444706)
+passed 29 native and 29 Chrome widgets, four address replacement contracts,
+and actual compiled narrow review / confirmation / historical read-only
+receipt. The real reviewed synthetic original 192.0.2.19 and distinct
+replacements 192.0.2.24 and .25, retained 600-second lifetime, revision 3
+and saved revision 4 were separately exposed and matched. The new native
+API accepts reviewed existing unpublished managed A sets only, enforces
+licence/role/tenant/owner, protects against stale and conflicting reviews,
+locks the same native account, and atomically records an immutable versioned
+receipt. Both local Security profiles, deliberate rollback, conflicting
+concurrent review, one committed synthetic unavailable response recovered
+by GET without a second save, later legitimate TTL edit, fresh sign-in
+and second restricted restore, source/table reconciliation and no public
+DNS activity passed. The sealed installed wheel acceptance repeated native
+HTTP in both profiles alongside the existing order and certificate workflows.
+23 current and 11 prior installed cases passed, no skips in that job.
+
+Criterion 5 Backend 8→9 (Domains 131→132): existing order, certificate
+and now substantial standalone reviewed draft-edit API collectively meet
+the local functional API, ownership, validation, recoverability and exact
+persisted state requirement. C6 and C8 remain 8: the new compiled path is
+a narrowly scoped existing A set edit, not complete wider zone/claim,
+renewal, transfer or full disconnected order lifecycle UI/business
+functionality. C3/C9 remain open for distinct authority and optional
+composition across the broader selected workflows; C12 is already 9
+and needs independent recovery evidence to reach 10. No further points
+awarded based on the green gate alone.
+
+Aggregate 1856→1857/2240; 369 individual target points remain, all below
+152 and 159. Exact 3632042 current installed cases 374/479 passed with
+105 explicit service exclusions (iMail 34; Accounting 71); pinned prior
+244/347 passed with 103 exclusions (iMail 32; Accounting 71). Other 12
+products zero installed skips; backend 1168 passed with 3 warnings.
+These are scoped counts, not a removal of the separately recorded service
+exclusions, conditional non-applicable steps or historical limitations.
+The current actual native and compiled tests are reproducible in the
+existing Product architecture jobs. No live registrar, production data,
+deploy, merge, release or communication; original evidence and all scoring
+criteria remain intact.
+
+### Native installed Office encrypted mixed workload (C13 candidate)
+
+Extend the existing complete composite restore, without replacing the
+original six-document acceptance or the separate legacy source workload.
+Populate 120 generated Word/spreadsheet/presentation documents, each with
+five retained revisions, over the real native standalone tenant API before
+freezing the complete source manifest and backup. Restore the complete
+authority and document stores and use the original separate read-only
+owner-directory, restricted local login and document roles in both Security
+profiles. Same subject/address and document IDs, different actual ownership
+and content. Execute both forward and reverse disjoint 48-edit sets with
+two writers, two readers, 384 timed exact native read/history pairs per
+order; stable read coordinates never overlap changed documents. Prove one
+new encrypted version after each simulated committed 503, exact read-only
+receipt before explicit identical replay, rejected conflicting edit, exact
+retained/new ciphertext and native list/head reconciliation, no cross-tenant
+access or changed source. Retain prior forced rollback, provider/license
+denial, distinct authority and logout checks. Seal the extra module and
+its dependencies by Git blob; run the native exercise outside the checkout
+on verified product wheels with optional shared authority separated from
+the base runtime. The existing bounds (2 seconds per sample, 512 MiB Python
+runner peak RSS, 0 unexpected errors), stage/step timeouts and other suites
+remain unchanged. Candidate requires all four actual mode/order timing
+reports, source/restore reconciliation, exact hosted full regression and
+independent criterion review. No production capacity, physical-device,
+operator or key custody acceptance; no score in advance.
+
+### Installed Mail Operations native queue workload (C13 candidate)
+
+Repeat the existing full synthetic restricted queue decision workload on
+source-free product wheels, adding the actual HTTP login/session/logout
+sequence for all seven locally provisioned actors per mode. Retain the
+original direct-service source acceptance and both installed mailbox and
+queue review/decision fixtures. Reuse the existing measured source code
+and exact fixture standards, 1,024 original reviews, distinct tenant
+snapshots, 48 new reviewed decisions and 384 exact concurrent reads per
+order, both forward/reverse and Security profiles. Six native actor
+clients plus a limited reader use genuine product session resolution;
+separate scoped roles and denied foreign-product/tenant/license requests,
+exact source, exact synthetic audit state, incomplete archive
+quarantine and restricted runtime, replay/conflict and offline historical
+receipts remain tested. Synthetic transport is never dispatched. Native
+HTTP logout and denial must succeed for every actor before fixture
+cleanup. Four exact installed timing reports and all full regressions
+required before review of C13 (existing 2s sample / 512 MiB Python
+process bound / 0 unexpected errors); no live-provider, commercial,
+operator or production capacity acceptance.

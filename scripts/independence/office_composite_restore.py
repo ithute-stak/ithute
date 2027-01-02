@@ -4,6 +4,7 @@ Runs only with its own ephemeral database cluster and loopback application.
 All reviewed owner mappings, document content and credentials are synthetic.
 No existing URL, external identity, real provider or key export is accepted.
 """
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
@@ -33,6 +34,7 @@ from scripts.independence.fixture_login import configured_fixture_login
 from scripts.independence.office_revision_delta import verify_revision_delta
 from scripts.independence.rehearse import disposable, snapshot
 from scripts.independence.workload_archive import validate_partial_snapshot
+from . import office_native_workload as workload
 
 PRODUCT = "office"
 AS, AR, AP = "office_auth_source", "office_auth_restore", "office_auth_partial"
@@ -136,7 +138,7 @@ def unavailable_insert(engine):
             db.exec_driver_sql("DROP FUNCTION public.office_fixture_stop()")
 
 
-def exercise(secured):
+def exercise(secured, *, native_workload=False):
     # All original owner/storage recovery assertions still execute on the
     # same fully populated fixture, now after a verified native V1/V2 cycle.
     from .native_schema_rehearsal import apply, history, permissions as native_schema_permissions, role_before_upgrade
@@ -371,6 +373,13 @@ def exercise(secured):
 
         plan, migration_reference, migration_history, migration_acl = migrate_versions(
             versions, reference_db, migration_runtime, reopened_library)
+        workload_docs, workload_receipts = (), {}
+        if native_workload:
+            workload_docs = workload.document_plan(ids.values())
+            with _loopback(app(initial, cloud(versions), directory)) as origin:
+                workload_receipts = workload.populate(
+                    origin, owners, workload_docs, old_tokens, client=client, root=root,
+                    check=check, keep=KEEP)
         for token in old_tokens.values():
             initial.logout(token)
             assert initial.resolve(token) is None
@@ -380,9 +389,11 @@ def exercise(secured):
         if secured:
             assert not auth_before["product_login", "security_devices"]
         before = raw_rows(versions)
-        assert len(before) == len(owners)*len(KINDS)*KEEP
+        assert len(before) == len(owners)*(len(KINDS)+len(workload_docs))*KEEP
         assert all(row[-1].startswith("gAAAA") and row[-2].startswith("gAAAA") for row in before)
-        library = LibraryV1(tuple((owner.scope, ids[kind], kind, KEEP) for owner in owners for kind in KINDS))
+        original_heads = tuple((owner.scope, ids[kind], kind, KEEP) for owner in owners for kind in KINDS)
+        extra_heads = workload.manifest_heads(owners, workload_docs, KEEP) if native_workload else ()
+        library = LibraryV1(original_heads + extra_heads)
         with frozen_library(versions) as (_, rows):
             sealed = SealedLibraryV1(library, history_digest(library, rows))
         for source_name, target_name, partial_name, omit, source_baseline, target, partial in (
@@ -396,7 +407,8 @@ def exercise(secured):
             pg("pg_restore", "-e", "-1", "-d", target_name, "office-fixture.dump")
             assert snapshot(target) == source_baseline
         rejected(lambda: verify_restore(versions, version_partial, sealed))
-        assert verify_restore(versions, version_restore, sealed) == dict(owners=2, documents=6, revisions=30)
+        assert verify_restore(versions, version_restore, sealed) == dict(
+            owners=2, documents=6 + len(extra_heads), revisions=30 + len(extra_heads)*KEEP)
         # The independently validated history survives the exact archive.
         # Do not infer the record just from restored indexes, or update it on replay.
         assert not apply(version_restore, plan, migration_reference, 2)
@@ -498,6 +510,18 @@ def exercise(secured):
                 check(operator.get(root(owners[0]), params=dict(action="list", kind="docx")), 403)
                 check(operator.post(root(owners[0]), json=body(owners[0], "pptx", KEEP+1)), 403)
         assert raw_rows(version_restore) == stable
+        # The original composite tests still check their six documents,
+        # permission failures and two lost replies independently.
+        assert len(lost) == 2
+        if native_workload:
+            with _loopback(app(recovered, restored_cloud, recovered_directory, lose=True)) as origin:
+                workload.exercise(
+                    origin, owners, workload_docs, new_tokens, workload_receipts,
+                    client=client, root=root, check=check, keep=KEEP, cipher=cipher,
+                    raw_snapshot=lambda: raw_rows(version_restore),
+                    source_snapshot=lambda: raw_rows(versions), source_before=before,
+                    secured=secured, lost=lost, original_ids=ids)
+            assert len(lost) == 2 + 4 * workload.ROUNDS
         for token in new_tokens.values():
             recovered.logout(token)
             assert recovered.resolve(token) is None
@@ -510,11 +534,17 @@ def exercise(secured):
         assert snapshot(auth) == auth_before and snapshot(versions) == version_before
         assert history(version_restore, plan) == migration_history
         runtime_history_denied(documents_db, plan)
-        assert len(lost) == 2
+        assert len(lost) == (2 + 4 * workload.ROUNDS if native_workload else 2)
         print(f"Office complete encrypted owner/login and version recovery passed: Security={secured}; owners=2; documents=6; retained revisions=30; lost replies=2; conflicting races=2; source unchanged; no live actions", flush=True)
         print(f"Office native migration history: Security={secured}; V1→V2, exact concurrent replay, rollback/reapply, 2 indexes, 4 events, ciphertext and ACLs preserved, restricted restored API passed", flush=True)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-workload", action="store_true",
+                        help="Also run both native mixed workload orders on the restricted disposable restore")
+    args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("Assertions required")
     for mode in False, True:
-        exercise(mode)
+        exercise(mode, native_workload=args.native_workload)

@@ -95,3 +95,29 @@ the original committed revision even if the mailbox subsequently changes.
 Never use a second local change to discover whether the first succeeded.
 These endpoints do not establish historical production authority or prove
 delivery, actual provider sync or live mailbox availability.
+
+### Installed representative queue review recovery (disposable only)
+
+The existing `python -m scripts.independence.mail_queue_restore_workload`
+retains its restricted restored PostgreSQL source test. Add
+`--native-http-login` to repeat the exact four Security/order workload
+profiles against the real native login, session and logout endpoints.
+All actors, factor seeds, provider snapshots, queues and approvals are
+generated inside a disposable cluster. Neither mode accepts an external
+database, a real queue, credentials, a provider URL or dispatch callback.
+
+The installed-wheel operator capsule runs the extended profile after the
+existing mailbox and queue workflow acceptance. It verifies 512 reviewed
+queue entries per tenant (two tenants), 32 terminal reviews per tenant,
+48 separate reviewed decisions and 384 concurrent reads per order,
+independent requester/reviewer/read actors, scoped permissions,
+subscription expiry, foreign-product token denial, incomplete archive
+quarantine, exact source/restore/audit comparison, repeated decision,
+conflict, unavailable provider and read-only receipt recovery. The
+runtime may not dispatch, delete or retry a real mail item; all decisions
+are synthetic review records. The same declared 2-second samples,
+512 MiB Python-process peak RSS and zero unexpected errors remain.
+Real HTTP logout must revoke every synthetic actor session. The original
+source and earlier installed product regressions, timeout limits and
+prior rollback fixture are retained; no production throughput or
+independent provider/operator acceptance is implied.

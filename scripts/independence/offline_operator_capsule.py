@@ -20,7 +20,8 @@ SUPPORT = {
               "imail_queue_delta", "workload_archive", "reviewed_workload"),
     "office": ("office_composite_restore", "office_revision_delta", "workload_archive",
                "office_native_schema", "native_schema_cycle", "native_schema_rehearsal",
-               "native_portfolio_schema", "native_billing_schema"),
+               "native_portfolio_schema", "native_billing_schema",
+               "office_native_workload", "reviewed_workload"),
     "accounting": ("accounting_manual_browser", "accounting_journal_delta", "reviewed_workload"),
     "customer_operations": ("customer_request_restore", "customer_claim_browser", "customer_claim_delta",
                             "customer_conversation_restore", "customer_onboarding_restore"),
@@ -37,7 +38,9 @@ SUPPORT = {
                  "reviewed_workload", "hardware_maintenance_receipt"),
     "mail_operations": ("mailbox_state_restore", "mailbox_state_delta",
                         "mailbox_review_browser", "workload_archive", "mail_queue_recovery_browser",
-                        "mail_queue_review_delta", "reviewed_http_sessions"),
+                        "mail_queue_review_delta", "reviewed_http_sessions",
+                        "mail_queue_restore_workload", "mail_queue_workload_delta",
+                        "reviewed_workload", "workload_fixture_login"),
     "operations": ("operations_inventory_browser", "operations_inventory_delta", "operations_browser",
                    "operations_composite_restore", "operations_composite_delta",
                    "composite_fixture_login", "composite_login_delta", "workload_archive"),
@@ -67,7 +70,8 @@ SELECTED_WORKFLOWS = {
     "hosting": ("hosting_reservation_browser", "hosting_browser", "hosting_project_status_browser"),
     "domains": ("domains_order_browser", "domains_certificate_browser", "domain_address_replacement_browser"),
     "hardware": ("hardware_registration_browser", "hardware_lifecycle_restore", "hardware_maintenance_receipt"),
-    "mail_operations": ("mailbox_state_restore", "mail_queue_recovery_browser"),
+    "mail_operations": ("mailbox_state_restore", "mail_queue_recovery_browser",
+                        "mail_queue_restore_workload"),
     "operations": ("operations_inventory_browser", "operations_browser", "operations_composite_restore"),
     "identity": ("identity_lifecycle_restore", "identity_withdrawal"),
     "security": ("security_decision_browser",),
@@ -435,7 +439,7 @@ def run_selected_workflows(product, sealed_module):
         sealed_module(selected[1]).run()
     elif product == "office":
         for secured in (False, True):
-            sealed_module(selected[0]).exercise(secured)
+            sealed_module(selected[0]).exercise(secured, native_workload=True)
     elif product == "accounting":
         for secured in (False, True):
             sealed_module(selected[0]).run(secured, browser=False, client_factory=actual_loopback)
@@ -485,6 +489,13 @@ def run_selected_workflows(product, sealed_module):
         for secured in (False, True):
             sealed_module(selected[0]).exercise(secured, browser=False)
             sealed_module(selected[1]).run(browser=False, secured=secured)
+        # Repeat the independently reviewed representative restored workload
+        # on installed wheels, using real native HTTP session lifecycle,
+        # not merely a preissued direct service token.
+        for secured in (False, True):
+            for reverse in (False, True):
+                sealed_module(selected[2]).exercise(secured=secured, reverse=reverse,
+                                                     native_http_login=True)
     elif product == "operations":
         fixture = sealed_module(selected[0])
         for secured in (False, True):
