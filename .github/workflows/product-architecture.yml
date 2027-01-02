@@ -238,6 +238,13 @@ jobs:
           python -m playwright install --with-deps chromium
           python -m unittest scripts.independence.test_domain_certificate_delta
           python -m scripts.independence.domains_certificate_browser
+      - name: Verify reviewed IPv4 draft replacement and historical receipt
+        if: matrix.product == 'domains'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_domain_address_replacement_contract
+          python -m scripts.independence.domain_address_replacement_browser
       - name: Measure complete reviewed Hosting and Domains control-plane workloads
         if: matrix.product == 'hosting' || matrix.product == 'domains'
         timeout-minutes: 12

@@ -3030,3 +3030,102 @@ The corrected revision needs actual compiled proof. The exact failed run
 finished 15/16 workflows: backend-regression and iMail desktop passed,
 boundaries and frontend-regression failed, dependent standalone matrix,
 shared and iMail persistence were skipped.
+
+### Exact 9a32bec criterion closure review — 2 January 2027
+
+The open draft [9a32bec681a9fa6ead8f9bed7d84f024c057d797](https://github.com/ithute-stak/ithute/commit/9a32bec681a9fa6ead8f9bed7d84f024c057d797)
+passed all 16 pull-request workflows and all [20 Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53288722945).
+The actual CI merge checkout `594ded50d8a371df1882e982b778e7fcfe1b86ab`
+has an identical tree (zero changed files compared with the draft head).
+Both prior Hardware architecture and compiled exact-semantic failures
+are resolved; [boundaries 165028010339](https://github.com/ithute-stak/ithute/actions/runs/53288722945/job/165028010339)
+and [frontend 165028010363](https://github.com/ithute-stak/ithute/actions/runs/53288722945/job/165028010363)
+passed, retaining both Business Documents delivery and quotation regression paths.
+
+Review of concrete acceptance under the unchanged rubric, not of build status:
+
+- Hardware C5 (Backend) 8→9, total 131→132. The [installed Hardware job 165028600457](https://github.com/ithute-stak/ithute/actions/runs/53288722945/job/165028600457)
+  verifies the substantial standalone native equipment registration, retirement,
+  maintenance, incident acknowledgement and now separately staged immutable
+  reviewed maintenance receipt API. Explicit staging and unprepared-schema
+  refusal, exact previous/new deadlines and revision/actor/audit, atomic rollback,
+  competing confirmations, restored restricted store, historical read-only
+  receipt after a committed unavailable reply and later changes, fresh-session
+  recovery, Security off/on, and preserved source/peer records all passed.
+  Compiled Chromium independently exposed exact reviewed values, submitted
+  the intended operation, recovered the original receipt without a new write,
+  and checked stored state. All 48 native and 48 Chrome widgets passed.
+  This closes substantial local native backend behavior, not physical equipment,
+  remote operation or broader UI/business acceptance; C6/C8 remain 8.
+- Domains C15 (Automated testing) 8→9, total 130→131.
+  [Standalone 165028600434](https://github.com/ithute-stak/ithute/actions/runs/53288722945/job/165028600434)
+  verifies native 25 and Chrome 25 widgets, compiled exact certificate review
+  and receipt/no issue, installed-only native manual order receipt and
+  certificate workflow in both Security profiles, actual restricted restoration,
+  optional/local behavior, and source-preserving representative mixed load.
+  23 current and 11 prior installed cases passed with zero skips in that job.
+  External registrar, DNS operation and actual certificate/provider acceptance
+  remain open; the newly added A replacement below is a separate unscored gate.
+- Identity C15 8→9, total 131→132.
+  [Standalone 165028600500](https://github.com/ithute-stak/ithute/actions/runs/53288722945/job/165028600500)
+  verifies 13 native and 13 Chrome widgets, installed native restricted restored
+  invitation and recovery, rollback and racing operators, exact tenant-scoped
+  binding withdrawal receipt and isolation in both Security profiles. Compiled
+  real local lifecycle and selective sign-out, invitation/recovery and withdrawal
+  evidence is retained. Seven current and four prior installed cases passed,
+  zero skips in this job. Actual issuer/operator acceptance and historical
+  consent/identity authority remain open.
+- Security C15 8→9, total 131→132.
+  [Standalone 165028600466](https://github.com/ithute-stak/ithute/actions/runs/53288722945/job/165028600466)
+  verifies 14 native and 14 Chrome widgets, installed actual restored restricted
+  decision race, deliberate transaction failure and rollback, exact separate
+  actor/receipt scope and full-store reconciliation in both optional Security
+  profiles. Compiled independent decision, read-only historical confirmation
+  after the unavailable committed reply, fresh session and withdrawal passed.
+  Six current and six prior installed cases passed, zero skips in that job.
+  Historical authority, independent security/operator review and external
+  issuer integration remain open.
+
+The three C15 changes satisfy native/service regressions plus product
+integration coverage; no higher testing level is claimed. C5 is limited
+to substantial native API capability. All 16 criteria/weights, historical
+evidence and both targets (152 milestone and 159 individual completion)
+remain unchanged. Four points earned: aggregate 1852→1856/2240; 370 points
+remain to the fourteen individual 159-point targets, all below 152.
+Exact 9a32bec installed counts: current 374/479 passed, 105 explicit service
+exclusions (iMail 34, Accounting 71); pinned prior 244/347 passed, 103
+explicit exclusions (iMail 32, Accounting 71). Twelve other products had
+zero installed skips. The separate service suites and historical warnings,
+skips and failures remain visible; these job-level counts do not imply
+zero exclusions across the whole project. No live acceptance, deployment,
+merge, migration, release, provider action or production inputs.
+
+
+### Domains reviewed replacement of existing unpublished IPv4 draft (acceptance pending)
+
+Domains now has a separate local workflow to review and replace an existing
+verified managed A set, retain its TTL and owner and preserve all other
+records. Confirming a complete scoped prior snapshot and new distinct IPv4
+set is atomic with the recorded historical receipt (existing append-only
+audit action `dns.draft.address.replace.reviewed.v1`), under the same
+account lock as the legacy draft PUT/insert/TTL paths. No DDL or startup
+seed; no public DNS, provider action or new integrations. The standalone
+Flutter operator sees the original and new values, exact revision/reference,
+and can recover an uncertain committed result by read only, including
+after a later legitimate draft edit and a fresh sign-in. If no receipt is
+returned, a fresh review is explicitly selected, never automatic replay.
+
+Acceptance requires the new exact installed/standalone and compiled
+loopback fixture with real isolated PostgreSQL: both Security profiles,
+current permission/licensing/owner and cross-tenant checks, conflicting
+concurrent reviews, stale/duplicate/invalid data, synthetic package outage
+and forced transaction rollback, exact reviewed browser labels and POST,
+committed 503, historical read-only receipt and sign-out, later legacy TTL
+edit, all table reconciliation and second restricted restore. The sealed
+offline kit must run both HTTP profiles. Preserve all existing checks.
+Local syntax, pure contracts, discovery, closure and exact replay are
+supplementary; this is not production migration, public registrar or DNS
+acceptance, nor a new scored point. Review the prioritized C8 workflow, C5 backend / C6 frontend and C15 installed
+test evidence against the existing rubric; also consider C3, C9 and C12 if
+the complete existing next-level definitions are satisfied. Do so only after
+exact full CI; external provider/operator evidence remains unavailable.

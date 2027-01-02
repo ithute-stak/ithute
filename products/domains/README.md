@@ -75,3 +75,45 @@ The predeclared bounds and actual hosted evidence are tracked in
 [Performance](../../docs/product-independence/PERFORMANCE.md). A failed,
 incomplete or mismatched restore is not a passing workload; do not replay
 changes or use a real server to get a passing result.
+
+### Reviewed replacement of an existing unpublished IPv4 draft
+
+The standalone editor **Replace an existing IPv4 draft** reviews the exact
+tenant, actor, managed zone, host, current revision, retained lifetime and
+previous A record addresses. It accepts 1–8 distinct canonical IPv4
+addresses different from the old set. Confirm deliberately. The existing
+record is updated locally, preserves the owner/type/TTL and other records,
+and increments the revision once. The existing tenant account lock
+serializes the legacy zone PUT, TTL change, address insertion and reviewed
+replacement. It cannot create or remove a set, replace an alias, or publish
+DNS. The old routes and their response shapes are unchanged.
+
+- GET /api/v1/domains/tenants/{tenant_id}/draft-address-replacement?domain=...&name=...
+  returns a version-one exact snapshot and a new reference, only to a
+  licensed operator with both dns.read and dns.manage.
+- POST the returned review and replacement addresses to that same route.
+  Exact tenant/actor, snapshot, current package and revision are checked;
+  state and uniquely referenced dns.draft.address.replace.reviewed.v1 audit
+  receipt commit in one transaction. No startup or schema migration.
+- GET the same route's /receipt?request_id=... for a read-only original
+  operator result. Keep the reference when the reply is unavailable. The
+  receipt records the actual previous and replacement address sets and
+  original lifetime, with the original resulting revision. It is not a
+  current DNS observation, does not require a package-provider request,
+  and does not infer an earlier unreferenced operation. A same-reference 404
+  allows a deliberate fresh review with the old reference retained, not an
+  automatic retry; the editor reads the latest draft before any new write. Current product
+  role, licence and ownership still apply. Do not repeat a write to find
+  its outcome.
+
+Rehearsal (disposable local PostgreSQL and compiled loopback browser only):
+python -m unittest scripts.independence.test_domain_address_replacement_contract
+and python -m scripts.independence.domain_address_replacement_browser.
+The fixture uses reserved example addresses, synthetic claim verification,
+an independent competing operator, explicit optional local MFA, restricted
+restored runtime, forced audit rollback, package outage, committed lost
+reply, fresh receipt lookup, later legacy TTL edit, and second backup and
+restore. Actual DNS, registrar and certificate actions are forbidden.
+The first-party offline capsule includes the real HTTP workflow in both
+Security profiles; no actual external service support or production
+readiness is implied.

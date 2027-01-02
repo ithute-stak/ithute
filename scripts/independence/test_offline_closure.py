@@ -243,6 +243,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 "operations": ("operations_composite_restore", "operations_composite_delta"),
                 "mail_operations": ("mail_queue_recovery_browser", "mail_queue_review_delta"),
                 "business_documents": ("quotation_browser",),
+                "domains": ("domain_address_replacement_browser",),
                 "hardware": ("hardware_lifecycle_restore", "hardware_lifecycle_delta", "hardware_maintenance_receipt"),
             }.items():
                 for name in names:
@@ -251,7 +252,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                         self.assertEqual(path in fixture_paths(product), product == owner)
             for product in SUPPORT:
                 self.assertEqual("scripts/independence/reviewed_http_sessions.py" in fixture_paths(product),
-                                 product in {"mail_operations", "business_documents", "hardware"})
+                                 product in {"mail_operations", "business_documents", "hardware", "domains"})
             for name in ("composite_fixture_login", "composite_login_delta", "workload_archive"):
                 self.assertIn("scripts/independence/" + name + ".py", fixture_paths("operations"))
             self.assertEqual(set(fixture_paths("imail")), {
@@ -330,10 +331,12 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         self.assertEqual(accounting.run.call_args_list, [
             call(False, browser=False, client_factory=actual_loopback),
             call(True, browser=False, client_factory=actual_loopback)])
-        order, certificate = captures("domains")
+        order, certificate, replacement = captures("domains")
         self.assertEqual(order.run.call_args_list, [call(browser=False)])
         self.assertEqual(certificate.run.call_args_list, [
             call(browser=False, secured=False), call(browser=False, secured=True)])
+        self.assertEqual(replacement.run.call_args_list, [
+            call(False, browser=False), call(True, browser=False)])
         registration, hardware_lifecycle, maintenance_receipt = captures("hardware")
         self.assertEqual(registration.run.call_args_list, [call(browser=False)])
         self.assertEqual(hardware_lifecycle.exercise.call_args_list, [call(False), call(True)])
