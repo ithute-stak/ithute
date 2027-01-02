@@ -278,6 +278,61 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         self.assertEqual(reservation.run.call_args_list, [call(browser=False)])
         self.assertEqual(cancellation.run.call_args_list, [call(browser=False)])
 
+    def test_rollback_read_uses_new_http_connection_without_retry(self):
+        # A real synthetic server returns a 500 and deliberately closes the
+        # transport. Keep the next receipt read independent and verify the
+        # write was never retried.
+        from contextlib import contextmanager
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        from types import ModuleType
+        from unittest.mock import patch
+        from offline_operator_capsule import actual_loopback
+        import sys
+
+        calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                calls.append(("POST", self.client_address[1]))
+                self.send_response(500)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                self.close_connection = True
+
+            def do_GET(self):
+                calls.append(("GET", self.client_address[1]))
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        @contextmanager
+        def server(_):
+            with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
+                worker = Thread(target=http.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    yield "http://127.0.0.1:" + str(http.server_port)
+                finally:
+                    http.shutdown()
+                    worker.join(timeout=5)
+                    self.assertFalse(worker.is_alive())
+
+        module = ModuleType("scripts.independence.measure_tenant_sessions")
+        module._loopback = server
+        with patch.dict(sys.modules, {module.__name__: module}):
+            with actual_loopback(object(), raise_server_exceptions=False) as client:
+                for _ in range(3):
+                    self.assertEqual(client.post("/synthetic-write").status_code, 500)
+                    self.assertEqual(client.get("/synthetic-receipt").status_code, 404)
+        self.assertEqual([method for method, _ in calls], ["POST", "GET"] * 3)
+        self.assertEqual(len({port for _, port in calls}), 6)
+
     def test_exact_operator_fixture_roots_do_not_contaminate_runtime(self):
         from verify_offline_closure import candidate_roots
         security = "ithute-shared[security]==0.1.0"

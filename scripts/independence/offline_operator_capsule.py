@@ -168,11 +168,18 @@ def actual_loopback(app, **options):
     """Use real HTTP instead of replacing the previous TestClient checks."""
     if set(options) - {"raise_server_exceptions"}:
         raise ValueError("Unexpected fixture client options")
-    from httpx import Client
+    from httpx import Client, Limits
     from scripts.independence.measure_tenant_sessions import _loopback
 
+    # These fixtures deliberately produce unhandled server exceptions to
+    # verify transaction rollback and then immediately perform a separate
+    # read. Uvicorn can close the connection after writing its 500 response;
+    # a pooled socket may race that close on the next request. Use a fresh
+    # connection for each operation instead of retrying a read or a write.
+    # Real HTTP status, body, ordering and database assertions are unchanged.
     with _loopback(app) as origin:
-        with Client(base_url=origin, trust_env=False, follow_redirects=False, timeout=30) as client:
+        with Client(base_url=origin, trust_env=False, follow_redirects=False,
+                    timeout=30, limits=Limits(max_keepalive_connections=0)) as client:
             yield client
 
 

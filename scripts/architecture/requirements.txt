@@ -1,2 +1,5 @@
 packaging>=24,<27
 PyYAML>=6.0.2,<7
+
+# Actual HTTP regression for installed operator fixtures.
+httpx==0.28.1

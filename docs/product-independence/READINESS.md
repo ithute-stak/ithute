@@ -1550,3 +1550,43 @@ in the local environment. Hosted full composition, persistence and prior
 regressions are required on the successor SHA. No C7 point or real-provider
 acceptance is awarded from these local checks. No production connection,
 credential, record, communication or migration.
+
+### Installed operator and iMail restart gate corrections (2 January 2027)
+
+Draft exact head `f6982bf44dab486c559337a831ca095bf85da0c6`
+(Product architecture run 53225667711) has two diagnosed regressions. The
+Customer Operations installed runtime job 164827138257 reached its deliberate
+synthetic transaction failure, returned the required HTTP 500 and verified
+the unchanged database, but its immediate independent receipt GET hit a
+connection reset after Uvicorn closed the preceding failed request's socket.
+The fixture now makes each actual HTTP request on a fresh connection, with
+no automatic retry of any read or write. The exact status, rollback, denied
+receipt, concurrent/replay and restoration assertions remain. A real local
+six-request HTTP regression fails against the former pooling policy (4
+distinct connections instead of 6), passes with the repair, and records
+exactly three writes and three reads, retaining HTTP 500 and 404 responses. The
+boundary runner now explicitly installs the same pinned HTTPX 0.28.1
+dependency already used by the offline runtime; no workflow trigger or
+job definition changes.
+
+The iMail persistence job 164827138099 did preserve all three restored IDs
+but the new restart assertion used the hosted/default stream for a job owned
+by a connected account. The established scope contract correctly returned
+no row. The restart test now requires a positive exact connected-account
+ID, mailbox ID and attachment metadata, and denies the hosted stream,
+same-tenant peer, other tenant and foreign connected-account binding.
+The production scope rules, migration and schema are unchanged.
+
+Seven newly integrated installed operator packages completed their own
+actual hosted offline closure jobs (Business Documents, Operations, Domains,
+Security, Mail Operations, Hardware and Identity). Their checkout
+`8fe12b421cbf0ccaa1012d13defc8191c81bb4df` has the exact draft tree
+`bd8fee93fe2c4d79f05cecd5b0712ce7bcab4845`; all copied fixture blob IDs
+and child/parent manifests match. Preserve this as partial evidence, not
+full acceptance: neither those seven prospective C1 points nor iMail C7
+may be counted until the required entire successor gate passes and the
+rubric is reviewed. The matrix remains 1817/2240, and 409 points remain
+to the individual 159/160 thresholds. Local lightweight tests: 188
+independence, 17 architecture, 224 gap entries verified, with the actual
+PostgreSQL and compiled tests to be rerun on the successor revision.
+No workflow changes, live services, production action or score inflation.

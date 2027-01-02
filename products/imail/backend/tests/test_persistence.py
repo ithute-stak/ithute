@@ -179,10 +179,22 @@ class Persistence(unittest.TestCase):
                     (self.job, self.owner, self.account))
         self.assertEqual(selection(self.db), expected)
         self.assertEqual(selection(reopened), expected)
+        # The restored job belongs to a connected account, not the hosted
+        # mailbox's default stream. Verify both scopes explicitly.
         with reopened.mailbox(self.tenant, self.owner) as repo:
-            self.assertEqual(repo.scheduled(self.job).id, self.job)
-        with reopened.mailbox(self.other, self.outside) as repo:
             self.assertIsNone(repo.scheduled(self.job))
+        with reopened.mailbox(self.tenant, self.owner, account_id=self.account) as repo:
+            job = repo.scheduled(self.job)
+            self.assertIsNotNone(job)
+            self.assertEqual((job.id, job.mailbox_id, job.connected_account_id),
+                             (self.job, self.owner, self.account))
+            self.assertEqual(job.attachments_json, [{"filename": "a.pdf"}])
+        for tenant, mailbox in ((self.tenant, self.peer), (self.other, self.outside)):
+            with reopened.mailbox(tenant, mailbox) as repo:
+                self.assertIsNone(repo.scheduled(self.job))
+            with self.assertRaises(PermissionError), reopened.mailbox(
+                    tenant, mailbox, account_id=self.account):
+                self.fail("Foreign connected account accepted after restart")
 
     def test_restored_queue_acceptance_requires_the_exact_newer_message(self):
         from dataclasses import replace
