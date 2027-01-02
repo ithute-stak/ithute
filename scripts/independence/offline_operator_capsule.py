@@ -455,7 +455,9 @@ def native_tls_loopback(app):
     return tls_loopback_client(app)
 
 
-def run_selected_workflows(product, sealed_module):
+def run_selected_workflows(product, sealed_module, *, office_security=None):
+    if office_security is not None and (product != "office" or type(office_security) is not bool):
+        raise ValueError("An explicit Office Security profile is only valid for Office")
     selected = SELECTED_WORKFLOWS[product]
     # Run complete existing workflows, with their prior non-browser
     # assertions intact. Same installed product only; no sibling package.
@@ -465,7 +467,10 @@ def run_selected_workflows(product, sealed_module):
         sealed_module(selected[0]).run(pages=True, mixed=True, client_factory=native_tls_loopback)
         sealed_module(selected[1]).run()
     elif product == "office":
-        for secured in (False, True):
+        # Each profile retains the complete composite restore and both
+        # measured orders. CI can run the independent profiles in their own
+        # sealed bounded processes without extending either timeout.
+        for secured in ((False, True) if office_security is None else (office_security,)):
             sealed_module(selected[0]).exercise(secured, native_workload=True)
     elif product == "accounting":
         for secured in (False, True):
@@ -565,7 +570,10 @@ def run_representative_workload(product, sealed_module):
     return name
 
 
-def run(product, installed, revision, expected_manifest, *, representative=False):
+def run(product, installed, revision, expected_manifest, *, representative=False,
+        office_security=None):
+    if office_security is not None and (representative or product != "office" or type(office_security) is not bool):
+        raise ValueError("Explicit Office profile is only valid for Office operator acceptance")
     root = Path(__file__).resolve().parent
     installed = installed.resolve()
     if not sys.flags.isolated or sys.prefix == sys.base_prefix or not installed.is_relative_to(Path(sys.prefix).resolve()):
@@ -601,19 +609,20 @@ def run(product, installed, revision, expected_manifest, *, representative=False
     if product == "imail":
         # The native hosted Config is exercised by the real cookie workload;
         # shared ProductSettings and optional Security are not iMail gates.
-        selected = run_selected_workflows(product, sealed_module)
+        selected = run_selected_workflows(product, sealed_module, office_security=office_security)
         configuration = {"native_explicit_fixture": True, "shared_product_settings": False}
     elif product in TEST_ONLY_SHARED:
         # The real native Accounting/Office acceptance exercises their own
         # provisioned storage settings and explicit optional login injection.
         # They are not shared ProductSettings product factories.
-        selected = run_selected_workflows(product, sealed_module)
+        selected = run_selected_workflows(product, sealed_module, office_security=office_security)
         configuration = {"native_explicit_fixture": True, "test_only_shared_authority": True}
     else:
         configuration = verify_explicit_configuration(product)
-        selected = run_selected_workflows(product, sealed_module)
+        selected = run_selected_workflows(product, sealed_module, office_security=office_security)
     verify_loaded_modules(sys.modules, installed, root, product)
-    print(json.dumps({"product": product, "security_modes": SECURITY_PROFILES[product],
+    print(json.dumps({"product": product, "security_modes": SECURITY_PROFILES[product] if office_security is None else 1,
+                      "explicit_office_security": office_security,
                       "loopback_operator_workflow": True, "selected_workflows": selected,
                       "external_providers": 0, "configuration": configuration,
                       "native_cookie_profiles": int(product == "imail"),
@@ -622,7 +631,10 @@ def run(product, installed, revision, expected_manifest, *, representative=False
 
 if __name__ == "__main__":
     if (not __debug__ or len(sys.argv) not in (5, 6)
-            or sys.argv[5:] not in ([], ["--representative"])):
+            or sys.argv[5:] not in ([], ["--representative"],
+                                  ["--office-security-disabled"], ["--office-security-enabled"])):
         raise RuntimeError("Assertions and reviewed product, installation and revision required")
     run(sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4],
-        representative=len(sys.argv) == 6)
+        representative=sys.argv[5:] == ["--representative"],
+        office_security={"--office-security-disabled":False,
+                         "--office-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""))

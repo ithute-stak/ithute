@@ -397,6 +397,34 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             call(secured=False, browser=False, client_factory=actual_loopback),
             call(secured=True, browser=False, client_factory=actual_loopback)])
 
+    def test_office_profiles_have_independent_unchanged_bounded_processes(self):
+        from offline_operator_capsule import run_selected_workflows
+        from verify_offline_closure import run_operator_capsules
+        from unittest.mock import Mock, patch, call
+
+        command = ["fixture-python", "-I", "sealed-capsule", "office", "site", "revision", "digest"]
+        for secured, flag in ((False, "--office-security-disabled"), (True, "--office-security-enabled")):
+            fixture = Mock()
+            self.assertEqual(run_selected_workflows("office", lambda _: fixture, office_security=secured),
+                             ("office_composite_restore",))
+            fixture.exercise.assert_called_once_with(secured, native_workload=True)
+        for product, profile in (("billing",False), ("office","false")):
+            with self.assertRaises(ValueError):
+                run_selected_workflows(product, Mock(), office_security=profile)
+        with patch("verify_offline_closure.subprocess.run") as runner:
+            run_operator_capsules(command, product="office", work="work", env={"PATH":"test"})
+            self.assertEqual(runner.call_args_list, [
+                call(command+[flag], cwd="work",env={"PATH":"test"},check=True,timeout=420)
+                for flag in ("--office-security-disabled","--office-security-enabled")])
+            runner.reset_mock()
+            run_operator_capsules(command, product="billing", work="work", env={})
+            runner.assert_called_once_with(command,cwd="work",env={},check=True,timeout=420)
+            runner.reset_mock()
+            runner.side_effect = subprocess.TimeoutExpired(command,420)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_operator_capsules(command, product="office", work="work", env={})
+            runner.assert_called_once()
+
     def test_installed_representative_dispatch_and_product_seals(self):
         from offline_operator_capsule import (INSTALLED_REPRESENTATIVE, SUPPORT,
             fixture_paths, run_representative_workload)

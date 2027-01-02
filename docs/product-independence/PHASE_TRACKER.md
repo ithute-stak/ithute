@@ -3352,3 +3352,33 @@ The four focused fixture-protocol tests (including real loopback socket
 transport with a synthetic authority) additionally run within the existing
 boundaries offline-closure step. Its original commands, triggers, jobs and
 limits are preserved. This fixture test is not product or live evidence.
+
+
+### Exact a2bebdc Office acceptance timeout and scheduling correction
+
+Draft a2bebdc460ff11e811e47ffb6b2e2754215b020d, Product architecture
+53306975642, standalone Office job 165086024707 failed its existing
+420-second sealed operator subprocess. The hosted PR checkout
+a381822752598e5dc2375682cbeb7bddec7628fb has zero changed files relative
+to that draft. Three actual installed, restored mixed modes completed
+with 48 checked edits and 384 exact concurrent reads each, zero
+unexpected errors and within the existing latency/RSS ceilings:
+Security disabled forward (max edit/read 185.26/174.03 ms, RSS 261.52 MiB);
+disabled reverse (233.88/112.01 ms, 261.52 MiB); enabled forward
+(200.10/133.09 ms, 290.71 MiB). The fourth enabled reverse report did
+not complete before the process deadline. This is a failed acceptance
+gate, not a capacity or score claim; the earlier independently verified
+C13 evidence remains unchanged.
+
+Run the full existing Office composite fixture and both workload orders
+for each Security profile in separate sealed 420-second processes.
+Require both to succeed, with the exact same assertions, isolated
+installed distributions, archive checks, real native HTTP, latency/RSS
+ceilings and 15-minute parent CI step. No timer is extended, no test or
+mode skipped, no retry or relaxed result assertion. Tests prove both
+profile dispatches, one-profile capsule invocation and fail-closed
+timeout behavior. Other product operator/representative gates remain
+unchanged. Verify the new exact draft in all 16 workflows / 20 jobs;
+do not award six-product C13 candidate points until the actual full
+gate and individual installed workload evidence are reviewed. This
+corrects an observed orchestration timeout only; no production action.

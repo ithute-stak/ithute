@@ -481,6 +481,18 @@ def verify_version_rollback(root, prior_root, temp, product, revision, installed
     }, sort_keys=True), flush=True)
 
 
+def run_operator_capsules(command, *, product, work, env):
+    """Keep each actual Office Security profile within the existing bound.
+
+    Both are required. Each runs the full original composite and both mixed
+    orders with its own disposable databases, sealed imports and process.
+    No retry, skip or timeout change; the parent CI step is unchanged.
+    """
+    modes = (("--office-security-disabled",), ("--office-security-enabled",)) if product == "office" else ((),)
+    for mode in modes:
+        subprocess.run([*command, *mode], cwd=work, env=env, check=True, timeout=420)
+
+
 def verify(root, temp, product, revision, *, rollback_source=None):
     catalog = tomllib.loads((root / "products/catalog.toml").read_text())["products"]
     if len(catalog) != 14 or product not in catalog:
@@ -570,10 +582,10 @@ def verify(root, temp, product, revision, *, rollback_source=None):
             ("initdb", "pg_ctl", "createdb", "pg_dump", "pg_restore")):
             raise RuntimeError("Disposable PostgreSQL tools are unavailable")
         private_env = {**env, "PATH": str(pg_bin) + os.pathsep + os.defpath}
-        subprocess.run(
+        run_operator_capsules(
             [str(python), "-I", str(capsule / "offline_operator_capsule.py"),
              product, str(site), revision, capsule_digest],
-            cwd=work, env=private_env, check=True, timeout=420,
+            product=product, work=work, env=private_env,
         )
         operator_profiles = SECURITY_PROFILES[product]
         if product in INSTALLED_REPRESENTATIVE:
