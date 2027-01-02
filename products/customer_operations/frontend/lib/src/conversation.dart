@@ -122,7 +122,7 @@ class _TicketConversationState extends State<TicketConversation> {
     }
     final key = ticketNumber;
     final prior = thread;
-    final offset = older ? prior?['next_offset'] : null;
+    final offset = older && prior != null ? prior['next_offset'] : null;
     if (older && offset == null) return;
     setState(() {
       busy = true;

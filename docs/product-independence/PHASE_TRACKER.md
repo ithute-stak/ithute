@@ -2226,3 +2226,18 @@ Exactly fourteen cells rise by one: total 1824→1838/2240; sum of per-product g
 ### Customer Operations support conversation acceptance candidate
 
 The additive standalone requester/assigned licensed staff workflow provides public discussion paging, explicit reply/resolve/reopen, exact local message and audit transaction, stale and duplicate detection, immutable historical receipt and recovery after unavailable reply; legacy routes and schema unchanged. No provider dispatch. Local actual source policy and syntax, four identity contract tests, six invalid Pydantic model cases, 193 lightweight independence and 17 architecture tests passed, and the workflow adds only one disposable acceptance step without changing the existing jobs/triggers/permissions/checks. Four Flutter widget cases and the restricted PostgreSQL (Security disabled/enabled) and compiled Chromium exact review/503/fresh receipt tests are included but cannot be executed in this local toolchain. All require actual hosted testing on the publication SHA; do not award C5/C6/C8 before review. Onboarding/trial acceptance and external operator evidence remain separate.
+
+
+### Customer conversation Dart parser gate correction (2 January 2027)
+
+Exact [c2d5ff0](https://github.com/ithute-stak/ithute/commit/c2d5ff0420b018e41b431c5aaa43d6b1ef9455ae)
+[architecture run 53238473825 / boundaries job 164867934259](https://github.com/ithute-stak/ithute/actions/runs/53238473825/job/164867934259)
+passed 17 Python architecture tests and analyzed the Dart checker, then
+the actual Dart analyzer reported EXPECTED_TOKEN and MISSING_IDENTIFIER
+at 125:56 of the newly added conversation widget: the ternary condition
+contained a nullable index expression as its true branch. Express the
+same prior-map guard explicitly (older and prior non-null), then index
+the promoted map; preserve the exact offset, page validation, review,
+receipt and all test assertions. No architecture check changes or skips.
+Full standalone/compiled acceptance remains pending; all 224 scores
+stay at the reviewed 1838/2240 (388 points to individual 159 targets).
