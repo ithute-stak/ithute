@@ -6,13 +6,13 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | domains | 130 | 22 | 29 | 9 | 2 | 5 |
 | hardware | 130 | 22 | 29 | 9 | 2 | 5 |
-| hosting | 130 | 22 | 29 | 9 | 2 | 5 |
 | mail_operations | 130 | 22 | 29 | 9 | 2 | 5 |
-| operations | 130 | 22 | 29 | 9 | 2 | 5 |
-| billing | 131 | 21 | 28 | 8 | 3 | 5 |
 | business_documents | 131 | 21 | 28 | 8 | 2 | 6 |
+| hosting | 131 | 21 | 28 | 8 | 2 | 6 |
 | identity | 131 | 21 | 28 | 8 | 2 | 6 |
+| operations | 131 | 21 | 28 | 8 | 2 | 6 |
 | security | 131 | 21 | 28 | 8 | 2 | 6 |
+| billing | 132 | 20 | 27 | 7 | 3 | 6 |
 | developer | 132 | 20 | 27 | 7 | 2 | 7 |
 | customer_operations | 134 | 18 | 25 | 5 | 2 | 9 |
 | office | 134 | 18 | 25 | 5 | 3 | 8 |
@@ -70,7 +70,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
 | 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
-| 15 | Automated testing | 8 → 9 | local candidate | Run the real standalone and optional suite workflow regressions with negative, outage, replay, concurrency and restore cases; demonstrate all child cases ran on the exact SHA in all required checks, preserving skips and failures. |
+| 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 8 → 9 | local candidate | Reproduce the selected workflow, installation, configuration, isolation, failure recovery and rollback from product-specific instructions on an empty disposable runner; have a separate reader verify steps, outputs and restrictions. |
 
 ## Business Documents
@@ -232,7 +232,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
 | 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
-| 15 | Automated testing | 8 → 9 | local candidate | Run the real standalone and optional suite workflow regressions with negative, outage, replay, concurrency and restore cases; demonstrate all child cases ran on the exact SHA in all required checks, preserving skips and failures. |
+| 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 8 → 9 | local candidate | Reproduce the selected workflow, installation, configuration, isolation, failure recovery and rollback from product-specific instructions on an empty disposable runner; have a separate reader verify steps, outputs and restrictions. |
 
 ## Identity
@@ -367,7 +367,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
 | 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
-| 15 | Automated testing | 8 → 9 | local candidate | Run the real standalone and optional suite workflow regressions with negative, outage, replay, concurrency and restore cases; demonstrate all child cases ran on the exact SHA in all required checks, preserving skips and failures. |
+| 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 8 → 9 | local candidate | Reproduce the selected workflow, installation, configuration, isolation, failure recovery and rollback from product-specific instructions on an empty disposable runner; have a separate reader verify steps, outputs and restrictions. |
 
 ## Security

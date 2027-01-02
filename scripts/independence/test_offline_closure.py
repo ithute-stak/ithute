@@ -241,11 +241,17 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 "billing": ("billing_catalog_acceptance", "billing_catalog_delta"),
                 "hosting": ("hosting_project_status_browser", "hosting_project_status_delta"),
                 "operations": ("operations_composite_restore", "operations_composite_delta"),
+                "mail_operations": ("mail_queue_recovery_browser", "mail_queue_review_delta"),
+                "business_documents": ("quotation_browser",),
+                "hardware": ("hardware_lifecycle_restore", "hardware_lifecycle_delta"),
             }.items():
                 for name in names:
                     path = "scripts/independence/" + name + ".py"
                     for product in SUPPORT:
                         self.assertEqual(path in fixture_paths(product), product == owner)
+            for product in SUPPORT:
+                self.assertEqual("scripts/independence/reviewed_http_sessions.py" in fixture_paths(product),
+                                 product in {"mail_operations", "business_documents", "hardware"})
             for name in ("composite_fixture_login", "composite_login_delta", "workload_archive"):
                 self.assertIn("scripts/independence/" + name + ".py", fixture_paths("operations"))
             self.assertEqual(set(fixture_paths("imail")), {
@@ -255,7 +261,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                     "workload_archive", "reviewed_workload")})
             self.assertEqual(SECURITY_PROFILES, {"imail": 0, "office": 2, "accounting": 2, "billing": 2, "customer_operations": 2,
                                                 "developer": 2, "hosting": 2, "domains": 2,
-                                                "hardware": 1, "mail_operations": 2, "operations": 2,
+                                                "hardware": 2, "mail_operations": 2, "operations": 2,
                                                 "identity": 2, "security": 2, "business_documents": 2})
             with self.assertRaises(ValueError):
                 fixture_paths("not_a_product")
@@ -328,11 +334,14 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         self.assertEqual(order.run.call_args_list, [call(browser=False)])
         self.assertEqual(certificate.run.call_args_list, [
             call(browser=False, secured=False), call(browser=False, secured=True)])
-        registration, = captures("hardware")
+        registration, hardware_lifecycle = captures("hardware")
         self.assertEqual(registration.run.call_args_list, [call(browser=False)])
-        mailbox, = captures("mail_operations")
+        self.assertEqual(hardware_lifecycle.exercise.call_args_list, [call(False), call(True)])
+        mailbox, queue = captures("mail_operations")
         self.assertEqual(mailbox.exercise.call_args_list, [
             call(False, browser=False), call(True, browser=False)])
+        self.assertEqual(queue.run.call_args_list, [
+            call(browser=False, secured=False), call(browser=False, secured=True)])
         inventory, thresholds, composite_operations = captures("operations")
         self.assertEqual(inventory.exercise.call_args_list, [
             call(secured=False, browser=False, client_factory=actual_loopback),
@@ -347,9 +356,11 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             call(True, browser=False, client_factory=actual_loopback)])
         decision, = captures("security")
         self.assertEqual(decision.run.call_args_list, [call(browser=False, client_factory=actual_loopback)])
-        delivery, composite = captures("business_documents")
+        delivery, composite, quotation = captures("business_documents")
         self.assertEqual(delivery.run.call_args_list, [call(browser=False)])
         self.assertEqual(composite.exercise.call_args_list, [call(False), call(True)])
+        self.assertEqual(quotation.run.call_args_list, [
+            call(browser=False, secured=False), call(browser=False, secured=True)])
         for product in ("customer_operations", "developer", "billing"):
             primary, *rest = captures(product)
             self.assertEqual(primary.run.call_args_list, [
@@ -449,7 +460,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             "domains": {security},
             "mail_operations": {security},
             "operations": {security},
-            "hardware": set(),
+            "hardware": {security},
             "office": {security, pg, crypto},
             "imail": {"ithute-imail[postgres]==1.0"},
             "accounting": {security},
@@ -462,6 +473,9 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         base, prior = candidate_roots("hosting", "1.0", prior=True)
         self.assertEqual(base, ["ithute-hosting==1.0"])
         self.assertEqual(prior, ["ithute-hosting==1.0", "httpx==0.28.1", crypto])
+        base, prior = candidate_roots("hardware", "1.0", prior=True)
+        self.assertEqual(base, ["ithute-hardware==1.0"])
+        self.assertEqual(prior, ["ithute-hardware==1.0", "httpx==0.28.1"])
         for product in ("imail", "office", "accounting"):
             base, prior = candidate_roots(product, "1.0", prior=True)
             self.assertEqual(base, ["ithute-"+product+"==1.0"])

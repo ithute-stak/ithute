@@ -30,6 +30,7 @@ from .browser_controls import (
 from .mail_queue_review_delta import review_delta
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
+from .reviewed_http_sessions import ReviewedHttpSessions
 
 PRODUCT = "mail_operations"
 ROOT = "/api/v1/" + PRODUCT
@@ -83,11 +84,17 @@ def restricted_queue(restored):
 
 
 @contextmanager
-def fixture(source, restored, auth, pg, *, browser):
+def fixture(source, restored, auth, pg, *, browser, secured=False):
     tenant, foreign, requester, reviewer, foreign_actor, old_id, current_id = (uuid4() for _ in range(7))
     m.initialize(source)
     initialize_login(auth, PRODUCT)
-    login = ProductLogin(PRODUCT, auth)
+    if browser:
+        assert not secured
+        native_sessions = None
+        login = ProductLogin(PRODUCT, auth)
+    else:
+        native_sessions = ReviewedHttpSessions(PRODUCT, auth, secured=secured)
+        login = native_sessions.login
     rights = {
         "operator": (tenant, requester, ["mail.queue.read", "mail.queue.review", "mail.queue.approve"]),
         "reviewer": (tenant, reviewer, ["mail.queue.read", "mail.queue.approve"]),
@@ -97,6 +104,8 @@ def fixture(source, restored, auth, pg, *, browser):
     passwords = {label: token_urlsafe(24) for label in rights}
     for label, (org, actor, permissions) in rights.items():
         login.provision(str(org), str(actor), label, permissions, password=passwords[label])
+        if native_sessions is not None:
+            native_sessions.enroll(org, actor)
     with sessionmaker(source).begin() as db:
         db.add_all(m.Account(tenant_id=org) for org in (tenant, foreign))
         db.flush()
@@ -158,7 +167,11 @@ def fixture(source, restored, auth, pg, *, browser):
 
     @contextmanager
     def acting(origin, label):
-        org = rights[label][0]
+        org, actor, permissions = rights[label]
+        if native_sessions is not None:
+            with native_sessions.acting(origin, org, actor, label, passwords[label], permissions) as client:
+                yield client
+            return
         token = login.local(str(org), label, passwords[label])["token"]
         try:
             with Client(base_url=origin, trust_env=False, follow_redirects=False,
@@ -289,7 +302,34 @@ def fixture(source, restored, auth, pg, *, browser):
                     assert len(db.scalars(select(m.QueueReview)).all()) == 3
                 assert len(queue_reads) == count and snapshot(source) == original and snapshot(restored) == saved
 
-            yield origin, str(tenant), login, passwords, intent, prove_decision_rollback, verify
+            if browser:
+                yield origin, str(tenant), login, passwords, intent, prove_decision_rollback, verify
+            else:
+                def native_drive():
+                    # Same real review/request/decision and receipt endpoints
+                    # as the compiled operator, without a browser or assets.
+                    with acting(origin, "operator") as client:
+                        queued = client.get(scope + "/queue")
+                        assert queued.status_code == 200
+                        assert queued.json() == {"snapshot_id": str(current_id), "deferred": [KEY]}
+                        response = client.post(path + "/request", json=intent)
+                        assert response.status_code == 503 and lost == ["request"]
+                        saved = client.get(reference(path, intent, "receipt"))
+                        assert saved.status_code == 200 and saved.json() == expected(tenant, intent, "pending")
+                        assert "no-store" in saved.headers["cache-control"]
+                    prove_decision_rollback()
+                    with acting(origin, "reviewer") as client:
+                        loaded = client.get(path)
+                        assert loaded.status_code == 200 and loaded.json() == [intent]
+                        response = client.post(path + "/decision", json={**intent, "decision": "approved"})
+                        assert response.status_code == 503 and lost == ["request", "decision"]
+                        saved = client.get(reference(path, intent, "status"))
+                        assert saved.status_code == 200 and saved.json() == expected(tenant, intent, "approved")
+                        assert "no-store" in saved.headers["cache-control"]
+                    # Existing verifier reopens receipts using fresh sign-ins,
+                    # compares every original/restored table and checks races.
+                    verify()
+                yield native_drive
 
 
 def exercise(page, origin, tenant, login, passwords, intent, prove_rollback, verify):
@@ -373,16 +413,23 @@ def exercise(page, origin, tenant, login, passwords, intent, prove_rollback, ver
     verify()
 
 
-def run():
+def run(browser=True, *, secured=False):
     if not __debug__:
         raise RuntimeError("Assertions required")
+    if browser:
+        assert not secured  # the unchanged compiled fixture uses local passwords
     with disposable() as (fresh, pg), ExitStack() as stack:
         engines = [fresh("queue_recovery_" + name) for name in ("source", "restore", "auth")]
         for engine in engines:
             stack.callback(engine.dispose)
-        with fixture(*engines, pg, browser=True) as args:
-            run_local(ROOT, args, exercise, [200, 503, 200, 200, 503, 200, 200, 200, 200, 200])
+        with fixture(*engines, pg, browser=browser, secured=secured) as args:
+            if browser:
+                run_local(ROOT, args, exercise, [200, 503, 200, 200, 503, 200, 200, 200, 200, 200])
+            else:
+                args()
     print("Mail Operations recovered both exact committed replies, separate roles and restored state; no dispatch")
+    if not browser:
+        print(f"Native HTTP queue recovery, optional Security={secured}, complete restored/source reconciliation passed")
 
 
 if __name__ == "__main__":

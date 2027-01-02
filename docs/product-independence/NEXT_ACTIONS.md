@@ -1680,3 +1680,95 @@ Operations 60.14s before additions; retain existing time limits,
 are not actual PostgreSQL installed proof. Review C9/C15 against
 the actual new exact hosted gate, not the presence of new calls.
 No merge, deployment, production credential/data, migration or release.
+
+### Exact 4f8da54 closure review — 2 January 2027
+
+[Draft head 4f8da540e5530d1991687537c42d75f06f02a171](https://github.com/ithute-stak/ithute/commit/4f8da540e5530d1991687537c42d75f06f02a171)
+passed all 16 workflows and all [20 Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53275346851).
+The hosted synthetic merge 6b6fd6ed401a6a53a1738cffe188532d1cc62cb6
+has the same tree c98d34a696ec193cb0c65229a0a2a1ef7f4edfc2,
+and the exact draft and d78b7c7 base parents. All fourteen
+standalone jobs passed. The formerly failing Business Documents
+standalone and compiled browser checks are still green. Frontend
+164985403631 and persistence 164986115258 completed successfully,
+including Identity lifecycle/selective revocation and separate Security
+decision recovery. The current installed suites passed 374/479 cases
+(105 explicit service-dependent skips: iMail 34, Accounting 71);
+the pinned prior suites passed 244/347 (103 skips: iMail 32,
+Accounting 71). The other twelve products had zero installed skips.
+Native service jobs remain separately required; these skips do not
+earn acceptance credit.
+
+**Reviewed changes (three criterion 15 cells, not a build-based award):**
+
+- **Billing C15 8→9 (131→132).** [164986115701](https://github.com/ithute-stak/ithute/actions/runs/53275346851/job/164986115701)
+  adds actual source-free installed POST and read-only receipt behavior
+  for the previously source-tested private plan proposal and independent
+  review, with exact whole-table reconciliation, prespecified scope,
+  rejection/replay, outage, concurrency and rollback, in both standalone
+  Security profiles, alongside the existing reviewed trial start/cancel.
+  The compiled Chromium and native source tests retained the same
+  selected business workflows. 20 current and five prior installed
+  tests passed with zero skips. No invoice or payment action.
+- **Hosting C15 8→9 (130→131).** [164986115447](https://github.com/ithute-stak/ithute/actions/runs/53275346851/job/164986115447)
+  adds actual installed reviewed project suspension/resumption and
+  restricted restored reservation/cancellation. In both Security
+  profiles the local API checks separate actor/tenant/role/licence,
+  exact historical receipts, rollback, competing reviews, quota and
+  readback with simulated placement unavailable. The prior source
+  native and compiled workflows also pass, including narrow Chromium
+  cancellation. 20 current and eight prior installed tests, zero skips.
+  No placement or workload changed.
+- **Operations C15 8→9 (130→131).** [164986115445](https://github.com/ithute-stak/ithute/actions/runs/53275346851/job/164986115445)
+  exercises the complete restricted six-table restored service,
+  with separately restored local authority, incomplete service/auth
+  archive rejection, one committed unavailable reply, one conflicting
+  race, atomic rollback, four exact audit changes and two ancillary
+  history receipts per optional Security mode. Five/nine actors restored
+  respectively; 38 reconciled Security events in enabled mode,
+  unchanged source and zero external actions. Prior source, native
+  and compiled tests were retained. The source-free installed native
+  API now checks the full selected workflow with the same assertions;
+  19 current and 13 prior installed tests passed, zero skips.
+
+This broadens the narrower standalone and shared integration cases
+to independent installed service regressions plus prior actual compiled
+client and optional profile coverage. No other cell moves: the new
+evidence does not close broader backend, commercial, performance,
+human accessibility or optional provider interoperability gaps.
+Aggregate 1846→1849/2240; 377 points remain to individual targets.
+No product reaches 152; the 159 threshold and all criteria remain.
+
+**Next integrated candidate (pending its own exact full CI, unscored):**
+Mail Operations' already-reviewed queue request and independent
+decision/receipt are exercised over actual installed loopback HTTP
+in both optional Security modes, including withheld provider,
+late rollback, replay/concurrent conflict, exact whole-store state
+and unchanged source. Business Documents adds the reviewed quotation
+to the existing product-only capsule in both modes: explicit totals
+outage before commit reserves no number and changes no rows/audit;
+successful retry, one masked committed reply, exact read-only
+receipt, encrypted archive, concurrent replay and conflicting
+reference, and retained delivery and composite tests. Existing compiled
+entry, review and receipt assertions are unchanged.
+
+Hardware adds a restricted restored operator lifecycle: maintenance
+start/clear with stale review refusal and audit rollback, separate
+reviewers competing for one acknowledgement, retirement receipt
+with unavailable replies and no directory dependency on readback.
+The fixture verifies all updated rows and exact appended audit
+references, rejects foreign, unlicensed and insufficiently privileged
+sessions, and preserves readings, unrelated tenants and source.
+The deliberate injected audit failure still returns HTTP 500;
+the existing maintenance audit does not store immutable historical
+old/new deadline values, so the fixture does not claim that receipt.
+A later additive reviewed historical receipt contract is still needed.
+
+The sealed helper uses real local HTTP sessions and explicit optional
+synthetic MFA, with no external network. The existing workflow files,
+prior rollback graph, limits and native/compiled assertions are
+unchanged. Local pure and dependency-closure tests are not proof of
+the new actual PostgreSQL/installed/compiled paths. Require the full
+exact hosted gate, including all previously green checks, before
+reviewing any additional point. No migration, merge, cutover,
+production data or infrastructure, real payment or communication.

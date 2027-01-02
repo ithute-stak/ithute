@@ -32,9 +32,11 @@ SUPPORT = {
                 "hosting_project_status_browser", "hosting_project_status_delta"),
     "domains": ("domains_order_browser", "domain_order_delta", "domains_certificate_browser",
                 "domain_certificate_delta"),
-    "hardware": ("hardware_registration_browser", "hardware_registration_delta"),
+    "hardware": ("hardware_registration_browser", "hardware_registration_delta",
+                 "hardware_lifecycle_restore", "hardware_lifecycle_delta", "reviewed_http_sessions", "reviewed_workload"),
     "mail_operations": ("mailbox_state_restore", "mailbox_state_delta",
-                        "mailbox_review_browser", "workload_archive"),
+                        "mailbox_review_browser", "workload_archive", "mail_queue_recovery_browser",
+                        "mail_queue_review_delta", "reviewed_http_sessions"),
     "operations": ("operations_inventory_browser", "operations_inventory_delta", "operations_browser",
                    "operations_composite_restore", "operations_composite_delta",
                    "composite_fixture_login", "composite_login_delta", "workload_archive"),
@@ -43,10 +45,11 @@ SUPPORT = {
     "business_documents": ("delivery_browser", "documents_composite_restore",
                            "documents_composite_delta", "composite_fixture_login",
                            "composite_login_delta", "workload_archive", "native_schema_cycle",
-                           "native_schema_rehearsal", "native_portfolio_schema", "native_billing_schema"),
+                           "native_schema_rehearsal", "native_portfolio_schema", "native_billing_schema",
+                           "quotation_browser", "reviewed_workload", "reviewed_http_sessions"),
 }
 SECURITY_PROFILES = {"imail": 0, "office": 2, "accounting": 2, "customer_operations": 2, "developer": 2, "billing": 2, "hosting": 2,
-                     "domains": 2, "hardware": 1, "mail_operations": 2, "operations": 2,
+                     "domains": 2, "hardware": 2, "mail_operations": 2, "operations": 2,
                      "identity": 2, "security": 2, "business_documents": 2}
 # Both are native products with explicitly injected optional shared
 # authority in their established standalone operator acceptance. Stage
@@ -62,12 +65,12 @@ SELECTED_WORKFLOWS = {
     "billing": ("billing_trial_enrollment", "billing_catalog_acceptance"),
     "hosting": ("hosting_reservation_browser", "hosting_browser", "hosting_project_status_browser"),
     "domains": ("domains_order_browser", "domains_certificate_browser"),
-    "hardware": ("hardware_registration_browser",),
-    "mail_operations": ("mailbox_state_restore",),
+    "hardware": ("hardware_registration_browser", "hardware_lifecycle_restore"),
+    "mail_operations": ("mailbox_state_restore", "mail_queue_recovery_browser"),
     "operations": ("operations_inventory_browser", "operations_browser", "operations_composite_restore"),
     "identity": ("identity_lifecycle_restore", "identity_withdrawal"),
     "security": ("security_decision_browser",),
-    "business_documents": ("delivery_browser", "documents_composite_restore"),
+    "business_documents": ("delivery_browser", "documents_composite_restore", "quotation_browser"),
 }
 COMMON = ("fixture_login", "rehearse", "measure_tenant_sessions", "measure", "browser_controls", "fixture_runtime")
 
@@ -473,9 +476,12 @@ def run_selected_workflows(product, sealed_module):
             sealed_module(selected[1]).run(browser=False, secured=secured)
     elif product == "hardware":
         sealed_module(selected[0]).run(browser=False)
+        for secured in (False, True):
+            sealed_module(selected[1]).exercise(secured)
     elif product == "mail_operations":
         for secured in (False, True):
             sealed_module(selected[0]).exercise(secured, browser=False)
+            sealed_module(selected[1]).run(browser=False, secured=secured)
     elif product == "operations":
         fixture = sealed_module(selected[0])
         for secured in (False, True):
@@ -502,6 +508,7 @@ def run_selected_workflows(product, sealed_module):
         sealed_module(selected[0]).run(browser=False)
         for secured in (False, True):
             sealed_module(selected[1]).exercise(secured)
+            sealed_module(selected[2]).run(browser=False, secured=secured)
     else:
         raise ValueError("No reviewed installed operator workflow")
     return selected
