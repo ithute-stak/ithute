@@ -99,8 +99,15 @@ def exercise(*, secured, reverse, native_http_login=False):
         for engine in (source, restored, auth, cross):
             stack.callback(engine.dispose)
         tenants, snapshots, requesters, reviewers, readers = [[uuid4(), uuid4()] for _ in range(5)]
-        fixture_login = (ReviewedHttpSessions(PRODUCT, auth, secured=secured)
-                         if native_http_login else FixtureLogin(PRODUCT, auth, secured=secured))
+        if native_http_login:
+            # Unlike FixtureLogin, ReviewedHttpSessions connects to an
+            # already explicitly provisioned authority. This auth engine is
+            # freshly created in the private disposable cluster above.
+            assert auth.url.host == "127.0.0.1" and auth.url.database == "queue_recovery_auth"
+            initialize_login(auth, PRODUCT)
+            fixture_login = ReviewedHttpSessions(PRODUCT, auth, secured=secured)
+        else:
+            fixture_login = FixtureLogin(PRODUCT, auth, secured=secured)
         login = fixture_login.login
         initialize_login(cross, "domains")
         foreign_login = ProductLogin("domains", cross)

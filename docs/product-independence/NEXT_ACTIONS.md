@@ -2022,3 +2022,29 @@ cleanup. Four exact installed timing reports and all full regressions
 required before review of C13 (existing 2s sample / 512 MiB Python
 process bound / 0 unexpected errors); no live-provider, commercial,
 operator or production capacity acceptance.
+
+### Exact 790069a installed Mail Operations native fixture correction
+
+[Product architecture run 53299567913](https://github.com/ithute-stak/ithute/actions/runs/53299567913),
+[standalone Mail Operations job 165062905158](https://github.com/ithute-stak/ithute/actions/runs/53299567913/job/165062905158),
+failed the new complete unpublished wheel closure at the start of the
+native queue workload. The actual installed ProductLogin rejected the
+newly created auth database because `product_login.deployment` had not
+yet been explicitly initialized before the ReviewedHttpSessions
+constructor. Existing source FixtureLogin initializes its own synthetic
+store; the native HTTP helper deliberately expects its caller to have
+initialized one. Explicitly initialize only the fresh numeric-loopback
+`queue_recovery_auth` fixture from the disposable cluster before the new
+native branch. No automatic application startup initialization or
+production connection. Existing Security modes, native HTTP login/logout,
+exact receipts, 1,024 records, both orders, all latency/memory/count
+bounds, source and installed assertions are unchanged.
+
+Local Python compilation, three existing real-loopback synthetic
+fixture-transport tests, 233 independence and 17 architecture cases
+passed; actual PostgreSQL package/runtime acceptance remains hosted-only.
+The failed step is not an awarded criterion. Keep the existing 1857/2240
+matrix and 369 points to individual targets unchanged until exact
+corrected CI and complete workload evidence pass. Do not integrate the
+prepared six-product installed workload acceptance while this red gate
+remains open. No deployment, real actions or production migration.
