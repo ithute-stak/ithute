@@ -126,3 +126,72 @@ whole-store reconciliation, and sign-out. The compiled rehearsal requires
 exact accessible review values, deliberate POST, synthetic committed 503,
 read-only receipt, a fresh session and sign-out. These acceptance commands
 are not deployment or production-migration instructions.
+
+### Applicant onboarding and reviewed company profile (isolated acceptance)
+
+An existing independent identity with licensed `customer.read` and
+`customer.apply` selects **Check my application** in the product. If no
+application or conflicting history exists, enter company and plan and
+deliberately accept the previously reviewed Terms of Service and Acceptable
+Use Policy. Review the exact normalized company and plan, then confirm.
+The plan adapter is consulted only on the first submission. This creates one
+local pending application and one audit event, never a trial, subscription,
+email, payment, or credential. No new account signup is performed here.
+Legal terms and actual operator acceptance must be verified separately; the
+automated fixture's checked box is not evidence of human acceptance.
+
+The additive `GET/POST application/request` routes are restricted to the
+original applicant, product and tenant, and the POST holds the existing
+tenant account lock. The exact submitted values are bound to the original
+audit identity. An identical request can be replayed without another write;
+changed fields or inconsistent history conflict. If a reply is unavailable,
+**Check my application** makes a GET-only lookup. Only a confirmed absent
+record permits an explicit same-request retry. In a fresh session the same
+applicant can recover the original submission and current decision without
+contacting the plan adapter. Legacy submissions show their reconciled
+status but are not represented as an exact reviewed submission. An independent
+licensed reviewer uses the existing review route. An approved record shows
+the recorded local trial request length, not an activated trial; rejection
+shows the original scoped reason. Neither route dispatches real provider actions.
+
+A separately authorised `billing.manage` and `customer.read` holder can
+select **Load company details**, edit the eight existing profile fields
+(including explicit clearing of nullable fields), review **only** changed
+values and the generated reference, then confirm. Existing profile IDs and
+omitted fields are preserved; country cannot be cleared. The additive
+`GET/POST profile/review` uses a comparison token bound to the actual
+profile, actor, tenant and the legacy/reviewed audit revision. Competing
+writes or a legacy change/revert invalidate the review. The write and one
+versioned actor-bound audit commit together. The audit stores the request
+reference and a canonical digest, not another copy of profile values.
+`GET profile/review/receipt?request_id=...` is read-only, works from a fresh
+session, and attests the exact unchanged **current** result for the original
+actor. Any later write invalidates that receipt; never reconstruct historical
+private values or blindly apply the original change again. The existing
+GET/PATCH profile contract, existing audit records, and permissions are
+unchanged. A confirmed missing request permits deliberate exact replay;
+a conflicted receipt requires reloading the current profile.
+
+Run the full isolated acceptance below in an empty disposable test environment
+with installed product/shared dependencies, PostgreSQL local tooling, and
+offline-compiled Flutter/Chromium assets. No production source, credentials,
+real identities or provider is contacted:
+
+```sh
+python -m unittest scripts.independence.test_application_identity scripts.independence.test_profile_review_identity
+python -m scripts.independence.customer_onboarding_restore
+python -m scripts.independence.customer_onboarding_restore --browser
+```
+
+The native rehearsal covers both optional Security profiles, actual restricted
+restored PostgreSQL, original source and every table reconciled, prior legacy
+application/profile, incomplete audit rejection, permission/licence/product/
+tenant/actor denial, provider outage, injected atomic rollback, a two-writer
+submission and competing profile update, exact replay, independent stale-term
+decision rejection and pending trial request. The compiled browser must review
+exact visible fields, submit deliberately, recover both committed synthetic
+503 replies with GET-only checks, independently approve, re-sign in as the
+applicant to see the requested (not activated) trial, recover profile
+reference in a fresh session, preserve omitted values and sign out.
+These commands describe intended acceptance; only exact passing hosted
+results can close readiness criteria.

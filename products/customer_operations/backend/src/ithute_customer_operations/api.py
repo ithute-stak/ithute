@@ -24,6 +24,8 @@ from .service import (
     reviewed_status,
 )
 from .profiles import ProfileUpdate
+from .application_request import status as applicant_status, submit_reviewed
+from . import profile_review
 from .desk import CustomerDesk, _profile_out, _ticket_out
 from .ticket_request import creation_identity, reviewed_fields, ticket_identity
 from .ticket_conversation import (
@@ -40,6 +42,17 @@ class Apply(Input):
     company_name: str = Field(min_length=2, max_length=150)
     plan_code: str = Field(min_length=2, max_length=50)
     terms_accepted: bool
+
+
+class ReviewedApplicationRequest(Apply):
+    terms_accepted: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def normalize_plan(self):
+        self.plan_code = self.plan_code.lower()
+        if not 2 <= len(self.plan_code) <= 50:
+            raise ValueError("Invalid normalized plan code")
+        return self
 
 
 class Decision(Input):
@@ -196,6 +209,17 @@ def install(app, access, service):
     def apply(payload: Apply, scope=scoped("customer.apply", True)):
         return submit(service, scope, payload)
 
+    # The applicant-specific status is GET-only and can be recovered after
+    # an unavailable POST, even when the plan adapter is unavailable.
+    @app.get(root + "/application/request")
+    def request_status(scope=scoped("customer.apply", require_read=True, consistent=True)):
+        return applicant_status(scope)
+
+    @app.post(root + "/application/request")
+    def request_application(payload: ReviewedApplicationRequest,
+                            scope=scoped("customer.apply", True, require_read=True)):
+        return submit_reviewed(service, scope, payload)
+
     @app.get(root + "/application")
     def status(scope=read):
         return application(scope)
@@ -244,6 +268,20 @@ def install(app, access, service):
         return _profile_out(
             row or m.CustomerProfile(tenant_id=tenant, country="Lesotho")
         )
+
+    @app.get(root + "/profile/review")
+    def review_profile(scope=scoped("billing.manage", require_read=True, consistent=True)):
+        return profile_review.view(scope)
+
+    @app.get(root + "/profile/review/receipt")
+    def recover_profile(request_id: UUID4,
+                        scope=scoped("billing.manage", require_read=True, consistent=True)):
+        return profile_review.receipt(scope, request_id)
+
+    @app.post(root + "/profile/review")
+    def save_profile(payload: profile_review.ProfileReview,
+                     scope=scoped("billing.manage", True, require_read=True)):
+        return profile_review.update(scope, payload)
 
     @app.patch(root + "/profile")
     def update(payload: ProfileUpdate, scope=scoped("billing.manage", True)):

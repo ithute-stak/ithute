@@ -299,6 +299,14 @@ jobs:
           python -m unittest scripts.independence.test_ticket_conversation_identity
           python -m scripts.independence.customer_conversation_restore
           python -m scripts.independence.customer_conversation_restore --browser
+      - name: Verify applicant onboarding, independent trial decision and reviewed profile updates
+        if: matrix.product == 'customer_operations'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_application_identity scripts.independence.test_profile_review_identity
+          python -m scripts.independence.customer_onboarding_restore
+          python -m scripts.independence.customer_onboarding_restore --browser
       - name: Measure restored Billing and Hardware reviewed local workloads
         if: matrix.product == 'billing' || matrix.product == 'hardware'
         timeout-minutes: 12

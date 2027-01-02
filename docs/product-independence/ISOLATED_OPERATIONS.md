@@ -1981,3 +1981,78 @@ passed. Host backend 1168 passed with three warnings. Conditional
 product-matrix steps are intentionally inapplicable, not waived tests.
 This is synthetic isolated operation, not live customer, commercial,
 provider, historical source or physical accessibility acceptance.
+
+### Applicant onboarding and reviewed company profile after restore
+
+The standalone Customer Operations application request and profile review
+share the existing scoped account lock, with no startup schema changes.
+Use the [product runbook](../../products/customer_operations/README.md#applicant-onboarding-and-reviewed-company-profile-isolated-acceptance)
+for the operator steps and disposable local command. In particular, the
+applicant's current status and submission receipt are separate from actual
+trial activation. A profile receipt attests only the unchanged current result,
+not a historical copy of personal fields. If an unavailable reply is followed
+by no recorded exact reference, an operator may explicitly retry the same
+review; after a conflict or later write reload the current record instead.
+The isolated fixtures require exact full-table reconciliation and source
+preservation, with no live systems or protected data. Production terms,
+human accessibility, directory authority, mappings and provider acceptance
+remain external evidence.
+
+The reviewed profile client also retains the unresolved request after a transport failure,
+with no replacement or reload route until a definitive 404 or 409 receipt response.
+The explicit reload opens current values read-only, does not attest the previous write,
+and never auto-submits. Added a narrow widget regression for this distinction;
+hosted Flutter acceptance remains required.
+
+
+### Verified Business Documents priced quotation and prior-version rollback — f70f5f8
+
+Exact draft `f70f5f8682bd858a56ac29dafc87b3fa5638e7ba`, checkout
+`55b89bbb8be18d0d78e6ce589ac933671153ec6f` (same tree
+`b48bf7440408b9ed3039c9efaad7b3179fc7b170`), passed all 16 workflows
+and all 20 jobs in [Product architecture run 53245242005](https://github.com/ithute-stak/ithute/actions/runs/53245242005).
+Both previously failing gates now independently passed, not just compilation:
+[frontend-regression 164889641586](https://github.com/ithute-stak/ithute/actions/runs/53245242005/job/164889641586)
+and [standalone Business Documents 164891153295](https://github.com/ithute-stak/ithute/actions/runs/53245242005/job/164891153295).
+The compiled delivery review exposed exact `2 × Parcel` in DOM and AX
+(the stale `1 × Parcel` was absent); the actual keyboard-reviewed submission
+committed once despite synthetic 503, then matched a read-only GET and sign-out.
+The compiled quotation exposed `2 × Synthetic wrapping · LSL 12.50 each`,
+`Quoted total LSL 28.75` and `Tax LSL 3.75 (15.00%)`, committed one
+reviewed quote (503), matched the original QTN-2026-000002 in a read-only
+receipt (200), and compared restored records. Standalone analysis, 21 API
+tests, 41 native and 41 Chrome widget tests passed. The complete encrypted
+native restore passed both optional Security profiles, seven tables, two
+deliveries and two quotations per profile, tenant/role/licence denial,
+same-request races, atomic rollback, worker outage, exact receipt/replay
+and audit reconciliation; original synthetic source remained unchanged.
+
+C5 **8→9**, Business Documents **130→131/160**: the native backend now
+offers substantial independent reviewed delivery and priced quotation
+workflows, including totals validation, versioning, immutable archive,
+PDF/report reads, durable first-save recovery and existing document
+management endpoints. This closes the scoped-endpoints limitation under
+the unchanged C5 rubric, not all business functionality. C6 and C8 stay
+8 pending broader independent invoices, receipts, payroll and
+receivables, operator acceptance and approved historical issuer mappings.
+Other 223 cells unchanged. Aggregate **1839→1840/2240**; 386 points to
+the individual 159 targets. Original 152 milestone and 159 gate unchanged.
+
+All 14 unpublished current/prior installation and rollback checks
+passed: 341 wheels per revision, 56 actual compiled assets and local HTTP
+selection probes across the prior/current rollback sequences; 20 existing
+optional Security operator profiles. Prior rollback installed tests:
+244/347 passed, 103 explicit service-dependent skips (71 Accounting,
+32 iMail). Current installed tests: 366/471 passed, 105 explicit
+service-dependent skips (71 Accounting, 34 iMail); the separate native
+Accounting and iMail persistence gates passed. Host backend 1168 passed,
+three warnings. Product-inapplicable matrix steps remain visible as
+conditional skips. C11 stays 8 because independently reviewed release
+artifact/operator acceptance and operational cutover remain unavailable;
+the rollback is unpublished and synthetic, not a release or deployment.
+
+Reproduce the full prior/current artifact selection with the existing
+`verify_offline_closure.py` and the pinned d5c7b5f rollback checkout, and
+the delivery/quotation browser and documents composite fixtures. No
+release artifacts are published, no production credentials or provider
+actions are used.

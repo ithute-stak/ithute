@@ -101,14 +101,21 @@ def application(scope):
     return row
 
 
-def reviewed_status(scope):
-    """Observe only the local application, recorded trial and original decisions."""
-    db, tenant, actor = scope
-    if not actor.is_platform_owner:
-        raise HTTPException(403, "Owner review required")
-    row = application(scope)
-    if row.applicant == actor.id:
-        raise HTTPException(403, "Independent reviewer required")
+def application_events(db, tenant):
+    audit_log = m.AuditLog
+    return db.scalars(
+        select(audit_log)
+        .where(
+            audit_log.tenant_id == tenant,
+            (audit_log.resource_type == "application")
+            | audit_log.action.startswith("customer.application."),
+        )
+        .limit(3)
+    )
+
+
+def application_history(db, tenant, row):
+    """Return the original creation event and reconciled local trial, if any."""
     conflict = HTTPException(409, "Application history needs independent review")
     trial = db.get(m.TrialRequest, tenant)
     expected = {"customer.application.create": row.applicant}
@@ -141,25 +148,30 @@ def reviewed_status(scope):
 
     # Inspect only this tenant. A missing, duplicate or unrelated event invalidates
     # the comparison even if the decision and trial fields look consistent.
-    audit_log = m.AuditLog
-    events = db.scalars(
-        select(audit_log)
-        .where(
-            audit_log.tenant_id == tenant,
-            (audit_log.resource_type == "application")
-            | audit_log.action.startswith("customer.application."),
-        )
-        .limit(3)
-    )
-    for event in events:
+    creation = None
+    for event in application_events(db, tenant):
         if (
             event.resource_type != "application"
             or event.resource_id != str(tenant)
             or event.actor_user_id != expected.pop(event.action, None)
         ):
             raise conflict
-    if expected:
+        if event.action == "customer.application.create":
+            creation = event
+    if expected or creation is None:
         raise conflict
+    return trial, creation
+
+
+def reviewed_status(scope):
+    """Observe only the local application, recorded trial and original decisions."""
+    db, tenant, actor = scope
+    if not actor.is_platform_owner:
+        raise HTTPException(403, "Owner review required")
+    row = application(scope)
+    if row.applicant == actor.id:
+        raise HTTPException(403, "Independent reviewer required")
+    trial, _ = application_history(db, tenant, row)
     return dict(
         status=row.status,
         tenant_id=tenant,

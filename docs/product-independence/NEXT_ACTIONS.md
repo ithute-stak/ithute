@@ -1174,3 +1174,102 @@ heading, focus, live-region and exact-review assertions. Re-run the entire
 draft regression gate; no score is changed. Flutter/Chromium are unavailable
 in the preparation environment. Prior verified 81c574f evidence remains
 unchanged; no production or external action.
+
+### Applicant onboarding and company profile acceptance package (pending)
+
+The exact 627b383 frontend-regression job 164887966754 subsequently failed
+during compilation at the same two non-const quotation Semantics constructors
+already corrected on f70f5f8; it did not reach the original delivery browser
+assertions. Both repaired exact-head gates and the offline previous/current
+rollback acceptance must pass before scoring that package.
+
+Complete the next Customer Operations local operator workflow: an independently
+signed-in applicant reviews a company/plan request, explicitly accepts the
+required prior-reviewed terms, deliberately submits one local application,
+recovers the exact original submission after an unavailable reply, then
+observes a separate reviewer's recorded trial request or rejection. Legacy
+applications remain readable without asserting exact new-review evidence.
+A licensed profile editor reviews only explicit changes, preserves existing
+IDs and omitted values, handles nullable clearing, rejects stale changes
+(including legacy change/revert), and recovers an exact unchanged current
+receipt by reference after an unavailable response. Both paths keep the
+existing application/profile and review APIs and storage shape; an actor-bound
+response is also checked against the signed-in subject.
+
+The new native restore and compiled Chromium exercises cover full local
+workflow, optional Security on/off, synthetic plan outage, permissions,
+licensing, product/tenant/actor denial, incomplete audit, atomic rollback,
+two first-submission writers, competing profile writers, stale terms,
+committed 503, read-only receipt, fresh session and sign-out; preserve complete
+restored table reconciliation and the original legacy source. All prior
+workflow commands, triggers and jobs remain intact. The local 209 independence
+and 17 architecture tests, four new connection-free identity cases (included
+in the 209), 224-cell register/checker and three quotation amount tests passed.
+An initial local register test rejected an appended note in its generated
+output; restored the exact generated register and reran all checks successfully.
+The
+actual PostgreSQL, installed and compiled browser/native/Chrome tests need
+hosted CI; no points are assigned before exact evidence and full regression
+review. C6/C8/C10 remain unchanged, with real human terms, provider activation,
+external operator/accessibility and historical mapping evidence still open.
+No production data, communications, payments, migration or deployment.
+
+The reviewed profile client also retains the unresolved request after a transport failure,
+with no replacement or reload route until a definitive 404 or 409 receipt response.
+The explicit reload opens current values read-only, does not attest the previous write,
+and never auto-submits. Added a narrow widget regression for this distinction;
+hosted Flutter acceptance remains required.
+
+
+### Verified Business Documents priced quotation and prior-version rollback — f70f5f8
+
+Exact draft `f70f5f8682bd858a56ac29dafc87b3fa5638e7ba`, checkout
+`55b89bbb8be18d0d78e6ce589ac933671153ec6f` (same tree
+`b48bf7440408b9ed3039c9efaad7b3179fc7b170`), passed all 16 workflows
+and all 20 jobs in [Product architecture run 53245242005](https://github.com/ithute-stak/ithute/actions/runs/53245242005).
+Both previously failing gates now independently passed, not just compilation:
+[frontend-regression 164889641586](https://github.com/ithute-stak/ithute/actions/runs/53245242005/job/164889641586)
+and [standalone Business Documents 164891153295](https://github.com/ithute-stak/ithute/actions/runs/53245242005/job/164891153295).
+The compiled delivery review exposed exact `2 × Parcel` in DOM and AX
+(the stale `1 × Parcel` was absent); the actual keyboard-reviewed submission
+committed once despite synthetic 503, then matched a read-only GET and sign-out.
+The compiled quotation exposed `2 × Synthetic wrapping · LSL 12.50 each`,
+`Quoted total LSL 28.75` and `Tax LSL 3.75 (15.00%)`, committed one
+reviewed quote (503), matched the original QTN-2026-000002 in a read-only
+receipt (200), and compared restored records. Standalone analysis, 21 API
+tests, 41 native and 41 Chrome widget tests passed. The complete encrypted
+native restore passed both optional Security profiles, seven tables, two
+deliveries and two quotations per profile, tenant/role/licence denial,
+same-request races, atomic rollback, worker outage, exact receipt/replay
+and audit reconciliation; original synthetic source remained unchanged.
+
+C5 **8→9**, Business Documents **130→131/160**: the native backend now
+offers substantial independent reviewed delivery and priced quotation
+workflows, including totals validation, versioning, immutable archive,
+PDF/report reads, durable first-save recovery and existing document
+management endpoints. This closes the scoped-endpoints limitation under
+the unchanged C5 rubric, not all business functionality. C6 and C8 stay
+8 pending broader independent invoices, receipts, payroll and
+receivables, operator acceptance and approved historical issuer mappings.
+Other 223 cells unchanged. Aggregate **1839→1840/2240**; 386 points to
+the individual 159 targets. Original 152 milestone and 159 gate unchanged.
+
+All 14 unpublished current/prior installation and rollback checks
+passed: 341 wheels per revision, 56 actual compiled assets and local HTTP
+selection probes across the prior/current rollback sequences; 20 existing
+optional Security operator profiles. Prior rollback installed tests:
+244/347 passed, 103 explicit service-dependent skips (71 Accounting,
+32 iMail). Current installed tests: 366/471 passed, 105 explicit
+service-dependent skips (71 Accounting, 34 iMail); the separate native
+Accounting and iMail persistence gates passed. Host backend 1168 passed,
+three warnings. Product-inapplicable matrix steps remain visible as
+conditional skips. C11 stays 8 because independently reviewed release
+artifact/operator acceptance and operational cutover remain unavailable;
+the rollback is unpublished and synthetic, not a release or deployment.
+
+Next: run the applicant/profile native and actual compiled package in both
+Security profiles on its exact draft SHA; record C6/C8/C10 only after evidence
+review. Independently pursue native installed iMail secure-cookie read and
+restricted SQL recovery without acquiring a shared authority dependency,
+then Accounting and Office installed native operator coverage. No production
+or real operator/provider/historical acceptance may be inferred.

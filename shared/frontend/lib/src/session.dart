@@ -272,6 +272,18 @@ class _ProductSessionState extends State<ProductSessionView> {
       }
       final result = body as Map<String, dynamic>;
       validate(result);
+      // These two additive Customer Operations editors return an actor-bound
+      // review or receipt. Compare to the verified signed-in subject, not
+      // merely a previous response or the requested tenant.
+      if (widget.product == 'customer_operations') {
+        final route = resource.join('/');
+        if ((route == 'application/request' &&
+                (subjectId == null || result['applicant'] != subjectId)) ||
+            (const {'profile/review', 'profile/review/receipt'}.contains(route) &&
+                (subjectId == null || result['actor_id'] != subjectId))) {
+          throw const FormatException();
+        }
+      }
       if (result['items'] is List) {
         for (final row in result['items'] as List) {
           if (row is Map<String, dynamic>) validate(row);

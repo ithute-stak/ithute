@@ -217,6 +217,45 @@ void main() {
     });
   }
 
+  for (final route in ['application/request', 'profile/review', 'profile/review/receipt']) {
+    testWidgets('Customer Operations $route rejects a different actor', (tester) async {
+      late ProductRead read;
+      late ProductSave write;
+      var actor = 'member';
+      var tenant = 'a';
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/session')) return grant('customer_operations');
+        expect(request.url.path, '/api/v1/customer_operations/tenants/a/$route');
+        return http.Response(jsonEncode({
+          'tenant_id': tenant,
+          if (route == 'application/request') 'applicant': actor else 'actor_id': actor,
+        }), 200);
+      });
+      addTearDown(client.close);
+      final parts = route.split('/');
+      await tester.pumpWidget(ProductSessionView(
+        product: 'customer_operations', title: 'Customer Operations',
+        client: client, origin: Uri.parse('https://example.test'),
+        editor: ProductEditor(parts.first, (reader, saver) {
+          read = reader;
+          write = saver;
+          return const Text('Bound editor');
+        }, path: parts.sublist(1)),
+      ));
+      await submit(tester);
+      await tester.pumpAndSettle();
+      await read(parts, const {});
+      if (!route.endsWith('/receipt')) await write(const {});
+      actor = 'another';
+      await expectLater(read(parts, const {}), throwsFormatException);
+      if (!route.endsWith('/receipt')) await expectLater(write(const {}), throwsFormatException);
+      actor = 'member';
+      tenant = 'another';
+      await expectLater(read(parts, const {}), throwsFormatException);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('editor submits only to its configured tenant route', (tester) async {
     late ProductSave save;
     final writes = <http.Request>[];

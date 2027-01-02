@@ -1,5 +1,5 @@
 from unittest import TestCase
-from uuid import uuid4
+from uuid import UUID, uuid4
 from time import time
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -52,21 +52,29 @@ class CustomerCases(TestCase):
                 "billing",
                 "owner_only",
                 "alternate",
+                "applicant_peer",
+                "apply_only",
+                "billing_peer",
+                "billing_only",
             }:
                 return None
             tenant = self.other if token == "other" else self.tenant
             actor = self.staff if token in {"owner", "other", "owner_only"} else user
             rights = {"customer.read"}
-            if token == "alternate":
+            if token in {"alternate", "applicant_peer", "billing_peer"}:
                 actor = self.alternate
             if token in ("owner", "other", "self", "alternate"):
                 rights.add("platform.owner")
-            if token in ("self", "applicant"):
+            if token in ("self", "applicant", "applicant_peer"):
                 rights.add("customer.apply")
             if token == "owner_only":
                 rights = {"platform.owner"}
-            if token == "billing":
+            if token == "apply_only":
+                rights = {"customer.apply"}
+            if token in {"billing", "billing_peer"}:
                 rights.add("billing.manage")
+            if token == "billing_only":
+                rights = {"billing.manage"}
             return ProductSession(
                 "customer_operations",
                 str(actor),
@@ -111,6 +119,70 @@ class CustomerCases(TestCase):
         self.assertEqual({key: updated[key] for key in details}, details)
         self.assertIsNone(self.c.patch(path, json={"phone": None}).json()["phone"])
 
+    def test_reviewed_profile_preserves_omitted_values_and_current_receipt(self):
+        from ithute_customer_operations.storage import CustomerProfile
+        path = self.root + "/profile/review"
+        for token in ("member", "billing_only", "owner", "other"):
+            self.login(token)
+            self.assertEqual(self.c.get(path).status_code, 403)
+        self.login("billing")
+        original = dict(country="Lesotho", billing_email="billing@example.com",
+                        phone="fixture", tax_number="synthetic",
+                        address_line1="Synthetic street", city="Maseru")
+        self.assertEqual(self.c.patch(self.root + "/profile", json=original).status_code, 200)
+        review = self.c.get(path).json()
+        self.assertEqual(review["revision"], 1)
+        self.assertEqual(review["profile"]["phone"], "fixture")
+        key = str(uuid4())
+        request = dict(request_id=key, review_token=review["review_token"],
+                       changes={"city":"Hlotse", "phone":None})
+        for changes in ({}, {"country":None}, {"unknown":"bad"}, {"city":"Maseru"}):
+            self.assertEqual(self.c.post(path, json=dict(request,changes=changes)).status_code, 422)
+        response = self.c.post(path, json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = response.json()
+        self.assertEqual(stored["profile_id"], review["profile_id"])
+        self.assertEqual(stored["revision"], 2)
+        self.assertEqual(stored["profile"], dict(review["profile"], city="Hlotse", phone=None))
+        self.assertEqual(self.c.get(path+"/receipt", params={"request_id":key}).json(), stored)
+        self.assertEqual(self.c.post(path,json=request).json(), stored)
+        self.assertEqual(self.c.post(path,json=dict(request,changes={"city":"Changed"})).status_code,409)
+        self.login("billing_peer")
+        self.assertEqual(self.c.get(path+"/receipt",params={"request_id":key}).status_code,404)
+        self.assertEqual(self.c.post(path,json=request).status_code,409)
+        self.login("billing")
+        stale = self.c.get(path).json()
+        self.assertEqual(self.c.patch(self.root+"/profile",json={"city":"Other"}).status_code,200)
+        self.assertEqual(self.c.patch(self.root+"/profile",json={"city":"Hlotse"}).status_code,200)
+        self.assertEqual(self.c.get(path+"/receipt",params={"request_id":key}).status_code,409)
+        self.assertEqual(self.c.post(path,json=request).status_code,409)
+        self.assertEqual(self.c.post(path,json=dict(request,request_id=str(uuid4()),
+            review_token=stale["review_token"],changes={"city":"Leribe"})).status_code,409)
+        with self.sessions() as db:
+            profile = db.scalars(select(CustomerProfile)).one()
+            self.assertEqual(str(profile.id), review["profile_id"])
+            self.assertEqual(profile.city,"Hlotse")
+            self.assertIsNone(profile.phone)
+            self.assertEqual(profile.tax_number,"synthetic")
+            self.assertEqual(len(list(db.scalars(select(AuditLog)))),4)
+
+    def test_reviewed_profile_absent_virtual_state_and_invalid_receipt_history(self):
+        path = self.root+"/profile/review"
+        self.login("billing")
+        initial = self.c.get(path).json()
+        self.assertIsNone(initial["profile_id"])
+        self.assertEqual(initial["revision"],0)
+        key = str(uuid4())
+        body = dict(request_id=key,review_token=initial["review_token"],changes={"city":"Synthetic"})
+        saved = self.c.post(path,json=body)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(saved.json()["profile"]["country"],"Lesotho")
+        with self.sessions.begin() as db:
+            event = db.scalar(select(AuditLog).where(AuditLog.action=="customer.profile.update.reviewed"))
+            event.resource_id = key+":not-a-digest"
+        self.assertEqual(self.c.get(path+"/receipt",params={"request_id":key}).status_code,409)
+        self.assertEqual(self.c.post(path,json=body).status_code,409)
+
     def test_approval(self):
         self.login("applicant")
         self.assertEqual(
@@ -140,6 +212,104 @@ class CustomerCases(TestCase):
                 ),
                 1,
             )
+
+    def test_applicant_reviewed_submission_and_independent_trial_status(self):
+        from ithute_customer_operations.application_request import creation_reference
+        path = self.app + "/request"
+        for token in ("member", "owner", "owner_only", "apply_only", "other"):
+            self.login(token)
+            self.assertEqual(self.c.get(path).status_code, 403)
+            self.assertEqual(self.c.post(path, json=self.data).status_code, 403)
+        self.login("applicant")
+        initial = self.c.get(path)
+        self.assertEqual(initial.status_code, 200)
+        empty = initial.json()
+        self.assertEqual(empty["status"], "not_submitted")
+        self.assertEqual(empty["tenant_id"], str(self.tenant))
+        for body in (dict(self.data, terms_accepted=False),
+                     dict(self.data, terms_accepted="true"),
+                     dict(self.data, unexpected="reject")):
+            self.assertEqual(self.c.post(path, json=body).status_code, 422)
+        self.plan = None
+        self.assertEqual(self.c.post(path, json=self.data).status_code, 409)
+        self.assertEqual(self.c.get(path).json(), empty)
+        self.plan = Plan(self.tenant, "business", True, False, 21)
+        response = self.c.post(path, json=dict(self.data, plan_code=" BUSINESS "))
+        self.assertEqual(response.status_code, 200, response.text)
+        pending = response.json()
+        self.assertTrue(pending["submission_verified"])
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(pending["plan_code"], "business")
+        event = creation_reference(self.tenant, UUID(empty["applicant"]),
+                                   "Fixture", "business")
+        self.assertEqual(pending["submission_reference"], str(event))
+        self.assertIsNone(pending["trial_days"])
+        self.assertEqual(self.c.post(path, json=self.data).json(), pending)
+        self.assertEqual(self.c.post(path, json=dict(self.data, company_name="Different")).status_code, 409)
+        self.assertEqual(self.c.post(self.app, json=self.data).status_code, 409)
+        self.login("applicant_peer")
+        self.assertEqual(self.c.get(path).status_code, 404)
+        self.assertEqual(self.c.post(path, json=self.data).status_code, 404)
+        self.login("self")
+        self.assertEqual(self.c.get(self.app + "/review").status_code, 403)
+        self.login("owner")
+        review = self.c.get(self.app + "/review").json()
+        self.assertEqual(review["trial_days"], 21)
+        result = self.c.post(self.app + "/review", json=dict(review, status="approved"))
+        self.assertEqual(result.status_code, 200, result.text)
+        self.login("applicant")
+        self.plan = None
+        approved = self.c.get(path).json()
+        self.assertEqual(approved["status"], "approved")
+        self.assertEqual(approved["trial_days"], 21)
+        self.assertEqual(approved["submission_reference"], pending["submission_reference"])
+        self.assertEqual(self.c.post(path, json=self.data).json(), approved)
+        with self.sessions() as db:
+            self.assertEqual(len(list(db.scalars(select(Application)))), 1)
+            self.assertEqual(len(list(db.scalars(select(TrialRequest)))), 1)
+            self.assertEqual(len(list(db.scalars(select(AuditLog)))), 2)
+            self.assertEqual(len(list(db.scalars(select(Notification)))), 1)
+
+    def test_applicant_legacy_rejection_and_unverified_submission(self):
+        path = self.app + "/request"
+        self.login("applicant")
+        self.assertEqual(self.c.post(self.app, json=self.data).status_code, 201)
+        pending = self.c.get(path).json()
+        self.assertFalse(pending["submission_verified"])
+        self.assertIsNone(pending["submission_reference"])
+        self.assertEqual(self.c.post(path, json=self.data).status_code, 409)
+        self.login("owner")
+        self.assertEqual(self.c.put(self.app + "/decision",
+            json={"status": "rejected", "reason": "Incomplete"}).status_code, 200)
+        self.login("applicant")
+        rejected = self.c.get(path).json()
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertEqual(rejected["reason"], "Incomplete")
+        self.assertIsNone(rejected["trial_days"])
+        self.assertFalse(rejected["submission_verified"])
+        with self.sessions.begin() as db:
+            event = db.scalar(select(AuditLog).where(AuditLog.action == "customer.application.create"))
+            db.delete(event)
+        self.assertEqual(self.c.get(path).status_code, 409)
+        self.assertEqual(self.c.post(path, json=self.data).status_code, 409)
+
+    def test_applicant_missing_or_changed_history_never_replayed(self):
+        path = self.app + "/request"
+        self.login("applicant")
+        self.assertEqual(self.c.post(path, json=self.data).status_code, 200)
+        with self.sessions.begin() as db:
+            row = db.get(Application, self.tenant)
+            row.company_name = "Changed outside the workflow"
+        changed = self.c.get(path).json()
+        self.assertFalse(changed["submission_verified"])
+        self.assertEqual(self.c.post(path, json=self.data).status_code, 409)
+        self.assertEqual(self.c.post(path, json=dict(self.data,
+            company_name="Changed outside the workflow")).status_code, 409)
+        with self.sessions.begin() as db:
+            row = db.get(Application, self.tenant)
+            db.delete(row)
+        self.assertEqual(self.c.get(path).status_code, 409)
+        self.assertEqual(self.c.post(path, json=self.data).status_code, 409)
 
     def test_ineligible(self):
         self.login("applicant")
