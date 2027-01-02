@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.services.developer_product import request_history, request_access
 from app.api.deps import central_user_from_claims, get_current_local_user, get_current_user
 from app.core.config import settings
 from app.core.security import verify_password
@@ -505,15 +506,7 @@ def _developer_central_token(request: Request, user: User) -> str:
 @router.get("/developer/requests")
 def developer_requests(request: Request, current: User = Depends(get_current_user)):
     token = _developer_central_token(request, current)
-    try:
-        response = auth_request("GET", "/v1/account/developer/access-requests", token=token)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Developer requests unavailable") from exc
-    if response.status_code in (401,403):
-        raise HTTPException(status_code=response.status_code, detail="Ithute Auth authorization required")
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="Developer requests unavailable")
-    return response.json()
+    return request_history(auth_request, token)
 
 
 @router.post("/developer/requests", status_code=201)
@@ -525,14 +518,4 @@ def create_developer_request(
     if request.headers.get("origin") != settings.frontend_url.rstrip("/"):
         raise HTTPException(status_code=403, detail="Same-origin request required")
     token = _developer_central_token(request, current)
-    try:
-        response = auth_request("POST", "/v1/account/developer/access-requests",
-                                token=token, json_body=payload.model_dump())
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Developer requests unavailable") from exc
-    if response.status_code in (401,403,409,422,429):
-        raise HTTPException(status_code=response.status_code, detail="Developer request rejected")
-    if response.status_code != 201:
-        raise HTTPException(status_code=502, detail="Developer requests unavailable")
-    return response.json()
-
+    return request_access(auth_request, token, payload)

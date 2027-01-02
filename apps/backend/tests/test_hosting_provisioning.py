@@ -2,7 +2,7 @@ from pathlib import Path
 
 
 def test_hosting_provisioning_contract_exists():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "hosting_provisioning.py").read_text(encoding="utf-8")
     model = (root / "app" / "models" / "hosting_operations.py").read_text(encoding="utf-8")
     shared = (root / "app" / "api" / "v1" / "shared_hosting.py").read_text(encoding="utf-8")
@@ -24,7 +24,7 @@ def test_hosting_provisioning_contract_exists():
 
 
 def test_provisioning_does_not_fake_edge_success():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "hosting_provisioning.py").read_text(encoding="utf-8")
 
     assert "pending_origin" in api
@@ -33,7 +33,7 @@ def test_provisioning_does_not_fake_edge_success():
 
 
 def test_suspended_database_does_not_count_as_provisioning_ready():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "hosting_provisioning.py").read_text(encoding="utf-8")
 
     assert 'database.status == "ready"' in api

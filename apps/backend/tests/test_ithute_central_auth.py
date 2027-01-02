@@ -103,11 +103,14 @@ def test_central_security_center_redirects_to_auth_portal(client, monkeypatch):
 def test_enforce_central_auth_is_irreversible_and_persisted(client, db, platform_owner):
     from app.api.deps import get_current_local_user, get_current_user
     from app.models import User
+    from app.db.session import get_db
 
     user = db.get(User, platform_owner.id)
     user.auth_user_id = uuid4()
     db.commit()
 
+    # The overridden user must belong to the same session as the endpoint.
+    client.app.dependency_overrides[get_db] = lambda: db
     client.app.dependency_overrides[get_current_local_user] = lambda: user
     client.app.dependency_overrides[get_current_user] = lambda: user
     try:
@@ -134,5 +137,6 @@ def test_enforce_central_auth_is_irreversible_and_persisted(client, db, platform
         assert unlink.status_code == 409
         assert unlink.json()["detail"]["code"] == "CENTRAL_AUTH_PERMANENTLY_ENFORCED"
     finally:
+        client.app.dependency_overrides.pop(get_db, None)
         client.app.dependency_overrides.pop(get_current_local_user, None)
         client.app.dependency_overrides.pop(get_current_user, None)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from runpy import run_path
 
 ROOT = Path(__file__).resolve().parents[1]
 failures: list[str] = []
@@ -77,6 +78,11 @@ production_check = ROOT / "scripts/verify-production-readiness.sh"
 require(production_check.exists(), "Production readiness verifier is missing")
 
 security_deps = (ROOT / "apps/backend/app/api/deps.py").read_text(encoding="utf-8")
+for call in ("finance_required_role(request.method, request.url.path)", "permits_finance(role, required)"):
+    require(call in security_deps, f"Host must enforce Security policy: {call}")
+
+policy_path = ROOT / "products/security/backend/src/ithute_security/permissions.py"
+policy_source = policy_path.read_text(encoding="utf-8")
 for marker in (
     'return "viewer"',
     'return "clerk"',
@@ -84,7 +90,24 @@ for marker in (
     'return "admin"',
     '"/api/v1/finance/sender"',
 ):
-    require(marker in security_deps, f"Finance role boundary is missing marker: {marker}")
+    require(marker in policy_source, f"Finance role boundary is missing marker: {marker}")
+
+# Run the standalone policy without installing or booting the application.
+policy = run_path(str(policy_path))
+roles = ("viewer", "clerk", "approver", "admin")
+for method, suffix, expected in (
+    ("GET", "general-ledger", "viewer"),
+    ("POST", "invoices", "clerk"),
+    ("POST", "control/refunds", "approver"),
+    ("PUT", "sender", "admin"),
+    ("DELETE", "invoices/example", "admin"),
+):
+    required = policy["finance_required_role"](method, "/api/v1/finance/" + suffix)
+    require(required == expected, f"Unexpected role for {method} {suffix}")
+    for index, role in enumerate(roles):
+        require(policy["permits_finance"](role, required) == (index >= roles.index(expected)),
+                f"Unexpected {role} permission for {method} {suffix}")
+    require(not policy["permits_finance"](None, required), "Missing role must deny access")
 
 if failures:
     raise SystemExit("Repository readiness verification failed:\n- " + "\n- ".join(failures))

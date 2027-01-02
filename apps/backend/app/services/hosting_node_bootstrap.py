@@ -18,7 +18,7 @@ def render_hosting_node_bootstrap(
     backup = backup_remote or ""
     managed = "true" if managed_private_network else "false"
     q = shlex.quote
-    return f"""#!/usr/bin/env bash
+    header = f"""#!/usr/bin/env bash
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -33,10 +33,12 @@ ORIGIN_BIND_IP={q(origin)}
 EDGE_ORIGIN_CIDRS={q(edge_origin_cidrs)}
 BACKUP_REMOTE={q(backup)}
 MANAGED_PRIVATE_NETWORK={q(managed)}
-RAW_BASE="https://raw.githubusercontent.com/ithute-stak/ithute/main"
+"""
+    # Leave shell, JSON and the embedded Python expressions literal.
+    return header + """RAW_BASE="https://raw.githubusercontent.com/ithute-stak/ithute/main"
 
-fail() {{ echo "ERROR: $*" >&2; exit 1; }}
-info() {{ echo "INFO: $*"; }}
+fail() { echo "ERROR: $*" >&2; exit 1; }
+info() { echo "INFO: $*"; }
 
 if ! command -v curl >/dev/null 2>&1; then
   command -v apt-get >/dev/null 2>&1 || fail "curl is required and automatic package installation is unavailable"
@@ -68,11 +70,11 @@ docker info >/dev/null || fail "Docker daemon is not reachable"
 install -d -m 0755 /opt/ithute-hosting-agent /opt/ithute-hosting-node /opt/ithute/server-agent /var/lib/ithute-hosting/database-backups /var/log/ithute
 install -d -m 0700 /etc/ithute-hosting-node /etc/ithute
 
-fetch() {{
+fetch() {
   local src="$1" dst="$2" mode="$3"
   curl -fsSL "$RAW_BASE/$src" -o "$dst"
   chmod "$mode" "$dst"
-}}
+}
 
 fetch infrastructure/hosting-agent/agent.py /opt/ithute-hosting-agent/agent.py 0755
 fetch infrastructure/hosting-agent/agent_v3.py /opt/ithute-hosting-agent/agent_v3.py 0755

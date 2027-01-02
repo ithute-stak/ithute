@@ -1,11 +1,11 @@
 import json
-import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_platform_owner
 from app.db.session import get_db
+from app.services.mail_operations_product import QUEUE_ID_RE, _queue_id
 from app.models import AuditLog, User
 from app.services.mail_ops import (
     MailOpsError,
@@ -19,21 +19,12 @@ from app.services.mail_ops import (
 )
 
 router = APIRouter(prefix="/mail/operations", tags=["mail-operations"])
-QUEUE_ID_RE = re.compile(r"^[A-F0-9]{5,32}$", re.IGNORECASE)
-
 
 def _call(fn, *args):
     try:
         return fn(*args)
     except MailOpsError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-def _queue_id(value: str) -> str:
-    clean = value.strip().rstrip("*!")
-    if not QUEUE_ID_RE.fullmatch(clean):
-        raise HTTPException(status_code=422, detail="Invalid Postfix queue ID")
-    return clean.upper()
 
 
 def _audit(db: Session, current: User, action: str, queue_id: str | None = None) -> None:

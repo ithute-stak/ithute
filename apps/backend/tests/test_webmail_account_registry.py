@@ -21,9 +21,9 @@ def accounts():
         token = secrets.token_urlsafe(48)
         key = _session_key(token)
         keys.extend([key, registry._owner_key(token)])
-        store.setex(key, 300, json.dumps({
+        store.set(key, json.dumps({
             "address": address, "password": encrypt_secret("test-only-password"),
-        }))
+        }), ex=300)
         return token
     yield store, browser, session
     if keys:
@@ -646,3 +646,50 @@ def test_live_counts_use_selected_mailbox_and_skip_contact_discovery(accounts, m
         assert scans == []
         assert client.get("/webmail/folder-counts").is_success
         assert scans
+
+
+def test_saved_templates_and_named_signatures_are_mailbox_scoped(accounts):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1 import webmail_compose_tools as tools
+
+    store, _, session = accounts
+    app = FastAPI()
+    app.include_router(tools.router)
+    first = session(f"{secrets.token_hex(8)}@example.test")
+    other = session(f"{secrets.token_hex(8)}@example.test")
+    paths = ["/webmail/compose-signatures", "/webmail/compose-templates"]
+    try:
+        with TestClient(app) as client:
+            for path in paths:
+                assert client.get(path).status_code == 401
+            client.cookies.set(tools.HOSTED_COOKIE, first)
+            for path in paths:
+                data = {"name": " Test   entry "}
+                is_signature = path.endswith("signatures")
+                if is_signature:
+                    data.update(is_default=True, html="<b>Example</b>")
+                else:
+                    data.update(subject="Saved", body_text="Draft")
+                result = client.post(path, json=data)
+                assert result.status_code == 201
+                assert result.json()["name"] == "Test entry"
+                url = path + "/" + result.json()["id"]
+                if is_signature:
+                    second = client.post(path, json={**data, "name": "Another"})
+                    items = client.get(path).json()["items"]
+                    assert [item["is_default"] for item in items] == [True, False]
+                    assert items[0]["id"] == second.json()["id"]
+                client.cookies.set(tools.HOSTED_COOKIE, other)
+                assert client.get(path).json() == {"items": []}
+                assert client.put(url, json=data).status_code == 404
+                assert client.delete(url).status_code == 404
+                client.cookies.set(tools.HOSTED_COOKIE, first)
+                updated = client.put(url, json={**data, "name": "Updated"})
+                assert updated.json()["name"] == "Updated"
+                assert client.delete(url).status_code == 204
+                assert client.delete(url).status_code == 404
+    finally:
+        for token in (first, other):
+            for collection in ("signatures", "templates"):
+                store.delete(tools._hash_key(tools._mailbox_key(token), collection))

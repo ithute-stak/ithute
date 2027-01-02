@@ -170,6 +170,7 @@ def test_central_auth_enforcement_blocks_password_login_across_devices(client, d
     monkeypatch.setattr(settings, "local_auth_enabled", True)
 
     user = db.get(User, platform_owner.id)
+    user.email_verified_at = datetime.now(timezone.utc)
     user.central_auth_enforced = True
     user.central_auth_enforced_at = datetime.now(timezone.utc)
     db.commit()

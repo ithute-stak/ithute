@@ -1,0 +1,1078 @@
+name: Product architecture
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  boundaries:
+    runs-on: ubuntu-latest
+    outputs:
+      products: ${{ steps.check.outputs.products }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - run: python -m pip install -r scripts/architecture/requirements.txt
+      - run: dart pub get --enforce-lockfile
+        working-directory: scripts/architecture
+      - id: check
+        run: scripts/architecture/check.sh "$GITHUB_OUTPUT"
+      - name: Show reviewed scores and pending evidence by product
+        run: |
+          python -I scripts/independence/check_readiness.py --gaps >> "$GITHUB_STEP_SUMMARY"
+          python -m scripts.independence.criterion_gaps --check
+          python -m unittest discover -s scripts/independence -p test_criterion_gaps.py
+          python -m unittest discover -s scripts/independence -p test_release_candidate.py
+      - name: Exercise complete offline dependency-closure verification
+        run: |
+          python -m unittest discover -s scripts/independence -p test_offline_closure.py
+          python -m unittest discover -s scripts/independence -p test_composite_native_sessions.py
+          python -m unittest discover -s scripts/independence -p test_operations_workload_delta.py
+          python -m unittest discover -s scripts/independence -p test_accounting_workload_oracle.py
+          python -m unittest discover -s scripts/independence -p test_candidate_rollback.py
+      - name: Verify product session isolation
+        run: |
+          python -m pip install "./shared/backend[test]"
+          python -m scripts.regression.product_sessions
+      - name: Rehearse tenant seeds in disposable product databases
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "psycopg[binary]==3.3.6"
+          python -m scripts.independence.test_organisation_seed
+
+  shared:
+    needs: boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /shared/
+            /products/catalog.toml
+            /scripts/independence/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - name: Test installed shared package and API contract
+        run: |
+          python -m pip install './shared/backend[test]'
+          python -I -m unittest discover -s shared/backend/tests
+      - name: Analyze and test Flutter components and API contract
+        working-directory: shared/frontend
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter test --no-pub --platform chrome test/login_keyboard_test.dart
+          flutter test --no-pub --platform chrome test/role_receipt_test.dart
+
+      - name: Measure sustained paired tenant sign-ins in disposable stores
+        timeout-minutes: 15
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "psycopg[binary]==3.3.6"
+          python -m scripts.independence.measure_tenant_sessions --backlog --sustained --reverse
+
+  standalone:
+    needs: boundaries
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: ${{ fromJSON(needs.boundaries.outputs.products) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            shared
+            products/${{ matrix.product }}
+            products/business_documents/engine
+            scripts/independence
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - name: Install and test standalone API
+        working-directory: products/${{ matrix.product }}/backend
+        run: |
+          if grep -q 'ithute-document-engine==' pyproject.toml; then
+            python -m pip install ../../business_documents/engine
+          fi
+          if grep -q 'ithute-shared==0.1.0' pyproject.toml; then
+            python -m pip install ../../../shared/backend .
+          else
+            python -m pip install .
+          fi
+          # The installed-candidate probe uses FastAPI TestClient for every
+          # product. Billing, Security and Office do not need an HTTP client
+          # at runtime, but must have the same reviewed test-only transport.
+          # Keep the existing version used by Accounting and the other APIs.
+          python -m pip install httpx==0.28.1
+          if [ "${{ matrix.product }}" = identity ]; then python -m pip install "../../../shared/backend[security,test]"; fi
+          python -I -m unittest discover -s tests
+      - name: Check Accounting migrations and company isolation
+        if: matrix.product == 'accounting'
+        working-directory: products/accounting/backend
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          tests/postgres.sh
+      - name: Analyze, test and build standalone Flutter web
+        working-directory: products/${{ matrix.product }}/frontend
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter build web --no-pub --release --no-web-resources-cdn
+      - name: Verify offline installation of unpublished product candidate
+        timeout-minutes: 10
+        run: |
+          python -m pip install "setuptools>=68" wheel
+          python scripts/independence/verify_release_candidate.py "${{ matrix.product }}"
+      - name: Test standalone operator workflows in Chrome
+        if: matrix.product != 'imail' && matrix.product != 'accounting' && matrix.product != 'office'
+        working-directory: products/${{ matrix.product }}/frontend
+        run: flutter test --no-pub --platform chrome
+      - name: Test iMail authentication, inbox, notifications, settings and business documents in Chrome
+        if: matrix.product == 'imail'
+        working-directory: products/imail/frontend
+        run: flutter test --no-pub --platform chrome test/application_web_test.dart test/inbox_web_test.dart test/auth_web_test.dart test/business_web_test.dart test/notifications_web_test.dart test/settings_web_test.dart
+      - name: Test Accounting company selection in Chrome
+        if: matrix.product == 'accounting'
+        working-directory: products/accounting/frontend
+        run: flutter test --no-pub --platform chrome test/app_test.dart
+      - name: Test Accounting manual journal review and recovery in Chrome
+        if: matrix.product == 'accounting'
+        working-directory: products/accounting/frontend
+        run: flutter test --no-pub --platform chrome test/manual_journal_test.dart
+      - name: Test standalone Office editors in Chrome
+        if: matrix.product == 'office'
+        working-directory: products/office/frontend
+        run: flutter test --no-pub --platform chrome test/editor_web_test.dart
+      - name: Verify private Office exact stored versions with local sign-in and restored encrypted content
+        if: matrix.product == 'office'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" "cryptography==50.0.2" playwright
+          python -m playwright install --with-deps chromium
+          python -m scripts.independence.office_private_browser
+      - name: Verify disabled Operations inventory registration and exact restored receipts
+        if: matrix.product == 'operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_operations_inventory_delta
+          python -m scripts.independence.operations_inventory_browser
+      - name: Verify complete encrypted Business Documents recovery and exact first-save rollback
+        if: matrix.product == 'business_documents'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
+          python -m unittest scripts.independence.test_documents_composite_delta scripts.independence.test_composite_login_delta scripts.independence.test_workload_archive
+          python -m unittest scripts.independence.test_documents_native_schema_contract
+          python -m scripts.independence.documents_composite_restore
+      - name: Verify complete optional authority registry and retired session recovery
+        if: matrix.product == 'identity' || matrix.product == 'security'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[sso,security,test]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
+          python -m unittest scripts.independence.test_authority_inventory_delta scripts.independence.test_workload_archive scripts.independence.test_authority_native_schema_contract
+          python -m scripts.independence.authority_composite_restore ${{ matrix.product }}
+      - name: Verify complete Operations store and independently restored local login
+        if: matrix.product == 'operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_operations_composite_delta scripts.independence.test_composite_login_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.operations_composite_restore
+      - name: Verify Office optional simulated SSO callback in compiled Chromium
+        if: matrix.product == 'office'
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[sso,security]"
+          python -m scripts.independence.office_sso_browser
+      - name: Verify complete Office product-owned directory and encrypted restore with isolated local login
+        if: matrix.product == 'office'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
+          python -m unittest scripts.independence.test_office_native_schema_contract
+          python -m scripts.independence.office_composite_restore
+      - name: Verify reviewed Hosting project status with restricted restored tables
+        if: matrix.product == 'hosting'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_hosting_project_status_delta
+          python -m scripts.independence.hosting_project_status_browser
+      - name: Verify local certificate renewal review and restored exact receipts
+        if: matrix.product == 'domains'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_domain_certificate_delta
+          python -m scripts.independence.domains_certificate_browser
+      - name: Verify reviewed IPv4 draft replacement and historical receipt
+        if: matrix.product == 'domains'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_domain_address_replacement_contract
+          python -m scripts.independence.domain_address_replacement_browser
+      - name: Measure complete reviewed Hosting and Domains control-plane workloads
+        if: matrix.product == 'hosting' || matrix.product == 'domains'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "cryptography==50.0.2"
+          python -m unittest scripts.independence.test_reviewed_control_plane_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
+          python -m scripts.independence.control_plane_restore_workload "${{ matrix.product }}"
+      - name: Measure restored Mail Operations review and decision workloads with isolated queue fixtures
+        if: matrix.product == 'mail_operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_mail_queue_workload_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.mail_queue_restore_workload
+      - name: Rehearse versioned native scoped indexes and exact migration histories
+        if: matrix.product == 'developer' || matrix.product == 'customer_operations' || matrix.product == 'hardware' || matrix.product == 'operations' || matrix.product == 'hosting' || matrix.product == 'domains' || matrix.product == 'mail_operations' || matrix.product == 'billing'
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6"
+          python -m unittest scripts.independence.test_native_schema_contract
+          if [ "${{ matrix.product }}" = billing ]; then python -m unittest scripts.independence.test_billing_native_schema_contract; fi
+          python -m scripts.independence.native_schema_rehearsal "${{ matrix.product }}"
+      - name: Measure restored Customer Operations and Developer reviewed workloads
+        if: matrix.product == 'customer_operations' || matrix.product == 'developer'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_reviewed_business_delta scripts.independence.test_customer_claim_delta scripts.independence.test_developer_stage_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
+          python -m scripts.independence.reviewed_business_restore_workload "${{ matrix.product }}"
+      - name: Verify developer applicant reviewed requests and exact restored creation receipts
+        if: matrix.product == 'developer'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_developer_request_contract
+          python -m scripts.independence.developer_request_restore
+          python -m scripts.independence.developer_request_restore --browser
+      - name: Verify Developer reviewed disabled webhook metadata and restored read-only receipt
+        if: matrix.product == 'developer'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_developer_webhook_contract
+          python -m scripts.independence.developer_webhook_restore
+          python -m scripts.independence.developer_webhook_restore --browser
+      - name: Verify customer-facing reviewed support requests and exact restored receipts
+        if: matrix.product == 'customer_operations'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest scripts.independence.test_ticket_request_identity
+          python -m scripts.independence.customer_request_restore
+          python -m scripts.independence.customer_request_restore --browser
+      - name: Verify requester and assigned staff conversation lifecycle on restored PostgreSQL and compiled Chromium
+        if: matrix.product == 'customer_operations'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_ticket_conversation_identity
+          python -m scripts.independence.customer_conversation_restore
+          python -m scripts.independence.customer_conversation_restore --browser
+      - name: Verify applicant onboarding, independent trial decision and reviewed profile updates
+        if: matrix.product == 'customer_operations'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_application_identity scripts.independence.test_profile_review_identity
+          python -m scripts.independence.customer_onboarding_restore
+          python -m scripts.independence.customer_onboarding_restore --browser
+      - name: Measure restored Billing and Hardware reviewed local workloads
+        if: matrix.product == 'billing' || matrix.product == 'hardware'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_billing_catalog_delta scripts.independence.test_hardware_registration_delta scripts.independence.test_hardware_reviewed_workload_delta scripts.independence.test_workload_archive scripts.independence.test_composite_login_delta
+          python -m scripts.independence.billing_hardware_restore_workload "${{ matrix.product }}"
+      - name: Verify local Billing evaluation trial enrollment and cancellation with restored receipts
+        if: matrix.product == 'billing'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m scripts.independence.billing_trial_enrollment
+          python -m scripts.independence.billing_trial_enrollment --browser
+      - name: Reconcile composite mailbox desired state and fresh restricted login after restore
+        if: matrix.product == 'mail_operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security]"
+          python -m unittest scripts.independence.test_mailbox_state_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.mailbox_state_restore
+      - name: Verify restored Mail Operations reviewed mailbox state and exact historical receipt in Chromium
+        if: matrix.product == 'mail_operations'
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python -m scripts.independence.mailbox_state_restore --review-browser
+      - name: Measure restored independent Identity registration and recovery workloads
+        if: matrix.product == 'identity'
+        timeout-minutes: 15
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6"
+          python -m unittest scripts.independence.test_identity_batch_delta scripts.independence.test_identity_lifecycle_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.identity_restore_workload
+      - name: Verify reviewed local Identity withdrawal, restored rollback and exact Chromium receipt
+        if: matrix.product == 'identity'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test,sso]" "psycopg[binary]==3.3.6" playwright
+          python -m playwright install --with-deps chromium
+          python -m scripts.independence.identity_withdrawal
+          python -m scripts.independence.identity_withdrawal --browser
+      - name: Measure restored Security role review and exact historical receipt workloads
+        if: matrix.product == 'security'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "./shared/backend[security,test]" "psycopg[binary]==3.3.6"
+          python -m unittest scripts.independence.test_security_batch_delta scripts.independence.test_security_decision_delta scripts.independence.test_workload_archive
+          python -m scripts.independence.security_restore_workload
+      - name: Read the exact previously verified revision into a disposable second checkout
+        uses: actions/checkout@v4
+        with:
+          ref: d5c7b5fefecc383e3ea16bb944a66670859d5f0d
+          path: rollback-baseline
+          persist-credentials: false
+          sparse-checkout: |
+            shared
+            products/${{ matrix.product }}
+            products/business_documents/engine
+      - name: Build separately compiled prior rollback candidate without provider access
+        timeout-minutes: 8
+        working-directory: rollback-baseline/products/${{ matrix.product }}/frontend
+        run: |
+          flutter pub get --offline
+          flutter build web --no-pub --release --no-web-resources-cdn
+      - name: Prepare native iMail wheel-only cookie and restricted recovery fixture dependencies
+        if: matrix.product == 'imail'
+        timeout-minutes: 4
+        run: |
+          python -m pip install "./products/imail/backend[postgres]"
+          # The real operator uses a private subprocess, not a runner service.
+          if ! command -v redis-server >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends redis-server
+          fi
+          python -m unittest scripts.independence.test_fixture_runtime
+      - name: Prepare optional shared authority only for native Accounting and Office installed acceptance
+        if: matrix.product == 'accounting' || matrix.product == 'office'
+        timeout-minutes: 4
+        run: |
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
+      - name: Verify complete unpublished wheel closure in a fresh offline runtime
+        timeout-minutes: 15
+        run: |
+          python scripts/independence/verify_offline_closure.py "${{ matrix.product }}" --rollback-source "$GITHUB_WORKSPACE/rollback-baseline"
+
+  imail-desktop:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: products/imail/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: products/imail/desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm test
+      - run: npm run build
+
+  imail-persistence:
+    needs: boundaries
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 127.0.0.1:6379:6379
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: imail_tmp
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d imail_tmp"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            products/imail/backend
+            products/business_documents
+            products/office/backend
+            products/accounting/backend
+            shared/backend
+            products/billing/backend
+            products/hosting/backend
+            products/domains/backend
+            products/mail_operations/backend
+            products/operations/backend
+            products/customer_operations/backend
+            products/developer/backend
+            products/hardware/backend
+            products/identity/backend
+            products/security/backend
+            apps/imail_backend
+            scripts/regression
+            scripts/independence
+            engines/java-worker
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ./products/business_documents/engine './products/imail/backend[postgres]'
+      - name: Verify local sign-in and optional Identity SSO for all products
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 login_tmp
+          createdb -h 127.0.0.1 guard_login_tmp
+          createdb -h 127.0.0.1 security_tmp
+          python -m pip install './shared/backend[sso,security]'
+          python -I scripts/regression/product_login.py --security
+          python -I scripts/regression/product_security.py
+      - name: Check standalone Billing concurrency and tenant access
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 billing_tmp
+          python -m pip install "./shared/backend[test]" ./products/billing/backend
+          python -I scripts/regression/billing.py
+      - name: Check isolated Hosting quota races and tenant references
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 hosting_tmp
+          python -m pip install ./products/hosting/backend
+          python -I scripts/regression/hosting.py
+      - name: Check isolated Domains ownership and quota races
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 domains_tmp
+          python -m pip install ./products/domains/backend
+          python -I scripts/regression/domains.py
+      - name: Check isolated Mail Operations quota and routing
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 mail_operations_tmp
+          python -m pip install ./products/mail_operations/backend
+          python -I scripts/regression/mail_operations.py
+      - name: Check isolated Operations monitoring and incident concurrency
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 operations_tmp
+          python -m pip install ./products/operations/backend
+          python -I scripts/regression/operations.py
+      - name: Verify reviewed Operations thresholds after restore and compare under bounded load
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_operations_session
+          python -m scripts.independence.measure_operations_thresholds
+          python -m scripts.independence.measure_operations_thresholds --security
+
+      - name: Reconcile mixed Operations threshold edits and reader workloads
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_reviewed_workload
+          python -m scripts.independence.measure_operations_thresholds --reviewed-only
+          python -m scripts.independence.measure_operations_thresholds --reviewed-only --reverse
+          python -m scripts.independence.measure_operations_thresholds --reviewed-only --security
+          python -m scripts.independence.measure_operations_thresholds --reviewed-only --security --reverse
+
+      - name: Check isolated Customer Operations profiles and concurrent approval
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 customer_operations_tmp
+          python -m pip install ./products/customer_operations/backend
+          python -I scripts/regression/customer_operations.py
+      - name: Check isolated Developer approval, quota and revocation races
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 developer_tmp
+          python -m pip install ./products/developer/backend
+          python -I scripts/regression/developer.py
+      - name: Verify disabled Developer inventories in disposable databases
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_developer_client_seed
+      - name: Check isolated Hardware inventory and concurrent telemetry
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 hardware_tmp
+          python -m pip install ./products/hardware/backend
+          python -I scripts/regression/hardware.py
+      - name: Check standalone document ownership and concurrent numbering
+        env:
+          PGUSER: postgres
+          PGPORT: "5432"
+          PGPASSWORD: disposable
+        run: |
+          createdb -h 127.0.0.1 documents_tmp
+          python -m pip install ./products/business_documents/backend
+          python -I scripts/regression/business_documents.py
+      - name: Verify encrypted delivery receipts during concurrent saves and lost replies
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.measure_delivery_receipt --reviewed
+          python -m scripts.independence.measure_delivery_receipt --reviewed-only --reverse
+          python -m scripts.independence.measure_delivery_receipt --reviewed --security
+          python -m scripts.independence.measure_delivery_receipt --reviewed-only --security --reverse
+      - name: Check isolated migrations, snapshot integrity and mailbox scope
+        env:
+          PGPASSWORD: disposable
+          IMAIL_TEST_SOURCE_URL: postgresql://postgres@127.0.0.1:5432/platform_tmp
+          IMAIL_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/imail_tmp
+        run: |
+          createdb -h 127.0.0.1 -U postgres platform_tmp
+          python -I -m unittest discover -s products/imail/backend/tests -p test_persistence.py
+
+      - name: Restore and reconcile approved iMail queue batches under restricted roles
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.imail_batch_restore
+
+      - name: Check independent authentication and account isolation
+        env:
+          PGPASSWORD: disposable
+          IMAIL_TEST_IDENTITY_URL: postgresql://postgres@127.0.0.1:5432/identity_tmp
+          IMAIL_TEST_REDIS_URL: redis://127.0.0.1:6379/8
+        run: |
+          createdb -h 127.0.0.1 -U postgres identity_tmp
+          python -I -m unittest discover -s products/imail/backend/tests -p test_identity.py
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify Business and Office with independent databases
+        env:
+          PGPASSWORD: disposable
+          IMAIL_TEST_BUSINESS_URL: postgresql://postgres@127.0.0.1:5432/business_tmp
+          IMAIL_TEST_OFFICE_URL: postgresql://postgres@127.0.0.1:5432/office_tmp
+          IMAIL_TEST_REDIS_URL: redis://127.0.0.1:6379/9
+          IMAIL_TEST_TOTALS_URL: http://127.0.0.1:8080
+        run: |
+          createdb -h 127.0.0.1 -U postgres business_tmp
+          createdb -h 127.0.0.1 -U postgres office_tmp
+          python -m pip install ./products/office/backend ./products/accounting/backend
+          mkdir -p "$RUNNER_TEMP/classes"
+          find engines/java-worker/src -name '*.java' -print0 | xargs -0 javac --release 21 --add-modules jdk.httpserver -d "$RUNNER_TEMP/classes"
+          java --add-modules jdk.httpserver -cp "$RUNNER_TEMP/classes" com.ithute.engine.Main &
+          worker=$!
+          trap 'kill "$worker"' EXIT
+          curl --retry 5 --retry-connrefused -fsS "$IMAIL_TEST_TOTALS_URL/healthz"
+          python -m scripts.regression.imail_business
+          python -m scripts.regression.accounting_imail
+
+      - name: Rehearse offline chart, owner, document and queue recovery
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/identity/backend
+          python -m scripts.independence.test_accounting_chart_seed
+          python -m scripts.independence.test_accounting_visibility
+          python -m scripts.independence.test_accounting_access
+          python -m scripts.independence.test_office_seed
+          python -m scripts.independence.test_office_hosted_seed
+          python -m scripts.independence.test_maildir_group_seed
+          python -m scripts.independence.test_delivery_seed
+          python -m scripts.independence.test_delivery_owner_seed
+          python -m scripts.independence.test_queue_recovery
+          python -m scripts.independence.test_queue_session
+          python -m scripts.independence.test_domain_order_seed
+          python -m scripts.independence.test_domain_review
+          python -m scripts.independence.test_domain_addresses
+          python -m scripts.independence.test_hosting_project_seed
+          python -m scripts.independence.test_hosting_cancellation
+          python -m scripts.independence.test_hardware_session
+          python -m scripts.independence.test_mail_receipts
+          python -m scripts.independence.rehearse --native identity security
+
+      - name: Verify local Billing drafts, trial expiry and recovery with synthetic meters
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_trial_session
+          python -m scripts.independence.test_plan_draft
+          python -m scripts.independence.test_canceled_subscription_seed
+          python -m scripts.independence.test_usage_history_seed
+
+      - name: Rehearse offline customer profile, application decisions and support history
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_customer_profile_seed
+          python -m scripts.independence.test_application_seed
+          python -m scripts.independence.test_rejected_application_seed
+          python -m scripts.independence.test_approved_application_seed
+          python -m scripts.independence.test_support_thread_seed
+
+      - name: Check document corrections and customer decisions after restore
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.rehearse --native business_documents customer_operations
+
+      - name: Verify full encrypted Office content and revision reads after restore
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.office_restore_workload
+
+      - name: Reconcile mixed encrypted Office edits and reader workloads after restore
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_office_revision_delta
+          python -m scripts.independence.office_restore_workload --mixed
+
+      - name: Compare reviewed role definitions and restored decisions in all product stores
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/security/backend
+          python -m scripts.independence.test_role_recovery --catalog
+
+      - name: Compare Identity links and withdrawal history across restored product stores
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_identity_recovery
+
+      - name: Verify restricted restored Identity account lifecycle and exact rollback reconciliation
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_identity_lifecycle_delta
+          python -m scripts.independence.identity_lifecycle_restore
+
+      - name: Rehearse reviewed inactive owner mappings for all products
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_member_seed
+
+      - name: Rehearse disabled Operations and retired Hardware inventory offline
+        timeout-minutes: 5
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_asset_seed
+          python -m scripts.independence.rehearse --native hardware
+
+      - name: Check session expiry during tenant contention in isolated PostgreSQL
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.test_session_cleanup
+
+      - name: Measure concurrent sign-in with an expired session backlog across all products
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.measure_tenant_sessions --backlog
+
+      - name: Check signed-in business reads during paired logins and audited logout
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.measure_mixed_sessions --security --reverse
+
+      - name: Measure representative reviewed changes during paired logins and reads
+        timeout-minutes: 10
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.measure_reviewed_changes
+          python -m scripts.independence.measure_reviewed_changes --security --reverse
+
+      - name: Verify isolated backend wheels and disposable HTTP sign-ins
+        timeout-minutes: 8
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install "setuptools>=68" wheel
+          python -I scripts/independence/verify_backend_wheels.py
+          python -m scripts.independence.measure_tenant_sessions --loopback --backlog --reverse
+
+  backend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare disposable test services
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y redis-server postgresql libcairo2 libgdk-pixbuf-2.0-0
+          python -m pip install -r apps/backend/requirements.txt pypdf==6.21.4
+          docker build -t imail-test-dovecot - <<'EOF'
+          FROM debian:bookworm-slim
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dovecot-imapd && touch /tmp/empty.conf
+          ENV USER=mailtest HOME=/mail
+          ENTRYPOINT ["/usr/lib/dovecot/imap", "-c", "/tmp/empty.conf", "-o", "mail_location=maildir:/mail/Maildir"]
+          EOF
+      - name: Run complete host and finance regressions against temporary databases
+        env:
+          IMAIL_DOVECOT_TEST: "1"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          bash scripts/regression/backend.sh
+      - name: Exercise standalone iMail with temporary Redis and Dovecot
+        env:
+          IMAIL_TEST_REDIS_URL: redis://127.0.0.1:16379/3
+        run: |
+          export PYTHONPATH="$PWD/products/business_documents/engine/src:$PWD/products/imail/backend/src"
+          export DOVECOT_IMAP_BIN="$RUNNER_TEMP/imap-test"
+          # The test supplies its temporary mailbox directory as HOME. The
+          # isolated image already sets the matching maildir and IMAP options.
+          cat > "$DOVECOT_IMAP_BIN" <<'EOF'
+          #!/bin/sh
+          set -eu
+          exec docker run --rm --network=none -i --user "$(id -u):$(id -g)" -v "$HOME:/mail" imail-test-dovecot
+          EOF
+          chmod 700 "$DOVECOT_IMAP_BIN"
+          redis-server --bind 127.0.0.1 --port 16379 --save '' --appendonly no --dir "$RUNNER_TEMP" &
+          cache=$!
+          trap 'kill "$cache"' EXIT
+          python -m unittest discover -s products/imail/backend/tests -p test_standalone.py -v
+
+  frontend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+      - name: Run desktop, Next.js, Office and Flutter regressions
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          bash scripts/regression/frontend.sh
+
+      - name: Verify Accounting browser redirects with a disposable HTTPS issuer
+        timeout-minutes: 8
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install './shared/backend[sso,security]' ./products/accounting/backend
+          (
+            cd products/accounting/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.accounting_browser
+
+      - name: Verify Accounting manual journals on restored disposable PostgreSQL and compiled Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.accounting_manual_browser
+
+      - name: Verify signed-in Hardware maintenance in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/hardware/backend
+          (
+            cd products/hardware/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.hardware_browser
+
+      - name: Verify Hardware reviewed registration and restored receipt in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_hardware_registration_delta
+          python -m scripts.independence.hardware_registration_browser
+
+      - name: Verify Billing draft recovery in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/billing/backend
+          (
+            cd products/billing/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.billing_browser
+
+      - name: Verify Billing tenant catalog proposals, independent decisions and restored receipts
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_billing_catalog_delta
+          python -m scripts.independence.billing_catalog_acceptance --http-only
+          python -m scripts.independence.billing_catalog_acceptance
+
+      - name: Verify Customer Operations conflicting approvals in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/customer_operations/backend
+          (
+            cd products/customer_operations/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.customer_browser
+
+      - name: Verify Customer Operations exact ticket-claim recovery on restored disposable PostgreSQL and isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_customer_claim_delta
+          python -m scripts.independence.customer_claim_browser --http-only
+          python -m scripts.independence.customer_claim_browser
+
+      - name: Verify Hosting cancellation recovery in isolated narrow Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/hosting/backend
+          (
+            cd products/hosting/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.hosting_browser
+
+      - name: Verify Hosting creation and exact lost-reply reservation receipt in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.hosting_reservation_browser
+
+      - name: Verify Domains reviewed order and exact receipt in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest discover -s scripts/independence -p test_domain_order_delta.py
+          python -m pip install ./products/domains/backend
+          (
+            cd products/domains/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.domains_order_browser
+
+      - name: Verify Mail Operations pending review in isolated narrow Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/mail_operations/backend
+          (
+            cd products/mail_operations/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.mail_queue_browser
+
+      - name: Verify Mail Operations separate decision and fresh-session recovered receipts in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest discover -s scripts/independence -p test_mail_queue_review_delta.py
+          python -m scripts.independence.mail_queue_recovery_browser
+
+      - name: Verify Developer disabled staging and exact fresh-session recovery in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/developer/backend
+          (
+            cd products/developer/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m unittest discover -s scripts/independence -p test_developer_stage_delta.py
+          python -m scripts.independence.developer_stage_browser
+
+      - name: Verify delivery note receipt after an unavailable reply in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/business_documents/engine ./products/business_documents/backend
+          (
+            cd products/business_documents/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.delivery_browser
+
+      - name: Verify priced quotation review and recovered receipt in isolated Chromium
+        timeout-minutes: 6
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m scripts.independence.quotation_browser
+
+      - name: Verify Identity selective sign-out, invitation and recovery in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/identity/backend
+          (
+            cd products/identity/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.identity_session_browser
+          python -m scripts.independence.identity_session_browser --lost-redemption-reply
+
+
+      - name: Verify Security independent decisions and historical receipts in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/security/backend
+          python -m unittest scripts.independence.test_security_decision_delta
+          (
+            cd products/security/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.security_decision_browser --http-only
+          python -m scripts.independence.security_decision_browser
+
+      - name: Verify Operations threshold comparison after an unavailable reply in isolated Chromium
+        timeout-minutes: 6
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m pip install ./products/operations/backend
+          (
+            cd products/operations/frontend
+            flutter pub get
+            flutter build web --release --no-pub --no-web-resources-cdn
+          )
+          python -m scripts.independence.operations_browser

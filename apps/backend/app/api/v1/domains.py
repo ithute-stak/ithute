@@ -41,6 +41,8 @@ from app.schemas.domains import (
     DomainVerifyRequest,
     DomainVerifyResponse,
 )
+from app.models import domains as domain_models
+from app.services.domains_product import create_claim
 from app.services.billing import require_entitlement
 from app.services.domain_discovery import inspect_nameservers, platform_nameservers_ready
 from app.services.domains import (
@@ -201,52 +203,11 @@ def _verification_method_for_new_domain(ascii_name: str, dns_mode: DomainDnsMode
 @router.post("", response_model=DomainCreateResponse, status_code=status.HTTP_201_CREATED)
 def create_domain(tenant_id: UUID, payload: DomainCreate, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     require_tenant_permission(tenant_id, "dns.manage", db, current)
-    try:
-        require_entitlement(db, tenant_id, "domain")
-    except ValueError as exc:
-        raise HTTPException(status_code=402, detail=f"Billing entitlement denied: {exc}") from exc
-    try:
-        ascii_name, unicode_name = normalize_domain(payload.name)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    existing = db.scalar(select(Domain).where(Domain.ascii_name == ascii_name))
-    if existing:
-        if existing.tenant_id == tenant_id:
-            raise HTTPException(status_code=409, detail="Domain already exists in this organization")
-        raise HTTPException(status_code=409, detail="Domain is already claimed by another organization")
-
-    # Recompute the ownership policy on the server at creation time. Browser
-    # inspection is advisory only. Existing external authoritative DNS uses TXT
-    # before cutover; new/undelegated managed DNS uses Ithute NS delegation.
-    verification_method = _verification_method_for_new_domain(ascii_name, payload.dns_mode)
-
-    token = new_verification_token()
-    domain = Domain(
-        tenant_id=tenant_id,
-        ascii_name=ascii_name,
-        unicode_name=unicode_name,
-        dns_mode=payload.dns_mode,
-        mail_enabled=payload.mail_enabled,
-        notes=payload.notes,
-        verification_method=verification_method.value,
-        verification_token_hash=token_hash(token),
-        verification_token_hint=token[-8:] if verification_method == DomainVerificationMethod.txt else "not-needed",
-        verification_record_name=record_name(ascii_name),
-        created_by_user_id=current.id,
+    domain, disclosed_value = create_claim(
+        db, tenant_id, current, payload, models=domain_models, require_entitlement=require_entitlement,
+        choose_method=_verification_method_for_new_domain, add_domain_event=add_domain_event, audit=_audit,
     )
-    db.add(domain)
-    db.flush()
-    add_domain_event(db, domain, current.id, "domain.created", {"ascii_name": ascii_name, "verification_method": verification_method.value})
-    _audit(db, tenant_id, current, "domain.create", domain, {"ascii_name": ascii_name, "verification_method": verification_method.value})
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Domain already exists") from exc
-    db.refresh(domain)
     data = DomainRead.model_validate(domain).model_dump()
-    disclosed_value = verification_value(token) if verification_method == DomainVerificationMethod.txt else None
     return DomainCreateResponse(**data, verification_value=disclosed_value)
 
 

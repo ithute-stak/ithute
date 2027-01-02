@@ -10,6 +10,7 @@ from app.models import Domain, MailNode, MailNodeOperation, MailNodeSnapshot, Ma
 from app.models.domains import DomainStatus
 from app.services.mail_ops import MailOpsError, queue_summary, tls_status
 from app.services.operations_status import OperationsStatusError, operations_status
+from app.services.mail_operations_product import node_ready, overall_status
 
 
 def _now() -> datetime:
@@ -24,15 +25,7 @@ def _fresh(node: MailNode) -> bool:
 
 
 def _node_ready(node: MailNode) -> bool:
-    return bool(
-        node.status == "active"
-        and _fresh(node)
-        and node.smtp_ready
-        and node.imap_ready
-        and node.tls_ready
-        and node.backup_ready
-    )
-
+    return node_ready(node, _fresh)
 
 def _safe_runtime() -> dict:
     try:
@@ -114,13 +107,7 @@ def mail_operations_noc(db: Session) -> dict:
     queue = _safe_queue()
     tls = _safe_tls()
 
-    overall = "healthy"
-    if active_nodes and len(ready_nodes) != len(active_nodes):
-        overall = "attention"
-    if runtime.get("status") == "degraded" or failed_ops:
-        overall = "attention"
-    if active_nodes and not ready_nodes:
-        overall = "critical"
+    overall = overall_status(active_nodes, ready_nodes, runtime, failed_ops)
 
     return {
         "overall_status": overall,

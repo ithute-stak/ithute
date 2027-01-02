@@ -1,0 +1,16 @@
+**
+!apps/imail_mobile/
+!apps/imail_mobile/**
+!products/office/frontend/
+!products/office/frontend/**
+!shared/frontend/
+!shared/frontend/**
+!products/imail/frontend/
+!products/imail/frontend/**
+**/build/
+**/.dart_tool/
+**/.flutter-plugins*
+**/node_modules/
+**/.env*
+**/*.tar.gz
+!products/imail/desktop/fast-start.js

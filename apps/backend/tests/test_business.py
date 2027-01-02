@@ -18,7 +18,7 @@ def test_public_pricing_is_available_without_auth(client):
     assert response.status_code == 200
     payload = response.json()
     assert payload["currency"] == "LSL"
-    assert {item["code"] for item in payload["items"]} >= {"starter", "business", "enterprise"}
+    assert {item["code"] for item in payload["items"]} >= {"ithute-start", "ithute-business", "ithute-enterprise"}
 
 
 def test_public_signup_waits_for_owner_approval_before_trial(client, db, platform_owner):
@@ -99,6 +99,13 @@ def test_tenant_support_ticket_and_profile(client, db, tenant_admin):
     )
     assert profile.status_code == 200, profile.text
     assert profile.json()["city"] == "Maseru"
+    partial = client.patch(
+        f"/api/v1/tenants/{tenant.id}/customer-profile", json={"city": "Leribe"}
+    )
+    assert partial.status_code == 200
+    assert partial.json()["city"] == "Leribe"
+    assert partial.json()["phone"] == "+266 5000 0000"
+    assert partial.json()["billing_email"] == user.email
     ticket = client.post(
         f"/api/v1/tenants/{tenant.id}/support/tickets",
         json={

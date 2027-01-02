@@ -52,6 +52,20 @@ RUN mkdir -p /opt/ithute-engines
 COPY --from=rust-engine-build /src/target/release/libithute_rust_core.so /opt/ithute-engines/libithute_rust_core.so
 COPY --from=cpp-engine-build /libithute_cpp_native.so /opt/ithute-engines/libithute_cpp_native.so
 COPY --from=cpp-engine-build /libithute_cpp_cluster.so /opt/ithute-engines/libithute_cpp_cluster.so
+COPY products/business_documents/engine/src/ithute_document_engine/ ./ithute_document_engine/
+COPY products/imail/backend/src/ithute_imail/ ./ithute_imail/
+COPY shared/backend/src/ithute_shared/ ./ithute_shared/
+COPY products/hardware/backend/src/ithute_hardware/ ./ithute_hardware/
+COPY products/developer/backend/src/ithute_developer/ ./ithute_developer/
+COPY products/customer_operations/backend/src/ithute_customer_operations/ ./ithute_customer_operations/
+COPY products/operations/backend/src/ithute_operations/ ./ithute_operations/
+COPY products/mail_operations/backend/src/ithute_mail_operations/ ./ithute_mail_operations/
+COPY products/domains/backend/src/ithute_domains/ ./ithute_domains/
+COPY products/hosting/backend/src/ithute_hosting/ ./ithute_hosting/
+COPY products/billing/backend/src/ithute_billing/ ./ithute_billing/
+COPY products/security/backend/src/ithute_security/ ./ithute_security/
+COPY products/identity/backend/src/ithute_identity/ ./ithute_identity/
+COPY products/office/backend/src/ithute_office/ ./ithute_office/
 COPY apps/backend/ .
 
 EXPOSE 8000

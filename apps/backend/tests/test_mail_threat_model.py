@@ -72,7 +72,8 @@ def _row(index: int, label: str, mailbox: str):
 def _dataset():
     rows = []
     labels = ("legitimate", "phishing", "bec")
-    for index in range(90):
+    # Six mailbox groups of 21 rows keep a whole held-out group above 20.
+    for index in range(126):
         rows.append(_row(index, labels[index % 3], f"mailbox-{(index // 3) % 6}"))
     return rows
 

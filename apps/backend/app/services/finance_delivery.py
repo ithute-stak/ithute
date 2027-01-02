@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.models import FinanceDeliveryEvent, FinanceInvoice
+from app.services import finance_posting as autopost
 from app.services.finance_audit import log_finance_action
 from app.services.finance_governance import ensure_invoice_approved_for_send
 from app.services.finance_invoice_multi import render_invoice_pdf
@@ -10,8 +11,10 @@ from app.services.finance_invoices import build_email_html
 from app.services.finance_mail import send_finance_message
 
 
-def send_invoice(db: Session, invoice: FinanceInvoice) -> None:
+def send_invoice(db: Session, invoice: FinanceInvoice, *, actor=None) -> None:
     ensure_invoice_approved_for_send(db, invoice)
+    # Validate and stage before SMTP. All callers roll back on delivery failure.
+    autopost.apply_event(db, "invoice", invoice, actor or invoice.created_by_user_id)
     pdf = render_invoice_pdf(invoice)
     try:
         result = send_finance_message(

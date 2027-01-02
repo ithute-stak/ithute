@@ -1,0 +1,30 @@
+name: ithute_hosting
+publish_to: none
+version: 0.1.0-dev.0
+environment:
+  sdk: ^3.8.0
+dependencies:
+  ithute_shared:
+    path: ../../../shared/frontend
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+
+# The standalone compiled app must render its review and receipt offline.
+# These are the same licensed faces already used by Business Documents.
+flutter:
+  assets:
+    - fonts/Roboto_LICENSE.txt
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: fonts/Roboto-Regular.ttf
+        - asset: fonts/Roboto-Medium.ttf
+          weight: 500
+        - asset: fonts/Roboto-Bold.ttf
+          weight: 700
+        - asset: fonts/Roboto-Italic.ttf
+          style: italic

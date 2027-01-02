@@ -70,7 +70,7 @@ def test_mfa_setup_enable_and_login_challenge(client, platform_owner):
     fresh_client = type(client)(client.app)
     challenged = login(fresh_client, platform_owner.email)
     assert challenged.status_code == 401
-    assert challenged.json()["detail"] == "MFA code required"
+    assert challenged.json()["detail"] == "MFA or recovery code required"
     success = login(fresh_client, platform_owner.email, mfa_code=pyotp.TOTP(secret).now())
     assert success.status_code == 200
 

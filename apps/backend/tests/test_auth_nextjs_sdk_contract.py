@@ -11,7 +11,7 @@ def test_nextjs_setup_is_bound_to_registered_client_not_hardcoded_id():
     source = UI.read_text()
     assert '"ITHUTE_AUTH_CLIENT_ID="+app.client_id' in source
     assert "ITHUTE_AUTH_CALLBACK_URL=https://YOUR-APP-DOMAIN/api/auth/ithute/callback" in source
-    assert "register the exact callback URL" in source.lower()
+    assert "register the exact callback url" in source.lower()
 
 
 def test_sdk_has_explicit_server_only_guard_and_no_refresh_token_cookie():

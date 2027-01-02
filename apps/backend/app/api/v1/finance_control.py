@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.deps import require_platform_owner
 from app.db.session import get_db
 from app.models import FinanceAccountingPeriod, FinanceInvoice, FinancePayment, FinanceRefund, FinanceTaxRate, User
+from app.services import finance_posting as autopost
 from app.services.finance_audit import log_finance_action
 from app.services.finance_delivery import send_invoice
 from app.services.finance_ledger import invoice_financial_out, payment_refunded_minor, sync_invoice_payment_status
@@ -194,7 +195,7 @@ def list_refunds(db: Session = Depends(get_db), current: User = Depends(require_
 
 @router.post("/refunds", status_code=201)
 def create_refund(payload: RefundCreate, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
-    payment = db.get(FinancePayment, payload.payment_id)
+    payment = db.get(FinancePayment, payload.payment_id, with_for_update=True)
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found")
     try:
@@ -211,7 +212,8 @@ def create_refund(payload: RefundCreate, db: Session = Depends(get_db), current:
         reason=payload.reason.strip(), created_by_user_id=current.id,
     )
     db.add(row); db.flush()
-    invoice = db.scalar(select(FinanceInvoice).options(selectinload(FinanceInvoice.payments), selectinload(FinanceInvoice.credit_notes), selectinload(FinanceInvoice.items)).where(FinanceInvoice.id == payment.invoice_id))
+    invoice = db.scalar(select(FinanceInvoice).with_for_update().options(selectinload(FinanceInvoice.payments), selectinload(FinanceInvoice.credit_notes), selectinload(FinanceInvoice.items)).where(FinanceInvoice.id == payment.invoice_id))
+    autopost.apply_event(db, "refund", row, current.id, invoice)
     sync_invoice_payment_status(invoice)
     log_finance_action(db, action="finance.refund.processed", resource_type="finance_invoice", resource_id=invoice.id, actor_user_id=current.id, metadata={"payment_id": str(payment.id), "refund_id": str(row.id), "amount_minor": row.amount_minor, "reason": row.reason})
     db.commit(); db.refresh(row)
@@ -222,7 +224,7 @@ def create_refund(payload: RefundCreate, db: Session = Depends(get_db), current:
 def bulk_send_invoices(payload: BulkSendRequest, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
     sent = []; failed = []
     for invoice_id in payload.invoice_ids:
-        invoice = db.scalar(select(FinanceInvoice).where(FinanceInvoice.id == invoice_id))
+        invoice = db.scalar(select(FinanceInvoice).with_for_update().where(FinanceInvoice.id == invoice_id))
         if invoice is None:
             failed.append({"invoice_id": str(invoice_id), "error": "Invoice not found"}); continue
         if invoice.status in {"paid", "cancelled", "credited"}:
@@ -230,7 +232,7 @@ def bulk_send_invoices(payload: BulkSendRequest, db: Session = Depends(get_db), 
         if invoice.status == "sent" and not payload.resend:
             failed.append({"invoice_id": str(invoice_id), "error": "Already sent"}); continue
         try:
-            send_invoice(db, invoice); db.commit(); sent.append(str(invoice_id))
+            send_invoice(db, invoice, actor=current.id); db.commit(); sent.append(str(invoice_id))
         except Exception as exc:
             db.rollback(); failed.append({"invoice_id": str(invoice_id), "error": str(exc)[:300]})
     log_finance_action(db, action="finance.bulk.invoice_send", resource_type="finance_bulk", resource_id="invoice-send", actor_user_id=current.id, metadata={"requested": len(payload.invoice_ids), "sent": len(sent), "failed": len(failed), "resend": payload.resend})

@@ -102,7 +102,7 @@ jobs:
         id: web
         uses: docker/build-push-action@v7
         with:
-          context: apps/frontend
+          context: .
           file: apps/frontend/Dockerfile
           target: runner
           push: true
@@ -190,7 +190,7 @@ jobs:
         id: imail_mobile
         uses: docker/build-push-action@v7
         with:
-          context: apps/imail_mobile
+          context: .
           file: apps/imail_mobile/Dockerfile
           push: true
           tags: ${{ env.REGISTRY }}/ithute-imail-mobile:${{ env.RELEASE_SHA }}

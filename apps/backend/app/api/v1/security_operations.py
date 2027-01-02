@@ -63,7 +63,7 @@ def resolve_event(
     db: Session = Depends(get_db),
     current: User = Depends(require_platform_owner),
 ):
-    item = db.get(IthuteSecurityEvent, event_id)
+    item = db.get(IthuteSecurityEvent, event_id, with_for_update=True, populate_existing=True)
     if item is None:
         raise HTTPException(status_code=404, detail="security event not found")
     if item.resolved_at is None:

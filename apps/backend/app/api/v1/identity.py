@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services.developer_product import key_fields, owned_keys, issue_key, revoke_key
 from app.api.deps import get_current_user, require_tenant_membership, require_tenant_permission
 from app.core.config import settings
 from app.core.security import generate_api_key, hash_password, hash_token
@@ -244,53 +245,24 @@ def accept_invitation(payload: InvitationAccept, db: Session = Depends(get_db)):
 
 
 def _api_key_out(key: ApiKey, raw: str | None = None) -> ApiKeyOut:
-    return ApiKeyOut(
-        id=str(key.id),
-        tenant_id=str(key.tenant_id),
-        name=key.name,
-        prefix=key.prefix,
-        scopes=json.loads(key.scopes or "[]"),
-        created_at=key.created_at.isoformat(),
-        expires_at=key.expires_at.isoformat() if key.expires_at else None,
-        revoked=key.revoked_at is not None,
-        key=raw,
-    )
+    return ApiKeyOut(**key_fields(key, raw))
 
 
 @router.get("/api-keys", response_model=list[ApiKeyOut])
 def list_api_keys(tenant_id: UUID | None = None, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    stmt = select(ApiKey).where(ApiKey.owner_user_id == current.id, ApiKey.tenant_id.is_not(None))
     if tenant_id:
         require_tenant_membership(tenant_id, db, current)
-        stmt = stmt.where(ApiKey.tenant_id == tenant_id)
-    rows = db.scalars(stmt.order_by(ApiKey.created_at.desc())).all()
+    rows = owned_keys(db, current, tenant_id, ApiKey)
     return [_api_key_out(x) for x in rows]
 
 
 @router.post("/api-keys", response_model=ApiKeyOut, status_code=201)
 def create_api_key(payload: ApiKeyCreate, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     require_tenant_membership(payload.tenant_id, db, current)
-    try:
-        require_entitlement(db, payload.tenant_id, "api_key")
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    raw, prefix, digest = generate_api_key()
-    expires_at = datetime.now(timezone.utc) + timedelta(days=payload.expires_in_days) if payload.expires_in_days else None
-    key = ApiKey(tenant_id=payload.tenant_id, owner_user_id=current.id, name=payload.name, prefix=prefix, key_hash=digest, scopes=json.dumps(sorted(set(payload.scopes))), expires_at=expires_at)
-    db.add(key)
-    db.flush()
-    db.add(AuditLog(tenant_id=payload.tenant_id, actor_user_id=current.id, action="api_key.create", resource_type="api_key", resource_id=str(key.id)))
-    db.commit()
-    db.refresh(key)
+    key, raw = issue_key(payload, db, current, ApiKey, AuditLog, generate_api_key, require_entitlement)
     return _api_key_out(key, raw)
 
 
 @router.delete("/api-keys/{key_id}", status_code=204)
 def revoke_api_key(key_id: UUID, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    key = db.get(ApiKey, key_id)
-    if not key or key.owner_user_id != current.id:
-        raise HTTPException(status_code=404, detail="API key not found")
-    if key.revoked_at is None:
-        key.revoked_at = datetime.now(timezone.utc)
-        db.add(AuditLog(tenant_id=key.tenant_id, actor_user_id=current.id, action="api_key.revoke", resource_type="api_key", resource_id=str(key.id)))
-        db.commit()
+    revoke_key(key_id, db, current, ApiKey, AuditLog)

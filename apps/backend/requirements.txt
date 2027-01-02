@@ -17,7 +17,7 @@ httpx==0.28.1
 pytest==9.1.1
 pyotp==2.10.0
 dnspython==2.9.2
-bleach[css]==6.4.0
+nh3==0.3.8
 prometheus-client==0.26.0
 cairocffi==1.7.1
 imagesize==2.0.1

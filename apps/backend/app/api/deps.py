@@ -9,8 +9,9 @@ from jwt.exceptions import InvalidTokenError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.developer_product import live_key
 from app.core.config import settings
-from app.core.rbac import has_permission
+from app.core.rbac import has_permission, select_provider, validate_local_session
 from app.core.security import ALGORITHM, hash_password, hash_token
 from app.db.session import get_db
 from app.models import (
@@ -33,33 +34,13 @@ from app.services.ithute_auth import (
     decode_ithute_access_token,
     ithute_auth_enabled,
 )
+from app.services.security_policy import (
+    COMMERCIAL_SERVICE_MUTATIONS, RESELLER_DELEGATED_PERMISSIONS,
+    finance_required_role, permits_finance,
+)
+
 
 bearer = HTTPBearer(auto_error=False)
-
-# A reseller may operate customer service resources, but reseller delegation is
-# deliberately narrower than becoming an actual member of the customer's
-# organization. Identity administration, API keys, audit history and customer
-# billing mutations remain customer/platform-owner responsibilities.
-RESELLER_DELEGATED_PERMISSIONS = frozenset({
-    "dns.read",
-    "dns.manage",
-    "mail.read",
-    "mail.manage",
-    "hosting.read",
-    "hosting.manage",
-    "billing.read",
-})
-
-# Commercial suspension is intentionally applied only to service-changing
-# operations. Customers keep read access plus billing/payment access so they
-# can inspect their account, export data where supported, and recover service
-# without administrator intervention.
-COMMERCIAL_SERVICE_MUTATIONS = frozenset({
-    "dns.manage",
-    "mail.manage",
-    "hosting.manage",
-    "api_keys.manage",
-})
 
 
 def _local_auth_allowed() -> bool:
@@ -83,17 +64,7 @@ def _decode_local_user(token: str, db: Session) -> User:
     except (InvalidTokenError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=401, detail="Invalid token") from exc
     user = db.get(User, user_id)
-    if not user or not user.is_active or token_version != user.session_version:
-        raise HTTPException(status_code=401, detail="Inactive, expired, or unknown user")
-    if user.central_auth_enforced:
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "CENTRAL_AUTH_REQUIRED",
-                "message": "This account requires Ithute Central Authentication.",
-            },
-        )
-    return user
+    return validate_local_session(user, token_version)
 
 
 def central_user_from_claims(claims: dict, db: Session) -> User:
@@ -175,8 +146,8 @@ def get_current_local_user(
     token = credentials.credentials if credentials else request.cookies.get(settings.access_cookie_name)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    if _token_algorithm(token) != ALGORITHM:
-        raise HTTPException(status_code=401, detail="A current Ithute application session is required")
+    select_provider(_token_algorithm(token), local_algorithm=ALGORITHM,
+                    local_only=True, central_enabled=ithute_auth_enabled)
     return _decode_local_user(token, db)
 
 
@@ -188,45 +159,15 @@ def get_current_user(
     token = credentials.credentials if credentials else request.cookies.get(settings.access_cookie_name)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    algorithm = _token_algorithm(token)
-    if algorithm == ALGORITHM:
+    provider = select_provider(_token_algorithm(token), local_algorithm=ALGORITHM,
+                               local_only=False, central_enabled=ithute_auth_enabled)
+    if provider == "local":
         return _decode_local_user(token, db)
-    if algorithm == "RS256" and ithute_auth_enabled():
-        return _decode_central_user(token, db)
-    raise HTTPException(status_code=401, detail="Invalid token")
+    return _decode_central_user(token, db)
 
 
 def _finance_required_role(request: Request) -> str:
-    method = request.method.upper()
-    path = request.url.path.rstrip("/")
-
-    if method in {"GET", "HEAD", "OPTIONS"}:
-        return "viewer"
-    if method == "DELETE":
-        return "admin"
-
-    admin_prefixes = (
-        "/api/v1/finance/sender",
-        "/api/v1/finance/control/tax-rates",
-        "/api/v1/finance/governance/settings",
-    )
-    if path.startswith(admin_prefixes):
-        return "admin"
-    if "/finance/control/periods/" in path and (path.endswith("/lock") or path.endswith("/reopen")):
-        return "admin"
-
-    approver_paths = (
-        "/api/v1/finance/control/refunds",
-        "/api/v1/finance/completion/delivery-events",
-    )
-    if path.startswith(approver_paths):
-        return "approver"
-    if "/finance/governance/approvals/" in path and path.endswith("/decision"):
-        return "approver"
-    if "/finance/invoices/" in path and (path.endswith("/credit-notes") or path.endswith("/cancel")):
-        return "approver"
-
-    return "clerk"
+    return finance_required_role(request.method, request.url.path)
 
 
 def finance_role_for_user(db: Session, user_id: UUID) -> str | None:
@@ -243,9 +184,8 @@ def require_platform_owner(
         return current
     if request.url.path.startswith("/api/v1/finance"):
         role = finance_role_for_user(db, current.id)
-        rank = {"viewer": 1, "clerk": 2, "approver": 3, "admin": 4}
         required = _finance_required_role(request)
-        if role and rank.get(role, 0) >= rank[required]:
+        if permits_finance(role, required):
             return current
         raise HTTPException(status_code=403, detail=f"Finance role required: {required}")
     raise HTTPException(status_code=403, detail="Platform owner required")
@@ -389,10 +329,7 @@ def require_tenant_permission(tenant_id: UUID, permission: str, db: Session, cur
 
 
 def authenticate_api_key(raw_key: str, db: Session) -> ApiKey:
-    key = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_token(raw_key)))
-    now = datetime.now(timezone.utc)
-    if not key or key.revoked_at is not None or (key.expires_at is not None and key.expires_at <= now):
-        raise HTTPException(status_code=401, detail="Invalid or expired API key")
+    key = live_key(raw_key, db, ApiKey, hash_token)
     if key.tenant_id is not None:
         tenant = db.get(Tenant, key.tenant_id)
         if tenant is None:

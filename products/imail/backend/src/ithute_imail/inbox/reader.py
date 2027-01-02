@@ -1,0 +1,588 @@
+"""Reader-safe MIME decoding, thread metadata and rendering contracts."""
+
+import base64
+import logging
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+from html import unescape
+from re import sub
+from typing import Protocol
+from dataclasses import dataclass
+from collections.abc import Callable
+from email import policy
+from email.parser import BytesParser
+
+from ..compose import markup
+from ..sanitizer import clean_html
+from .quote import compose_quote
+
+logger = logging.getLogger(__name__)
+
+
+class MimeScan(Protocol):
+    attachment_signals: int
+    bytes: int
+    nul_bytes: int
+
+
+def _decode(value) -> str:
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _decode_payload(value, charset: str | None = None) -> str:
+    """Return MIME content as text even when the email package returns bytes.
+
+    Non-text root parts such as application/octet-stream legitimately return
+    bytes from EmailMessage.get_content(). A mailbox list must still be able to
+    produce a safe snippet instead of raising TypeError while joining bytes.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, bytes):
+        return str(value)
+
+    encoding = charset or "utf-8"
+    try:
+        return value.decode(encoding, errors="replace")
+    except (LookupError, UnicodeError):
+        return value.decode("utf-8", errors="replace")
+
+
+def _part_text(part) -> str:
+    try:
+        value = part.get_content()
+    except Exception:
+        value = part.get_payload(decode=True) or b""
+    return _decode_payload(value, part.get_content_charset())
+
+
+INCOMING_HTML_TAGS = [
+    "p",
+    "br",
+    "div",
+    "span",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "a",
+    "code",
+    "pre",
+    "hr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+]
+INCOMING_HTML_ATTRS = {
+    "a": ["href", "title"],
+    "table": ["role"],
+    "th": ["colspan", "rowspan", "scope"],
+    "td": ["colspan", "rowspan"],
+}
+
+
+_visible_markup = markup._visible_markup
+
+
+def _html_text(value: str) -> str:
+    value = sub(
+        r"(?i)<(?:br\b[^>]*|/(?:p|div|li|tr|h[1-6]|blockquote))>",
+        "\n",
+        _visible_markup(value),
+    )
+    return unescape(sub(r"<[^>]+>", " ", value))
+
+
+def _message_timestamp(value) -> int | None:
+    try:
+        date = parsedate_to_datetime(str(value))
+        return int(
+            (date if date.tzinfo else date.replace(tzinfo=timezone.utc)).timestamp()
+        )
+    except (ValueError, TypeError, OverflowError, OSError, IndexError):
+        return None
+
+
+class _MailStyles:
+    # Only allow literal values. Never pass through URLs, selectors or variables.
+    @staticmethod
+    def sanitize_css(style: str) -> str:
+        import re
+
+        allowed = {
+            "text-align": {"left", "right", "center", "justify"},
+            "font-weight": {"bold", "600", "700", "800", "900"},
+            "font-style": {"italic"},
+            "text-decoration": {"underline", "line-through"},
+        }
+        output = {}
+        for item in style[:2048].lower().split(";"):
+            key, _, value = item.partition(":")
+            key, value = key.strip(), value.strip()
+            if value in allowed.get(key, ()):
+                output[key] = value
+            elif key in ("color", "background-color") and re.fullmatch(
+                r"#[0-9a-f]{3}(?:[0-9a-f]{3})?", value
+            ):
+                output[key] = value
+        return ";".join(f"{key}:{value}" for key, value in output.items())
+
+
+_small_mail_image = markup._small_mail_image
+
+
+def _mail_images(message, markup: str) -> dict:
+    import re
+
+    wanted = set(
+        re.findall(r'<img\b[^>]*\bsrc="cid:([a-zA-Z0-9._@+-]{1,180})"', markup)
+    )
+    images = {}
+    remaining = 1_500_000
+    if not wanted:
+        return images
+    for part in message.walk():
+        cid = str(part.get("Content-ID", "")).strip().strip("<>")
+        if (
+            cid not in wanted
+            or cid in images
+            or part.get_content_disposition() == "attachment"
+        ):
+            continue
+        kind = part.get_content_type()
+        if kind not in ("image/png", "image/jpeg"):
+            continue
+        data = part.get_payload(decode=True) or b""
+        if len(data) <= min(remaining, 512_000) and _small_mail_image(data, kind):
+            images[cid] = base64.b64encode(data).decode("ascii")
+            remaining -= len(data)
+            if len(images) >= 8:
+                break
+    return images
+
+
+def _mobile_attribute(tag, name, value):
+    import re
+
+    if tag == "img":
+        return (
+            (name == "width" and bool(re.fullmatch(r"[1-9][0-9]{0,2}", value)))
+            or (name == "alt" and len(value) <= 240)
+            or (
+                name == "src"
+                and bool(re.fullmatch(r"cid:[a-zA-Z0-9._@+-]{1,180}", value))
+            )
+        )
+    return name == "style" or name in INCOMING_HTML_ATTRS.get(tag, ())
+
+
+def _html_body(message, *, rich_mobile=False) -> str:
+    parts = message.walk() if message.is_multipart() else [message]
+    for part in parts:
+        if (
+            part.get_content_type() != "text/html"
+            or part.get_content_disposition() == "attachment"
+        ):
+            continue
+        raw_html = _part_text(part)
+        if not raw_html:
+            continue
+        # Incoming HTML is never trusted as a web page. Strip scripts, style,
+        # forms, remote media and layout-control attributes. The frontend owns
+        # typography, width and spacing so wildly different newsletters,
+        # receipts and security messages render consistently.
+        return clean_html(
+            _visible_markup(raw_html),
+            tags=INCOMING_HTML_TAGS
+            + (["img", "caption", "sup", "sub"] if rich_mobile else []),
+            attributes=(
+                {**INCOMING_HTML_ATTRS, "*": ["style"], "img": ["src", "alt", "width"]}
+                if rich_mobile
+                else INCOMING_HTML_ATTRS
+            ),
+            allowed=_mobile_attribute if rich_mobile else None,
+            css=_MailStyles() if rich_mobile else None,
+            image_schemes={"cid"} if rich_mobile else (),
+        )[:1_000_000]
+    return ""
+
+
+def _conversation_segments(body_text: str, body_html: str) -> dict:
+    text = body_text.replace("\r\n", "\n").replace("\r", "\n")
+    main_text = text
+    quoted_text = ""
+    signature_text = ""
+    footer_text = ""
+
+    quote_markers = (
+        "\n-----Original Message-----",
+        "\n---------- Forwarded message ----------",
+        "\nOn ",
+    )
+    quote_positions = [
+        pos for marker in quote_markers if (pos := text.find(marker)) >= 0
+    ]
+    gt_lines = [
+        idx
+        for idx, line in enumerate(text.split("\n"))
+        if line.lstrip().startswith(">")
+    ]
+    if gt_lines:
+        lines = text.split("\n")
+        char_pos = sum(len(line) + 1 for line in lines[: gt_lines[0]])
+        quote_positions.append(char_pos)
+    if quote_positions:
+        split_at = min(quote_positions)
+        main_text = text[:split_at].rstrip()
+        quoted_text = text[split_at:].strip()
+
+    signature_markers = (
+        "\n-- \n",
+        "\nSent from my iPhone",
+        "\nSent from my Android",
+        "\nGet Outlook for ",
+    )
+    sig_positions = [
+        pos for marker in signature_markers if (pos := main_text.find(marker)) >= 0
+    ]
+    if sig_positions:
+        split_at = min(sig_positions)
+        signature_text = main_text[split_at:].strip()
+        main_text = main_text[:split_at].rstrip()
+
+    lower_main = main_text.lower()
+    footer_markers = (
+        "unsubscribe",
+        "privacy policy",
+        "manage preferences",
+        "confidentiality notice",
+    )
+    footer_candidates = [
+        lower_main.rfind(marker)
+        for marker in footer_markers
+        if lower_main.rfind(marker) >= max(0, len(lower_main) - 1800)
+    ]
+    if footer_candidates:
+        split_at = min(footer_candidates)
+        line_start = main_text.rfind("\n", 0, split_at)
+        if line_start >= 0 and len(main_text) - line_start <= 2200:
+            footer_text = main_text[line_start:].strip()
+            main_text = main_text[:line_start].rstrip()
+
+    main_html = body_html
+    quoted_html = ""
+    if body_html:
+        lower_html = body_html.lower()
+        blockquote_at = lower_html.find("<blockquote")
+        if blockquote_at >= 0:
+            main_html = body_html[:blockquote_at].rstrip()
+            quoted_html = body_html[blockquote_at:].strip()
+
+    return {
+        "main_text": main_text,
+        "quoted_text": quoted_text,
+        "signature_text": signature_text,
+        "footer_text": footer_text,
+        "main_html": main_html,
+        "quoted_html": quoted_html,
+        "has_quoted_history": bool(quoted_text or quoted_html),
+        "has_signature": bool(signature_text),
+        "has_footer": bool(footer_text),
+    }
+
+
+def _plain_body(message) -> str:
+    if message.is_multipart():
+        for part in message.walk():
+            if (
+                part.get_content_type() == "text/plain"
+                and part.get_content_disposition() != "attachment"
+            ):
+                return _part_text(part)
+        for part in message.walk():
+            if (
+                part.get_content_type() == "text/html"
+                and part.get_content_disposition() != "attachment"
+            ):
+                html = _part_text(part)
+                return _html_text(html)
+        return ""
+
+    value = _part_text(message)
+    if message.get_content_type() == "text/html":
+        value = _html_text(value)
+    return value
+
+
+def _normalized_thread_subject(value: str) -> str:
+    text = " ".join(str(value or "").split()).strip().lower()
+    previous = None
+    while text and text != previous:
+        previous = text
+        text = sub(r"^(?:(?:re|fw|fwd)\s*:\s*)+", "", text, flags=0).strip()
+        text = sub(r"^\[(?:external|ext|spam|bulk)\]\s*", "", text, flags=0).strip()
+    return text[:255]
+
+
+def _message_id_tokens(value: str) -> list[str]:
+    raw = str(value or "")
+    tokens = []
+    for match in __import__("re").findall(r"<[^>]{1,500}>", raw):
+        normalized = match.strip().lower()
+        if normalized not in tokens:
+            tokens.append(normalized)
+    return tokens[:100]
+
+
+def _thread_metadata(parsed) -> dict:
+    message_id = _decode(parsed.get("Message-ID"))
+    in_reply_to = _decode(parsed.get("In-Reply-To"))
+    references = _decode(parsed.get("References"))
+    subject = _decode(parsed.get("Subject")) or "(no subject)"
+    return {
+        "message_id_tokens": _message_id_tokens(message_id),
+        "in_reply_to_tokens": _message_id_tokens(in_reply_to),
+        "reference_tokens": _message_id_tokens(references),
+        "subject_key": _normalized_thread_subject(subject),
+    }
+
+
+@dataclass(frozen=True)
+class Renderer:
+    execute_binary: Callable
+    execute_mail_render_plan: Callable
+    execute_mail_structured_profile: Callable
+    scan_total: object
+    scan_bytes: object
+
+    def _render_contract(
+        self,
+        body_text: str,
+        body_html: str,
+        attachments: list[dict],
+        scan: MimeScan,
+        scan_engine: str,
+        raw: bytes,
+    ) -> dict:
+        normalized_text = body_text.replace("\r\n", "\n").replace("\r", "\n")
+        lines = normalized_text.split("\n") if normalized_text else []
+        longest_line = max((len(line) for line in lines), default=0)
+        html_lower = body_html.lower()
+        link_count = (
+            html_lower.count("<a ")
+            + normalized_text.lower().count("http://")
+            + normalized_text.lower().count("https://")
+        )
+        table_count = html_lower.count("<table")
+        heading_count = sum(html_lower.count(f"<h{level}") for level in range(1, 7))
+        quote_count = html_lower.count("<blockquote") + sum(
+            1 for line in lines if line.lstrip().startswith(">")
+        )
+        segments = _conversation_segments(body_text, body_html)
+        cpp_profile = self.execute_binary(
+            "native.blob_profile", normalized_text.encode("utf-8", errors="replace")
+        )
+        metrics = {
+            "has_html": bool(body_html),
+            "characters": len(normalized_text),
+            "lines": len(lines),
+            "longest_line": longest_line,
+            "table_count": table_count,
+            "heading_count": heading_count,
+            "quote_count": quote_count,
+            "link_count": link_count,
+            "attachment_count": len(attachments),
+        }
+        go_plan = self.execute_mail_render_plan(metrics)
+        java_profile = self.execute_mail_structured_profile(metrics)
+        if body_html:
+            kind = "structured_html"
+        elif longest_line > 220 or (
+            lines and len(lines) <= 3 and len(normalized_text) > 800
+        ):
+            kind = "longform_plain"
+        else:
+            kind = "plain"
+        if table_count:
+            kind = "transactional_table"
+        layout = str(go_plan.value.get("layout") or "")
+        if layout == "transactional":
+            kind = "transactional_table"
+        elif layout == "longform_plain":
+            kind = "longform_plain"
+        density = str(
+            go_plan.value.get("density")
+            or (
+                "compact"
+                if len(normalized_text) < 800
+                else "comfortable" if len(normalized_text) < 6000 else "long"
+            )
+        )
+        return {
+            "version": 1,
+            "kind": kind,
+            "density": density,
+            "has_html": bool(body_html),
+            "has_plain": bool(body_text.strip()),
+            "character_count": len(normalized_text),
+            "line_count": len(lines),
+            "longest_line": longest_line,
+            "table_count": table_count,
+            "heading_count": heading_count,
+            "quote_count": quote_count,
+            "link_count": link_count,
+            "attachment_count": len(attachments),
+            "engines": {
+                "mime_structure": scan_engine,
+                "text_shape": cpp_profile.engine,
+                "layout_plan": go_plan.engine,
+                "structured_profile": java_profile.engine,
+                "orchestrator": "python",
+            },
+            "safe_html_policy": "semantic-tags-no-style-no-script-no-form-no-remote-media",
+            "conversation": {
+                "has_quoted_history": segments["has_quoted_history"],
+                "has_signature": segments["has_signature"],
+                "has_footer": segments["has_footer"],
+                "collapse_quoted_history": bool(
+                    java_profile.value.get("collapse_quoted_history")
+                )
+                or segments["has_quoted_history"],
+                "main_text": segments["main_text"],
+                "quoted_text": segments["quoted_text"],
+                "signature_text": segments["signature_text"],
+                "footer_text": segments["footer_text"],
+                "main_html": segments["main_html"],
+                "quoted_html": segments["quoted_html"],
+            },
+            "layout_plan": go_plan.value,
+            "structured_profile": java_profile.value,
+        }
+
+    def _attachments(self, message, scan: MimeScan | None = None) -> list[dict]:
+        # The Rust/Python pre-scan is deliberately conservative. A zero signal
+        # means there is no filename/name/Content-Disposition marker anywhere in
+        # the raw RFC822 bytes, so the authoritative Python MIME tree cannot expose
+        # an attachment through the fields this function uses.
+        if scan is not None and scan.attachment_signals == 0:
+            return []
+
+        rows = []
+        attachment_index = 0
+        for part in message.walk():
+            filename = part.get_filename()
+            disposition = part.get_content_disposition()
+            if filename or disposition == "attachment":
+                payload = part.get_payload(decode=True) or b""
+                digest = self.execute_binary("mail.sha256", payload)
+                profile = self.execute_binary("native.blob_profile", payload)
+                rows.append(
+                    {
+                        "index": attachment_index,
+                        "filename": filename or f"attachment-{attachment_index + 1}",
+                        "content_type": part.get_content_type(),
+                        "size": len(payload),
+                        "sha256": digest.value,
+                        "fingerprint": str(profile.value.fnv1a64),
+                        "nul_bytes": profile.value.nul_bytes,
+                        "control_bytes": profile.value.control_bytes,
+                        "high_bytes": profile.value.high_bytes,
+                        "profile_engine": profile.engine,
+                    }
+                )
+                attachment_index += 1
+        return rows
+
+    def _message_json(
+        self,
+        uid: str,
+        raw: bytes,
+        meta: bytes | str = b"",
+        include_body: bool = False,
+        *,
+        rich_mobile=False,
+    ) -> dict:
+        scan_execution = self.execute_binary("mail.mime_scan", raw)
+        scan = scan_execution.value
+        scan_engine = scan_execution.engine
+        parsed = BytesParser(policy=policy.default).parsebytes(raw)
+        meta_text = (
+            meta.decode(errors="replace") if isinstance(meta, bytes) else str(meta)
+        )
+        body = _plain_body(parsed)
+        normalized = " ".join(body.split())
+        attachment_walk = "skipped" if scan.attachment_signals == 0 else "walked"
+        self.scan_total.labels(scan_engine, attachment_walk).inc()
+        self.scan_bytes.labels(scan_engine).observe(scan.bytes)
+        if scan.nul_bytes:
+            logger.debug(
+                "Webmail MIME pre-scan detected NUL bytes uid=%s engine=%s count=%s",
+                uid,
+                scan_engine,
+                scan.nul_bytes,
+            )
+        attachments = self._attachments(parsed, scan)
+        safe_html = _html_body(parsed, rich_mobile=rich_mobile) if include_body else ""
+        thread = _thread_metadata(parsed)
+        row = {
+            "uid": uid,
+            "message_id": _decode(parsed.get("Message-ID")),
+            "thread": thread,
+            "in_reply_to": _decode(parsed.get("In-Reply-To")),
+            "references": _decode(parsed.get("References")),
+            "from": _decode(parsed.get("From")),
+            "to": _decode(parsed.get("To")),
+            "cc": _decode(parsed.get("Cc")),
+            "reply_to": _decode(parsed.get("Reply-To")),
+            "return_path": _decode(parsed.get("Return-Path")),
+            "authentication_results": _decode(parsed.get("Authentication-Results")),
+            "received_spf": _decode(parsed.get("Received-SPF")),
+            "dkim_signature_present": bool(parsed.get("DKIM-Signature")),
+            "subject": _decode(parsed.get("Subject")) or "(no subject)",
+            "date": _decode(parsed.get("Date")),
+            "date_unix": _message_timestamp(parsed.get("Date")),
+            "seen": "\\Seen" in meta_text,
+            "flagged": "\\Flagged" in meta_text,
+            "answered": "\\Answered" in meta_text,
+            "draft": "\\Draft" in meta_text,
+            "snippet": normalized[:240],
+            "attachments": attachments,
+        }
+        if include_body:
+            row["body_text"] = body
+            row["body_html"] = safe_html
+            if safe_html or (
+                not rich_mobile
+                and parsed.get_body(preferencelist=("html",)) is not None
+            ):
+                markup = (
+                    safe_html if rich_mobile else _html_body(parsed, rich_mobile=True)
+                )
+                pictures = _mail_images(parsed, markup)
+                row["quote_html"] = compose_quote(markup, pictures)
+                if rich_mobile:
+                    row["inline_images"] = pictures
+            elif rich_mobile:
+                row["inline_images"] = {}
+            row["render_contract"] = self._render_contract(
+                body, safe_html, attachments, scan, scan_engine, raw
+            )
+        return row

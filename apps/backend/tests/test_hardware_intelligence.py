@@ -1,3 +1,4 @@
+from app.services import hardware_product
 from datetime import datetime, timedelta, timezone
 
 from app.api.v1.hardware_intelligence import HardwareEnvelope, _go_json, _hardware_incident_summary, _health, _verify_signature, _window_active_at
@@ -288,7 +289,7 @@ def test_hardware_ai_ensemble_persistence_and_ui_contract_exists():
     repo = Path(__file__).resolve().parents[3]
     api = (backend / "app" / "api" / "v1" / "hardware_intelligence.py").read_text(encoding="utf-8")
     models = (backend / "app" / "models" / "hardware_intelligence.py").read_text(encoding="utf-8")
-    ai = (backend / "app" / "services" / "hardware_ai.py").read_text(encoding="utf-8")
+    ai = Path(hardware_product.hardware_ai.__file__).read_text(encoding="utf-8")
     migration = (backend / "alembic" / "versions" / "0085_hardware_ai_models.py").read_text(encoding="utf-8")
     page = (repo / "apps" / "frontend" / "app" / "system-owner" / "hardware-intelligence" / "page.tsx").read_text(encoding="utf-8")
 
@@ -317,7 +318,7 @@ def test_remediation_verification_contract_exists():
     repo = Path(__file__).resolve().parents[3]
     api = (backend / "app" / "api" / "v1" / "hardware_intelligence.py").read_text(encoding="utf-8")
     models = (backend / "app" / "models" / "hardware_intelligence.py").read_text(encoding="utf-8")
-    verifier = (backend / "app" / "services" / "hardware_remediation_verification.py").read_text(encoding="utf-8")
+    verifier = Path(hardware_product.hardware_remediation_verification.__file__).read_text(encoding="utf-8")
     migration = (backend / "alembic" / "versions" / "0086_hardware_remediation_verification.py").read_text(encoding="utf-8")
     page = (repo / "apps" / "frontend" / "app" / "system-owner" / "hardware-intelligence" / "page.tsx").read_text(encoding="utf-8")
 
@@ -357,7 +358,7 @@ def test_hardware_supervised_learning_readiness_contract_exists():
     repo = Path(__file__).resolve().parents[3]
     api = (backend / "app" / "api" / "v1" / "hardware_intelligence.py").read_text(encoding="utf-8")
     models = (backend / "app" / "models" / "hardware_intelligence.py").read_text(encoding="utf-8")
-    service = (backend / "app" / "services" / "hardware_supervised_learning.py").read_text(encoding="utf-8")
+    service = Path(hardware_product.hardware_supervised_learning.__file__).read_text(encoding="utf-8")
     migration = (backend / "alembic" / "versions" / "0087_hardware_failure_labels.py").read_text(encoding="utf-8")
     page = (repo / "apps" / "frontend" / "app" / "system-owner" / "hardware-intelligence" / "page.tsx").read_text(encoding="utf-8")
 
@@ -388,8 +389,8 @@ def test_hardware_model_training_pipeline_contract_exists():
     backend = Path(__file__).resolve().parents[1]
     repo = Path(__file__).resolve().parents[3]
     api = (backend / "app" / "api" / "v1" / "hardware_intelligence.py").read_text(encoding="utf-8")
-    evaluation = (backend / "app" / "services" / "hardware_model_evaluation.py").read_text(encoding="utf-8")
-    dataset = (backend / "app" / "services" / "hardware_training_dataset.py").read_text(encoding="utf-8")
+    evaluation = Path(hardware_product.hardware_model_evaluation.__file__).read_text(encoding="utf-8")
+    dataset = Path(hardware_product.hardware_training_dataset.__file__).read_text(encoding="utf-8")
     page = (repo / "apps" / "frontend" / "app" / "system-owner" / "hardware-intelligence" / "page.tsx").read_text(encoding="utf-8")
 
     assert "def classification_metrics" in evaluation
@@ -420,7 +421,7 @@ def test_hardware_live_shadow_validation_contract_exists():
     backend = Path(__file__).resolve().parents[1]
     repo = Path(__file__).resolve().parents[3]
     api = (backend / "app" / "api" / "v1" / "hardware_intelligence.py").read_text(encoding="utf-8")
-    shadow = (backend / "app" / "services" / "hardware_shadow_validation.py").read_text(encoding="utf-8")
+    shadow = Path(hardware_product.hardware_shadow_validation.__file__).read_text(encoding="utf-8")
     page = (repo / "apps" / "frontend" / "app" / "system-owner" / "hardware-intelligence" / "page.tsx").read_text(encoding="utf-8")
 
     assert "def expected_calibration_error" in shadow

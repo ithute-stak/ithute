@@ -23,7 +23,8 @@ def test_well_calibrated_shadow_candidate_can_qualify_for_canary():
     for _ in range(30):
         rows.append(_row(0, 0.05, 0.20))
 
-    result = shadow_validation(rows)
+    # Compare against the candidate’s reference distribution, not the old model.
+    result = shadow_validation(rows, reference_probabilities=[0.94, 0.06] * 30)
     assert result["eligible_for_canary"] is True
     assert result["canary_fraction"] == 0.05
     assert all(result["gates"].values())
@@ -53,8 +54,9 @@ def test_page_hinkley_detects_residual_regime_change():
 
 
 def test_psi_is_small_for_similar_distributions():
-    reference = [0.05, 0.10, 0.15, 0.80, 0.85, 0.90] * 10
-    current = [0.06, 0.11, 0.16, 0.79, 0.84, 0.89] * 10
+    # Keep pairs inside the same deciles. Crossing empty bins is real PSI drift.
+    reference = [0.05, 0.12, 0.15, 0.78, 0.85, 0.93] * 10
+    current = [0.06, 0.11, 0.16, 0.79, 0.84, 0.92] * 10
     assert population_stability_index(reference, current) < 0.20
 
 

@@ -14,10 +14,7 @@ from app.services.dkim_sync import sync_active_dkim_keys
 from app.services.caddy_routes import CaddyRouteError
 from app.services.mail_security_policy import activate_mta_sts_route
 from app.services.powerdns import PowerDNSClient, PowerDNSError, validate_record
-
-
-class MailDNSReconcileError(RuntimeError):
-    pass
+from app.services.mail_operations_product import MailDNSReconcileError, next_selector
 
 
 @dataclass(frozen=True)
@@ -41,11 +38,7 @@ def _next_selector(db: Session, domain: Domain) -> str:
     used = set(
         db.scalars(select(DkimKey.selector).where(DkimKey.domain_id == domain.id)).all()
     )
-    for number in range(1, 100):
-        candidate = f"s{number}"
-        if candidate not in used:
-            return candidate
-    raise MailDNSReconcileError("No free automatic DKIM selector is available")
+    return next_selector(used)
 
 
 def _ensure_active_key(db: Session, domain: Domain, actor_user_id: UUID) -> tuple[DkimKey, bool]:

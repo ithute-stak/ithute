@@ -1,0 +1,75 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "company_id": {
+      "format": "uuid",
+      "title": "Company Id",
+      "type": "string"
+    },
+    "currency": {
+      "pattern": "^[A-Z]{3}$",
+      "title": "Currency",
+      "type": "string"
+    },
+    "gross_minor": {
+      "exclusiveMinimum": 0,
+      "maximum": 9223372036854775807,
+      "title": "Gross Minor",
+      "type": "integer"
+    },
+    "kind": {
+      "enum": [
+        "invoice",
+        "payment",
+        "credit_note",
+        "refund",
+        "expense"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "source": {
+      "enum": [
+        "accounting",
+        "corporate_finance",
+        "billing"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "source_id": {
+      "pattern": "^[A-Za-z0-9_.:/-]{1,160}$",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "tax_minor": {
+      "maximum": 9223372036854775807,
+      "minimum": 0,
+      "title": "Tax Minor",
+      "type": "integer"
+    },
+    "version": {
+      "const": "1",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "company_id",
+    "source",
+    "kind",
+    "source_id",
+    "occurred_at",
+    "currency",
+    "gross_minor",
+    "tax_minor"
+  ],
+  "title": "SourceEvent",
+  "type": "object"
+}

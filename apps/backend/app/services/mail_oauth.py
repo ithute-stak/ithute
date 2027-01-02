@@ -1,13 +1,11 @@
 from __future__ import annotations
 
+from app.services.mail_auth import state as state_auth
 import base64
-import json
 import os
-import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlencode
 
 import httpx
 import jwt
@@ -17,8 +15,7 @@ from app.core.config import settings
 from app.core.security import hash_token
 
 
-class MailOAuthError(RuntimeError):
-    pass
+MailOAuthError = state_auth.MailOAuthError
 
 
 @dataclass(frozen=True)
@@ -110,64 +107,24 @@ def _redis() -> redis.Redis:
     return redis.Redis.from_url(settings.redis_url, decode_responses=True)
 
 
+def _auth_service():
+    return state_auth.OAuthState(
+        redis=_redis,
+        hash_token=hash_token,
+        provider_config=provider_config,
+    )
+
+
 def _state_key(state: str) -> str:
-    return f"webmail:oauth-state:{hash_token(state)}"
+    return _auth_service()._state_key(state)
 
 
 def begin_oauth(provider: str, mailbox_id: str, return_to: str = "/webmail/accounts") -> dict[str, str]:
-    config = provider_config(provider)
-    if not config.configured:
-        raise MailOAuthError(f"{config.name} OAuth is not configured on this Ithute Mail installation")
-
-    state = secrets.token_urlsafe(40)
-    nonce = secrets.token_urlsafe(32)
-    payload = {
-        "provider": config.key,
-        "mailbox_id": mailbox_id,
-        "return_to": return_to if return_to.startswith("/webmail") else "/webmail/accounts",
-        "nonce": nonce,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    try:
-        _redis().setex(_state_key(state), 600, json.dumps(payload, separators=(",", ":")))
-    except redis.RedisError as exc:
-        raise MailOAuthError("OAuth state store is unavailable") from exc
-
-    params: dict[str, str] = {
-        "client_id": config.client_id,
-        "redirect_uri": config.redirect_uri,
-        "response_type": "code",
-        "scope": " ".join(config.scopes),
-        "state": state,
-        "nonce": nonce,
-    }
-    if config.key == "google":
-        params.update({"access_type": "offline", "prompt": "consent", "include_granted_scopes": "true"})
-    else:
-        params.update({"response_mode": "query", "prompt": "select_account"})
-    return {"authorization_url": f"{config.authorize_url}?{urlencode(params)}", "state": state}
+    return _auth_service().begin_oauth(provider, mailbox_id, return_to)
 
 
 def consume_state(state: str) -> dict[str, Any]:
-    if not state:
-        raise MailOAuthError("OAuth state is missing")
-    key = _state_key(state)
-    try:
-        pipe = _redis().pipeline()
-        pipe.get(key)
-        pipe.delete(key)
-        raw, _ = pipe.execute()
-    except redis.RedisError as exc:
-        raise MailOAuthError("OAuth state store is unavailable") from exc
-    if not raw:
-        raise MailOAuthError("OAuth request expired or was already used")
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise MailOAuthError("OAuth request state is invalid") from exc
-    if not isinstance(payload, dict) or not payload.get("mailbox_id") or not payload.get("provider"):
-        raise MailOAuthError("OAuth request state is invalid")
-    return payload
+    return _auth_service().consume_state(state)
 
 
 def _decode_direct_token_claims(id_token: str) -> dict[str, Any]:

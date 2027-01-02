@@ -153,3 +153,23 @@ def test_non_owner_cannot_manage_package_catalog(client, tenant_admin):
     login(client, user.email)
     response = client.get("/api/v1/platform/billing/plans")
     assert response.status_code == 403, response.text
+
+
+def test_legacy_codes_stay_private_even_after_old_bootstrap(db):
+    from sqlalchemy import select
+    from app.services.billing import ensure_default_plans, public_plan_query
+
+    ensure_default_plans(db)
+    legacy = db.scalar(select(BillingPlan).where(BillingPlan.code == "starter"))
+    assert legacy is not None
+    try:
+        # Simulate a legacy entry re-created with default flags after migration 0052.
+        legacy.customer_visible = True
+        legacy.is_active = True
+        legacy.lifecycle_state = "sellable"
+        db.flush()
+        codes = {plan.code for plan in db.scalars(public_plan_query())}
+        assert "starter" not in codes
+        assert "ithute-start" in codes
+    finally:
+        db.rollback()

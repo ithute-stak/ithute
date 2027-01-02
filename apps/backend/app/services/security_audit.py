@@ -6,8 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models import AuditLog, Mailbox
 from app.services.engine_router import execute_binary
-
-_ALLOWED_METADATA_KEYS = {"client_ip", "user_agent", "request_id", "outcome", "retry_after"}
+from app.services.security_policy import audit_metadata
 
 
 def _target_digest(address: str) -> str:
@@ -36,15 +35,7 @@ def record_webmail_security_event(
     """
     normalized = address.strip().lower()
     mailbox = db.scalar(select(Mailbox).where(Mailbox.address == normalized))
-    metadata = {
-        "client_ip": (client_ip or "unknown")[:64],
-        "user_agent": (user_agent or "")[:512],
-        "request_id": (request_id or "")[:64],
-        "outcome": outcome[:64],
-    }
-    if retry_after is not None:
-        metadata["retry_after"] = max(0, int(retry_after))
-    metadata = {key: value for key, value in metadata.items() if key in _ALLOWED_METADATA_KEYS}
+    metadata = audit_metadata(client_ip, user_agent, request_id, outcome, retry_after)
     row = AuditLog(
         tenant_id=mailbox.tenant_id if mailbox else None,
         actor_user_id=None,

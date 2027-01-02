@@ -1,0 +1,15 @@
+{
+  "version": 0,
+  "enabled": false,
+  "expense_currency": "LSL",
+  "rules": [
+    {"event":"invoice","currency":"LSL","debit":"1040","credit":"4050","tax_account":"2040"},
+    {"event":"payment","currency":"LSL","debit":"1010","credit":"1040"},
+    {"event":"payment","currency":"LSL","debit":"1020","credit":"1040","match":"mobile_money"},
+    {"event":"refund","currency":"LSL","debit":"1040","credit":"1010"},
+    {"event":"refund","currency":"LSL","debit":"1040","credit":"1020","match":"mobile_money"},
+    {"event":"credit_note","currency":"LSL","debit":"4050","credit":"1040","tax_account":"2040"},
+    {"event":"expense","currency":"LSL","debit":"5090","credit":"1010"},
+    {"event":"expense","currency":"LSL","debit":"5010","credit":"1010","match":"hosting"}
+  ]
+}

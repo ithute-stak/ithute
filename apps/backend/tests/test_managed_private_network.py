@@ -31,7 +31,7 @@ def test_bootstrap_generates_node_private_key_locally():
 
 
 def test_managed_network_contract_exists():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     api = (root / "app" / "api" / "v1" / "managed_network.py").read_text(encoding="utf-8")
     onboarding = (root / "app" / "api" / "v1" / "hosting_operations.py").read_text(encoding="utf-8")
     server_agent = (root.parents[1] / "infrastructure" / "server-agent" / "agent.py").read_text(encoding="utf-8")
@@ -41,7 +41,9 @@ def test_managed_network_contract_exists():
     assert '@router.post("/hosting/agent/network/enroll")' in api
     assert '@router.get("/infrastructure/private-network/edge-peers")' in api
     assert "hmac.compare_digest" in api
-    assert "managed_network_connected" in onboarding
+    assert "node_health_snapshot(db, node)" in onboarding
+    health = (root / "app/services/hosting_node_health.py").read_text()
+    assert "managed_network_connected" in health
     assert '"wireguard": wireguard_info()' in server_agent
     assert "wg syncconf ithute0" in edge_reconcile
     assert "PrivateKey" in edge_reconcile
@@ -50,7 +52,7 @@ def test_managed_network_contract_exists():
 
 
 def test_private_network_is_default_full_mesh_and_service_records_are_metadata():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     repo = root.parents[1]
     api = (root / "app" / "api" / "v1" / "managed_network.py").read_text(encoding="utf-8")
     cluster_api = (root / "app" / "api" / "v1" / "infrastructure_servers.py").read_text(encoding="utf-8")

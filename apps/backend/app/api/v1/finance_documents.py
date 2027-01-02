@@ -16,6 +16,7 @@ from app.models import (
     FinanceInvoice,
     User,
 )
+from app.services import finance_posting as autopost
 from app.services.finance_documents import (
     convert_document_to_invoice,
     credit_note_out,
@@ -279,7 +280,7 @@ def list_credit_notes(db: Session = Depends(get_db), current: User = Depends(req
 @router.post("/invoices/{invoice_id}/credit-notes", status_code=201)
 def create_credit_note(invoice_id: UUID, payload: CreditNoteCreate, db: Session = Depends(get_db), current: User = Depends(require_platform_owner)):
     invoice = db.scalar(
-        select(FinanceInvoice)
+        select(FinanceInvoice).with_for_update()
         .options(selectinload(FinanceInvoice.payments), selectinload(FinanceInvoice.credit_notes))
         .where(FinanceInvoice.id == invoice_id)
     )
@@ -300,6 +301,7 @@ def create_credit_note(invoice_id: UUID, payload: CreditNoteCreate, db: Session 
     )
     db.add(row)
     db.flush()
+    autopost.apply_event(db, "credit_note", row, current.id, invoice)
     sync_invoice_payment_status(invoice)
     db.commit()
     db.refresh(row)

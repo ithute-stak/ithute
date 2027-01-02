@@ -5,6 +5,10 @@ version: 0.1.0+1
 environment:
   sdk: '>=3.4.0 <4.0.0'
 dependencies:
+  ithute_office:
+    path: ../../products/office/frontend
+  ithute_imail:
+    path: ../../products/imail/frontend
   flutter:
     sdk: flutter
   flutter_bloc: ^9.1.1

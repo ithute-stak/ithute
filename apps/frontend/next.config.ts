@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  webpack(config) {
+    // Resolve product sources from the composing app's dependency tree.
+    config.resolve.symlinks = false;
+    return config;
+  },
   output: "standalone",
   env: {
     // Keep every browser route on Ithute's same-origin API unless a build

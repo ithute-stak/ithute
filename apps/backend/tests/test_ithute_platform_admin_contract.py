@@ -55,7 +55,7 @@ def test_admin_cookie_is_http_only_and_short_lived() -> None:
 def test_superadmin_dashboard_is_registered_and_visible_in_panel_navigation() -> None:
     assert "api_router.include_router(ithute_platform.router)" in ROUTER
     assert 'href: "/ithute-platform"' in PANEL_SHELL
-    assert 'label: "!thute Auth & Push"' in PANEL_SHELL
+    assert 'label: "IDS Auth & Push"' in PANEL_SHELL
     assert 'title="!thute Auth & Push"' in PANEL_PAGE
     assert '"/platform/ithute/admin/status"' in PANEL_PAGE
     assert '"/platform/ithute/overview"' in PANEL_PAGE

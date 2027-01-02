@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -14,6 +13,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models import AuditLog, SecurityApprovalRequest, User
 from app.services.security_approvals import now
+from app.services.security_policy import SecurityApprovalError, approval_log, decision, request_values
 
 
 router = APIRouter(prefix="/security/approvals", tags=["security-approvals"])
@@ -62,24 +62,25 @@ def request_security_approval(
     db: Session = Depends(get_db),
     current: User = Depends(require_platform_owner),
 ):
-    expires = now() + timedelta(minutes=settings.security_approval_ttl_minutes)
-    row = SecurityApprovalRequest(
-        action=payload.action,
-        resource_type=payload.resource_type,
-        resource_id=payload.resource_id,
-        payload_json=json.dumps(payload.payload, sort_keys=True, separators=(",", ":")),
-        requested_by_user_id=current.id,
-        expires_at=expires,
-    )
+    row = SecurityApprovalRequest(**request_values(payload, current.id, now(), settings.security_approval_ttl_minutes))
     db.add(row)
     db.flush()
-    db.add(AuditLog(
-        actor_user_id=current.id,
-        action="security.approval.request",
-        resource_type=row.resource_type,
-        resource_id=row.resource_id,
-        metadata_json=json.dumps({"approval_id": str(row.id), "action": row.action}, sort_keys=True),
-    ))
+    db.add(AuditLog(**approval_log(row, current.id, "request")))
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+def _decide(db: Session, approval_id: UUID, actor: UUID, *, approve: bool):
+    row = db.get(SecurityApprovalRequest, approval_id, with_for_update=True, populate_existing=True)
+    pending = row is not None and row.status == "pending"
+    try:
+        decision(row, actor, now(), approve=approve)
+    except SecurityApprovalError as exc:
+        if pending and row.status == "expired":
+            db.commit()
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    db.add(AuditLog(**approval_log(row, actor, "approve" if approve else "reject")))
     db.commit()
     db.refresh(row)
     return _out(row)
@@ -91,30 +92,7 @@ def approve_security_approval(
     db: Session = Depends(get_db),
     current: User = Depends(require_platform_owner),
 ):
-    row = db.get(SecurityApprovalRequest, approval_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="security approval not found")
-    if row.status != "pending":
-        raise HTTPException(status_code=409, detail="security approval is no longer pending")
-    if row.expires_at <= now():
-        row.status = "expired"
-        db.commit()
-        raise HTTPException(status_code=409, detail="security approval expired")
-    if row.requested_by_user_id == current.id:
-        raise HTTPException(status_code=409, detail="requester cannot approve their own security change")
-    row.status = "approved"
-    row.approved_by_user_id = current.id
-    row.approved_at = now()
-    db.add(AuditLog(
-        actor_user_id=current.id,
-        action="security.approval.approve",
-        resource_type=row.resource_type,
-        resource_id=row.resource_id,
-        metadata_json=json.dumps({"approval_id": str(row.id), "action": row.action}, sort_keys=True),
-    ))
-    db.commit()
-    db.refresh(row)
-    return _out(row)
+    return _decide(db, approval_id, current.id, approve=True)
 
 
 @router.post("/{approval_id}/reject")
@@ -123,21 +101,4 @@ def reject_security_approval(
     db: Session = Depends(get_db),
     current: User = Depends(require_platform_owner),
 ):
-    row = db.get(SecurityApprovalRequest, approval_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="security approval not found")
-    if row.status != "pending":
-        raise HTTPException(status_code=409, detail="security approval is no longer pending")
-    row.status = "rejected"
-    row.approved_by_user_id = current.id
-    row.approved_at = now()
-    db.add(AuditLog(
-        actor_user_id=current.id,
-        action="security.approval.reject",
-        resource_type=row.resource_type,
-        resource_id=row.resource_id,
-        metadata_json=json.dumps({"approval_id": str(row.id), "action": row.action}, sort_keys=True),
-    ))
-    db.commit()
-    db.refresh(row)
-    return _out(row)
+    return _decide(db, approval_id, current.id, approve=False)

@@ -1,9 +1,8 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.models import BillingPlan
+from app.services.billing import public_plan_query
 
 router = APIRouter(tags=["public-hosting"])
 
@@ -11,16 +10,7 @@ router = APIRouter(tags=["public-hosting"])
 @router.get("/public/hosting-pricing")
 def public_hosting_pricing(db: Session = Depends(get_db)):
     """Public catalogue backed only by canonical sellable plans."""
-    plans = db.scalars(
-        select(BillingPlan)
-        .where(
-            BillingPlan.is_active.is_(True),
-            BillingPlan.customer_visible.is_(True),
-            BillingPlan.lifecycle_state == "sellable",
-            ~BillingPlan.code.like("effective-%"),
-        )
-        .order_by(BillingPlan.sort_order, BillingPlan.annual_price_minor, BillingPlan.monthly_price_minor, BillingPlan.name)
-    ).all()
+    plans = db.scalars(public_plan_query()).all()
     return {
         "currency": "LSL",
         "items": [

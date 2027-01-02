@@ -1,0 +1,10 @@
+**
+!apps/frontend/
+!apps/frontend/**
+!products/imail/desktop/
+!products/imail/desktop/**
+**/node_modules/
+**/.next/
+**/.env*
+**/npm-debug.log*
+**/.git/

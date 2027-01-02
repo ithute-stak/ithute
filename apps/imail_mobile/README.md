@@ -4,7 +4,7 @@ Independent mobile web client for the existing hosted mailbox API. Desktop Next.
 
 ## Build and validate
 Run flutter pub get, flutter analyze, flutter test, and flutter build web --release --base-href /webmail/mobile/.
-Build the container with docker build -t imail-mobile-ci . and run sh test-routing.sh from this directory.
+Build the container with docker build -f Dockerfile -t imail-mobile-ci ../.. and run sh test-routing.sh from this directory.
 
 ## Staging rollout
 1. Verify the actual production Docker network name before using compose.staging.yml.

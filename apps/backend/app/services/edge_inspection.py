@@ -7,6 +7,7 @@ import ssl
 import time
 from urllib.parse import urlsplit
 
+from app.services.domains_product import _certificate_issuer, _certificate_expiry
 from app.services.engine_router import execute_origin_probe
 
 
@@ -38,26 +39,6 @@ def _public_addresses(hostname: str, port: int) -> list[str]:
     if not addresses:
         raise EdgeInspectionError("Origin has no globally routable IP address")
     return addresses
-
-
-def _certificate_issuer(cert: dict) -> str | None:
-    parts: list[str] = []
-    for group in cert.get("issuer", ()):  # CPython ssl certificate tuple format
-        for key, value in group:
-            parts.append(f"{key}={value}")
-    return ", ".join(parts) or None
-
-
-def _certificate_expiry(cert: dict) -> tuple[datetime | None, int | None]:
-    value = cert.get("notAfter")
-    if not value:
-        return None, None
-    try:
-        timestamp = ssl.cert_time_to_seconds(value)
-    except (ValueError, TypeError, OverflowError):
-        return None, None
-    expiry = datetime.fromtimestamp(timestamp, tz=timezone.utc)
-    return expiry, int((expiry - datetime.now(timezone.utc)).total_seconds() // 86400)
 
 
 def _read_status(sock: socket.socket, limit: int = 16384) -> int | None:

@@ -1,6 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1 import security_operations
-from app.api.v1 import security_approvals
+
 from app.api.v1 import (
     account_verification,
     application_hosting,
@@ -18,22 +17,13 @@ from app.api.v1 import (
     deliverability_dashboard,
     dns,
     dns_phase5,
+    domain_mail_health,
     domain_onboarding,
     domain_orders,
-    domain_mail_health,
     domains,
     edge,
     edge_routes,
     engine_operations,
-    external_webmail,
-    external_webmail_counts,
-    external_webmail_events,
-    external_webmail_known,
-    external_webmail_preferences,
-    external_webmail_register,
-    external_webmail_rich,
-    external_webmail_rich_alias,
-    external_webmail_smart,
     finance,
     finance_accounting,
     finance_completion,
@@ -43,6 +33,8 @@ from app.api.v1 import (
     finance_ops,
     finance_preferences,
     finance_reports,
+    general_ledger,
+    hardware_intelligence,
     hosting,
     hosting_build_logs,
     hosting_build_settings,
@@ -52,11 +44,10 @@ from app.api.v1 import (
     hosting_git_webhooks,
     hosting_metering,
     hosting_operations,
-    hosting_provisioning,
     hosting_project_operations,
+    hosting_provisioning,
     hosting_source_credentials,
     hosting_uploads,
-    hardware_intelligence,
     identity,
     infrastructure_servers,
     ithute_auth,
@@ -64,12 +55,12 @@ from app.api.v1 import (
     ithute_platform,
     mail_intelligence,
     mail_node_agent,
-    managed_network,
     mail_node_operations,
     mail_node_provisioning,
     mail_operations,
     mail_routing,
     mailboxes,
+    managed_network,
     operations,
     payments,
     plan_admin,
@@ -80,20 +71,15 @@ from app.api.v1 import (
     professional_email,
     public_hosting,
     reseller_contexts,
+    security_approvals,
+    security_operations,
     shared_hosting,
     system_owner,
     system_owner_telemetry,
     tenants,
     transactional,
-    webmail,
-    webmail_compose_tools,
-    webmail_connected_accounts,
-    webmail_content,
-    webmail_drafts_plus,
-    webmail_events,
-    webmail_migration_center,
-    webmail_productivity,
 )
+from app.services.mail_runtime import mail_backend
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
@@ -152,6 +138,7 @@ api_router.include_router(finance_ops.router)
 api_router.include_router(finance_preferences.router)
 api_router.include_router(finance_reports.router)
 api_router.include_router(finance_accounting.router)
+api_router.include_router(general_ledger.router)
 api_router.include_router(finance_control.router)
 api_router.include_router(finance_governance.router)
 api_router.include_router(finance_completion.router)
@@ -177,26 +164,7 @@ api_router.include_router(hardware_intelligence.router)
 api_router.include_router(public_hosting.router)
 api_router.include_router(platform_setup.router)
 api_router.include_router(transactional.router)
-api_router.include_router(webmail.router)
-api_router.include_router(webmail_connected_accounts.router)
-api_router.include_router(webmail_productivity.router)
-api_router.include_router(webmail_compose_tools.router)
-api_router.include_router(webmail_migration_center.router)
-# Exact counts, smart provider setup and rich compose aliases are registered
-# before the legacy external router so the newer behavior wins for identical
-# paths while the established session/message contract remains unchanged.
-api_router.include_router(external_webmail_counts.router)
-api_router.include_router(external_webmail_rich_alias.router)
-api_router.include_router(external_webmail_smart.router)
-api_router.include_router(external_webmail.router)
-api_router.include_router(external_webmail_rich.router)
-api_router.include_router(external_webmail_known.router)
-api_router.include_router(external_webmail_register.router)
-api_router.include_router(external_webmail_preferences.router)
-api_router.include_router(webmail_drafts_plus.router)
-api_router.include_router(webmail_content.router)
-api_router.include_router(external_webmail_events.router)
-api_router.include_router(webmail_events.router)
+mail_backend.install(api_router)
 api_router.include_router(security_approvals.router)
 
 api_router.include_router(security_operations.router)

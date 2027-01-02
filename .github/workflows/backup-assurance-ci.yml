@@ -92,5 +92,21 @@ jobs:
       - name: Validate backup status backend source
         run: |
           set -euo pipefail
-          python -m py_compile apps/backend/app/services/backup_status.py
-          grep -Fq 'settings.backup_max_age_seconds' apps/backend/app/services/backup_status.py
+          policy=products/operations/backend/src/ithute_operations/backups.py
+          python -m py_compile apps/backend/app/services/backup_status.py "$policy"
+          grep -Fq 'return evaluate_backup(last_run, health, offsite, settings, now)' apps/backend/app/services/backup_status.py
+          python - "$policy" <<'PYTHON'
+          import runpy
+          import sys
+          from datetime import datetime, timedelta, timezone
+          from types import SimpleNamespace
+
+          evaluate = runpy.run_path(sys.argv[1])["evaluate_backup"]
+          now = datetime.now(timezone.utc)
+          for limit in (300, 86400):
+              policy = SimpleNamespace(backup_max_age_seconds=limit, backup_offsite_max_age_seconds=limit, backup_require_offsite=True)
+              for local, remote, healthy in ((limit, limit, True), (limit+1, limit, False), (limit, limit+1, False)):
+                  last = dict(status="success", finished_at=(now - timedelta(seconds=local)).isoformat())
+                  offsite = dict(healthy=True, checked_at=(now - timedelta(seconds=remote)).isoformat())
+                  assert evaluate(last, {"healthy": True}, offsite, policy, now)["healthy"] is healthy
+          PYTHON

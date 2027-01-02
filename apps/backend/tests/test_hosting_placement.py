@@ -7,6 +7,8 @@ from sqlalchemy import delete
 
 from app.models import HostingNode, HostingProject, InfrastructureCommercialProfile, InfrastructureServer, TenantInfrastructureAllocation
 from app.services import hosting_placement
+from app.services.hosting_product import Projects, Databases
+import inspect
 from app.services.hosting_placement import _estimated_incremental_cost, _fresh, score_node, sync_tenant_infrastructure_allocation
 from app.services.resource_manager import reserve_capacity
 
@@ -19,10 +21,12 @@ def test_placement_heartbeat_freshness():
 
 
 def test_automatic_placement_contract_exists():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     placement = (root / "app" / "services" / "hosting_placement.py").read_text(encoding="utf-8")
     applications = (root / "app" / "api" / "v1" / "application_hosting.py").read_text(encoding="utf-8")
-    databases = (root / "app" / "api" / "v1" / "shared_hosting.py").read_text(encoding="utf-8")
+    assert "return _projects().create(" in applications
+    assert "return service.create(" in (root / "app/api/v1/shared_hosting.py").read_text()
+    databases = inspect.getsource(Databases)
     frontend = (root.parent / "frontend" / "app" / "hosting" / "page.tsx").read_text(encoding="utf-8")
 
     assert "def score_node(" in placement
@@ -40,6 +44,7 @@ def test_automatic_placement_contract_exists():
     assert '"infrastructure": {' in placement
 
     assert '@router.get("/platform/hosting/placement-preview")' in applications
+    applications = " ".join(inspect.getsource(Projects).split())
     assert 'placement_mode": "manual_override" if preferred_node_id else "automatic"' in applications
     assert "Only the platform owner can override automatic workload placement" in applications
 
@@ -54,7 +59,7 @@ def test_automatic_placement_contract_exists():
 
 
 def test_infrastructure_control_centre_exposes_placement_planner():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     infrastructure_page = (root.parent / "frontend" / "app" / "infrastructure" / "servers" / "page.tsx").read_text(encoding="utf-8")
     applications = (root / "app" / "api" / "v1" / "application_hosting.py").read_text(encoding="utf-8")
 
@@ -63,7 +68,7 @@ def test_infrastructure_control_centre_exposes_placement_planner():
     assert "preferred_region" in infrastructure_page
     assert "placement-preview" in infrastructure_page
     assert "preferred_region: str | None" in applications
-    assert "placement_region_match" in applications
+    assert "placement_region_match" in inspect.getsource(Projects)
 
 
 
@@ -179,7 +184,7 @@ def test_placement_sync_creates_commercial_allocation_from_actual_project(db, te
 
 
 def test_placement_contract_includes_security_and_commercial_scoring():
-    root = Path(__file__).parents[2]
+    root = Path(__file__).resolve().parents[1]
     placement = (root / "app" / "services" / "hosting_placement.py").read_text(encoding="utf-8")
     provisioning = (root / "app" / "api" / "v1" / "hosting_provisioning.py").read_text(encoding="utf-8")
     planner = (root.parent / "frontend" / "app" / "infrastructure" / "servers" / "page.tsx").read_text(encoding="utf-8")
