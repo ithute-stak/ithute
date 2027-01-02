@@ -2241,3 +2241,24 @@ the promoted map; preserve the exact offset, page validation, review,
 receipt and all test assertions. No architecture check changes or skips.
 Full standalone/compiled acceptance remains pending; all 224 scores
 stay at the reviewed 1838/2240 (388 points to individual 159 targets).
+
+
+### Customer Operations exact receipt accessibility correction (2 January)
+
+The exact `9118692b4f39b7bfc46f91732041b51ed97caf84` Product architecture
+[standalone Customer Operations job 164870609363](https://github.com/ithute-stak/ithute/actions/runs/53239116000/job/164870609363)
+passed Flutter analysis, native and Chrome conversation widgets and the
+restricted restored PostgreSQL lifecycle in both Security profiles (52-message
+paging, reply/resolve/reopen, rollback, replay, concurrency and full reconciliation).
+The actual compiled narrow Chromium entered and reviewed the exact action,
+submitted the exact payload once, received the committed synthetic 503 and
+read back the exact receipt by GET 200. The visible/accessibility-tree checks
+passed all six other receipt labels, but the plain selectable audit reference
+was unlabeled in the rendered semantics. The audit ID is present in the real
+receipt, not absent from the data. Apply the already proven selectable action
+reference's explicit semantic boundary also to the audit reference; retain
+selectable text, exact data, all browser checks and both fresh and in-session
+read-only receipt assertions. Native and Chrome widgets now independently
+require the full audit label and selectable text. Exact hosted retest pending;
+no readiness points for the new lifecycle until its full gate passes. No
+production data, provider dispatch, merge, release or deployment.

@@ -98,6 +98,10 @@ void main() {
       expect(reads,2);
       expect(writes,[expected]);
       expect(find.bySemanticsLabel('Historical result status: open'),findsOneWidget);
+      expect(find.bySemanticsLabel('Audit reference: $audit'),findsOneWidget);
+      final auditText = find.widgetWithText(SelectableText,'Audit reference: $audit');
+      expect(auditText,findsOneWidget);
+      expect(tester.widget<SelectableText>(auditText).data,'Audit reference: $audit');
       expect(find.text('Recorded support action'),findsOneWidget);
       expect(tester.takeException(),isNull);
     } finally {
@@ -165,10 +169,16 @@ void main() {
       expect(query,{'number':number,'request_id':key});
       return receipt;
     },(_) async=>fail('Read-only recovery must not save')));
-    await fill(tester,'Conversation ticket number',number);
-    await fill(tester,'Original conversation action reference',key);
-    await press(tester,'Check recorded conversation action');
-    expect(find.text('Recorded support action'),findsOneWidget);
-    expect(find.text('Confirm conversation action'),findsNothing);
+    final semantics=tester.ensureSemantics();
+    try {
+      await fill(tester,'Conversation ticket number',number);
+      await fill(tester,'Original conversation action reference',key);
+      await press(tester,'Check recorded conversation action');
+      expect(find.text('Recorded support action'),findsOneWidget);
+      expect(find.text('Confirm conversation action'),findsNothing);
+      expect(find.bySemanticsLabel('Action reference: $key'),findsOneWidget);
+      expect(find.bySemanticsLabel('Audit reference: $audit'),findsOneWidget);
+      expect(find.widgetWithText(SelectableText,'Audit reference: $audit'),findsOneWidget);
+    } finally { semantics.dispose(); }
   });
 }

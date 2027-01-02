@@ -284,13 +284,17 @@ class _TicketConversationState extends State<TicketConversation> {
   Widget label(String value) => Semantics(container: true, excludeSemantics: true,
     label: value, child: Text(value));
 
+  // A selectable identifier still needs an exact standalone accessible
+  // label. Flutter web may expose only an unlabeled selection surface for
+  // plain SelectableText, as the compiled receipt regression demonstrated.
+  Widget selectableLabel(String value) => Semantics(container: true, excludeSemantics: true,
+    label: value, child: SelectableText(value));
+
   List<Widget> details(Map<String, dynamic> row) => [
     label('Ticket ${row['ticket_number']}'),
     label('Action: ${row['action']}'),
     label('Message: ${row['body']}'),
-    Semantics(container: true, excludeSemantics: true,
-      label: 'Action reference: ${row['request_id']}',
-      child: SelectableText('Action reference: ${row['request_id']}')),
+    selectableLabel('Action reference: ${row['request_id']}'),
   ];
 
   void reset({bool keepNumber = false}) {
@@ -376,7 +380,7 @@ class _TicketConversationState extends State<TicketConversation> {
         ...details(recorded!),
         label('Historical result status: ${recorded!['result_status']}'),
         label('Recorded at: ${recorded!['created_at']}'),
-        SelectableText("Audit reference: ${recorded!['audit_id']}"),
+        selectableLabel("Audit reference: ${recorded!['audit_id']}"),
         const Text('This is the original recorded action, not the current ticket status.'),
         OutlinedButton(onPressed: () => reset(keepNumber: true),
           child: const Text('Return to support conversation')),
