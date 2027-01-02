@@ -6,6 +6,7 @@ import 'src/client_registration.dart';
 import 'src/client_review.dart';
 import 'src/staged_client.dart';
 import 'src/reviewed_request.dart';
+import 'src/webhook_staging.dart';
 
 class DeveloperApp extends StatelessWidget {
   const DeveloperApp({super.key});
@@ -26,6 +27,8 @@ class DeveloperApp extends StatelessWidget {
           path: ['registration'], permission: 'developer.clients'),
         ProductEditor('clients', clientReviewPanel,
           path: ['disable'], permission: 'developer.clients'),
+        ProductEditor('webhooks', webhookPanel,
+          path: ['staged-registrations'], permission: 'developer.webhooks'),
       ],
       overview: ProductOverview('Access requests', 'requests', {
         'product': 'Product',

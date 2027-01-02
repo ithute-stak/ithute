@@ -16,8 +16,16 @@ import subprocess
 import sys
 
 SUPPORT = {
-    "customer_operations": ("customer_request_restore", "customer_claim_browser", "customer_claim_delta"),
-    "developer": ("developer_request_restore", "developer_stage_browser", "developer_stage_delta"),
+    "imail": ("measure_imail", "imail_batch_restore", "imail_complete_inventory",
+              "imail_queue_delta", "workload_archive", "reviewed_workload"),
+    "office": ("office_composite_restore", "office_revision_delta", "workload_archive",
+               "office_native_schema", "native_schema_cycle", "native_schema_rehearsal",
+               "native_portfolio_schema", "native_billing_schema"),
+    "accounting": ("accounting_manual_browser", "accounting_journal_delta", "reviewed_workload"),
+    "customer_operations": ("customer_request_restore", "customer_claim_browser", "customer_claim_delta",
+                            "customer_conversation_restore", "customer_onboarding_restore"),
+    "developer": ("developer_request_restore", "developer_stage_browser", "developer_stage_delta",
+                  "developer_webhook_restore"),
     "billing": ("billing_trial_enrollment", "workload_archive"),
     "hosting": ("hosting_reservation_browser", "hosting_reservation_delta", "hosting_browser"),
     "domains": ("domains_order_browser", "domain_order_delta", "domains_certificate_browser",
@@ -33,12 +41,20 @@ SUPPORT = {
                            "composite_login_delta", "workload_archive", "native_schema_cycle",
                            "native_schema_rehearsal", "native_portfolio_schema", "native_billing_schema"),
 }
-SECURITY_PROFILES = {"customer_operations": 2, "developer": 2, "billing": 2, "hosting": 1,
+SECURITY_PROFILES = {"imail": 0, "office": 2, "accounting": 2, "customer_operations": 2, "developer": 2, "billing": 2, "hosting": 1,
                      "domains": 2, "hardware": 1, "mail_operations": 2, "operations": 2,
                      "identity": 2, "security": 2, "business_documents": 2}
+# Both are native products with explicitly injected optional shared
+# authority in their established standalone operator acceptance. Stage
+# that separately as a test-only root; never install it in the base runtime.
+TEST_ONLY_SHARED = frozenset({"office", "accounting"})
 SELECTED_WORKFLOWS = {
-    "customer_operations": ("customer_request_restore", "customer_claim_browser"),
-    "developer": ("developer_request_restore", "developer_stage_browser"),
+    "imail": ("measure_imail", "imail_batch_restore"),
+    "office": ("office_composite_restore",),
+    "accounting": ("accounting_manual_browser",),
+    "customer_operations": ("customer_request_restore", "customer_claim_browser",
+                            "customer_conversation_restore", "customer_onboarding_restore"),
+    "developer": ("developer_request_restore", "developer_stage_browser", "developer_webhook_restore"),
     "billing": ("billing_trial_enrollment",),
     "hosting": ("hosting_reservation_browser", "hosting_browser"),
     "domains": ("domains_order_browser", "domains_certificate_browser"),
@@ -49,14 +65,17 @@ SELECTED_WORKFLOWS = {
     "security": ("security_decision_browser",),
     "business_documents": ("delivery_browser", "documents_composite_restore"),
 }
-COMMON = ("fixture_login", "rehearse", "measure_tenant_sessions", "measure", "browser_controls")
+COMMON = ("fixture_login", "rehearse", "measure_tenant_sessions", "measure", "browser_controls", "fixture_runtime")
 
 
 def fixture_paths(product):
     if product not in SUPPORT:
         raise ValueError("No reviewed installed operator fixture for this product")
+    # Native iMail has no shared product login dependency. Do not copy
+    # unrelated fixtures or make shared authority available in its kit.
+    common = ("fixture_runtime",) if product == "imail" else COMMON
     return tuple("scripts/independence/" + name + ".py"
-                 for name in (*COMMON, *SUPPORT[product], "offline_operator_capsule"))
+                 for name in (*common, *SUPPORT[product], "offline_operator_capsule"))
 
 
 def blob_id(data):
@@ -120,9 +139,12 @@ def verify_capsule(root, product, revision, expected_manifest):
 
 
 def allowed_packages(product):
+    # iMail owns a native hosted session and explicitly declares the
+    # Business Documents library dependency, not its standalone application.
+    # No implicit shared authority or sibling implementation is permitted.
+    if product == "imail":
+        return {"ithute_imail", "ithute_document_engine"}
     packages = {"ithute_" + product, "ithute_shared"}
-    # The catalogued engine belongs to Business Documents, not to another
-    # product. No other product acquires it or any sibling implementation.
     if product == "business_documents":
         packages.add("ithute_document_engine")
     return packages
@@ -387,19 +409,48 @@ def verify_explicit_configuration(product):
             "foreign_database_unchanged": True}
 
 
+def native_tls_loopback(app):
+    # Lazy import so the seal inventory and dispatch metadata can also be
+    # validated without importing any product or requiring fixture extras.
+    from scripts.independence.fixture_runtime import tls_loopback_client
+    return tls_loopback_client(app)
+
+
 def run_selected_workflows(product, sealed_module):
     selected = SELECTED_WORKFLOWS[product]
     # Run complete existing workflows, with their prior non-browser
     # assertions intact. Same installed product only; no sibling package.
-    if product in {"customer_operations", "developer", "billing"}:
+    if product == "imail":
+        # Real Secure cookie transport, simulated provider and actual
+        # disposable Redis; then separate restricted native SQL restoration.
+        sealed_module(selected[0]).run(pages=True, mixed=True, client_factory=native_tls_loopback)
+        sealed_module(selected[1]).run()
+    elif product == "office":
+        for secured in (False, True):
+            sealed_module(selected[0]).exercise(secured)
+    elif product == "accounting":
+        for secured in (False, True):
+            sealed_module(selected[0]).run(secured, browser=False, client_factory=actual_loopback)
+    elif product in {"customer_operations", "developer", "billing"}:
         fixture = sealed_module(selected[0])
         for secured in (False, True):
             fixture.run(secured, client_factory=actual_loopback)
         if product == "customer_operations":
             sealed_module(selected[1]).run(browser=False, client_factory=actual_loopback)
+            # Retain the prior request/claim flow. The two remaining reviewed
+            # local operator workflows use the same exact installed runtime,
+            # with no source checkout, host portal or activation.
+            for name in selected[2:]:
+                for secured in (False, True):
+                    sealed_module(name).run(secured, browser=False, client_factory=actual_loopback)
         elif product == "developer":
-            # The disabled-stage fixture already uses actual loopback HTTP.
+            # Both the client-stage and webhook fixtures already use actual
+            # loopback HTTP. Keep the original client fixture and prove the
+            # new disabled metadata workflow from the installed wheels in
+            # both optional Security profiles, not from checkout imports.
             sealed_module(selected[1]).run(browser=False)
+            for secured in (False, True):
+                sealed_module(selected[2]).run(secured=secured, browser=False)
     elif product == "hosting":
         # Both disconnected reservation and cancellation already use actual
         # loopback HTTP and the same synthetic placement/plan contracts.
@@ -461,12 +512,25 @@ def run(product, installed, revision, expected_manifest):
             raise RuntimeError("Operator fixture escaped its sealed capsule")
         return fixture
 
-    configuration = verify_explicit_configuration(product)
-    selected = run_selected_workflows(product, sealed_module)
+    if product == "imail":
+        # The native hosted Config is exercised by the real cookie workload;
+        # shared ProductSettings and optional Security are not iMail gates.
+        selected = run_selected_workflows(product, sealed_module)
+        configuration = {"native_explicit_fixture": True, "shared_product_settings": False}
+    elif product in TEST_ONLY_SHARED:
+        # The real native Accounting/Office acceptance exercises their own
+        # provisioned storage settings and explicit optional login injection.
+        # They are not shared ProductSettings product factories.
+        selected = run_selected_workflows(product, sealed_module)
+        configuration = {"native_explicit_fixture": True, "test_only_shared_authority": True}
+    else:
+        configuration = verify_explicit_configuration(product)
+        selected = run_selected_workflows(product, sealed_module)
     verify_loaded_modules(sys.modules, installed, root, product)
     print(json.dumps({"product": product, "security_modes": SECURITY_PROFILES[product],
                       "loopback_operator_workflow": True, "selected_workflows": selected,
                       "external_providers": 0, "configuration": configuration,
+                      "native_cookie_profiles": int(product == "imail"),
                       "first_party": sorted(expected)}, sort_keys=True), flush=True)
 
 

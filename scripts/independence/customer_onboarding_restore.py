@@ -183,7 +183,7 @@ def app(engine, login, tenants, plans, *, licensed=True, browser=False, loss_sta
     return api
 
 
-def run(secured, *, browser=False):
+def run(secured, *, browser=False, client_factory=TestClient):
     assert not (secured and browser)
     with disposable() as (fresh, pg):
         engines = [fresh(PREFIX+"_"+part) for part in ("source", "restored", "auth", "cross", "partial")]
@@ -239,7 +239,7 @@ def run(secured, *, browser=False):
 
             # Preserve and verify one legacy application and local trial; the
             # new route must not retroactively attest the legacy random event.
-            with TestClient(app(source, login, tenants, plans)) as client:
+            with client_factory(app(source, login, tenants, plans)) as client:
                 legacy = signin(client, "legacy")
                 legacy_reviewer = signin(client, "legacy_reviewer")
                 profile_editor = signin(client, "profile_editor")
@@ -261,7 +261,7 @@ def run(secured, *, browser=False):
             assert incomplete.keys() == before.keys()
             for table in before:
                 assert incomplete[table] == ([] if table == TABLES["audit"] else before[table])
-            with TestClient(app(partial, login, tenants, plans)) as client:
+            with client_factory(app(partial, login, tenants, plans)) as client:
                 assert client.get(path(foreign)+"/request", headers=legacy).status_code == 409
                 assert client.post(path(foreign)+"/request", headers=legacy, json=FIELDS).status_code == 409
             assert snapshot(partial) == incomplete
@@ -283,11 +283,11 @@ def run(secured, *, browser=False):
                         result = exercise_profile_browser(origin, org, actors["profile_editor"][2], login)
                         profile_delta(before_profile, snapshot(restored), result, {"city":"Hlotse"})
                     assert losses == [1,1]
-                    with TestClient(app(runtime, login, tenants, plans)) as client:
+                    with client_factory(app(runtime, login, tenants, plans)) as client:
                         for headers in (legacy, legacy_reviewer, profile_editor):
                             assert client.post(ROOT+"/auth/logout", headers=headers).status_code == 200
                 else:
-                    with TestClient(app(runtime, login, tenants, plans), raise_server_exceptions=False) as client:
+                    with client_factory(app(runtime, login, tenants, plans), raise_server_exceptions=False) as client:
                         hs = {name: signin(client, name) for name in
                               ("applicant", "reviewer", "peer", "apply_only", "read_only", "racer", "profile_peer")}
                         hs["profile_editor"] = profile_editor
@@ -298,7 +298,7 @@ def run(secured, *, browser=False):
                             assert client.get(scope, headers=header).status_code == 403
                             assert client.post(scope, headers=header, json=FIELDS).status_code == 403
                         assert client.get(scope, headers=cross_header).status_code in (401,403)
-                        with TestClient(app(runtime, login, tenants, plans, licensed=False)) as denied:
+                        with client_factory(app(runtime, login, tenants, plans, licensed=False)) as denied:
                             assert denied.get(scope, headers=applicant).status_code == 403
                             assert denied.post(scope, headers=applicant, json=FIELDS).status_code == 403
                         assert verified(client.get(path(foreign)+"/request", headers=legacy)) == previous
@@ -354,7 +354,7 @@ def run(secured, *, browser=False):
                         plans.offline = False
                         barrier = Barrier(2)
                         def competing(_):
-                            with TestClient(app(runtime, login, tenants, plans)) as competitor:
+                            with client_factory(app(runtime, login, tenants, plans)) as competitor:
                                 barrier.wait(timeout=10)
                                 return verified(competitor.post(path(race)+"/request", headers=hs["racer"], json=FIELDS))
                         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -396,7 +396,7 @@ def run(secured, *, browser=False):
                         candidates = [dict(request_id=str(uuid4()),review_token=latest["review_token"],changes={"city": city})
                                       for city in ("Leribe","Mafeteng")]
                         def profile_race(proposal):
-                            with TestClient(app(runtime,login,tenants,plans)) as competitor:
+                            with client_factory(app(runtime,login,tenants,plans)) as competitor:
                                 barrier2.wait(timeout=10)
                                 result = competitor.post(profile_path,headers=editor,json=proposal)
                                 return result.status_code, result.json()

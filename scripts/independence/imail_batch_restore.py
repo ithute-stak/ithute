@@ -32,7 +32,7 @@ from ithute_imail.workers.recovery import (
     AcceptanceV1, DeliveryReviewV1, JobReviewV1, QueueReviewV1, RelayV1, SenderV1,
     reconcile_approved_deliveries, verify_queue_reviews,
 )
-from .rehearse import disposable
+from .fixture_runtime import disposable
 from .imail_queue_delta import exact_queue_delta
 from .imail_complete_inventory import populate, restricted_reader, verify
 from .workload_archive import validate_partial_snapshot

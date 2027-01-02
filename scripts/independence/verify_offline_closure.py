@@ -30,7 +30,7 @@ from packaging.version import Version
 from verify_backend_wheels import build_wheels
 from verify_release_candidate import ROOT, build_candidate, install_candidate, digest_file
 from candidate_rollback import Selection, Slot
-from offline_operator_capsule import SUPPORT, SECURITY_PROFILES, SELECTED_WORKFLOWS, stage_capsule
+from offline_operator_capsule import SUPPORT, SECURITY_PROFILES, SELECTED_WORKFLOWS, TEST_ONLY_SHARED, stage_capsule
 
 
 @dataclass(frozen=True)
@@ -232,12 +232,23 @@ def install_venv(temp, wheels, expected):
     return python, site, work, env, bootstrap
 
 
-def candidate_roots(product, version):
+def candidate_roots(product, version, *, prior=False):
     """Keep the base runtime closure distinct from existing fixture extras."""
     runtime_roots = ["ithute-" + product.replace("_", "-") + "==" + version]
     # Same explicit test-only HTTP transport already present in standalone CI.
     roots = runtime_roots + ["httpx==0.28.1"]
-    if product == "identity" or SECURITY_PROFILES.get(product) == 2:
+    if product == "imail" and not prior:
+        # Only the current installed operator fixture uses PostgreSQL.
+        # Retain the previous version's exact previously tested wheel scope.
+        roots.append("ithute-imail[postgres]==" + version)
+    if product in TEST_ONLY_SHARED:
+        # Existing optional shared authority only in the current acceptance
+        # kit, not the base product or the pinned prior wheel graph.
+        if not prior:
+            roots.append("ithute-shared[security]==0.1.0")
+            if product == "office":
+                roots.extend(("psycopg[binary]==3.3.6", "cryptography==50.0.2"))
+    elif product == "identity" or SECURITY_PROFILES.get(product) == 2:
         roots.append("ithute-shared[security]==0.1.0")
     if product in {"identity", "security", "business_documents"}:
         # Already pinned by these native disposable-store workflow steps.
@@ -348,7 +359,7 @@ def verify_version_rollback(root, prior_root, temp, product, revision, installed
     if {product, *dependencies[product]} != set(folders):
         raise ValueError("Incorrect prior first-party closure")
     first_party = wheel_inventory(built.glob("*.whl"))
-    runtime_roots, roots = candidate_roots(product, versions[product])
+    runtime_roots, roots = candidate_roots(product, versions[product], prior=True)
 
     def lookup(name):
         if name in first_party:
@@ -477,10 +488,15 @@ def verify(root, temp, product, revision, *, rollback_source=None):
                           ("document_engine", "products/business_documents/engine")):
         if any(req.startswith("ithute-" + key.replace("_", "-") + "==") for req in declared):
             folders[key] = root / relative
+    test_only = {"shared"} if product in TEST_ONLY_SHARED else set()
+    if test_only:
+        if "shared" in folders:
+            raise ValueError("Test-only authority was declared in native product runtime")
+        folders["shared"] = root / "shared/backend"
     folders[product] = package
     built, _, dependencies, versions = build_wheels(temp, folders)
-    selected = [product, *dependencies[product]]
-    if set(selected) != set(folders):
+    selected = {product, *dependencies[product]}
+    if (selected & test_only) or (selected | test_only) != set(folders):
         raise ValueError("Declared first-party dependency mismatch")
     first_party = wheel_inventory(built.glob("*.whl"))
     runtime_roots, roots = candidate_roots(product, versions[product])
@@ -494,6 +510,9 @@ def verify(root, temp, product, revision, *, rollback_source=None):
 
     runtime = dependency_graph(runtime_roots, lookup)
     plan = dependency_graph(roots, lookup)
+    test_only_names = {"ithute-" + name for name in test_only}
+    if test_only_names & runtime.keys() or not test_only_names <= plan.keys():
+        raise ValueError("Test-only authority contaminated the native runtime graph")
     if set(first_party) != {name for name in plan if name.startswith("ithute-")}:
         raise ValueError("Incorrect first-party dependency closure")
     artifacts = [path for _, path in first_party.values()] + stage_public_wheels(
@@ -557,9 +576,13 @@ def verify(root, temp, product, revision, *, rollback_source=None):
             "checkout": revision, "security_profiles": operator_profiles,
             "fixture_blobs": fixture_hashes, "fixture_manifest_sha256": capsule_digest,
             "actual_loopback_http": True,
-            "only_product_and_shared_packages": product != "business_documents",
+            "only_product_and_shared_packages": product not in ("business_documents", "imail"),
             "only_declared_first_party_packages": True,
             "owned_document_engine": product == "business_documents",
+            "declared_document_engine": product in ("business_documents", "imail"),
+            "native_cookie_profiles": int(product == "imail"),
+            "test_only_shared_authority": bool(test_only),
+            "base_runtime_excludes_test_only_authority": bool(test_only) and "ithute-shared" not in runtime,
             "selected_operator_workflows": SELECTED_WORKFLOWS[product]}, sort_keys=True), flush=True)
     if rollback_source is not None:
         verify_version_rollback(root, rollback_source, temp, product, revision,
@@ -572,6 +595,9 @@ def verify(root, temp, product, revision, *, rollback_source=None):
         "runtime": sorted(runtime), "probe_or_selected_extra_only": sorted(set(plan) - set(runtime)),
         "runtime_bootstrap": runtime_bootstrap, "test_bootstrap": bootstrap,
         "runtime_only_real_http": True, "installed_operator_security_profiles": operator_profiles,
+        "installed_native_cookie_profiles": int(product == "imail" and product in SUPPORT),
+        "test_only_shared_authority": bool(test_only),
+        "base_runtime_excludes_test_only_authority": bool(test_only) and "ithute-shared" not in runtime,
         "wheel_count": len(verified),
         "wheels": {name: {"version": node.version, "file": path.name,
                           "sha256": manifest["files"]["wheels/" + path.name]["sha256"]}

@@ -2446,3 +2446,294 @@ the rollback is unpublished and synthetic, not a release or deployment.
 Exact workflow run inventory (all completed successfully): Hosting Operations CI 53245242004, Commercial Catalog CI 53245242012, Platform Mail CI 53245242117, Project Readiness CI 53245242137, Webmail Authentication CI 53245242051, Backup Assurance CI 53245242053, Security CI 53245242026, Adversarial Security CI 53245242083, Infrastructure Telemetry CI 53245242029, Production Safety CI 53245242056, Auth Browser E2E 53245242002, Ithute Standalone CI 53245242021, Multi-Engine CI 53245242085, Production Readiness CI 53245242070, iMail Flutter validation 53245242014, Product architecture 53245242005.
 
 Exact architecture job inventory (all completed successfully): imail-desktop 164889641204, boundaries 164889641403, backend-regression 164889641533, frontend-regression 164889641586, imail-persistence 164891153024, shared 164891153028, standalone (customer_operations) 164891153204, standalone (accounting) 164891153210, standalone (billing) 164891153229, standalone (developer) 164891153240, standalone (hardware) 164891153251, standalone (hosting) 164891153255, standalone (domains) 164891153266, standalone (identity) 164891153274, standalone (mail_operations) 164891153291, standalone (business_documents) 164891153295, standalone (imail) 164891153321, standalone (office) 164891153364, standalone (operations) 164891153486, standalone (security) 164891153537.
+
+
+### Native iMail installed cookie and restricted restore acceptance (pending)
+
+The current fourteen-product unpublished rollback gate proves the native
+iMail wheel and compiled runtime install, but no iMail native operator
+workflow ran in its sealed current kit. Do not count the 34 service-dependent
+installed skips as native PostgreSQL evidence. Extend the current candidate
+only, preserving the exact previously verified d5c7b5f artifact scope, all
+existing installed/native/full regression steps and the 224-point matrix.
+
+Build a wheel-only iMail capsule from exact reviewed fixture blobs, allowing
+only the declared iMail and document-engine distributions, no shared login
+authority or sibling application. Keep the PostgreSQL extra explicitly
+test-only, separate from the base runtime graph. Run the existing hosted
+session, signature, rich body, exact 64 KiB attachment and same-UID archive
+exercise over actual certificate-verified ephemeral HTTPS, so real Secure,
+HttpOnly and SameSite cookie traffic is checked, not merely a TestClient
+scheme. Four private synthetic mailboxes, 257 archive messages each, and all
+64 unique attachments are compared. Actual private Redis, simulated IMAP,
+401/403 scope and origin denials, provider and Redis outage, readback and
+sign-out remain mandatory. No actual outbound mail, network provider,
+live credential, or shared login module is used.
+
+In the same installed-only native runner, measure two signature writers
+against two simultaneous independent mailbox readers, 24 barrier rounds
+per forward/reverse order: 48 exact mutation/readback pairs and 384 checked
+private signature/body/attachment/page reads per order. Use the unchanged
+2000 ms all-samples and 512 MiB Python peak RSS fixture bounds, report
+median/p95/max, exact counts and any unexpected error; compare all four
+final signature values, including unchanged reader mailboxes. These
+measurements are synthetic local workload evidence, not production
+capacity or provider acceptance. Preserve the prior serial/parallel reads
+and provider outage/recovery assertions, and separately run the existing
+complete native restricted SQL recovery (four mailboxes, 96 queued jobs,
+complete modeled tables, both reconciliation orders, quarantined partial
+copy, exact replay, rollback and attachment bytes; zero dispatch).
+The PostgreSQL restore uses its own disposable cluster and role grants,
+not a supplied or service URL. No historical ownership or real transport
+acceptance is claimed.
+
+The preparation environment lacks Redis, PostgreSQL and the native
+iMail dependencies and cannot perform the full product exercise.
+Real synthetic TLS fixture tests verify trusted ephemeral HTTPS, rejection
+of an untrusted certificate, Secure/HttpOnly/SameSite cookies, independent
+client sessions, sign-out and the sealed numeric-loopback guard with
+non-loopback lookup refusal. The full installed product workload is
+mandatory in hosted standalone iMail CI; verify both exact-SHA full
+regression gates and timing/restore evidence before reviewing C9/C13.
+C11 still requires independent release/operator acceptance; no point is
+awarded from this preparation.
+
+Extend the installed-only exercise to the two other native products whose
+previous wheel closure had no operator profiles. Office uses the existing
+full encrypted document/revision recovery exercise over real loopback HTTP,
+in local and optional Security modes, preserving owner, encrypted content,
+lost-response replay, races, migrations and restricted restored tables.
+Accounting uses the existing reviewed manual journal, decision, statement
+and restricted runtime recovery exercise over real loopback HTTP in both
+Security modes. The original compiled-browser and native tests remain.
+All three now require their actual installed operator workload, not just
+application/asset/version probes. Office and Accounting explicitly add
+the shared authority and its optional Security dependencies as test-only
+wheels; the base runtime dependency closure must exclude that authority,
+and the prior rollback package remains unchanged. The capsule verifies
+exact staged first-party wheel sets, actual installed versions, physical
+isolation of fixture sources, and audited loopback-only networking.
+These tests remain synthetic, disposable, and do not submit real money,
+messages, provider actions or production records. Current hosted
+wheel-only acceptance and the existing full regressions must pass before
+reviewing any additional C9/C13 or related points; none awarded here.
+
+### Combined native installation and Developer workflow acceptance (pending gate)
+
+The three-native installed-only package and independent Developer reviewed disabled webhook candidate share only the architecture workflow file; integration preserves every old job/trigger/step and the three targeted new isolated steps. The Developer README documents full recovery, no dispatch and no raw secrets. Preserve the existing matrix, all earlier evidence and the Customer regression dependency. Score review pending actual exact full checks.
+
+### Customer Operations analyzer repair checkpoint
+
+On exact draft `e8d4aaca424d725bd8a6dd1bf7c7a30190955634`,
+[architecture run 53248792761](https://github.com/ithute-stak/ithute/actions/runs/53248792761)
+ended 15/16 workflows and 19/20 jobs successful, including frontend-regression,
+Business Documents standalone and iMail persistence. [Customer standalone job
+164901605774](https://github.com/ithute-stak/ithute/actions/runs/53248792761/job/164901605774)
+passed 28 native backend cases, then failed eight `equal_keys_in_const_map`
+analyzer diagnostics in the two synthetic application/profile fixture maps.
+Required widget/build, native application/profile acceptance, compiled Chromium
+and offline closure after the failure did not run. The exact two-path fast-forward
+repair `9eaced86f99b847009904f364244b8a1780dda6e` changes only the map construction
+to explicit copies and overlays; no expected values, checks, workflows or
+scoring criteria are removed. Full hosted exact-head checks are required before
+this integrated candidate can be published. Local integrated 215 independence
+and 17 architecture cases passed, all 224 next-step entries checked; strict
+159 gate remains correctly unmet. No new readiness points or production action.
+
+The wire contract names the underlying client product `requested_product`, not the standalone issuer discriminator; an additive shared session contract test verifies the exact preview/save/receipt routes, unchanged tenant and issuer rejection, and scope expiry. Existing shared implementation is untouched.
+
+
+### Customer Operations exact compiled review repair (90017f0)
+
+Exact `9eaced86f99b847009904f364244b8a1780dda6e`
+[Product architecture 53251815329](https://github.com/ithute-stak/ithute/actions/runs/53251815329)
+completed 15/16 workflows successful and 19/20 architecture jobs successful.
+The original Business Documents standalone job 164911257983 and
+frontend-regression job 164910599546 both passed; iMail persistence and
+Identity standalone also passed. The sole failed job was Customer
+Operations 164911257947: analyzer, native widget tests, web build, Chrome
+operator widgets, the previous support/conversation scenarios and both
+native onboarding Security modes succeeded. The new compiled applicant
+review exposed the exact company, plan and accepted terms but failed to
+expose the exact review heading before the application POST. This failure
+is not evidence of a completed browser workflow. The later profile
+browser and installed closure steps were not executed.
+
+Exact fast-forward correction `90017f07a623f32b20d124f2ed32fe0d821d844b`
+provides explicit accessible text and independent header containers for the
+real application/profile review and receipt headings, and four exact native
+semantic assertions. It preserves every existing reviewed field, keyboard
+and persisted-receipt assertion; no browser timeout, workflow trigger or
+permission changed. All 35 workflow blobs and 2683 other leaves were
+verified unchanged on publication and exact draft/ref readback. The
+required architecture run is 53256672829. Until all 16 workflows and
+20 architecture jobs are verified on that exact SHA, do not award Customer
+points or publish the following combined package. Continue to distinguish
+simulated local trial request/decision, actual trial activation, and
+independent commercial/operator evidence.
+
+Developer's wheel-only acceptance now additionally requires the exact
+disabled webhook restore/receipt fixture in both optional Security
+profiles. Preserve the prior applicant and client-stage cases, exact
+fixture seal, runtime-only probe, previous-revision rollback and existing
+compiled browser gate. The isolation check must reject the new fixture
+from every other product capsule. Actual hosted verification pending;
+no readiness point from dispatch metadata tests or simulation alone.
+
+
+### Exact Customer acceptance gate recovery — 2 January
+
+The older pending check named above is superseded by a newer exact draft
+revision, not waived. Revisions `90017f07a623f32b20d124f2ed32fe0d821d844b`
+and `ddcad7def0ef6809f119ceecf0d16e6be91555be` each finished 15/16
+workflows and 19/20 architecture jobs; the only failing job was Customer
+Operations (164926552669 and 164934316773 respectively). Both Business
+Documents jobs, full frontend regression and persistence passed. On the
+first revision actual compiled applicant exact company, plan, terms and
+review heading, one committed synthetic 503 and read-only receipt passed;
+the reviewer failed on three exact accessible values before the decision
+POST. The next revision made reviewer company, plan, submitted date and
+trial duration independently exposed exact real semantics, preserving
+the visible text and selectable applicant. Exact native/Chrome tests,
+analysis, web build and both Security native onboarding/profile modes
+passed. The compiled applicant reached the exact review and POST 503;
+then a transient locator detachment between wait-for-visible and
+bounding-box lookup failed before receipt GET. The real diagnostic
+showed the exact unconfirmed warning in both visible rendered DOM and
+actual AX. This is not complete browser acceptance.
+
+Revision `3fc9a144560e9a0d5815a4d06b36c2189ea20681`
+[Product architecture 53262161596](https://github.com/ithute-stak/ithute/actions/runs/53262161596)
+re-resolves the exact anchor on rendered frames, requires two consecutive
+positive identical boxes, and refuses disappearance or movement after a
+bounded six observations. Reference lookup uses the same stability
+contract. No timeout extension, changed selector, synthetic DOM mutation,
+skipped test or weakened visible exact label, payload, receipt, restore,
+isolation or sign-out assertion. Four existing reference tests and three
+new test-mechanics regressions passed locally; those unit tests do not
+substitute for actual compiled Chromium. The new exact full 16/20 gate is
+required before integrated publication and score review. Both prior
+Customer jobs did not reach later compiled profile and installed closure
+steps; Starlette/TestClient and Pydantic warnings and Node.js 20 action
+deprecation remain visible in hosted logs. No score changed for these
+repairs, no production actions.
+
+The installed-only operator package now also seals and executes Customer's
+complete reviewed conversation and applicant/profile workflows in both
+optional Security modes, retaining the existing request and claim cases.
+The native fixture defaults remain the existing TestClient; the capsule
+explicitly injects actual loopback HTTP using the existing isolated fresh
+connection factory, without changing assertions or compiled browser
+execution. Its exact per-product manifest excludes these two fixtures
+from every other product and excludes the browser-only modules from the
+Customer capsule. The new installed HTTP acceptance requires the entire established
+restricted restored stores, concurrent submit/profile review, stale and
+legacy behavior, synthetic provider outage, independent reviewer,
+licence/actor/product/tenant denial, exact receipt, rollback, replay and
+original-source reconciliation; evidence from the new installed tests is
+pending, not claimed. Trial request remains local and never activates
+an entitlement. Independent historical source mappings, operator/provider
+and manual accessibility review remain outside the current scope.
+
+The integrated rebase passed 218 connection-free independence unit/fixture
+checks across the same 48 modules (211 then the seven Accounting
+delta tests in the initially misparsed discovery pattern), 17 architecture
+checks, the 224-entry register and the actual strict checker refusal of
+all 14 below 159. The first direct-file register invocation had an import
+error; the documented module invocation passed. The 15 focused offline
+closure tests include exact seal/dispatch checks for the new Customer
+fixtures. Local PostgreSQL, Redis service dependencies, actual Flutter
+and Chromium are unavailable, so the installed product and full hosted
+regressions remain mandatory. No criterion point assigned from these
+local tests.
+
+
+#### Exact-head correction and publication gate (2 January, 09:08 Maseru)
+
+The separate shared review anchor repair 3fc9a144560e9a0d5815a4d06b36c2189ea20681
+advanced exact Chromium Customer applicant and profile acceptance through
+the exact pending/approval and before/after review labels, committed 503,
+read-only receipt, fresh session and sign-out. Its Customer job
+164944189047 in architecture run 53262161596 then failed the unchanged
+offline-font gate (fonts.gstatic.com requested). Both original Business
+Documents jobs are green: frontend-regression 164943431690 (including
+delivery and quotation receipt browser checks) and standalone
+164944188985 (analysis, build, native and Chrome operator tests).
+Exactly 15 other workflows and 18 architecture jobs green, one failed
+and persistence 164944188936 still running at the 09:08 observation;
+all terminal outcomes must be retained.
+
+The separate focused repair 856f95de32b26bc10bb4ccc3264ccd4cf7bdc4e2 uses
+explicit from/to wording for the old/new values; each of the four exact
+bundled Roboto faces lacks the former U+2192 and contains the new fixture
+label glyphs. Exact text and accessible label, payload, one-write and
+receipt checks and the external font gate are preserved. Actual compiled
+proof and full exact 16-workflow / 20-job baseline are required before
+this combined acceptance batch can be published. Both branch and draft
+PR read back the repair SHA; 35 workflow files unchanged, no release or
+production action. The combined 30 paths have no overlaps with the
+repair; all 22 existing and eight absent paths match that exact tree.
+No new criterion point is supported yet.
+
+
+### Exact 856f95d baseline acceptance and criterion review (2 January 2027)
+
+The draft `856f95de32b26bc10bb4ccc3264ccd4cf7bdc4e2` passed all 16 workflows
+and all 20 jobs of [Product architecture 53264248736](https://github.com/ithute-stak/ithute/actions/runs/53264248736).
+The hosted checkout `5dc3bbce69927e9d8ed1ce37885016ffc60c2dcf` is a
+synthetic PR merge whose tree `72a72fee0ba75dd5eeb97a6333571da312dad038`
+equals the draft head tree; both parents were verified. The preceding
+3fc9a14 terminal result was 15/16 workflows and 19/20 jobs, Customer
+164944189047 failed the external font guard, persistence 164944188936
+passed. No prior failure is erased.
+
+[Customer standalone 164950672780](https://github.com/ithute-stak/ithute/actions/runs/53264248736/job/164950672780)
+passed native API (28) and Flutter native/Chrome profile and application
+regressions, restricted PostgreSQL optional Security off/on request and
+conversation lifecycle (52-message paging, reply/resolve/reopen, exact
+fresh receipts, stale review, replay, concurrent writers and rollback),
+applicant review and independent trial decision, profile previous/new
+values, exact current read-only receipt, fresh-session sign-out and
+whole-store/original source reconciliation. Real compiled Chromium used
+only the four bundled Roboto faces, no blocked external font hosts; it
+displayed exact City: from Maseru to Hlotse, committed the exact POST
+despite the synthetic 503, and reopened the exact read-only receipt.
+It retained original profile fields, rejected mismatched scope,
+stale/unconfirmed changes, and never activated a trial or sent a real
+message. 28 current installed backend cases, zero skips, and 14 prior
+installed cases, zero skips; existing installed support request/claim
+profiles ran real loopback. The new installed conversation/onboarding
+coverage in the combined batch is still pending hosted execution.
+
+Both original Business Documents gates passed at exact head:
+[frontend-regression 164949979209](https://github.com/ithute-stak/ithute/actions/runs/53264248736/job/164949979209)
+(delivery and quotation exact review/receipt) and [standalone
+164950672807](https://github.com/ithute-stak/ithute/actions/runs/53264248736/job/164950672807)
+(native and Chrome tests, analysis, build and encrypted restore).
+All 14 current and prior unpublished offline installation/rollback checks
+passed. Current installed backend: 371/476 cases passed, 105 explicit service-dependent
+skips (71 Accounting, 34 iMail). Prior: 244/347 passed, 103 explicit
+skips (71 Accounting, 32 iMail); separate native restoration jobs passed.
+The host backend passed 1168 cases with three warnings. Matrix-inapplicable
+steps stayed skipped, not counted as tests or evidence.
+
+Rubric review of the completed exact Customer acceptance package:
+C6 Frontend **8→9**: the product's standalone compiled application covers
+the applicant, independent staff decision, licensed profile editor,
+requester/assigned staff conversation and claim with deliberate
+review, correction, recovered errors and stored readback, not simply
+the previous focused editor. C8 Business functionality **8→9**: the broad
+local customer lifecycle joins application/approval and safe local
+trial request, profile ownership and full reviewed support conversation
+with persisted audit/receipts, scope and transaction tests. These are
+product-owned local workflows; not live commercial, provider or human
+acceptance. C10 remains 6 (actual entitlement activation, plan changes
+and full simulated onboarding/billing lifecycle acceptance still open);
+C9, C14 and C15 remain unchanged pending broader integration,
+independent accessibility and complete installed operator coverage.
+Only these two reviewed cells change: Customer **131→133/160**,
+aggregate **1840→1842/2240**; 384 points to individual thresholds.
+The original 152 milestone, 159 gate and all other 222 criteria
+remain as before. No points are awarded for the new combined code
+before its own exact hosted regression and evidence review.
+No production actions, release, migration or deployment.

@@ -192,7 +192,15 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             self.assertNotIn("scripts/independence/customer_claim_browser.py", dev_blobs)
             self.assertNotIn("scripts/independence/developer_stage_browser.py", blobs)
             self.assertIn("scripts/independence/customer_claim_browser.py", blobs)
+            for fixture in ("customer_conversation_restore", "customer_onboarding_restore"):
+                path = "scripts/independence/" + fixture + ".py"
+                self.assertIn(path, blobs)
+                self.assertNotIn(path, dev_blobs)
+            for fixture in ("customer_conversation_browser", "customer_onboarding_browser"):
+                self.assertNotIn("scripts/independence/" + fixture + ".py", blobs)
             self.assertIn("scripts/independence/developer_stage_browser.py", dev_blobs)
+            self.assertIn("scripts/independence/developer_webhook_restore.py", dev_blobs)
+            self.assertNotIn("scripts/independence/developer_webhook_restore.py", blobs)
             verify_capsule(developer, "developer", commit,
                            sha256((developer / "manifest.json").read_bytes()).hexdigest())
             # Changing both the file and its declared manifest hash cannot
@@ -215,7 +223,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from exact checkout"):
                 stage_capsule(root, Path(temp) / "changed-capsule", "customer_operations", commit)
             fixture.write_bytes(original_fixture)
-            for product in ("hosting", "billing", "domains", "hardware", "mail_operations", "operations", "identity", "security", "business_documents"):
+            for product in ("hosting", "billing", "domains", "hardware", "mail_operations", "operations", "identity", "security", "business_documents", "imail", "office", "accounting"):
                 folder = Path(temp) / (product+"-capsule")
                 inventory = stage_capsule(root, folder, product, commit)
                 self.assertEqual(set(inventory), set(fixture_paths(product)))
@@ -223,15 +231,23 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 for name in SELECTED_WORKFLOWS[product]:
                     self.assertIn("scripts/independence/"+name+".py", inventory)
                 self.assertNotIn("scripts/independence/developer_stage_browser.py", inventory)
-            self.assertEqual(SECURITY_PROFILES, {"billing": 2, "customer_operations": 2,
+                self.assertNotIn("scripts/independence/developer_webhook_restore.py", inventory)
+                self.assertNotIn("scripts/independence/customer_conversation_restore.py", inventory)
+                self.assertNotIn("scripts/independence/customer_onboarding_restore.py", inventory)
+            self.assertEqual(set(fixture_paths("imail")), {
+                "scripts/independence/" + name + ".py" for name in (
+                    "fixture_runtime", "offline_operator_capsule", "measure_imail",
+                    "imail_batch_restore", "imail_complete_inventory", "imail_queue_delta",
+                    "workload_archive", "reviewed_workload")})
+            self.assertEqual(SECURITY_PROFILES, {"imail": 0, "office": 2, "accounting": 2, "billing": 2, "customer_operations": 2,
                                                 "developer": 2, "hosting": 1, "domains": 2,
                                                 "hardware": 1, "mail_operations": 2, "operations": 2,
                                                 "identity": 2, "security": 2, "business_documents": 2})
             with self.assertRaises(ValueError):
-                fixture_paths("office")
+                fixture_paths("not_a_product")
 
     def test_selected_operator_workflow_invocation_preserves_each_mode(self):
-        from offline_operator_capsule import actual_loopback, run_selected_workflows, SELECTED_WORKFLOWS
+        from offline_operator_capsule import actual_loopback, native_tls_loopback, run_selected_workflows, SELECTED_WORKFLOWS
         from unittest.mock import Mock, call
 
         def captures(product):
@@ -240,6 +256,15 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             self.assertEqual(actual, SELECTED_WORKFLOWS[product])
             return [fixtures[name] for name in actual]
 
+        reader, restore = captures("imail")
+        self.assertEqual(reader.run.call_args_list, [call(pages=True, mixed=True, client_factory=native_tls_loopback)])
+        self.assertEqual(restore.run.call_args_list, [call()])
+        office, = captures("office")
+        self.assertEqual(office.exercise.call_args_list, [call(False), call(True)])
+        accounting, = captures("accounting")
+        self.assertEqual(accounting.run.call_args_list, [
+            call(False, browser=False, client_factory=actual_loopback),
+            call(True, browser=False, client_factory=actual_loopback)])
         order, certificate = captures("domains")
         self.assertEqual(order.run.call_args_list, [call(browser=False)])
         self.assertEqual(certificate.run.call_args_list, [
@@ -272,8 +297,15 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             if product == "customer_operations":
                 self.assertEqual(rest[0].run.call_args_list,
                                  [call(browser=False, client_factory=actual_loopback)])
+                self.assertEqual(len(rest), 3)
+                for fixture in rest[1:]:
+                    self.assertEqual(fixture.run.call_args_list, [
+                        call(False, browser=False, client_factory=actual_loopback),
+                        call(True, browser=False, client_factory=actual_loopback)])
             elif product == "developer":
                 self.assertEqual(rest[0].run.call_args_list, [call(browser=False)])
+                self.assertEqual(rest[1].run.call_args_list, [
+                    call(secured=False, browser=False), call(secured=True, browser=False)])
         reservation, cancellation = captures("hosting")
         self.assertEqual(reservation.run.call_args_list, [call(browser=False)])
         self.assertEqual(cancellation.run.call_args_list, [call(browser=False)])
@@ -351,20 +383,27 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             "mail_operations": {security},
             "operations": {security},
             "hardware": set(),
-            "office": set(),
-            "imail": set(),
-            "accounting": set(),
+            "office": {security, pg, crypto},
+            "imail": {"ithute-imail[postgres]==1.0"},
+            "accounting": {security},
         }.items():
             with self.subTest(product=product):
                 base, probe = candidate_roots(product, "1.0")
                 self.assertEqual(base, ["ithute-"+product.replace("_", "-")+"==1.0"])
                 self.assertEqual(set(probe)-set(base), {"httpx==0.28.1"} | extras)
                 self.assertEqual(len(probe),len(set(probe)))
+        for product in ("imail", "office", "accounting"):
+            base, prior = candidate_roots(product, "1.0", prior=True)
+            self.assertEqual(base, ["ithute-"+product+"==1.0"])
+            self.assertEqual(prior, ["ithute-"+product+"==1.0", "httpx==0.28.1"])
 
     def test_owned_document_engine_is_not_a_sibling_or_general_dependency(self):
         from offline_operator_capsule import allowed_packages, InstalledOnly
         self.assertEqual(allowed_packages("business_documents"), {
             "ithute_business_documents", "ithute_document_engine", "ithute_shared"})
+        self.assertEqual(allowed_packages("imail"), {"ithute_imail", "ithute_document_engine"})
+        self.assertEqual(allowed_packages("office"), {"ithute_office", "ithute_shared"})
+        self.assertEqual(allowed_packages("accounting"), {"ithute_accounting", "ithute_shared"})
         for name in ("identity", "security", "developer"):
             self.assertNotIn("ithute_document_engine", allowed_packages(name))
         with TemporaryDirectory() as temp:
@@ -373,6 +412,11 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             engine.mkdir()
             (engine / "__init__.py").write_text("# owned fixture module")
             self.assertIsNotNone(InstalledOnly(site, "business_documents").find_spec("ithute_document_engine"))
+            self.assertIsNotNone(InstalledOnly(site, "imail").find_spec("ithute_document_engine"))
+            with self.assertRaises(ImportError):
+                InstalledOnly(site, "imail").find_spec("ithute_shared")
+            with self.assertRaises(ImportError):
+                InstalledOnly(site, "imail").find_spec("ithute_business_documents")
             with self.assertRaises(ImportError):
                 InstalledOnly(site, "identity").find_spec("ithute_document_engine")
             with self.assertRaises(ImportError):

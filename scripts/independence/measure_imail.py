@@ -18,7 +18,10 @@ from fastapi.testclient import TestClient
 from redis import Redis, RedisError
 
 from ithute_imail.standalone.runtime import Config, build
-from .measure_workflows import elapsed, sample, summarize
+from .fixture_runtime import elapsed, sample, summarize
+from .reviewed_workload import (READS_PER_BATCH, ROUNDS, LATENCY_LIMIT_MS,
+                                PROCESS_RSS_LIMIT_MIB, measure_batches, metrics,
+                                process_peak_rss_mib)
 
 
 @contextmanager
@@ -131,32 +134,35 @@ class ArchiveFixture:
         return "OK", batch
 
 
+def archive_page(clients, addresses, archives, lane, offset=0, limit=50):
+    address = addresses[lane]
+    archive = archives[address]
+    archive.calls.clear()
+    start = perf_counter()
+    response = clients[lane].get(
+        "/api/v1/webmail/messages",
+        params={"folder": "Archive", "offset": offset, "limit": limit},
+    )
+    duration = elapsed(start)
+    assert (
+        response.status_code == 200
+        and "no-store" in response.headers["cache-control"]
+    )
+    result = response.json()
+    assert result["folder"] == "Archive" and result["address"] == address
+    assert result["skipped"] == 0 and result["total"] == archive.size
+    expected = list(range(archive.size, 0, -1))[offset : offset + limit]
+    assert [int(row["uid"]) for row in result["items"]] == expected
+    for row, uid in zip(result["items"], expected, strict=True):
+        assert row["subject"] == f"Archive {lane} item {uid}" and not row["seen"]
+    calls = [",".join(map(str, expected))] if expected else []
+    calls.extend(str(uid) for uid in expected if uid in (220, 48))
+    assert archive.calls == calls
+    return duration
+
 def measure_pages(clients, addresses, archives):
     def page(lane, offset=0, limit=50):
-        address = addresses[lane]
-        archive = archives[address]
-        archive.calls.clear()
-        start = perf_counter()
-        response = clients[lane].get(
-            "/api/v1/webmail/messages",
-            params={"folder": "Archive", "offset": offset, "limit": limit},
-        )
-        duration = elapsed(start)
-        assert (
-            response.status_code == 200
-            and "no-store" in response.headers["cache-control"]
-        )
-        result = response.json()
-        assert result["folder"] == "Archive" and result["address"] == address
-        assert result["skipped"] == 0 and result["total"] == archive.size
-        expected = list(range(archive.size, 0, -1))[offset : offset + limit]
-        assert [int(row["uid"]) for row in result["items"]] == expected
-        for row, uid in zip(result["items"], expected, strict=True):
-            assert row["subject"] == f"Archive {lane} item {uid}" and not row["seen"]
-        calls = [",".join(map(str, expected))] if expected else []
-        calls.extend(str(uid) for uid in expected if uid in (220, 48))
-        assert archive.calls == calls
-        return duration
+        return archive_page(clients, addresses, archives, lane, offset, limit)
 
     for lane in range(len(clients)):
         for offset in (0, 100, 200, 300):
@@ -173,9 +179,70 @@ def measure_pages(clients, addresses, archives):
     )
 
 
-def run(*, pages=False):
+def mixed_cookie_workload(clients, addresses, archives, labels, signature,
+                          read, render, download):
+    """Use real product routes in two orders, keeping reader mailboxes fixed."""
+    assert len(clients) == len(addresses) == len(archives) == len(labels) == 4
+    # Declare the same bounded-workload limits before either run. These are
+    # fixture limits, not provider SLA or production capacity acceptance.
+    for reverse in (False, True):
+        order = "reverse" if reverse else "forward"
+        previous = tuple(labels)
+
+        def write(lane, index):
+            value = f"Synthetic reviewed signature {lane}/{order}/{index}"
+            assert clients[lane].get(signature).json() == {"html": labels[lane]}
+            start = perf_counter()
+            changed = clients[lane].put(signature, json={"html": value})
+            assert changed.status_code == 200
+            checked = clients[lane].get(signature)
+            duration = elapsed(start)
+            assert checked.status_code == 200 and checked.json() == {"html": value}
+            assert "no-store" in checked.headers["cache-control"]
+            labels[lane] = value
+            return duration
+
+        def read_batch(lane, index):
+            account = lane + 2
+            for i in range(2):
+                # Independent same-UID attachment and body reads, plus two
+                # bounded pages and signature reads during the write rounds.
+                yield read(account)
+                yield render(account)
+                yield download(account)
+                offset = (index * 29 + lane * 17 + i * 53) % ArchiveFixture.size
+                yield archive_page(clients, addresses, archives, account, offset, 50)
+
+        writes, reads = measure_batches(write, read_batch, reverse=reverse)
+        final_index = 0 if reverse else ROUNDS - 1
+        assert labels[:2] == [f"Synthetic reviewed signature {lane}/{order}/{final_index}"
+                             for lane in range(2)]
+        assert tuple(labels[2:]) == previous[2:]
+        for lane, client in enumerate(clients):
+            assert client.get(signature).json() == {"html": labels[lane]}
+        write_result = metrics(writes, 2 * ROUNDS)
+        read_result = metrics(reads, 2 * ROUNDS * READS_PER_BATCH)
+        memory = process_peak_rss_mib()
+        result = dict(product="imail", resource="native-cookie-mixed",
+                      order=order, accounts=4, messages_per_mailbox=ArchiveFixture.size,
+                      files_per_mailbox=16, bytes_per_file=65536,
+                      writers=2, readers=2, rounds=ROUNDS, checked_writes=2 * ROUNDS,
+                      checked_reads=2 * ROUNDS * READS_PER_BATCH,
+                      checked_signature_write_and_readback=write_result,
+                      concurrent_private_reads=read_result, unexpected_errors=0,
+                      latency_limit_ms=LATENCY_LIMIT_MS,
+                      python_process_peak_rss_mib=round(memory, 2),
+                      python_process_rss_limit_mib=PROCESS_RSS_LIMIT_MIB)
+        print(json.dumps(result), flush=True)
+        assert write_result["over_two_seconds"] == read_result["over_two_seconds"] == 0
+        assert memory <= PROCESS_RSS_LIMIT_MIB
+
+
+def run(*, pages=False, mixed=False, client_factory=None):
     if not __debug__:
         raise RuntimeError("Assertions required")
+    if mixed and not pages:
+        raise ValueError("The mixed workload requires the complete archive fixture")
     users = {f"sample{n}@example.com": secrets.token_urlsafe(24) for n in range(4)}
     addresses = list(users)
     labels = [f"Synthetic signature {n}" for n in range(4)]
@@ -247,16 +314,17 @@ def run(*, pages=False):
         client.uid.side_effect = fetch
         return client
 
+    if client_factory is None:
+        def client_factory(app):
+            return TestClient(app, base_url="https://testserver")
+
     with isolated_redis() as (db, process, url), ExitStack() as stack:
         config = Config(
             "imap.invalid", "smtp.invalid", url, Fernet.generate_key().decode()
         )
         clients = [
             stack.enter_context(
-                TestClient(
-                    build(config, store=db, connect=simulate),
-                    base_url="https://testserver",
-                )
+                client_factory(build(config, store=db, connect=simulate))
             )
             for _ in users
         ]
@@ -376,6 +444,9 @@ def run(*, pages=False):
         downloads, simultaneous = sample(download)
         if pages:
             page_result = measure_pages(clients, addresses, archives)
+        if mixed:
+            mixed_cookie_workload(clients, addresses, archives, labels, signature,
+                                  read, render, download)
         offline.add(addresses[0])
         if pages:
             assert (
@@ -477,4 +548,9 @@ if __name__ == "__main__":
         action="store_true",
         help="Also read four 257-message synthetic archives",
     )
-    run(pages=parser.parse_args().pages)
+    parser.add_argument(
+        "--mixed", action="store_true",
+        help="Also measure two signature writers and two mailbox readers in both orders",
+    )
+    args = parser.parse_args()
+    run(pages=args.pages, mixed=args.mixed)

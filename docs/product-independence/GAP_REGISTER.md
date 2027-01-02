@@ -12,9 +12,9 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | operations | 130 | 22 | 29 | 9 | 2 | 5 |
 | billing | 131 | 21 | 28 | 8 | 3 | 5 |
 | business_documents | 131 | 21 | 28 | 8 | 2 | 6 |
-| customer_operations | 131 | 21 | 28 | 8 | 2 | 6 |
 | identity | 131 | 21 | 28 | 8 | 2 | 6 |
 | security | 131 | 21 | 28 | 8 | 2 | 6 |
+| customer_operations | 133 | 19 | 26 | 6 | 2 | 8 |
 | office | 134 | 18 | 25 | 5 | 3 | 8 |
 | imail | 135 | 17 | 24 | 4 | 3 | 9 |
 | accounting | 136 | 16 | 23 | 3 | 3 | 10 |
@@ -115,9 +115,9 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
 | 5 | Backend | 9 → 10 | external | Independently accepted service behavior and actual provider/operator integration, where required. |
-| 6 | Frontend | 8 → 9 | local candidate | Complete the same workflow from a standalone compiled browser or native client beyond read-only summaries, with edit/review, correction, recoverable errors and persisted readback; no host portal. |
+| 6 | Frontend | 9 → 10 | external | Operator acceptance across supported devices and the complete independent native workflow. |
 | 7 | Configuration | 9 → 10 | external | Independently approved provider/transport policies and real operator configuration acceptance. |
-| 8 | Business functionality | 8 → 9 | local candidate | Deliver the selected product-owned business workflow end to end including validation, authorization, failure/recovery, owner-visible results and durable audit history; simulate external execution only. |
+| 8 | Business functionality | 9 → 10 | external | Real business/operator and provider acceptance for remaining external execution or historical authority. |
 | 9 | Integration flexibility | 8 → 9 | local candidate | Exercise the selected core workflow with central components unavailable, then optional simulated composition; verify fault containment, idempotent recovery, no cross-product token or data dependence, and explicit contracts. |
 | 10 | Commercial readiness | 6 → 7 | local candidate | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |

@@ -375,6 +375,80 @@ void main() {
     expect(writes, hasLength(1));
   });
 
+  testWidgets('Developer disabled webhook client product does not override the session issuer', (tester) async {
+    const tenant = '22345678-1234-4234-9234-123456789abc';
+    const subject = '32345678-1234-4234-9234-123456789abc';
+    const owner = '42345678-1234-4234-9234-123456789abc';
+    const clientId = '52345678-1234-4234-9234-123456789abc';
+    const ref = '62345678-1234-4234-9234-123456789abc';
+    const signingRef = '72345678-1234-4234-9234-123456789abc';
+    const binding = <String, dynamic>{
+      'tenant_id': tenant, 'owner_user_id': owner, 'client': clientId,
+      'requested_product': 'email',
+    };
+    const preview = <String, dynamic>{...binding, 'events': ['mail.received']};
+    const intent = <String, dynamic>{
+      ...binding, 'request_id': ref, 'event': 'mail.received',
+      'target': 'https://hooks.example.invalid/events', 'reference_id': signingRef,
+    };
+    const receipt = <String, dynamic>{...intent, 'active': false, 'delivery_enabled': false};
+    final calls = <http.Request>[];
+    Map<String, dynamic> reply = preview;
+    late ProductRead read;
+    late ProductSave save;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/session')) {
+        return http.Response(jsonEncode({
+          'product': 'developer', 'tenant': tenant, 'subject': subject,
+          'permissions': ['developer.webhooks', 'developer.read'],
+          'expires_at': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 60,
+        }), 200);
+      }
+      expect(request.headers['Authorization'], 'Bearer test-token');
+      expect(request.followRedirects, isFalse);
+      calls.add(request);
+      return http.Response(jsonEncode(reply), 200);
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(ProductSessionView(
+      product: 'developer', title: 'Developer', client: client,
+      origin: Uri.parse('https://example.test'),
+      editor: ProductEditor('webhooks', (load, send) {
+        read = load;
+        save = send;
+        return const Text('Disabled webhook');
+      }, path: const ['staged-registrations'], permission: 'developer.webhooks'),
+    ));
+    await submit(tester);
+    await tester.pumpAndSettle();
+    const previewPath = ['webhooks', 'review-client'];
+    const previewQuery = {'client_id': clientId};
+    expect(await read(previewPath, previewQuery), preview);
+    expect(calls.single.url.queryParameters, previewQuery);
+    expect(calls.single.url.path, '/api/v1/developer/tenants/$tenant/webhooks/review-client');
+    reply = receipt;
+    expect(await save(intent), receipt);
+    expect(calls.last.method, 'POST');
+    expect(calls.last.url.path, '/api/v1/developer/tenants/$tenant/webhooks/staged-registrations');
+    expect(jsonDecode(calls.last.body), intent);
+    const receiptPath = ['webhooks', 'staged-registrations', 'receipt'];
+    const receiptQuery = {'request_id': ref};
+    expect(await read(receiptPath, receiptQuery), receipt);
+    expect(calls.last.method, 'GET');
+    expect(calls.last.url.queryParameters, receiptQuery);
+    // The requested product may differ, but tenant or issuer mismatch
+    // must still fail the ordinary shared response guard.
+    reply = Map<String, dynamic>.of(receipt)..['tenant_id'] = owner;
+    await expectLater(read(receiptPath, receiptQuery), throwsFormatException);
+    reply = {...receipt, 'product': 'email'};
+    await expectLater(read(receiptPath, receiptQuery), throwsFormatException);
+    await tester.tap(find.text('Clear session'));
+    await tester.pumpAndSettle();
+    final count = calls.length;
+    await expectLater(save(intent), throwsFormatException);
+    expect(calls, hasLength(count));
+  });
+
   testWidgets('Developer requested product receipt is bound to the exact verified subject and route', (tester) async {
     const tenant = '22345678-1234-4234-9234-123456789abc';
     const subject = '32345678-1234-4234-9234-123456789abc';

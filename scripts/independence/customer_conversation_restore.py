@@ -159,7 +159,7 @@ def delta(before, after, recorded):
         assert current["closed_at"] is None
 
 
-def run(secured, *, browser=False):
+def run(secured, *, browser=False, client_factory=TestClient):
     assert not (secured and browser)
     with disposable() as (fresh, pg):
         engines = [fresh(PREFIX+name) for name in NAMES]
@@ -209,7 +209,7 @@ def run(secured, *, browser=False):
                 return {"Authorization":"Bearer "+token}
 
             url = path(org)
-            with TestClient(app(source, login, tenants, staff=(org, actors["assigned"][1]))) as client:
+            with client_factory(app(source, login, tenants, staff=(org, actors["assigned"][1]))) as client:
                 headers = {name: signin(client, name) for name in actors}
                 requester, assigned = headers["requester"], headers["assigned"]
                 created = verified(client.post(request_path(org), headers=requester, json=payload()))
@@ -261,7 +261,7 @@ def run(secured, *, browser=False):
             incomplete = snapshot(partial)
             assert incomplete.keys() == before.keys()
             assert all(incomplete[k] == ([] if k == MUTABLE["audit"] else before[k]) for k in before)
-            with TestClient(app(partial,login,tenants)) as client:
+            with client_factory(app(partial,login,tenants)) as client:
                 assert receipt(client,url,requester,first).status_code == 409
                 assert client.post(url,headers=requester,json=first).status_code == 409
                 assert client.get(url,headers=requester,params={"number":number}).status_code == 409
@@ -274,7 +274,7 @@ def run(secured, *, browser=False):
                     with _loopback(app(runtime,login,tenants,browser=True)) as origin:
                         result = exercise_browser(origin,org,actors["requester"][2],login,number,expected_status="open")
                     delta(before,snapshot(restored),result)
-                    with TestClient(app(runtime,login,tenants)) as cleanup:
+                    with client_factory(app(runtime,login,tenants)) as cleanup:
                         for h in headers.values():
                             assert cleanup.post(ROOT+"/auth/logout",headers=h).status_code == 200
                     assert snapshot(source) == before
@@ -284,7 +284,7 @@ def run(secured, *, browser=False):
                     print("Compiled Customer Operations conversation: exact accessible review, one committed 503, fresh read-only receipt, sign-out and whole-store restored reconciliation passed",flush=True)
                     return
                 def make():
-                    return TestClient(app(runtime,login,tenants),raise_server_exceptions=False)
+                    return client_factory(app(runtime,login,tenants),raise_server_exceptions=False)
                 with make() as client:
                     assert verified(receipt(client,url,requester,first)) == old
                     assert verified(client.post(url,headers=requester,json=first)) == old
@@ -306,9 +306,9 @@ def run(secured, *, browser=False):
                                     {"tenant_id":str(foreign)}):
                         assert client.post(url,headers=assigned,json=dict(action(latest,"reply","Invalid request"),**invalid)).status_code == 422
                     assert receipt(client,url,headers["peer"],first).status_code == 404
-                    with TestClient(app(runtime,login,tenants,licensed=False)) as denied:
+                    with client_factory(app(runtime,login,tenants,licensed=False)) as denied:
                         assert denied.get(url,headers=requester,params={"number":number}).status_code == 403
-                    with TestClient(app(runtime,login,tenants,staff_licensed=False)) as denied:
+                    with client_factory(app(runtime,login,tenants,staff_licensed=False)) as denied:
                         assert denied.get(url,headers=assigned,params={"number":number}).status_code == 404
                         assert verified(denied.get(url,headers=requester,params={"number":number}))["role"] == "customer"
                     assert client.post(url,headers=requester,json=action(review(client,url,requester,number),

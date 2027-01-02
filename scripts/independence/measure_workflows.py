@@ -1,7 +1,6 @@
 """Synthetic product read timings. Run explicitly, without accepting connection parameters."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from importlib import import_module
@@ -17,8 +16,7 @@ from sqlalchemy.orm import sessionmaker
 
 from ithute_shared.login import ProductLogin, initialize
 
-from .measure import summarize
-from .rehearse import disposable, elapsed
+from .fixture_runtime import disposable, elapsed, sample, summarize
 
 
 def unused(*_):
@@ -330,22 +328,6 @@ def office_fixture(login, engine, tenant, other, subject):
     )
     return app, bodies
 
-
-def sample(read, *, sustained=False):
-    per_client = 100 if sustained else 10
-    for lane in range(4):
-        read(lane)
-    serial = [read(0) for _ in range(30)]
-
-    def group(lane):
-        return [read(lane) for _ in range(per_client)]
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        parallel = [
-            duration for batch in pool.map(group, range(4)) for duration in batch
-        ]
-    assert len(parallel) == 4 * per_client
-    return serial, parallel
 
 
 def mail_repository(engine, *, sustained=False):

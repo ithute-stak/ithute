@@ -612,6 +612,122 @@ class DeveloperCases(TestCase):
         self.login("user")
         self.assertEqual(len(self.c.get(hooks).json()), 1)
 
+    def reviewed_webhook(self):
+        self.approved()
+        self.login("owner")
+        result = self.c.post(self.root + "/clients", json=dict(
+            product="email", client_id="fixture.reviewed", name="Synthetic client",
+            scopes=["events:mail.received"], owner_user_id=str(self.user),
+        ))
+        self.assertEqual(result.status_code, 201)
+        return dict(request_id=str(uuid4()), tenant_id=str(self.tenant),
+                    client=result.json()["id"], owner_user_id=str(self.user),
+                    requested_product="email", event="mail.received",
+                    target="https://hooks.example.invalid/events",
+                    reference_id=str(self.ref.id))
+
+    def test_reviewed_webhook_exact_stage_and_readback(self):
+        intent = self.reviewed_webhook()
+        preview = self.root + "/webhooks/review-client"
+        stage = self.root + "/webhooks/staged-registrations"
+        receipt = stage + "/receipt"
+        query = {"request_id": intent["request_id"]}
+        self.assertEqual(self.c.get(receipt, params=query).status_code, 404)
+        reviewed = self.c.get(preview, params={"client_id": intent["client"]})
+        self.assertEqual(reviewed.status_code, 200)
+        self.assertEqual(reviewed.json(), {
+            **{k: intent[k] for k in ("client", "tenant_id", "owner_user_id", "requested_product")},
+            "events": ["mail.received"],
+        })
+        for changes, status in (
+            ({"tenant_id": str(self.other)}, 403),
+            ({"owner_user_id": str(self.owner)}, 409),
+            ({"requested_product": "other"}, 409),
+            ({"product": "developer"}, 422),
+            ({"event": "mail.sent"}, 403),
+            ({"target": "https://hooks.example.invalid"}, 422),
+            ({"target": "https://hooks.example.invalid/events?token=fixture"}, 422),
+            ({"reference_id": str(uuid4())}, 404),
+            ({"active": True}, 422),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.c.post(stage, json={**intent, **changes}).status_code, status)
+        for role in ("user", "reader", "low", "other"):
+            self.login(role)
+            self.assertEqual(self.c.post(stage, json=intent).status_code, 403)
+        self.login("self")
+        self.assertEqual(self.c.get(preview, params={"client_id": intent["client"]}).status_code, 403)
+        self.assertEqual(self.c.post(stage, json=intent).status_code, 403)
+        self.login("owner")
+        result = self.c.post(stage, json=intent)
+        self.assertEqual(result.status_code, 200, result.text)
+        expected = dict(intent, active=False, delivery_enabled=False)
+        self.assertEqual(result.json(), expected)
+        self.assertIn("no-store", result.headers["Cache-Control"])
+        self.grant = self.ref = None
+        self.assertEqual(self.c.get(receipt, params=query).json(), expected)
+        self.assertEqual(self.c.post(stage, json=intent).json(), expected)
+        self.assertEqual(self.c.post(stage, json={**intent, "target":
+            "https://hooks.example.invalid/other"}).status_code, 409)
+        self.login("self")
+        self.assertEqual(self.c.get(receipt, params=query).status_code, 404)
+        self.assertEqual(self.c.post(stage, json=intent).status_code, 409)
+        self.login("other")
+        other_path = receipt.replace(str(self.tenant), str(self.other))
+        self.assertEqual(self.c.get(other_path, params=query).status_code, 404)
+        with self.sessions() as db:
+            rows = db.scalars(select(Subscription)).all()
+            self.assertEqual(len(rows), 1)
+            self.assertFalse(rows[0].active)
+            self.assertIsNone(db.scalar(select(ApiKey)))
+            events = db.scalars(select(AuditLog).where(
+                AuditLog.resource_type == "webhooks")).all()
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].actor_user_id, self.owner)
+            self.assertTrue(events[0].action.startswith("webhook.stage.v1."))
+        self.login("owner")
+        self.assertEqual(self.c.delete(self.root + "/clients/" + intent["client"]).status_code, 204)
+        # Historical disabled registration is still identifiable, even after
+        # the client is disabled and optional providers are unavailable.
+        self.assertEqual(self.c.get(receipt, params=query).json(), expected)
+        with self.sessions.begin() as db:
+            db.scalar(select(Subscription)).target = "https://hooks.example.invalid/changed"
+        self.assertEqual(self.c.get(receipt, params=query).status_code, 409)
+
+    def test_reviewed_webhook_refuses_inconsistent_approval_history(self):
+        intent = self.reviewed_webhook()
+        stage = self.root + "/webhooks/staged-registrations"
+        with self.sessions.begin() as db:
+            request = db.scalar(select(Request).where(
+                Request.tenant_id == self.tenant,
+                Request.owner_user_id == self.user,
+                Request.status == "approved"))
+            db.add(AuditLog(tenant_id=self.tenant, actor_user_id=self.owner,
+                action="access.rejected", resource_type="access_requests",
+                resource_id=str(request.id)))
+        self.assertEqual(self.c.get(self.root + "/webhooks/review-client",
+            params={"client_id": intent["client"]}).status_code, 409)
+        self.assertEqual(self.c.post(stage, json=intent).status_code, 409)
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(Subscription)))
+            self.assertIsNone(db.scalar(select(AuditLog).where(
+                AuditLog.resource_type == "webhooks")))
+
+    def test_reviewed_webhook_cannot_adopt_legacy_row_or_duplicate_target(self):
+        intent = self.reviewed_webhook()
+        legacy = self.root + "/webhooks"
+        stage = legacy + "/staged-registrations"
+        result = self.c.post(legacy, json={k: intent[k] for k in (
+            "client", "event", "target", "reference_id")})
+        self.assertEqual(result.status_code, 201)
+        legacy_id = result.json()["id"]
+        self.assertEqual(self.c.get(stage + "/receipt", params={
+            "request_id": legacy_id}).status_code, 404)
+        self.assertEqual(self.c.post(stage, json={**intent, "request_id": legacy_id}).status_code, 409)
+        self.assertEqual(self.c.post(stage, json=intent).status_code, 409)
+        with self.sessions() as db:
+            self.assertEqual(len(db.scalars(select(Subscription)).all()), 1)
+
     def test_host_proxy(self):
         for status in (401, 403, 409, 422, 429, 500):
 

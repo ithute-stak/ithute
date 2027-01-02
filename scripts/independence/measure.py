@@ -4,10 +4,8 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
-from math import ceil
 from pathlib import Path
 import secrets
-from statistics import median
 from time import perf_counter
 import tomllib
 
@@ -15,16 +13,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ithute_shared.login import ProductLogin, initialize
-from .rehearse import disposable, elapsed
+from .fixture_runtime import disposable, elapsed, summarize
 
-
-def summarize(values):
-    return {
-        "count": len(values),
-        "median_ms": round(median(values), 2),
-        "p95_ms": sorted(values)[ceil(0.95 * len(values)) - 1],
-        "max_ms": max(values),
-    }
 
 
 def measure(product, engine):

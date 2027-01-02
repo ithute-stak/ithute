@@ -281,6 +281,14 @@ jobs:
           python -m unittest scripts.independence.test_developer_request_contract
           python -m scripts.independence.developer_request_restore
           python -m scripts.independence.developer_request_restore --browser
+      - name: Verify Developer reviewed disabled webhook metadata and restored read-only receipt
+        if: matrix.product == 'developer'
+        timeout-minutes: 12
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python -m unittest scripts.independence.test_developer_webhook_contract
+          python -m scripts.independence.developer_webhook_restore
+          python -m scripts.independence.developer_webhook_restore --browser
       - name: Verify customer-facing reviewed support requests and exact restored receipts
         if: matrix.product == 'customer_operations'
         timeout-minutes: 12
@@ -381,6 +389,22 @@ jobs:
         run: |
           flutter pub get --offline
           flutter build web --no-pub --release --no-web-resources-cdn
+      - name: Prepare native iMail wheel-only cookie and restricted recovery fixture dependencies
+        if: matrix.product == 'imail'
+        timeout-minutes: 4
+        run: |
+          python -m pip install "./products/imail/backend[postgres]"
+          # The real operator uses a private subprocess, not a runner service.
+          if ! command -v redis-server >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends redis-server
+          fi
+          python -m unittest scripts.independence.test_fixture_runtime
+      - name: Prepare optional shared authority only for native Accounting and Office installed acceptance
+        if: matrix.product == 'accounting' || matrix.product == 'office'
+        timeout-minutes: 4
+        run: |
+          python -m pip install "./shared/backend[security]" "psycopg[binary]==3.3.6" "cryptography==50.0.2"
       - name: Verify complete unpublished wheel closure in a fresh offline runtime
         timeout-minutes: 15
         run: |

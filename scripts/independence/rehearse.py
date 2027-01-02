@@ -1,20 +1,15 @@
 """PostgreSQL recovery and timing drill. No connection arguments or existing databases."""
 
-from contextlib import contextmanager
 import json
-import os
-import socket
 import secrets
 from pathlib import Path
 import statistics
 import sys
-import subprocess
-import tempfile
 from time import perf_counter
 import tomllib
 from uuid import UUID, uuid4
 
-from sqlalchemy import create_engine, select, URL
+from sqlalchemy import select
 
 from ithute_shared import documents, workers
 from ithute_shared.health import database, worker_health
@@ -24,83 +19,19 @@ from ithute_shared.login.notices import notices, ProductInbox
 from ithute_shared.login.storage import accounts, deployment, sessions
 from ithute_shared.login.upgrades import apply
 from ithute_shared.reports import document_summary, inbox_summary
+# Preserve the documented isolated-mode direct-script entry point as well
+# as the package imports used by the sealed operator fixtures. Isolated
+# mode excludes the script directory; load only the exact sibling helper.
+if __package__:
+    from .fixture_runtime import disposable, elapsed
+else:
+    from importlib.util import module_from_spec, spec_from_file_location
 
+    _spec = spec_from_file_location("_ithute_fixture_runtime", Path(__file__).with_name("fixture_runtime.py"))
+    _fixture = module_from_spec(_spec)
+    _spec.loader.exec_module(_fixture)
+    disposable, elapsed = _fixture.disposable, _fixture.elapsed
 
-@contextmanager
-def disposable():
-    with tempfile.TemporaryDirectory(prefix="ithute-drill-", dir="/tmp") as path:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        password = secrets.token_hex(32)
-        env = {
-            "PATH": os.environ["PATH"],
-            "HOME": path,
-            "PGHOST": "127.0.0.1",
-            "PGPASSWORD": password,
-            "PGUSER": "postgres",
-            "PGPORT": str(port),
-            "LC_ALL": "C",
-        }
-
-        def run(*args, stdin=None):
-            subprocess.run(
-                args,
-                cwd=path,
-                input=stdin,
-                env=env,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                timeout=90,
-            )
-
-        run(
-            "initdb",
-            "-U",
-            "postgres",
-            "-D",
-            "data",
-            "--auth-local=trust",
-            "--auth-host=scram-sha-256",
-            "--pwfile=/dev/stdin",
-            "-E",
-            "UTF8",
-            stdin=(password + "\n").encode(),
-        )
-        run(
-            "pg_ctl",
-            "-D",
-            "data",
-            "-l",
-            "server.log",
-            "-o",
-            f"-h 127.0.0.1 -k '' -p {port}",
-            "-w",
-            "start",
-        )
-        try:
-
-            def fresh(name):
-                run("createdb", name)
-                return create_engine(
-                    URL.create(
-                        "postgresql+psycopg",
-                        username="postgres",
-                        database=name,
-                        host="127.0.0.1",
-                        port=port,
-                        password=password,
-                    ),
-                    hide_parameters=True,
-                )
-
-            yield fresh, run
-        finally:
-            run("pg_ctl", "-D", "data", "-m", "fast", "-w", "stop")
-
-
-def elapsed(start):
-    return round(1000 * (perf_counter() - start), 2)
 
 
 def drill(product, fresh, run):

@@ -212,7 +212,7 @@ def expectation(receipt, entry, tenant, clerk, reviewer, decision, reason=None):
     ))
 
 
-def run(secured, browser):
+def run(secured, browser, *, client_factory=TestClient):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restore, auth, other_auth = [fresh(name) for name in
             ("journal_source", "journal_restore", "journal_auth", "journal_other_auth")]
@@ -262,7 +262,7 @@ def run(secured, browser):
             return instance
 
         main = app()
-        with TestClient(main, raise_server_exceptions=False) as client:
+        with client_factory(main, raise_server_exceptions=False) as client:
             tokens = {
                 name: fixture_login(client, AUTH + "/login", dict(
                     tenant=foreign if name == "foreign" else tenant, username=name, password=password),
@@ -297,11 +297,11 @@ def run(secured, browser):
             assert get("foreign", ref="prior").status_code == 404
             assert get("foreign", foreign_path).json()["amount_minor"] == "200"
             assert get("reviewer").json()["amount_minor"] == "100"
-            with TestClient(app(enabled=False)) as disabled:
+            with client_factory(app(enabled=False)) as disabled:
                 assert disabled.post(path, headers=headers(tokens["clerk"]), json=entry).status_code == 404
-            with TestClient(app(mapped=False)) as unmapped:
+            with client_factory(app(mapped=False)) as unmapped:
                 assert unmapped.post(path, headers=headers(tokens["clerk"]), json=entry).status_code == 403
-            with TestClient(app(licensed=False)) as expired:
+            with client_factory(app(licensed=False)) as expired:
                 assert expired.post(path, headers=headers(tokens["clerk"]), json=entry).status_code == 403
                 assert expired.get(path, headers=headers(tokens["reviewer"]), params={"reference": "prior"}).status_code == 403
             original = Ledger.submit

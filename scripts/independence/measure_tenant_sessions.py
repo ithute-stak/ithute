@@ -2,7 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 import json
 from pathlib import Path
 from random import Random
@@ -16,8 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.login.storage import accounts
-from .measure import summarize
-from .rehearse import disposable, elapsed
+from .fixture_runtime import disposable, elapsed, loopback as _loopback, summarize
 
 
 def _backlog(engine):
@@ -49,46 +48,6 @@ def _check_backlog(engine, sign_ins, live):
         assert total == expired + live
         return expired
 
-
-@contextmanager
-def _loopback(app):
-    """Serve a single synthetic application on an ephemeral IPv4 loopback port."""
-    import socket
-    from threading import Thread
-    from time import sleep
-
-    import uvicorn
-
-    # Bind first so another local process cannot claim the port before startup.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
-        port = listener.getsockname()[1]
-        config = uvicorn.Config(
-            app,
-            host="127.0.0.1",
-            port=port,
-            access_log=False,
-            log_config=None,
-            proxy_headers=False,
-            server_header=False,
-            ws="none",
-            timeout_graceful_shutdown=5,
-        )
-        server = uvicorn.Server(config)
-        worker = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
-        worker.start()
-        try:
-            deadline = perf_counter() + 10
-            while not server.started:
-                if not worker.is_alive() or perf_counter() >= deadline:
-                    raise RuntimeError("Disposable HTTP server unavailable")
-                sleep(0.01)
-            yield f"http://127.0.0.1:{port}"
-        finally:
-            server.should_exit = True
-            worker.join(timeout=10)
-            if worker.is_alive():
-                raise RuntimeError("Disposable HTTP server did not stop")
 
 
 def exercise(product, engine, *, backlog=False, sustained=False, loopback=False):

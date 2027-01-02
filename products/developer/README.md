@@ -129,3 +129,70 @@ indexes, with independently constructed schema reference, transactional
 history, exact replay, rollback and disposable archive revalidation. It is
 not called by startup. See the [native schema migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md)
 for the isolated command, evidence and future reviewed mapping requirements.
+
+## Review disabled webhook metadata and recover the exact receipt
+
+This standalone operator workflow adds **disabled** local webhook metadata
+only. Use an elevated owner session with both `developer.webhooks` and
+`developer.read` and current product feature access. An independent,
+approved active client owner must have the specific event permission.
+
+1. In **Stage a disabled webhook**, enter the active local client record
+   UUID, not its public name. Check authorized webhook events; select the
+   intended event and enter an exact canonical HTTPS endpoint with an
+   explicit path and without a username, password, query or fragment.
+2. Supply only an opaque signing reference UUID resolved by the existing
+   trusted metadata adapter. Never paste a signing secret, credential or
+   access token. Review the exact organisation, owner, client, product,
+   event, endpoint, reference and generated UUIDv4 review reference.
+3. Confirm once. Keep the review reference. If the result becomes unavailable
+   choose **Check stored webhook receipt**, which does not submit again.
+   After a fresh sign-in use **Find stored webhook receipt** and the original
+   reference. A missing or inconsistent receipt is unresolved; reconcile before
+   taking another write action.
+
+The selected client product is returned as `requested_product`, distinct
+from the standalone response issuer. No shared product discriminator or
+existing API contract is changed. The additive tenant-scoped endpoints are `GET /webhooks/review-client?client_id=UUID`,
+`POST /webhooks/staged-registrations`, and
+`GET /webhooks/staged-registrations/receipt?request_id=UUID`. The first write
+checks the independent approval and its exact decision audit pair, current
+owner grant, event and opaque signing-reference binding and atomically inserts one disabled row plus one exact-content audit
+under the existing tenant lock. Identical replay by the original operator
+returns the stored receipt; different content, actor, natural key, legacy
+registration or inconsistent audit cannot adopt or overwrite the row. The
+read-only receipt relies on local history, not a new provider check. It is not
+evidence of delivery, current grant, endpoint ownership or live key availability.
+Existing APIs, client deactivation, active integrations and permission model
+remain unchanged. No dispatcher is introduced.
+
+For acceptance in a disposable Linux runner, install the product and shared
+test/security dependencies, put PostgreSQL tools on PATH, and run:
+
+```sh
+python -m unittest discover -s products/developer/backend/tests
+python -m unittest scripts.independence.test_developer_webhook_contract
+python -m scripts.independence.developer_webhook_restore
+# After native/Chrome Flutter tests and a release web build with local fonts:
+python -m scripts.independence.developer_webhook_restore --browser
+```
+
+The rehearsal uses independent locally authenticated actors with and without
+optional Security, a simulated policy and opaque reference adapter, an
+insert-only restored runtime, a separate incomplete audit restore, conflicts,
+concurrent exact replay, rollback on an audit constraint and a deliberately
+unavailable reply after exactly one committed save. The actual compiled
+browser must review each exact accessible value, submit the exact metadata
+and recover the same receipt after sign-out. The source and all unrelated
+tables must remain unchanged. It never sends a webhook or generates credentials.
+Hosted PostgreSQL and compiled-browser results are required before assessing
+readiness; these commands do not constitute operator, provider or live acceptance.
+
+The unpublished Developer wheel-only operator capsule also runs the full
+non-browser disabled webhook fixture in both optional Security profiles.
+It seals this fixture from the exact revision, independently restores its
+disposable database and uses only the installed Developer and declared
+shared authority packages over numeric loopback HTTP. The existing
+applicant and client-stage capsule workflows and runtime-only probe remain
+mandatory. No other product copies this fixture. This is additional
+offline installation acceptance, not external operator or provider proof.

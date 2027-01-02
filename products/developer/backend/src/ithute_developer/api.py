@@ -11,6 +11,7 @@ from . import storage as m
 from .client_review import DisableClient, disable_reviewed, preview
 from .staged_registration import stage_client, staged_receipt
 from .reviewed_request import create_reviewed, read_receipt
+from . import reviewed_webhook
 from .service import (
     owned,
     save,
@@ -90,6 +91,22 @@ class Hook(Input):
                 "Use an HTTPS endpoint without credentials, query or fragment"
             )
         return self
+
+
+class ReviewedHook(Hook):
+    request_id: UUID4
+    tenant_id: UUID
+    owner_user_id: UUID
+    # This is the client's requested product, not the response issuer.
+    # Keep the shared standalone session's product discriminator intact.
+    requested_product: Name
+
+    @model_validator(mode="before")
+    @classmethod
+    def exact_target(cls, values):
+        if isinstance(values, dict):
+            reviewed_webhook.canonical_target(values.get("target"))
+        return values
 
 
 def install(app, access, service):
@@ -443,6 +460,30 @@ def install(app, access, service):
             )
             audit(scope, row, "client.disable")
             db.commit()
+
+    @app.get(root + "/webhooks/review-client")
+    def webhook_client(
+        client_id: UUID, scope=hooks,
+        reader: ProductSession = Depends(access.require("developer.read")),
+    ):
+        check_stage_reader(scope, reader)
+        return reviewed_webhook.preview(scope, client_id, approved_client)
+
+    @app.post(root + "/webhooks/staged-registrations")
+    def stage_hook(
+        payload: ReviewedHook, scope=hooks,
+        reader: ProductSession = Depends(access.require("developer.read")),
+    ):
+        check_stage_reader(scope, reader)
+        return reviewed_webhook.stage(service, scope, payload, approved_client)
+
+    @app.get(root + "/webhooks/staged-registrations/receipt")
+    def read_hook_receipt(
+        request_id: UUID4, scope=hooks,
+        reader: ProductSession = Depends(access.require("developer.read")),
+    ):
+        check_stage_reader(scope, reader)
+        return reviewed_webhook.receipt(scope, request_id)
 
     @app.post(root + "/webhooks", status_code=201)
     def subscribe(payload: Hook, scope=hooks):
