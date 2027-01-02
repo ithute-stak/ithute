@@ -16,14 +16,17 @@ class Office(Protocol):
     def routes(self, prefix, identity) -> APIRouter: ...
 
 
-def install(api, office: Office, database, sessions, external_sessions):
+def install(api, office: Office, database, sessions, external_sessions, *, availability=None):
     def hosted(request: Request):
         address, _ = sessions.resolve(request, request.cookies.get(COOKIE))
         identity = sessions.identities.active(address)
         if identity is None:
             raise HTTPException(401, "Mailbox unavailable")
         with database.mailbox(identity.tenant_id, identity.id) as repository:
-            return address, repository.office_owner(digest)
+            owner = repository.office_owner(digest)
+        if availability is not None:
+            availability.require()
+        return address, owner
 
     def external(request: Request):
         try:
@@ -39,7 +42,10 @@ def install(api, office: Office, database, sessions, external_sessions):
             cfg.imap_security,
             cfg.username,
         ]
-        return cfg.address, digest("office:external:" + json.dumps(identity))
+        owner = digest("office:external:" + json.dumps(identity))
+        if availability is not None:
+            availability.require()
+        return cfg.address, owner
 
     api.include_router(office.routes("/webmail/office", hosted))
     api.include_router(office.routes("/webmail/external/office", external))

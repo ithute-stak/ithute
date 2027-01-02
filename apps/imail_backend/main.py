@@ -27,8 +27,13 @@ def create_app():
     }:
         raise ValueError("Office needs its own encryption key")
     box = Fernet(key)
+    target = make_url(url)
+    # Bound a default optional-provider connection attempt without changing
+    # explicitly configured timeouts or the standalone Office factory.
+    if "connect_timeout" not in target.query:
+        target = target.update_query_dict({"connect_timeout": "5"})
     office = OfficeDatabase(
-        url,
+        target,
         lambda value: box.encrypt(value.encode()).decode(),
         lambda value: box.decrypt(value.encode()).decode(),
     )

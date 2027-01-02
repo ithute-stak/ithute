@@ -1150,7 +1150,7 @@ The exact [755b564 run](https://github.com/ithute-stak/ithute/actions/runs/52953
 ### Offline font rendering correction
 
 The exact [8c276e9 frontend job](https://github.com/ithute-stak/ithute/actions/runs/52959730301/job/163969357565) reached the real review after typing all synthetic fields, replacing quantity and receiving GET 200. The new diagnostics observed Edit details and Save delivery note, with the central panel at y708–812 and neither expected heading nor line in the actual Chromium DOM or AX tree. All five viewport samples had identical geometry. The bounded synthetic screenshot was decoded and inspected: only colored control backgrounds were visible, with no text at all (including button labels). No delivery POST was sent. This distinguishes missing rendered text from an assumed wrong quantity or an offscreen review. The Business Documents pubspec had no local font family, while its compiled browser deliberately blocks external assets. The correction reuses the four existing licensed Roboto files and Apache license from the repository's iMail frontend as identical Git blobs, declares them in the Business Documents package, and explicitly opts this product's shared session shell into the packaged family without changing the default for other products. The compiled test verifies all four manifest entries, exact built/source asset hashes and license, and that the actual browser fetches the regular face from its loopback origin. External font requests remain blocked. Preserve the immutable exact heading/line and old-quantity rejection, exact POST, 503 recovery, receipt, source and restore checks and sign-out. This font fix still requires real compiled verification; a missing-text screenshot does not prove the reviewed value itself.
- 
+
 Local 15 Business Documents backend cases, 22 shared/Business Documents Dart syntax trees, Python compile and YAML checks passed. All four TTFs match the source blob SHAs and their character maps include each exact review character, including multiplication sign. Native/Chrome/build/compiled acceptance cannot run on this local host. No points awarded.
 
 ## Phase 70 · Criterion closure across the catalog
@@ -3516,3 +3516,29 @@ requires the next exact architecture run. No readiness points awarded.
 The last fully verified gate remains d6ead52 (16/16 workflows, 20/20 jobs);
 the other newly added workloads are candidates until the full exact gate
 and criterion review. No production actions or workflow trigger changes.
+
+
+### Next complete Accounting and iMail acceptance package
+
+Run the exact hosted installed Accounting two-profile/two-order workload and
+the existing Business/Office composition with the new verified disposable
+Office connection outage. See the candidate acceptance requirements in
+[READINESS.md](READINESS.md#native-accounting-mixed-load-and-imail-optional-office-fault-containment--candidate).
+Review C13 Accounting and C9 iMail only after the exact full gate; no point
+awarded for local syntax or adapter tests. Keep all previous recovery and
+provider simulations unchanged. Next, use the 224-cell register for the
+remaining product-specific business, integration and role-controlled
+standalone workflows; capture independently reviewed external gaps without
+attempting real infrastructure, migrations or deployments.
+
+
+### Exact 441175a accepted C13 evidence
+
+16/16 workflow and 20/20 Product architecture job successes; exact installed
+four-product review in [READINESS.md](READINESS.md#exact-441175a-four-installed-native-workload-reviews).
+Business Documents 132→133, Identity 132→133, Security 132→133,
+Operations 131→132, each C13 7→8 only. Aggregate 1869/2240, 357 still needed
+to individual completion; none reaches 152 or 159. Corrected Operations
+receipt ownership and both earlier Business Documents red checks verified.
+Advance the complete Accounting and iMail acceptance candidate; no points
+until its own exact gate and evidence review. No production actions.

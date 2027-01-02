@@ -498,7 +498,12 @@ def run_representative_capsules(command, *, product, work, env):
     # Actual Identity source rehearsal took nearly the full 420s single
     # process budget. Require both profiles in independently bounded sealed
     # processes, each retaining both orders; no retry or extended CI step.
-    modes = (("--identity-security-disabled",), ("--identity-security-enabled",)) if product == "identity" else (("--representative",),)
+    # The installed Accounting baseline already takes several minutes
+    # before the added two-company books/authority workloads. Use the same
+    # bounded two-profile structure, keeping both orders in each process.
+    modes = (tuple((f"--{product}-security-{profile}",)
+                   for profile in ("disabled", "enabled"))
+             if product in ("identity", "accounting") else (("--representative",),))
     for mode in modes:
         subprocess.run([*command, *mode], cwd=work, env=env, check=True, timeout=420)
 

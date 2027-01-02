@@ -4,16 +4,16 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | Product | Current | To 152 | To 159 | Local next-step candidates | Mixed | External next-step cells |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| operations | 131 | 21 | 28 | 8 | 2 | 6 |
-| business_documents | 132 | 20 | 27 | 7 | 2 | 7 |
 | hosting | 132 | 20 | 27 | 8 | 2 | 6 |
-| identity | 132 | 20 | 27 | 7 | 2 | 7 |
 | mail_operations | 132 | 20 | 27 | 8 | 2 | 6 |
-| security | 132 | 20 | 27 | 7 | 2 | 7 |
+| operations | 132 | 20 | 27 | 8 | 2 | 6 |
 | billing | 133 | 19 | 26 | 7 | 3 | 6 |
+| business_documents | 133 | 19 | 26 | 7 | 2 | 7 |
 | developer | 133 | 19 | 26 | 7 | 2 | 7 |
 | domains | 133 | 19 | 26 | 7 | 2 | 7 |
 | hardware | 133 | 19 | 26 | 7 | 2 | 7 |
+| identity | 133 | 19 | 26 | 7 | 2 | 7 |
+| security | 133 | 19 | 26 | 7 | 2 | 7 |
 | customer_operations | 135 | 17 | 24 | 5 | 2 | 9 |
 | office | 135 | 17 | 24 | 5 | 3 | 8 |
 | accounting | 136 | 16 | 23 | 3 | 3 | 10 |
@@ -95,7 +95,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 10 | Commercial readiness | 6 → 7 | local candidate | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
-| 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
+| 13 | Performance | 8 → 9 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
 | 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 8 → 9 | local candidate | Reproduce the selected workflow, installation, configuration, isolation, failure recovery and rollback from product-specific instructions on an empty disposable runner; have a separate reader verify steps, outputs and restrictions. |
@@ -257,7 +257,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 10 | Commercial readiness | 6 → 7 | local candidate | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
-| 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
+| 13 | Performance | 8 → 9 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
 | 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 9 → 10 | external | Signed operator documentation/onboarding and recovery acceptance. |
@@ -365,7 +365,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 10 | Commercial readiness | 6 → 7 | local candidate | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
-| 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
+| 13 | Performance | 8 → 9 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
 | 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 8 → 9 | local candidate | Reproduce the selected workflow, installation, configuration, isolation, failure recovery and rollback from product-specific instructions on an empty disposable runner; have a separate reader verify steps, outputs and restrictions. |
@@ -392,7 +392,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 | 10 | Commercial readiness | 6 → 7 | local candidate | Rehearse standalone offering selection, product-specific onboarding, entitlements/trial, plan changes and simulated support/billing lifecycle; demonstrate user-visible failure and cancellation without a real payment. |
 | 11 | Deployment | 8 → 9 | mixed | Verify the full base wheel closure in a fresh offline environment, actual compiled asset and runtime checks, and repeatable version rollback in disposable targets. Also require Reviewed third-party dependency closure, independently accepted release artifact, version rollback and real operating/cutover evidence. |
 | 12 | Backup and recovery | 9 → 10 | external | Independent historical provenance, production-scale restore and operator-approved recovery objectives. |
-| 13 | Performance | 7 → 8 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
+| 13 | Performance | 8 → 9 | local candidate | Run the chosen workflow with bounded repeatable multi-tenant fixtures and concurrent readers/writers; predeclare latency/error/memory bounds, report p50/p95/max and repeat in both orders with exact fixture sizes on a separate disposable runner. |
 | 14 | UI and UX | 8 → 9 | mixed | Exercise the compiled workflow using keyboard-only focus traversal, status and error announcements, narrow and wide viewports, zoom and contrast checks; verify real control actions and no hidden/obstructed critical controls. Also require Independent screen-reader, physical device and manual operator accessibility review. |
 | 15 | Automated testing | 9 → 10 | external | Independent acceptance review of coverage, including scenarios unavailable in non-production. |
 | 16 | Documentation | 9 → 10 | external | Signed operator documentation/onboarding and recovery acceptance. |

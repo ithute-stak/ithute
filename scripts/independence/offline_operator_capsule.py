@@ -22,7 +22,9 @@ SUPPORT = {
                "office_native_schema", "native_schema_cycle", "native_schema_rehearsal",
                "native_portfolio_schema", "native_billing_schema",
                "office_native_workload", "reviewed_workload"),
-    "accounting": ("accounting_manual_browser", "accounting_journal_delta", "reviewed_workload"),
+    "accounting": ("accounting_manual_browser", "accounting_journal_delta", "reviewed_workload",
+                   "accounting_native_workload", "accounting_workload_oracle", "workload_archive",
+                   "composite_fixture_login", "composite_login_delta", "composite_native_sessions"),
     "customer_operations": ("customer_request_restore", "customer_claim_browser", "customer_claim_delta",
                             "customer_conversation_restore", "customer_onboarding_restore",
                             "reviewed_business_restore_workload", "reviewed_business_delta",
@@ -111,6 +113,7 @@ INSTALLED_REPRESENTATIVE = {
     "identity": ("identity_restore_workload", "exercise"),
     "security": ("security_restore_workload", "exercise"),
     "business_documents": ("delivery_restore_workload", "exercise"),
+    "accounting": ("accounting_native_workload", "exercise"),
 }
 COMMON = ("fixture_login", "rehearse", "measure_tenant_sessions", "measure", "browser_controls", "fixture_runtime")
 
@@ -567,9 +570,11 @@ def run_selected_workflows(product, sealed_module, *, office_security=None):
         raise ValueError("No reviewed installed operator workflow")
     return selected
 
-def run_representative_workload(product, sealed_module, *, identity_security=None):
+def run_representative_workload(product, sealed_module, *, identity_security=None, accounting_security=None):
     if identity_security is not None and (product != "identity" or type(identity_security) is not bool):
         raise ValueError("Explicit Identity profile is only valid for Identity representative acceptance")
+    if accounting_security is not None and (product != "accounting" or type(accounting_security) is not bool):
+        raise ValueError("Explicit Accounting profile is only valid for Accounting representative acceptance")
     if product not in INSTALLED_REPRESENTATIVE:
         raise ValueError("No reviewed installed representative workload")
     name, entry = INSTALLED_REPRESENTATIVE[product]
@@ -586,8 +591,8 @@ def run_representative_workload(product, sealed_module, *, identity_security=Non
         for secured in ((False, True) if identity_security is None else (identity_security,)):
             for reverse in (False, True):
                 workload(secured, reverse)
-    elif product in {"operations", "business_documents"}:
-        for secured in (False, True):
+    elif product in {"operations", "business_documents", "accounting"}:
+        for secured in ((False, True) if accounting_security is None else (accounting_security,)):
             for reverse in (False, True):
                 workload(secured=secured, reverse=reverse)
     else:
@@ -598,9 +603,11 @@ def run_representative_workload(product, sealed_module, *, identity_security=Non
 
 
 def run(product, installed, revision, expected_manifest, *, representative=False,
-        office_security=None, identity_security=None):
+        office_security=None, identity_security=None, accounting_security=None):
     if identity_security is not None and (not representative or product != "identity" or type(identity_security) is not bool):
         raise ValueError("Explicit Identity profile is only valid for Identity representative acceptance")
+    if accounting_security is not None and (not representative or product != "accounting" or type(accounting_security) is not bool):
+        raise ValueError("Explicit Accounting profile is only valid for Accounting representative acceptance")
     if office_security is not None and (representative or product != "office" or type(office_security) is not bool):
         raise ValueError("Explicit Office profile is only valid for Office operator acceptance")
     root = Path(__file__).resolve().parent
@@ -625,7 +632,9 @@ def run(product, installed, revision, expected_manifest, *, representative=False
         return fixture
 
     if representative:
-        workload = run_representative_workload(product, sealed_module, identity_security=identity_security)
+        workload = run_representative_workload(product, sealed_module,
+            identity_security=identity_security, accounting_security=accounting_security)
+        split_profile = identity_security is not None or accounting_security is not None
         verify_loaded_modules(sys.modules, installed, root, product)
         print(json.dumps({"product": product, "checkout": revision,
                           "installed_representative_workload": workload,
@@ -633,8 +642,9 @@ def run(product, installed, revision, expected_manifest, *, representative=False
                           "native_login_scope": ("fresh_recovered_accounts" if product == "identity" else
                               "approved_targets" if product == "security" else "all_workload_actors"),
                           "explicit_identity_security": identity_security,
-                          "security_modes": 2 if identity_security is None else 1,
-                          "ordered_workload_modes": 2 if product == "security" or identity_security is not None else 4,
+                          **({"explicit_accounting_security": accounting_security} if product == "accounting" else {}),
+                          "security_modes": 1 if split_profile else 2,
+                          "ordered_workload_modes": 2 if product == "security" or split_profile else 4,
                           "unsecured_control_mutation_denied": product == "security",
                           "external_providers": 0,
                           "first_party": sorted(expected)}, sort_keys=True), flush=True)
@@ -667,12 +677,16 @@ if __name__ == "__main__":
     if (not __debug__ or len(sys.argv) not in (5, 6)
             or sys.argv[5:] not in ([], ["--representative"],
                                   ["--office-security-disabled"], ["--office-security-enabled"],
-                                  ["--identity-security-disabled"], ["--identity-security-enabled"])):
+                                  ["--identity-security-disabled"], ["--identity-security-enabled"],
+                                  ["--accounting-security-disabled"], ["--accounting-security-enabled"])):
         raise RuntimeError("Assertions and reviewed product, installation and revision required")
     run(sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4],
         representative=sys.argv[5:] in (["--representative"],
-                                        ["--identity-security-disabled"], ["--identity-security-enabled"]),
+                                        ["--identity-security-disabled"], ["--identity-security-enabled"],
+                                        ["--accounting-security-disabled"], ["--accounting-security-enabled"]),
         office_security={"--office-security-disabled":False,
                          "--office-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""),
         identity_security={"--identity-security-disabled":False,
-                           "--identity-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""))
+                           "--identity-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""),
+        accounting_security={"--accounting-security-disabled":False,
+                             "--accounting-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""))

@@ -452,13 +452,38 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 run_representative_capsules(command, product="identity", work="work", env={})
             runner.assert_called_once()
 
+    def test_accounting_representative_capsules_keep_both_orders_and_fail_closed(self):
+        from offline_operator_capsule import run_representative_workload
+        from verify_offline_closure import run_representative_capsules
+        from unittest.mock import Mock, patch, call
+        command = ["fixture-python", "-I", "sealed", "accounting", "site", "revision", "digest"]
+        for secured in (False, True):
+            fixture = Mock()
+            self.assertEqual(run_representative_workload(
+                "accounting", lambda _: fixture, accounting_security=secured), "accounting_native_workload")
+            self.assertEqual(fixture.exercise.call_args_list, [
+                call(secured=secured, reverse=False), call(secured=secured, reverse=True)])
+        for product, profile in (("billing", False), ("accounting", "false")):
+            with self.assertRaises(ValueError):
+                run_representative_workload(product, Mock(), accounting_security=profile)
+        with patch("verify_offline_closure.subprocess.run") as runner:
+            run_representative_capsules(command, product="accounting", work="work", env={})
+            self.assertEqual(runner.call_args_list, [
+                call([*command, flag], cwd="work", env={}, check=True, timeout=420)
+                for flag in ("--accounting-security-disabled", "--accounting-security-enabled")])
+            runner.reset_mock()
+            runner.side_effect = subprocess.TimeoutExpired(command, 420)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_representative_capsules(command, product="accounting", work="work", env={})
+            runner.assert_called_once()
+
     def test_installed_representative_dispatch_and_product_seals(self):
         from offline_operator_capsule import (INSTALLED_REPRESENTATIVE, SUPPORT,
             fixture_paths, run_representative_workload, actual_loopback)
         from unittest.mock import Mock, call
 
         native = {"billing", "hardware", "hosting", "domains", "customer_operations", "developer"}
-        new = {"operations", "identity", "security", "business_documents"}
+        new = {"operations", "identity", "security", "business_documents", "accounting"}
         self.assertEqual(set(INSTALLED_REPRESENTATIVE), native | new)
         for product in native:
             name, entry = INSTALLED_REPRESENTATIVE[product]
@@ -507,7 +532,10 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                            "identity": ("identity_lifecycle_restore", "identity_batch_delta"),
                            "security": ("security_decision_browser", "security_batch_delta"),
                            "business_documents": ("documents_composite_restore", "documents_composite_delta",
-                                "measure_delivery_receipt", "composite_fixture_login", "composite_native_sessions")}[product]
+                                "measure_delivery_receipt", "composite_fixture_login", "composite_native_sessions"),
+                           "accounting": ("accounting_manual_browser", "accounting_journal_delta",
+                                "accounting_workload_oracle", "composite_fixture_login",
+                                "composite_login_delta", "composite_native_sessions")}[product]
                 self.assertTrue({name, "reviewed_workload", "workload_archive", *support} <= files)
                 siblings = new - {product}
                 self.assertTrue({INSTALLED_REPRESENTATIVE[x][0] for x in siblings}.isdisjoint(files))

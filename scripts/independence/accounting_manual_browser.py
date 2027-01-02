@@ -57,7 +57,9 @@ def private_url(engine, role, password):
     return SecretStr(engine.url.set(username=role, password=password).render_as_string(hide_password=False))
 
 
-def fixture(source, restore, auth, pg, directory):
+def fixture(source, restore, auth, pg, directory, *, history=1):
+    if type(history) is not int or not 1 <= history <= 128:
+        raise ValueError("Expected a bounded disposable journal history")
     owner_password, api_password = token_hex(32), token_hex(32)
     with source.begin() as db:
         raw = db.connection.driver_connection
@@ -82,7 +84,10 @@ def fixture(source, restore, auth, pg, directory):
         for name, role in ROLES.items()
     }
     # A separate foreign owner and preparer seed prior records only in the fixture.
-    for name, role in (("foreign-owner", "owner"), ("foreign-clerk", "clerk")):
+    foreign_roles = (("foreign-owner", "owner"), ("foreign-clerk", "clerk"))
+    if history > 1:
+        foreign_roles += (("foreign-viewer", "viewer"),)
+    for name, role in foreign_roles:
         scopes[name] = Scope(subject=name, company=foreign, grant=Grant(company_id=foreign.id, role=role))
         tokens[name] = token_urlsafe(32)
     access = {"members": [
@@ -141,13 +146,16 @@ def fixture(source, restore, auth, pg, directory):
             cash = books.add_account(Account(code="100", name="Cash", kind="asset")).id
             income = books.add_account(Account(code="400", name="Income", kind="income")).id
         charts[str(company.id)] = (str(cash), str(income))
-        old = ManualEntry(reference="prior", description="Retained synthetic journal",
-                          posted_on=FIRST.starts.isoformat(), debit_account=cash,
-                          credit_account=income, amount_minor="100" if company == first else "200")
-        with transaction(source_api, scopes[clerk]) as books:
-            journal_id = books.ledger.submit(old.journal("LSL"))
-        with transaction(source_api, scopes[reviewer]) as books:
-            books.ledger.approve(journal_id)
+        for index in range(history):
+            old = ManualEntry(reference="prior" if index == 0 else f"prior-{index}",
+                              description="Retained synthetic journal",
+                              posted_on=date(2027, 1, 1 + index % 31).isoformat(),
+                              debit_account=cash, credit_account=income,
+                              amount_minor=str((100 if company == first else 200) + index))
+            with transaction(source_api, scopes[clerk]) as books:
+                journal_id = books.ledger.submit(old.journal("LSL"))
+            with transaction(source_api, scopes[reviewer]) as books:
+                books.ledger.approve(journal_id)
         with transaction(source_api, scopes[owner]) as books:
             assert books.close_period(prior_period.id).closed
     before = snapshot(source)

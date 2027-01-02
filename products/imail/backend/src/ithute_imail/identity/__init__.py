@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import EmailStr, TypeAdapter
 from redis import Redis, RedisError
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError, SQLAlchemyError
 
 from ..auth.accounts import ACCOUNT_COOKIE
 from ..auth.hosted import HostedSessions
@@ -34,6 +34,7 @@ from ..standalone.runtime import close, digest
 from ..workers import push, service
 from ..workers.realtime import Realtime, SocketScope
 from . import providers
+from .office_availability import OfficeAvailability
 from .sessions import COOKIE, Sessions, current_request
 
 
@@ -138,11 +139,16 @@ def build(
         external_cookie_path="/api/v1/webmail",
     )
 
+    office_availability = (
+        OfficeAvailability(office, transient=(OperationalError,), invalid=(ProgrammingError,))
+        if office else None
+    )
+
     def ready():
-        if office:
-            office.ready()
         with database.engine.connect():
             store.ping()
+        if office_availability:
+            office_availability.startup()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -257,7 +263,7 @@ def build(
     if office:
         from .office import install
 
-        install(api, office, database, sessions, external)
+        install(api, office, database, sessions, external, availability=office_availability)
     realtime.install(api, mail, external, remote)
     app.state.workers = service.Workers(
         api,

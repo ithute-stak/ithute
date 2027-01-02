@@ -2314,3 +2314,29 @@ requires the next exact architecture run. No readiness points awarded.
 The last fully verified gate remains d6ead52 (16/16 workflows, 20/20 jobs);
 the other newly added workloads are candidates until the full exact gate
 and criterion review. No production actions or workflow trigger changes.
+
+
+### Next complete Accounting and iMail acceptance package
+
+Run the exact hosted installed Accounting two-profile/two-order workload and
+the existing Business/Office composition with the new verified disposable
+Office connection outage. See the candidate acceptance requirements in
+[READINESS.md](READINESS.md#native-accounting-mixed-load-and-imail-optional-office-fault-containment--candidate).
+Review C13 Accounting and C9 iMail only after the exact full gate; no point
+awarded for local syntax or adapter tests. Keep all previous recovery and
+provider simulations unchanged. Next, use the 224-cell register for the
+remaining product-specific business, integration and role-controlled
+standalone workflows; capture independently reviewed external gaps without
+attempting real infrastructure, migrations or deployments.
+
+
+### Exact 441175a accepted C13 evidence
+
+16/16 workflow and 20/20 Product architecture job successes; exact installed
+four-product review in [READINESS.md](READINESS.md#exact-441175a-four-installed-native-workload-reviews).
+Business Documents 132→133, Identity 132→133, Security 132→133,
+Operations 131→132, each C13 7→8 only. Aggregate 1869/2240, 357 still needed
+to individual completion; none reaches 152 or 159. Corrected Operations
+receipt ownership and both earlier Business Documents red checks verified.
+Advance the complete Accounting and iMail acceptance candidate; no points
+until its own exact gate and evidence review. No production actions.

@@ -320,6 +320,38 @@ security policies, including trusted proxy handling, origin checks and response
 headers. The factory does not inherit the Ithute middleware. Registering the
 routes alone does not supply storage, credentials or authorisation.
 
+### Optional Office availability in the dedicated mail composition
+
+The `apps.imail_backend.main:create_app` factory opts in to Office only
+with its separate database URL and independent storage key. Leave both
+Office settings unset for mail-only operation. The mail database and Redis
+must still be available at startup. A temporary Office connection failure
+does not prevent native mail sign-in, local queue operations or connected
+account management. The optional composition defaults the Office connection
+timeout to five seconds unless explicitly supplied in its URL.
+
+An authenticated Office request resolves the existing hosted or external
+mailbox owner before attempting optional readiness. During the degraded
+startup state it returns HTTP 503 with a private, no-store response until
+readiness succeeds. Only another explicit
+request can recheck readiness; simultaneous recovery probes are refused.
+Document operations are never automatically retried. After a lost reply,
+follow the existing version/receipt contract rather than repeating a write
+to establish success. Wrong or shared storage configuration is not accepted;
+a configuration validation failure after an outage keeps Office unavailable
+until the corrected application is restarted. No schema or key changes occur
+at startup or recovery.
+
+The disposable `scripts.regression.imail_business` exercise for the
+Product architecture workflow uses only the verified loopback
+`business_tmp` and `office_tmp` stores and simulated mail providers.
+It temporarily refuses new connections to the disposable Office database,
+then restores that permission in a finally block. It checks authenticated
+and unauthenticated Office access, retained encrypted connected account,
+exact queued attachment and body, cancellation, separate tenant denial,
+explicit Office save and replay after recovery, and native sign-out.
+No production outage, provider acceptance or deployment is implied.
+
 ### PostgreSQL ownership
 
 Each product will use its own database on the same PostgreSQL server.
