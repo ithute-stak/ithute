@@ -264,7 +264,8 @@ class _ProfileReviewPanelState extends State<ProfileReviewPanel> {
       if (reviewed != null)
         CallbackShortcuts(bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancel},
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Semantics(header: true, child: const Text('Review exact profile updates')),
+            Semantics(container: true, header: true, excludeSemantics: true,
+              label: 'Review exact profile updates', child: const Text('Review exact profile updates')),
             for (final key in (reviewed!['changes'] as Map).keys)
               exact('${labels[key]}: ${shown(baseline!['profile'][key])} → ${shown(reviewed!['changes'][key])}'),
             exact('Profile request reference ${reviewed!['request_id']}'),
@@ -293,7 +294,8 @@ class _ProfileReviewPanelState extends State<ProfileReviewPanel> {
             child: const Text('Check recorded profile update')),
       ],
       if (recorded != null) ...[
-        Semantics(header: true, child: const Text('Verified current company profile')),
+        Semantics(container: true, header: true, excludeSemantics: true,
+              label: 'Verified current company profile', child: const Text('Verified current company profile')),
         for (final item in labels.entries)
           exact('${item.value}: ${shown(recorded!['profile'][item.key])}'),
         exact('Profile request reference ${recorded!['request_id']}'),

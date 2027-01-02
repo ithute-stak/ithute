@@ -80,6 +80,7 @@ void main() {
         throw const ProductRejected(503);
       }));
       await review(tester);
+      await exactLabel(tester,'Review exact profile updates');
       await exactLabel(tester,'City: Maseru → Hlotse');
       await exactLabel(tester,'Contact phone: fixture-contact → (not set)');
       await exactLabel(tester,'Profile request reference $key');
@@ -103,6 +104,7 @@ void main() {
       await press(tester,'Check recorded profile update');
       expect(reads,2);
       expect(writes,[request]);
+      await exactLabel(tester,'Verified current company profile');
       await exactLabel(tester,'City: Hlotse');
       await exactLabel(tester,'Contact phone: (not set)');
       await exactLabel(tester,'Tax number: synthetic-tax');

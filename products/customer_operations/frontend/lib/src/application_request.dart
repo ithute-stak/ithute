@@ -219,7 +219,8 @@ class _ApplicationRequestState extends State<ApplicationRequest> {
       if (reviewed != null)
         CallbackShortcuts(bindings: {const SingleActivator(LogicalKeyboardKey.escape): cancel},
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Semantics(header: true, child: const Text('Review application request details')),
+            Semantics(container: true, header: true, excludeSemantics: true,
+              label: 'Review application request details', child: const Text('Review application request details')),
             ...values(reviewed!),
             exact('Terms accepted'),
             const Text('Submit a local application only. Plan eligibility is checked on submission; '
@@ -237,7 +238,8 @@ class _ApplicationRequestState extends State<ApplicationRequest> {
       if (reviewed == null) OutlinedButton(focusNode: statusFocus,
           onPressed: busy ? null : check, child: const Text('Check my application')),
       if (recorded != null) ...[
-        Semantics(header: true, child: const Text('Recorded customer application')),
+        Semantics(container: true, header: true, excludeSemantics: true,
+              label: 'Recorded customer application', child: const Text('Recorded customer application')),
         ...values(recorded!),
         exact('Application status: ${recorded!['status']}'),
         if (recorded!['submission_verified'] == true)

@@ -74,6 +74,7 @@ void main() {
       await fill(tester, 'Application plan code', ' BUSINESS ');
       await press(tester, 'I accept the required Terms of Service and Acceptable Use Policy');
       await press(tester, 'Review application request');
+      expect(find.bySemanticsLabel('Review application request details'), findsOneWidget);
       expect(find.bySemanticsLabel('Company: Synthetic company'), findsOneWidget);
       expect(find.bySemanticsLabel('Requested plan: business'), findsOneWidget);
       expect(find.bySemanticsLabel('Terms accepted'), findsOneWidget);
@@ -95,6 +96,7 @@ void main() {
       await press(tester, 'Check my application');
       expect(reads, 2);
       expect(writes, [request]);
+      expect(find.bySemanticsLabel('Recorded customer application'), findsOneWidget);
       expect(find.bySemanticsLabel('Application status: pending'), findsOneWidget);
       expect(find.bySemanticsLabel('Submission reference ${pending['submission_reference']}'), findsOneWidget);
       expect(find.bySemanticsLabel('Awaiting independent approval; no trial requested.'), findsOneWidget);
