@@ -49,12 +49,14 @@ class ReviewedHttpSessions:
         payload = {"tenant": key[0], "username": username, "password": password}
         url = self.root + "/auth/login"
         with Client(base_url=origin, trust_env=False, timeout=10, follow_redirects=False) as client:
-            # The existing local factor verifier uses a synthetic advancing
-            # instant per invocation. Serialize this clock override so native
-            # concurrent receipt/replay workers never share a TOTP step.
-            if self.secured:
-                import pyotp
-                with self.lock:
+            # Establish each independent session before simultaneous product
+            # requests. The real login endpoint admits only two simultaneous
+            # password verifications; contention there tests admission rather
+            # than the product replay. Keep that limit and all MFA checks.
+            # The lock covers only sign-in, never the authenticated operation.
+            with self.lock:
+                if self.secured:
+                    import pyotp
                     self.instant += 30
                     with patch("ithute_shared.security.time", return_value=self.instant):
                         first = key not in self.checked
@@ -66,9 +68,9 @@ class ReviewedHttpSessions:
                         if first:
                             assert client.post(url, json=body).status_code == 401
                             self.checked.add(key)
-            else:
-                response = client.post(url, json=payload)
-                assert response.status_code == 200, response.status_code
+                else:
+                    response = client.post(url, json=payload)
+                    assert response.status_code == 200, response.status_code
             token = response.json()["token"]
             client.headers["Authorization"] = "Bearer " + token
             try:

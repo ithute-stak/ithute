@@ -11,6 +11,7 @@ from hmac import new as hmac_new
 import json
 from pathlib import Path
 from secrets import token_bytes, token_urlsafe
+from threading import Barrier
 from time import time
 from unittest.mock import patch
 from uuid import UUID, uuid4, uuid5
@@ -228,8 +229,10 @@ def run(browser=True, *, secured=False):
             # Repeated exact requests on independent HTTP sessions, including
             # a different input with the same reference, cannot duplicate
             # numbering or call the now-unavailable totals worker.
+            ready = Barrier(3)
             def repeat(party):
                 with acting(replay_origin) as client:
+                    ready.wait(timeout=10)
                     payload={**request,"party":party}
                     result=client.post(path,json=payload)
                     if party==request["party"]:

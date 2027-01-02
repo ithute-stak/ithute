@@ -2949,3 +2949,32 @@ the new actual PostgreSQL/installed/compiled paths. Require the full
 exact hosted gate, including all previously green checks, before
 reviewing any additional point. No migration, merge, cutover,
 production data or infrastructure, real payment or communication.
+
+### Exact b94cdff recovery acceptance correction (2 January 2027; verification pending)
+
+The [exact b94cdff architecture run](https://github.com/ithute-stak/ithute/actions/runs/53281147492)
+identified three installed-closure failures. Business Documents
+([job 165004692714](https://github.com/ithute-stak/ithute/actions/runs/53281147492/job/165004692714))
+and Mail Operations
+([job 165004692747](https://github.com/ithute-stak/ithute/actions/runs/53281147492/job/165004692747))
+reached the independent replay workers but sign-in returned 429:
+the unchanged native route admits two simultaneous password validations.
+Serialize fixture sign-in in both Security profiles, then rendezvous
+three/four distinct authenticated sessions before concurrent replays.
+Keep every exact response, conflict, MFA, authorization, logout and
+reconciliation assertion. The unit transport regression models bounded
+admission and proves four overlapping independent sessions. No product
+rate limit or authentication policy is changed.
+
+Hardware ([job 165004692743](https://github.com/ithute-stak/ithute/actions/runs/53281147492/job/165004692743))
+reached the deliberate audit check-constraint violation, HTTP 500 and
+snapshot rollback; the same HTTP client's next request encountered a
+connection reset. Explicitly close only the intentionally failed
+request's transport, then assert the original reviewed state over a new
+connection with the same authenticated session before deliberate
+resubmission. The HTTP 500, exact rollback, subsequent success,
+stale/conflicting review, independent acknowledgement and retirement
+assertions remain; no automatic retry or production API change.
+No score is changed by these corrections. Require exact new 16-workflow/
+20-job results and real compiled/installed evidence before evaluating
+any of the three candidate criterion points.

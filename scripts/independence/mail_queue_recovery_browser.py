@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
 from secrets import token_hex, token_urlsafe
-from threading import Event
+from threading import Barrier, Event
 from time import time
 from uuid import uuid4
 
@@ -274,8 +274,10 @@ def fixture(source, restored, auth, pg, *, browser, secured=False):
                     replay = client.post(path + "/decision", json={**intent, "decision": "approved"})
                     assert replay.status_code == 200 and replay.json() == {"status": "approved", "dispatched": False}
                     assert client.post(path + "/decision", json={**intent, "decision": "rejected"}).status_code == 409
+                ready = Barrier(4)
                 def replay_once(decision):
                     with acting(origin, "reviewer") as client:
+                        ready.wait(timeout=10)
                         response = client.post(path + "/decision", json={**intent, "decision": decision})
                         if decision == "approved":
                             assert response.status_code == 200

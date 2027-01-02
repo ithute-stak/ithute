@@ -165,11 +165,16 @@ def exercise(secured):
             with restored.begin() as db:
                 db.exec_driver_sql("ALTER TABLE hardware.audit ADD CONSTRAINT fixture_reject_window CHECK (action <> 'maintenance') NOT VALID")
             try:
-                assert client.post(maintenance,json=start).status_code==500
+                # An unhandled database integrity failure returns 500 and
+                # Uvicorn closes the connection. Request closure explicitly
+                # so the next deliberate operation cannot reuse that socket.
+                failed = client.post(maintenance,json=start,headers={"Connection":"close"})
+                assert failed.status_code==500
                 assert snapshot(restored)==original
             finally:
                 with restored.begin() as db:
                     db.exec_driver_sql("ALTER TABLE hardware.audit DROP CONSTRAINT fixture_reject_window")
+            assert checked(client.get(maintenance,params={"tag":"STATION"}))==original_review
             result=checked(client.post(maintenance,json=start))
             assert all(result[key]==value for key,value in start.items()) and result["audit_id"]
             assert client.post(maintenance,json=start).status_code==409
