@@ -2956,3 +2956,25 @@ with unchanged 420-second per-process bound and unchanged 15-minute parent
 CI step. No mode dropped, no timer extended, no retry. Focused tests
 verify dispatch and fail-closed timeout for Identity and unchanged dispatch
 for all other products. Review both profile completion records.
+
+### 2 January 2027 — Operations installed workload receipt authorization repair
+
+Exact draft `ebcde12c46a58eb33ce638bc292924d1cfb24417`, Product
+architecture run 53314487780, standalone (operations) job 165109583507:
+the existing complete operator restore passed, but the additional installed
+representative workload stopped on its first unsecured forward-mode
+historical inventory receipt request (HTTP 404). The product's
+`recover_inventory` lookup deliberately binds the registration audit to
+the original actor even for a same-tenant peer with identical management
+permissions. The fixture had incorrectly asked that peer for the owner's
+receipt. Retain the production-independent API and authorization contract;
+use the original actor for exact committed receipt comparison, positively
+require the equal-permission observer's 404 and the foreign tenant's 403,
+and retain independent observer reads of samples, review and incident
+history before/after restore and after workload. Existing complete-table,
+rollback, replay, performance and native session assertions stay intact.
+Focused pure tests pass (14); compiled installed/PostgreSQL evidence still
+requires the next exact architecture run. No readiness points awarded.
+The last fully verified gate remains d6ead52 (16/16 workflows, 20/20 jobs);
+the other newly added workloads are candidates until the full exact gate
+and criterion review. No production actions or workflow trigger changes.

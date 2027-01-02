@@ -89,17 +89,21 @@ def exercise(*, secured, reverse):
         def root(lane):
             return f"{ROOT}/tenants/{tenants[lane]}"
 
-        def read_history(http, lane, receipt):
+        def read_history(owner, observer, lane, receipt):
             row = historical[lane]
             server = root(lane) + "/servers/" + row["server"]
-            assert checked(http.get(root(lane)+"/inventory-registration",
-                        params={"request_id":row["prior"]["request_id"]})) == receipt
-            assert checked(http.get(server+"/history")) == row["samples"]
-            reviews = checked(http.get(server+"/reviews"))
+            # Registration recovery is deliberately bound to the original
+            # actor even when the observer has the same management rights.
+            registration = root(lane) + "/inventory-registration"
+            params = {"request_id": row["prior"]["request_id"]}
+            assert checked(owner.get(registration, params=params)) == receipt
+            checked(observer.get(registration, params=params), 404)
+            assert checked(observer.get(server+"/history")) == row["samples"]
+            reviews = checked(observer.get(server+"/reviews"))
             assert len(reviews) == 1 and reviews[0]["request_id"] == row["review"]
             assert reviews[0]["kind"] == "agent.ping" and reviews[0]["payload"] == {}
             assert reviews[0]["actor"] == str(writers[lane])
-            incident = checked(http.get(server+"/incidents/"+row["resolved"]+"/status"))
+            incident = checked(observer.get(server+"/incidents/"+row["resolved"]+"/status"))
             assert incident["status"] == "resolved" and incident["revision"] == 2
             return reviews, incident
 
@@ -117,7 +121,9 @@ def exercise(*, secured, reverse):
                         "/reviews/"+row["review"],json={"kind":"agent.ping","payload":{}}),202)
                     assert response == {"status":"pending","executed":False}
                     receipts.append(receipt)
-                    histories.append(read_history(client, lane, receipt))
+                    with Client(base_url=origin, headers=header(reader_tokens[lane]),
+                                trust_env=False, timeout=10) as observer:
+                        histories.append(read_history(client, observer, lane, receipt))
 
         rows = seed_thresholds(source, tenants, writers)
         before = snapshot(source)
@@ -177,7 +183,9 @@ def exercise(*, secured, reverse):
                     dict(row, revision=row["revision"] + 1, limits=limits))
 
         for lane in range(2):
-            assert read_history(observers[lane], lane, receipts[lane]) == histories[lane]
+            assert read_history(makers[lane], observers[lane], lane, receipts[lane]) == histories[lane]
+            checked(makers[1-lane].get(root(lane)+"/inventory-registration",
+                params={"request_id": historical[lane]["prior"]["request_id"]}), 403)
             row = rows[lane][0]
             assert query(makers[lane], lane, row) == row
             query(anon, lane, row, 401)
@@ -253,7 +261,7 @@ def exercise(*, secured, reverse):
         assert len(lost) == 2 * ROUNDS and set(lost) == {200}
         assert snapshot(source) == before and not calls
         for lane in range(2):
-            assert read_history(observers[lane], lane, receipts[lane]) == histories[lane]
+            assert read_history(makers[lane], observers[lane], lane, receipts[lane]) == histories[lane]
             for i, row in enumerate(rows[lane]):
                 target = change(row)[1] if i < ROUNDS else row
                 assert query(makers[lane], lane, row) == target
