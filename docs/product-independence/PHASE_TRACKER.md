@@ -2179,3 +2179,22 @@ parent fixture manifest and full gate on the publication SHA before reviewing
 C7, and do not change historic earned points until a supported criterion
 review. No production data, provider dispatch, live infrastructure, migration
 or deployment.
+
+### Explicit configuration gate correction (2 January 2027)
+
+Exact draft `61eb82c28b4d41f967e5940f976b596ec057fa71`, architecture
+run `53232065778`, boundaries job `164847213672`, passed its 17
+architecture unit tests and Dart analysis but failed the existing Python
+ownership policy: Office configuration imported SQLAlchemy outside
+`ithute_office/cloud`. Move the identical Office-only schema validation
+and connection lifecycle to a new cloud persistence adapter; the public
+settings entry point delegates to it only on explicit open. Preserve
+the pinned V1 database and store sources, existing V1/V2 schema checks,
+encryption requirements, failure closure and no-startup-mutation contract.
+Do not relax the architecture policy. Local exact `python_errors` checks
+pass on both changed source modules and Python syntax passes. The pinned
+database source SHA-256 remains
+`bc3cc79ab978e9b8d2413513aae8be901721671560ec1d373f90d13ff8409dea`.
+Rerun the full exact-SHA hosted matrix, including configured rejection,
+restored database and installed capsule evidence, before considering C7.
+No new scores awarded; all 224 cells remain as previously reviewed.
