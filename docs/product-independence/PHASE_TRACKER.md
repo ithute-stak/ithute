@@ -3542,3 +3542,28 @@ to individual completion; none reaches 152 or 159. Corrected Operations
 receipt ownership and both earlier Business Documents red checks verified.
 Advance the complete Accounting and iMail acceptance candidate; no points
 until its own exact gate and evidence review. No production actions.
+
+
+### Exact ef8c410 accepted two criterion points
+
+Exact draft ef8c4101f2b2a061d831c34a5dffa92a8a97d47d: 16/16 workflows,
+20/20 architecture jobs, zero-diff hosted checkout ac4767ee71edda48c793568d4b7c40997d3a9c87.
+See [exact evidence](READINESS.md#exact-ef8c410-accounting-and-imail-acceptance).
+Accounting C13 7→8, 136→137; iMail C9 8→9, 136→137. Aggregate 1871/2240,
+355 points still needed individually; no product meets 152 or 159.
+Retain all remaining criteria including external evidence and the two
+independent earlier Business Documents successes. No production actions.
+
+### Next complete criterion acceptance: disconnected provider workflows
+
+Integrate the explicit no-provider configurations in Billing, Mail
+Operations and Hosting, including complete restricted restored local
+cancel/suspend/receipt workflows and deliberate recovery with scoped
+simulated composition. See [candidate acceptance](READINESS.md#explicit-disconnected-billing-mail-operations-and-hosting-core-workflows--candidate).
+Require exact green hosted gate and review the three C9 cells only against
+actual new evidence. Preserve the full prior tests, performance budgets,
+permission and license gates, exact table/source comparisons and explicit
+unavailable-provider behavior. Never award candidate points on syntax or
+build only. Next choose still-actionable product-specific C8/C9 and
+commercial standalone onboarding workflows from the 224-cell register.
+No automatic dispatch, real payments, infrastructure or migration.

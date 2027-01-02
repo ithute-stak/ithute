@@ -12,7 +12,7 @@ from .usage import Usage
 from .trial_policy import TrialOffers
 
 
-def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, plan_drafts: bool = False, catalog_proposals: bool = False, trial_offers: TrialOffers | None = None) -> FastAPI:
+def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, plan_drafts: bool = False, catalog_proposals: bool = False, trial_offers: TrialOffers | None = None, local_only: bool = False) -> FastAPI:
     app = FastAPI(title="Billing", openapi_url=None)
     access = ProductAccess("billing", verify)
     access.install(app)
@@ -22,12 +22,20 @@ def create_app(*, verify: Verifier | None = None, sessions=None, meter=None, pla
         raise ValueError("Catalog proposals require explicit Billing storage")
     if trial_offers is not None and (not isinstance(trial_offers, TrialOffers) or sessions is None):
         raise ValueError("Trial offers require explicit Billing storage and trusted policy")
+    # The default assembly remains strict. A deliberately disconnected local
+    # service still exposes licensed historical reads and cancellation, never
+    # approximates usage or issues a new metered entitlement.
+    if type(local_only) is not bool or (local_only and (sessions is None or meter is not None)):
+        raise ValueError("Local-only Billing requires storage and no usage provider")
     if sessions is None and meter is None:
         return app
-    if sessions is None or meter is None:
+    if sessions is None or (meter is None and not local_only):
         raise ValueError("Both billing storage and usage provider are required")
 
     def usage(db, tenant):
+        if meter is None:
+            raise HTTPException(503, "Billing usage unavailable",
+                                headers={"Cache-Control": "private, no-store"})
         try:
             reading = meter(tenant)
             if reading.tenant != tenant:

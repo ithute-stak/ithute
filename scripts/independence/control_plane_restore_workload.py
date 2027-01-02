@@ -148,7 +148,7 @@ def fixture(product, source, tenants, actors):
     return keys, ancillary
 
 
-def configuration(product, login, runtime, tenants, *, licensed=True):
+def configuration(product, login, runtime, tenants, *, licensed=True, disconnected=False, routing_disconnected=False):
     """Use actual product app and local licenses, with strictly simulated package reads."""
     if product == "hosting":
         from ithute_hosting import create_app
@@ -162,12 +162,16 @@ def configuration(product, login, runtime, tenants, *, licensed=True):
 
         plan_ids = {org: uuid4() for org in tenants}
         app = create_app(verify=login, service=Hosting(
-            sessionmaker(runtime), package, prohibit, prohibit, prohibit))
+            sessionmaker(runtime), None if disconnected else package,
+            None if disconnected or routing_disconnected else prohibit,
+            None if disconnected or routing_disconnected else prohibit, prohibit))
         rights, capability = ["hosting.read", "hosting.manage"], "manage"
         changed = {("hosting", "hosting_projects"): ("id", "project_id")}
         added = {("hosting", "hosting_audit"): ("id", "request_id")}
         subject = "project_id"
     else:
+        if disconnected or routing_disconnected:
+            raise ValueError("Disconnected assembly in this fixture is specific to Hosting")
         from ithute_domains import create_app
         from ithute_domains.service import Domains, Package
         from .domain_certificate_delta import delta as exact_delta
@@ -423,6 +427,88 @@ def exercise(product, *, secured, reverse, native_http_login=False):
                     params={"request_id": intent["request_id"]}),404)
                 require(clients[lane].post(change_path(lane), json=intent),409)
         assert snapshot(source) == baseline and snapshot(restored) == final
+        if product == "hosting":
+            # Separate explicit no-provider assembly, installed packages only,
+            # retaining the same restored authority. Keep these extra steps
+            # outside the timed sample and reconcile each full-table delta.
+            disconnected, *_ = configuration(product, login, runtime, tenants, disconnected=True)
+            with _loopback(disconnected) as local_origin:
+                local_clients = [stack.enter_context(Client(base_url=local_origin, trust_env=False, timeout=10,
+                    headers={"Authorization":"Bearer "+token})) for token in tokens]
+                for lane in range(2):
+                    local = local_clients[lane]
+                    connected = clients[lane]
+                    base = path(lane)
+                    for route in ("/projects", "/databases"):
+                        left, right = require(local.get(base+route)), require(connected.get(base+route))
+                        assert sorted(left["items"], key=lambda row: row["id"]) == sorted(right["items"], key=lambda row: row["id"])
+                    assert require(local.get(base+"/usage")) == require(connected.get(base+"/usage"))
+                    # A previously committed receipt remains readable without
+                    # the plan, placement, or domain callback installed.
+                    prior = results[lane][0]
+                    receipt_query = {"request_id":prior["review"]["request_id"]}
+                    assert require(local.get(receipt_path(lane), params=receipt_query)) == prior
+                    require(local_clients[2+lane].get(receipt_path(lane), params=receipt_query),404)
+                    require(local_clients[1-lane].get(receipt_path(lane), params=receipt_query),403)
+                    # Deliberate reviewed suspension under a disconnected
+                    # service; use a project outside the measured write set.
+                    key = keys[lane][SIZE-2]
+                    intent = {"project_id":str(key), "target_status":"suspended"}
+                    reviewed = require(local.get(review_path(lane), params=intent))
+                    assert reviewed["project_id"] == str(key) and reviewed["status"] == "configured"
+                    assert reviewed["actor_id"] == str(authors[lane])
+                    saved_local = require(local.post(change_path(lane), json=reviewed))
+                    assert saved_local["review"] == reviewed and saved_local["status"] == "suspended"
+                    changed_local = snapshot(restored)
+                    single_delta(final, changed_local, saved_local)
+                    query_receipt = {"request_id":reviewed["request_id"]}
+                    assert require(local.get(receipt_path(lane), params=query_receipt)) == saved_local
+                    require(local.post(change_path(lane), json=reviewed),409)
+                    assert snapshot(restored) == changed_local
+                    resume = dict(intent, target_status="configured")
+                    denied = local.get(review_path(lane), params=resume)
+                    require(denied,503)
+                    assert "no-store" in denied.headers["cache-control"]
+                    # A current, connected review cannot bypass the missing
+                    # plan at submission time. No new reservation either.
+                    resumed_review = require(connected.get(review_path(lane), params=resume))
+                    denied = local.post(change_path(lane), json=resumed_review)
+                    require(denied,503)
+                    assert "no-store" in denied.headers["cache-control"]
+                    denied = local.post(base+"/databases/reservations",
+                        json={"name":"fixture_offline_denied","engine":"postgresql","storage_mb":128})
+                    require(denied,503)
+                    assert "no-store" in denied.headers["cache-control"]
+                    assert snapshot(restored) == changed_local
+                    # Reconnect the simulated package adapter and deliberately
+                    # resume the reviewed local status, not external hosting.
+                    resumed = require(connected.post(change_path(lane), json=resumed_review))
+                    assert resumed["review"] == resumed_review and resumed["status"] == "configured"
+                    final = snapshot(restored)
+                    single_delta(changed_local, final, resumed)
+                    assert require(local.get(receipt_path(lane), params={"request_id":resumed_review["request_id"]})) == resumed
+                    # The previous suspension is no longer the exact current
+                    # persisted state, so its old receipt requires review.
+                    require(local.get(receipt_path(lane), params=query_receipt),409)
+                    assert snapshot(restored) == final and snapshot(source) == baseline
+            # Package available but either required routing/placement proof
+            # absent: exercise both guards through the actual create API.
+            partial_routes, *_ = configuration(product, login, runtime, tenants, routing_disconnected=True)
+            with _loopback(partial_routes) as partial_origin:
+                for lane in range(2):
+                    with Client(base_url=partial_origin, trust_env=False, timeout=10,
+                                headers={"Authorization":"Bearer "+tokens[lane]}) as local:
+                        intent = dict(name="Fixture denied local project", runtime="static",
+                                      storage_mb=128, accept_hosting_rules=True)
+                        for payload, detail in (
+                            (dict(intent, domain_id=str(uuid4())), "Hosting domain unavailable"),
+                            (intent, "Hosting placement unavailable"),
+                        ):
+                            reply = local.post(path(lane)+"/projects", json=payload)
+                            assert require(reply,503) == {"detail":detail}
+                            assert "no-store" in reply.headers["cache-control"]
+                        assert snapshot(restored) == final
+            print(f"Hosting explicitly absent package/domain/placement: exact local suspension, denied resumption/reservation and recovered local status; security={secured}; reverse={reverse}; native_http={native_http_login}", flush=True)
         auth_events = fixture_login.retire()
         require(clients[0].get(review_path(0), params=params(0,0)), 401)
         assert snapshot(restored) == final

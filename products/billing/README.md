@@ -151,3 +151,23 @@ See [isolated procedure](../../docs/product-independence/ISOLATED_OPERATIONS.md#
 for the actual restricted restore and compiled browser acceptance. This
 demonstrates isolated local evaluation only, not a live subscribed customer,
 commercial acceptance, authoritative historical plan mapping or provider contract.
+
+### Explicit disconnected operator mode
+
+For an isolated licensed Billing assembly, pass `sessions` and
+`local_only=True` to `create_app`, leaving `meter=None`. This is deliberate
+composition, not automatic fallback. The default still requires storage and
+the usage provider together. Never substitute a zero meter: summary, plan
+comparison, new trial eligibility review and metered entitlement decisions
+return private no-store 503 until a real configured usage reading is available.
+Local period/history, invoices, payments and enabled trial receipts remain
+readable within their original scope. An already enrolled local trial may be
+reviewed and canceled without a meter, with the same actor-bound receipt and
+exact replay. Repair the optional provider and recompose explicitly to resume
+meter-dependent decisions. No charges, renewals, automatic retries, schema
+changes or real payment actions are introduced.
+
+Rehearse with `python -m scripts.independence.billing_trial_enrollment` on
+its disposable fixture in both local Security modes; the existing browser
+mode and source-free installed operator capsule must also pass. The synthetic
+review/cancellation does not prove a real payment-provider contract.

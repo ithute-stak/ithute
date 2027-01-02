@@ -76,6 +76,7 @@ class OperationsTest(TestCase):
                 int(time()) + 120,
             )
 
+        self.verify = verify
         self.client = self.enterContext(
             TestClient(create_app(verify=verify, service=service))
         )
@@ -210,6 +211,44 @@ class OperationsTest(TestCase):
         self.domain = original
         self.plan = replace(self.plan, tenant_id=self.other)
         self.assertEqual(self.client.post(self.boxes, json=self.data).status_code, 409)
+
+    def test_adapter_absence_and_failure_keep_local_mailbox_state(self):
+        url = self.create()
+        original = self.client.get(url).json()
+        def unavailable(*args):
+            raise TimeoutError("synthetic provider unavailable")
+        for provider in (None, unavailable):
+            with TestClient(create_app(verify=self.verify, service=replace(self.service,
+                            lookup=provider, package=provider, queue=provider, signing_key=provider))) as local:
+                local.headers["Authorization"] = "Bearer owner"
+                self.assertEqual(local.get(url).json(), original)
+                for response in (local.get(self.routes), local.get(self.routes.replace("routing-preview", "dns-preview")),
+                                 local.get(self.prefix+"/queue"),
+                                 local.post(self.boxes, json=dict(self.data, local_part="another")),
+                                 local.patch(url, json={"display_name":"Must not persist", "quota_bytes":6*1024**3})):
+                    self.assertEqual(response.status_code, 503, response.text)
+                    self.assertEqual(response.headers["cache-control"], "private, no-store")
+                self.assertEqual(local.get(url).json(), original)
+                self.assertEqual(local.get(self.boxes).json(), [original])
+                self.assertEqual(local.get(url, headers={"Authorization":"Bearer other"}).status_code,403)
+        with TestClient(create_app(verify=self.verify, service=replace(self.service,
+                        lookup=None, package=None))) as local:
+            local.headers["Authorization"] = "Bearer owner"
+            self.assertIsNone(active_identity(replace(self.service, lookup=None), self.tenant, UUID(url.split("/")[-1])))
+            suspended = local.post(url+"/suspend")
+            self.assertEqual(suspended.status_code, 200)
+            self.assertEqual(suspended.json(), dict(original, status="suspended"))
+            self.assertEqual(local.post(url+"/restore").status_code, 503)
+            self.assertEqual(local.get(url).json(), suspended.json())
+        self.assertEqual(self.client.post(url+"/restore").json(), original)
+        # Domain proof is still valid: a signing-key outage itself is a
+        # transient 503 rather than an internal error or a fake DNS record.
+        with TestClient(create_app(verify=self.verify, service=replace(self.service,
+                        signing_key=unavailable))) as local:
+            local.headers["Authorization"] = "Bearer owner"
+            reply = local.get(self.routes.replace("routing-preview", "dns-preview"))
+            self.assertEqual(reply.status_code, 503)
+            self.assertEqual(reply.headers["cache-control"], "private, no-store")
 
     def test_limits(self):
         url = self.create()

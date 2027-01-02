@@ -134,7 +134,8 @@ def restricted(engine):
 
 
 def app(engine, login, policy, tenants, meter, *, licensed=True, browser=False):
-    api = create_app(verify=login, sessions=sessionmaker(engine), meter=meter, trial_offers=policy)
+    api = create_app(verify=login, sessions=sessionmaker(engine), meter=meter, trial_offers=policy,
+                     local_only=meter is None)
     ProductLicenses("billing", {"local": {"billing": ["read", "manage"]}},
         [Subscription(str(t), "local", "active" if licensed else "canceled", 0, int(time())+1800)
          for t in tenants], required={"billing.read": "read", "billing.manage": "manage"}).install(api)
@@ -283,6 +284,30 @@ def run(secured, *, browser=False, client_factory=TestClient):
                         offline = True
                         assert client.get(scope+"/preview", headers=headers, params=query).status_code == 503
                         offline = False
+                        # Exercise a separate native assembly with no meter
+                        # callback at all, not a successful zero-usage stub.
+                        with client_factory(app(runtime, login, policy, tenants, None)) as disconnected:
+                            assert checked(disconnected.get(scope, headers=headers)) == listing
+                            for endpoint in ("summary", "plan-comparison", "entitlements/mailbox"):
+                                denied = disconnected.get(f"{ROOT}/tenants/{tenant}/{endpoint}", headers=headers)
+                                assert denied.status_code == 503 and "no-store" in denied.headers["cache-control"]
+                            denied = disconnected.get(scope+"/preview", headers=headers, params=query)
+                            assert denied.status_code == 503 and "no-store" in denied.headers["cache-control"]
+                            for auth_header in (reader, other, cross_header):
+                                assert disconnected.get(scope, headers=auth_header).status_code in (401, 403)
+                            for endpoint in ("invoices", "payments"):
+                                route = f"{ROOT}/tenants/{legacy}/{endpoint}"
+                                assert checked(disconnected.get(route, headers=legacy_h)) == checked(client.get(route, headers=legacy_h))
+                            route = f"{ROOT}/tenants/{legacy}/trial-review"
+                            disconnected_period = checked(disconnected.get(route, headers=legacy_h))
+                            connected_period = checked(client.get(route, headers=legacy_h))
+                            assert datetime.fromisoformat(disconnected_period.pop("checked")).tzinfo
+                            assert datetime.fromisoformat(connected_period.pop("checked")).tzinfo
+                            assert disconnected_period == connected_period == dict(
+                                tenant_id=str(legacy), state="not_trial", start=None, end=None)
+                            assert snapshot(restored) == before
+                        with client_factory(app(runtime, login, policy, tenants, None, licensed=False)) as disconnected_expired:
+                            assert disconnected_expired.get(scope, headers=headers).status_code == 403
                         first = checked(client.get(scope+"/preview", headers=headers, params=query))
                         used = 1
                         assert client.post(scope, headers=headers, json=payload(first)).status_code == 409
@@ -359,8 +384,15 @@ def run(secured, *, browser=False, client_factory=TestClient):
                         assert read_receipt(client, scope, winner, lost) == start
                         cancel_review = checked(client.get(scope+"/preview", headers=reviewer, params={"operation":"cancel"}))
                         assert cancel_review["prior"] == start["receipt_digest"]
-                        assert client.post(scope, headers={**reviewer,"x-fixture-lost":"yes"}, json=payload(cancel_review)).status_code == 503
-                        cancel = read_receipt(client, scope, reviewer, cancel_review)
+                        with client_factory(app(runtime, login, policy, tenants, None)) as disconnected:
+                            assert read_receipt(disconnected, scope, winner, lost) == start
+                            assert disconnected.post(scope, headers={**reviewer,"x-fixture-lost":"yes"},
+                                                     json=payload(cancel_review)).status_code == 503
+                            cancel = read_receipt(disconnected, scope, reviewer, cancel_review)
+                            assert disconnected.post(scope, headers=reviewer, json=payload(cancel_review)).json() == cancel
+                            assert disconnected.get(scope+"/receipt", headers=other,
+                                params={"operation":"cancel","review_id":cancel["review"]}).status_code == 403
+                        assert read_receipt(client, scope, reviewer, cancel_review) == cancel
                         assert client.post(scope, headers=reviewer, json=payload(cancel_review)).json() == cancel
                         assert len(calls) == n
                         after = snapshot(restored)
@@ -368,11 +400,13 @@ def run(secured, *, browser=False, client_factory=TestClient):
                         assert {k:v for k,v in canceled_sub.items() if k not in ("status","updated_at")} == {
                             k:v for k,v in started_sub.items() if k not in ("status","updated_at")}
                         offline = False
+                        assert read_receipt(client, scope, reviewer, cancel_review) == cancel
                         assert checked(client.get(entitlement, headers=headers))["allowed"] is False
                         assert client.get(scope+"/preview", headers=headers, params=query).status_code == 409
                         assert client.post(ROOT+"/auth/logout", headers=headers).status_code == 200
                         assert client.get(scope, headers=headers).status_code == 401
                         assert snapshot(restored) == after
+                        print(f"Billing explicit absent meter: historical receipts and local trial cancellation reconciled after recovery; security={secured}", flush=True)
                 assert snapshot(source) == before
             print(f"Billing local trial actual restricted restored workflow passed; security={secured}, browser={browser}, "
                   "prior history retained, one new start and cancellation, no invoices or payments", flush=True)

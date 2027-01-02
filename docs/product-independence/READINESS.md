@@ -6,8 +6,8 @@
 
 | Product | Points / 160 | Readiness | Points to 159 | Evidence and next acceptance task |
 | --- | ---: | ---: | ---: | --- |
-| [imail](../../products/imail/README.md) | 136 | 85.0% | 23 | Hosted mail, compose, search and inbox workflows. A local restore recovered queued message bodies, attachments and encrypted delegated credentials. Simulated inbox and event recovery passed locally. The corrected archive and offline Dovecot restore passed at 19542b8. Interrupted send recovery passed locally with two independent schedulers. A scoped older-snapshot comparison passed with simulated acceptance records. The offline tenant inventory detects one-sided records and changed messages. The reviewed local path detects identical corruption against separately supplied expected message and attachment bytes. A disposable owner-bound Maildir replay verified folder metadata and attachment content. A local signed approval rehearsal rejected altered receipts and replayed hosted and relay cases. A two-mailbox rehearsal held back both directories on owner drift and rejected a same-size attachment change during replay. Independent transport acceptance, real reviewer trust and unresolved jobs still block restart. Exact 9e228b2 composite synthetic recovery proved; C12 now 9, no production recovery claim. Exact 150d6a4 C7 8→9: explicit service settings and database separation, configured restored/restarted mailbox and connected-account scope, optional simulated Office adapter disabled/enabled/disabled with balanced lifecycle and zero dispatch; isolated configured operation only. |
-| [accounting](../../products/accounting/README.md) | 136 | 85.0% | 23 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Statement access, precision and restored viewer totals passed at 40746d5. Clerk statement totals, role and tenant isolation and revoked grants passed after restore at b704bc1. Known grant discrepancies are detected under runtime row security at 976ba70. Local tests cover a second reader and a revoked subject with residual access. Local chart checks now detect changed account names and parent links, and the synthetic corporate projection preserved account IDs and audit state after restore. A disposable deferred commit failure reproduced an open connection. The cleanup fix passed three local retries. At e71ac91 both rejection cases passed with no open-connection warning in the Accounting job. The [offline privilege check](ISOLATED_OPERATIONS.md#accounting-runtime-permissions-after-restore) rejected excess write rights on empty tables locally. The new routine check also covers command delegation, helper access and missing signatures on synthetic fixtures. The offline inventory and journal checks still require independently approved evidence for every company and review of changes after capture. At [0b0b5b2](#exact-0b0b5b2-accounting-manual-journal-acceptance), the substantial local manual journal editor, separate reviewer and exact recovered receipts passed with disposable restored PostgreSQL and compiled Chromium. Exact a98ca69 C2 8→9: compiled native local registration, account recovery, scoped sign-in/out, session revocation, configured MFA and optional simulated HTTPS issuer redirects in both Security configurations, native exact local authority binding; isolated synthetic evidence only. Exact 150d6a4 C7 8→9: product-specific TOML catalog/authority settings, isolated source and restored restricted runtime, same-database collision refusal, exact compiled manual journal and local auth evidence; isolated configured operation only. |
+| [imail](../../products/imail/README.md) | 137 | 85.6% | 22 | Hosted mail, compose, search and inbox workflows. A local restore recovered queued message bodies, attachments and encrypted delegated credentials. Simulated inbox and event recovery passed locally. The corrected archive and offline Dovecot restore passed at 19542b8. Interrupted send recovery passed locally with two independent schedulers. A scoped older-snapshot comparison passed with simulated acceptance records. The offline tenant inventory detects one-sided records and changed messages. The reviewed local path detects identical corruption against separately supplied expected message and attachment bytes. A disposable owner-bound Maildir replay verified folder metadata and attachment content. A local signed approval rehearsal rejected altered receipts and replayed hosted and relay cases. A two-mailbox rehearsal held back both directories on owner drift and rejected a same-size attachment change during replay. Independent transport acceptance, real reviewer trust and unresolved jobs still block restart. Exact 9e228b2 composite synthetic recovery proved; C12 now 9, no production recovery claim. Exact 150d6a4 C7 8→9: explicit service settings and database separation, configured restored/restarted mailbox and connected-account scope, optional simulated Office adapter disabled/enabled/disabled with balanced lifecycle and zero dispatch; isolated configured operation only. Exact ef8c410 [C9 8→9](#exact-ef8c410-accounting-and-imail-acceptance): actual optional Office database refusal and deliberate recovery while native iMail account, queue body and attachment remained usable; no real transport or external provider acceptance. |
+| [accounting](../../products/accounting/README.md) | 137 | 85.6% | 22 | The ledger, receivables, payables, cash and stock engines have independent migrations and tenant controls. Standalone company selection is narrower than the backend. Restricted viewer access passed after restore at 621e1db. Chart selection, switching and revocation passed at 84df185. Statement access, precision and restored viewer totals passed at 40746d5. Clerk statement totals, role and tenant isolation and revoked grants passed after restore at b704bc1. Known grant discrepancies are detected under runtime row security at 976ba70. Local tests cover a second reader and a revoked subject with residual access. Local chart checks now detect changed account names and parent links, and the synthetic corporate projection preserved account IDs and audit state after restore. A disposable deferred commit failure reproduced an open connection. The cleanup fix passed three local retries. At e71ac91 both rejection cases passed with no open-connection warning in the Accounting job. The [offline privilege check](ISOLATED_OPERATIONS.md#accounting-runtime-permissions-after-restore) rejected excess write rights on empty tables locally. The new routine check also covers command delegation, helper access and missing signatures on synthetic fixtures. The offline inventory and journal checks still require independently approved evidence for every company and review of changes after capture. At [0b0b5b2](#exact-0b0b5b2-accounting-manual-journal-acceptance), the substantial local manual journal editor, separate reviewer and exact recovered receipts passed with disposable restored PostgreSQL and compiled Chromium. Exact a98ca69 C2 8→9: compiled native local registration, account recovery, scoped sign-in/out, session revocation, configured MFA and optional simulated HTTPS issuer redirects in both Security configurations, native exact local authority binding; isolated synthetic evidence only. Exact 150d6a4 C7 8→9: product-specific TOML catalog/authority settings, isolated source and restored restricted runtime, same-database collision refusal, exact compiled manual journal and local auth evidence; isolated configured operation only. Exact ef8c410 [C13 7→8](#exact-ef8c410-accounting-and-imail-acceptance): four source-free installed native mixed-load modes with actual separately restored restricted books and authority; no production capacity evidence. |
 | [office](../../products/office/README.md) | 135 | 84.4% | 24 | The nine-row synthetic restore reopened three formats for two owners with a separately wrapped key. The restored PostgreSQL race rejects a stale removal locally. A separate synthetic manifest checks expected owners and retained revisions before decryption. Office owner switching and first-save compatibility passed at 12886d3. The local encrypted history digest check detects matching substitutions. The [hosted mailbox rehearsal](PHASE_71_SEEDS.md#hosted-office-mailbox-evidence-v1) checks tenant and mailbox continuity using two synthetic projections. Separate DNS and mailbox creator roles passed a two-tenant rehearsal locally. The [hosted key change](PHASE_71_SEEDS.md#hosted-office-key-change-with-authority-review) passed an isolated encrypted restore, post-restore save and lost-reply retry. Independent authority and key custody are still unverified. Cloud access remains opt-in. The full standalone offline and authenticated private editor now supports owner-scoped Word, Excel and PowerPoint edit and exact lost-reply recovery ([82683ad acceptance](#exact-82683ad-private-office-frontend-acceptance)). Exact d388d67 standalone compiled opt-in SSO and independent lifecycle acceptance in both security modes passed; criterion 2 now 9. Exact 9e228b2 composite synthetic recovery proved; C12 now 9, no production recovery claim. Exact 0675298 native migration history C4 8→9 (six encrypted documents, thirty retained revisions, two indexes); synthetic only. Exact 150d6a4 C7 8→9: explicit encryption and dedicated V1/V2 store, empty/mixed/foreign schema refusal with unchanged contents, exact both-mode restored operations and preserved pinned V1 history; isolated configured operation only. Exact 5cf2cfb C13 7→8: four actual source-free installed mixed-load modes on independently restored synthetic stores; zero unexpected errors, exact receipts and bounded latency/RSS. No production capacity or independent operator acceptance. |
 | [business_documents](../../products/business_documents/README.md) | 133 | 83.1% | 26 | Document numbering and ownership are local. Five encrypted formats reopened locally with owner, key and PDF checks. The delivery editor passed CI. The quotation editor passed CI. The local delivery creation race and replay after restore passed. The standalone delivery client passed its 17 widget tests. The isolated delivery import preserves original numbers and event IDs. The offline delivery preview rejects stale issuer status. The earlier delivery drill matched seven restored tables and 35 rows. The local [Business Documents revision check](ISOLATED_OPERATIONS.md#check-a-correction-after-a-lost-reply) added a separate owner and two corrected documents, with 42 rows in seven tables. The keyboard correction and uncertain-save tests passed at 89a0dad. Independently verify historical issuer mappings. The local [delivery note receipt](ISOLATED_OPERATIONS.md#compare-a-saved-delivery-note-after-a-lost-reply) compared the original exact note after a committed unavailable reply in a restored encrypted archive without another write. The local [issuer-group rehearsal](PHASE_71_SEEDS.md#business-documents-complete-issuer-group-v3) matched two inactive issuers, three notes and three annual counters with rollback, race and restored replay. The 512-note receipt fixture passed local timing. Compiled browser, independently approved issuer membership, mixed history and representative load remain open. Exact 76bff22 independently usable multi-item editor has native correction, scoped failures and exact persisted receipts; compiled keyboard review and lost-reply readback passed. C6 at 8. Exact 9bfe685 full synthetic modeled recovery verified; C12 now 9. Exact 23e2136 C4 8→9: both Security profiles; seven service tables, three native indexes, two exact recovered deliveries per profile, complete auth recovery; synthetic only. Exact fd62c2e C1 8→9: reviewed delivery with exact receipt plus complete encrypted document and authority restore in two Security profiles; explicitly product-owned document-engine wheel; installed-only, no live providers. Exact 150d6a4 C7 8→9: explicit installed product-specific configuration, lifecycle, isolated restore and local core workflow; isolated configured operation only. Exact f70f5f8 C5 8→9: complete local priced quotation, exact review, receipt and restricted restored store, complementing reviewed delivery and document/archive API; broader business and operator acceptance remain open. Exact e5f3bc7 installed lifecycle [job 165009186101](https://github.com/ithute-stak/ithute/actions/runs/53282580851/job/165009186101) supports C15 8→9. Exact 441175a [C13 7→8](#exact-441175a-four-installed-native-workload-reviews): bounded source-free installed native workload and exact restricted synthetic recovery; no production capacity evidence. |
 | [billing](../../products/billing/README.md) | 133 | 83.1% | 26 | The standalone plan preview passed the Billing job. Subscriptions, invoices and usage snapshots work with simulated records. The hidden legacy plan rehearsal matched 52 fields per plan locally. Five simulated meter failure cases passed. Offline plan import now checks keys and conflicting codes. The cancelled manual subscription rehearsal denied resource access after restore. Unbilled usage and closed subscription rehearsals reject stale activation evidence locally. A read-only public plan comparison passed local tenant and outage tests. The local trial check denied nine resource types after expiry and preserved the policy across restore. Local signed-in trial reads survived a meter outage and Billing-only restore. Ten widget cases passed at 752ebef. Managers can save and withdraw a local plan draft in an explicitly configured store. The local [Billing receipt check](ISOLATED_OPERATIONS.md#review-a-billing-plan-draft) verified a saved choice and withdrawal without a meter and withheld the result on a changed or hidden plan. Verify the full signed-in keyboard workflow, catalog administration and authoritative plan history. Keep all payment rails disabled. Exact standalone non-applying private proposal and independent decision with lost-reply restoration passed on 43854f5; frontend criterion 6 at 8. Commercial application and historical plan authority remain open. Exact 8d22f0a four-mode actual reviewed restored workload passed; C13 now 7, not production capacity. Exact 9039e43 full synthetic modeled recovery verified; C12 now 9.  Exact cf2cd14 local evaluation start, cancellation, entitlements and recovered receipts accepted: C10 7. Exact 23e2136 C4 8→9: 2,064 unchanged synthetic rows across 9 tables, three native indexes; both reviewed CHECKs still reject widened definitions and invalid values on source and restore; synthetic only. Exact a98ca69 C1 8→9: wheel-only local trial enrollment/cancellation in both optional Security modes, exact restricted restored history and entitlement, no invoice/payment; isolated synthetic evidence only. Exact 150d6a4 C7 8→9: explicit installed product-specific configuration, lifecycle, isolated restore and local core workflow; isolated configured operation only. Exact d6ead52 installed workload earned C13 7→8; remaining capacity acceptance external. |
@@ -44,9 +44,9 @@ The column numbers follow the [agreed criteria](MASTER_PLAN.md). Each criterion 
 
 | Product | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| imail | 8 | 7 | 8 | 9 | 8 | 8 | 9 | 9 |
+| imail | 9 | 7 | 8 | 9 | 8 | 8 | 9 | 9 |
 | office | 9 | 7 | 8 | 9 | 8 | 8 | 9 | 8 |
-| accounting | 9 | 7 | 8 | 9 | 7 | 8 | 9 | 9 |
+| accounting | 9 | 7 | 8 | 9 | 8 | 8 | 9 | 9 |
 | business_documents | 8 | 6 | 8 | 9 | 8 | 8 | 9 | 8 |
 | billing | 8 | 7 | 8 | 9 | 8 | 8 | 9 | 8 |
 | hosting | 8 | 6 | 8 | 9 | 8 | 8 | 9 | 8 |
@@ -3080,3 +3080,99 @@ regression 374/479 passed (105 explicit service-dependent skips, iMail 34,
 Accounting 71); prior 244/347 passed (103 skips, iMail 32 and Accounting 71).
 Other 12 zero installed-test skips. Existing Node 20 deprecation warnings and
 conditional non-applicable steps remain visible. No production actions.
+
+
+## Exact ef8c410 Accounting and iMail acceptance
+
+Verified [draft ef8c4101f2b2a061d831c34a5dffa92a8a97d47d](https://github.com/ithute-stak/ithute/commit/ef8c4101f2b2a061d831c34a5dffa92a8a97d47d)
+with all 16 workflows and all 20 Product architecture jobs successful in
+[run 53320537052](https://github.com/ithute-stak/ithute/actions/runs/53320537052).
+The actual hosted checkout ac4767ee71edda48c793568d4b7c40997d3a9c87
+compares with zero changed files against this draft. Both earlier Business
+Documents red jobs are now verified successful; no checks bypassed.
+
+- Accounting [job 165128831728](https://github.com/ithute-stak/ithute/actions/runs/53320537052/job/165128831728):
+  **C13 7→8, product 136→137/160.** Separate installed native HTTP completion
+  markers for each explicit Security profile, two orders each. Six scoped
+  actors, 128 prior journals per tenant, 192 reviewed writes and 1,536
+  concurrent exact reads over the four measured modes. Each mode recovered
+  four committed unavailable replies and two late rollbacks, attested all
+  service tables and statements/receipts with restricted restored books
+  and separately restored authority, quarantined incomplete data, retired
+  source sessions and left source state unchanged. Worst observed write
+  387.34 ms, read 133.81 ms, peak process RSS 263.59 MiB; no unexpected errors,
+  all within existing 2 s/512 MiB bounds. Excludes the separate earlier
+  database-only timings. No independent production workload or capacity
+  acceptance.
+- iMail [job 165128831353](https://github.com/ithute-stak/ithute/actions/runs/53320537052/job/165128831353):
+  **C9 8→9, product 136→137/160.** Actual isolated loopback Office database
+  connection refusal, successful native iMail initialization and login,
+  owner-bound encrypted connected account, exact future queue body and
+  attachment through cancellation, scoped unauthenticated and cross-tenant
+  denials, Office unavailable response, recovery in the same process and
+  deliberate original owner-bound write with version/replay/three-format
+  checks. Explicit marker confirms independent account and canceled
+  queue/body/attachment through actual optional Office connection outage
+  and recovery. No transport dispatch in the added outage case. Existing
+  provider composition remains synthetic; no real provider acceptance.
+
+Exactly two cells earn one point each. Aggregate 1869→1871/2240, remaining
+individual points 357→355; extension baseline 1716/2240, growth 155.
+All 14 below both 152 and 159. Backend [job 165128036973](https://github.com/ithute-stak/ithute/actions/runs/53320537052/job/165128036973):
+1168 passed, 3 warnings. Current installed regression 379/484 passed
+with 105 explicit service-dependent skips (iMail 34, Accounting 71);
+prior-version 244/347 passed with 103 skips (iMail 32, Accounting 71).
+Other 12 have zero installed-test skips. Accounting separately ran all 127
+tests with PostgreSQL, and the dedicated persistence/restore tests ran as
+separate gates. Existing conditional non-applicable steps and deprecation
+warnings remain visible. No production actions.
+
+
+## Explicit disconnected Billing, Mail Operations and Hosting core workflows — candidate
+
+The local C9 next-step acceptance is provider absence as well as provider
+transport failures. Billing retains the strict default factory, with an
+explicit storage-only configuration that never supplies fake usage.
+Licensing, history, trial cancellation and actor-bound receipts remain local;
+summary, comparison, new start and entitlement decisions require a real
+usage adapter. Verify both Security modes in the actual restricted restored
+native workflow, including committed unavailable cancellation reply, exact
+receipt/replay with absent meter, safe re-composition, scoped denials and
+complete table comparisons. Existing compiled browser and race/rollback
+checks remain.
+
+Mail Operations accepts explicit omitted domain and package adapters and
+returns safe 503 for missing/unreachable fresh proof, without changing valid
+negative-provider responses. Local reviewed suspension, exact historical
+receipt and pending state survive; activation, quota increase and
+DNS/routing dependent operations fail closed. Unit coverage includes absent
+and failing adapters, signing-key and queue unavailable states. Actual
+restricted restored two-tenant fixture tests disconnected suspension with
+lost reply, exact actor-bound receipt, no partial legacy update, deliberate
+activation after simulated recovery, existing concurrent replay/rollback and
+full-table comparisons in both Security modes. No transport action.
+
+Hosting accepts explicit omitted billing/domain/placement callbacks.
+Same restored scope and local authority: exact prior current-state receipt,
+listing/usage, reviewed suspension without providers, refused reviewed
+resume and new reservation without package evidence, deliberate resume
+after simulated package recovery, superseded receipt denial and full-table
+reconciliation outside the existing timed workload. Both Security modes,
+both orderings, installed native HTTP package and existing historical
+scope, workload limits and negative cases remain. No workload dispatch.
+
+All three are unearned candidate C9 8→9 cells. Require exact installed,
+disposable PostgreSQL and compiled existing regressions, 16 workflows,
+20 architecture jobs, proof of each new marker and criterion review before
+changing any score. Explicit local contracts do not establish real
+provider, commercial, physical device or operator acceptance. No source
+mappings, schemas, deployment workflows or live services changed.
+
+Local candidate verification: 248 independence tests, 17 architecture tests,
+224 exact next-step entries, strict patch replay and Python syntax passed.
+The target checker still rejects completion. This sparse cloud workspace
+has no local SQLAlchemy/psycopg, PostgreSQL/Redis or Flutter SDK; the new
+installed product HTTP, restricted restore and compiled tests remain
+pending hosted CI, not locally passed. All 35 workflow definitions were
+read at the parent; release/deploy workflows retain main-only guards,
+and none of the workflow files is changed by this candidate.

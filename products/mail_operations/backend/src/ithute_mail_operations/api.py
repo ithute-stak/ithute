@@ -217,7 +217,11 @@ def install(app, access, service):
     def dns(domain_id: UUID, scope=read):
         db, tenant, _ = scope
         domain = service.domain(db, tenant, domain_id)
-        key = service.signing_key(tenant, domain_id) if service.signing_key else None
+        try:
+            key = service.signing_key(tenant, domain_id) if service.signing_key else None
+        except OSError:
+            raise HTTPException(503, "Scoped public DKIM key unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         if (
             not key
             or (key.tenant_id, key.domain_id) != (tenant, domain_id)
@@ -239,7 +243,8 @@ def install(app, access, service):
         try:
             row = service.queue(tenant) if service.queue else None
         except OSError:
-            raise HTTPException(503, "Scoped queue unavailable") from None
+            raise HTTPException(503, "Scoped queue unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         if (
             not isinstance(row, QueueSnapshot)
             or row.tenant_id != tenant
@@ -247,13 +252,16 @@ def install(app, access, service):
             or not isinstance(row.deferred, (tuple, list))
             or not all(isinstance(q, str) for q in row.deferred)
         ):
-            raise HTTPException(503, "Scoped queue unavailable")
+            raise HTTPException(503, "Scoped queue unavailable",
+                                headers={"Cache-Control": "private, no-store"})
         try:
             keys = [_queue_id(q) for q in row.deferred]
         except HTTPException:
-            raise HTTPException(503, "Scoped queue unavailable") from None
+            raise HTTPException(503, "Scoped queue unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         if len(set(keys)) != len(keys):
-            raise HTTPException(503, "Scoped queue unavailable")
+            raise HTTPException(503, "Scoped queue unavailable",
+                                headers={"Cache-Control": "private, no-store"})
         return row
 
     @app.get(prefix + "/queue", response_model=None)

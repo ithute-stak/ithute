@@ -121,3 +121,25 @@ Real HTTP logout must revoke every synthetic actor session. The original
 source and earlier installed product regressions, timeout limits and
 prior rollback fixture are retained; no production throughput or
 independent provider/operator acceptance is implied.
+
+### Explicitly disconnected mailbox administration
+
+Compose the native `Operations` service with explicit `lookup=None` and
+`package=None` when those adapters are not available. Local authentication,
+licensing, mailbox state, pending revisions, local suspension reviews and
+actor-bound historical receipts remain authoritative. Keep the password
+adapter mandatory; do not substitute insecure credentials or fake verified
+domains/entitlements. Operations requiring domain or package proof return
+private no-store 503 for an absent/unreachable adapter; a trusted response
+denying a domain or package retains its established rejection. DNS key and
+queue failures likewise do not fabricate deliverability records or dispatch.
+An optional iMail binding cannot be established without domain verification.
+Recompose with approved scoped adapters to deliberately review activation;
+never publish DNS, dispatch queue work, or automatically replay requests.
+
+Use `python -m scripts.independence.mailbox_state_restore` for both local
+Security profiles. The explicit no-provider case uses the restricted restored
+store and fresh native sessions; a committed unavailable suspension reply,
+exact receipt, denied restoration and quota increase, optional recovery,
+complete-table reconciliation and unchanged source are required. Keep the
+existing compiled browser, concurrent and rollback cases.

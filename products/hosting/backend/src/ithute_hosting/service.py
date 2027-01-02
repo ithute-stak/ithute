@@ -111,16 +111,19 @@ def check_source(repository, branch):
 @dataclass(frozen=True)
 class Hosting:
     sessions: Callable
-    billing: Callable[[UUID], Package]
-    resolve_domain: Callable[[UUID, UUID], VerifiedDomain | None]
-    placement: Callable[..., Placement]
+    billing: Callable[[UUID], Package] | None
+    resolve_domain: Callable[[UUID, UUID], VerifiedDomain | None] | None
+    placement: Callable[..., Placement] | None
     encrypt: Callable[[str], str]
 
     def _domain(self, db, tenant, key):
         try:
+            if self.resolve_domain is None:
+                raise OSError("Domain adapter not configured")
             row = self.resolve_domain(tenant, key)
         except OSError:
-            raise HTTPException(503, "Hosting domain unavailable") from None
+            raise HTTPException(503, "Hosting domain unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         if (
             not isinstance(row, VerifiedDomain)
             or row.tenant_id != tenant
@@ -133,9 +136,12 @@ class Hosting:
 
     def _place(self, db, *, tenant_id, **request):
         try:
+            if self.placement is None:
+                raise OSError("Placement adapter not configured")
             result = self.placement(tenant_id=tenant_id, **request)
         except OSError:
-            raise HTTPException(503, "Hosting placement unavailable") from None
+            raise HTTPException(503, "Hosting placement unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         preferred = request.get("preferred_node_id")
         if (
             not isinstance(result, Placement)
@@ -155,11 +161,15 @@ class Hosting:
 
     def _package(self, tenant):
         try:
+            if self.billing is None:
+                raise OSError("Package adapter not configured")
             plan = self.billing(tenant)
-        except (OSError, TimeoutError) as exc:
-            raise HTTPException(503, "Hosting package unavailable") from exc
+        except OSError:
+            raise HTTPException(503, "Hosting package unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         if not isinstance(plan, Package) or plan.tenant_id != tenant:
-            raise HTTPException(503, "Hosting package unavailable")
+            raise HTTPException(503, "Hosting package unavailable",
+                                headers={"Cache-Control": "private, no-store"})
         if plan.hosting_enabled is not True:
             raise HTTPException(402, "Organization subscription does not allow hosting")
         return plan

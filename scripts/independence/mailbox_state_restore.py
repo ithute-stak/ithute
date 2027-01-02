@@ -194,9 +194,12 @@ def exercise(secured, *, browser=False):
                 assert "password" not in response.text and "fixture:" not in response.text
                 return result
         lost, reviewed_lost = [], []
-        def app(engine, login, *, lose=False, web=False, expired=False):
-            service = Operations(sessionmaker(engine), lookup, package, fake_hash,
-                                 "gateway.invalid", "mail.invalid", queue=prohibited, signing_key=prohibited)
+        def app(engine, login, *, lose=False, web=False, expired=False, disconnected=False):
+            service = Operations(sessionmaker(engine), None if disconnected else lookup,
+                                 None if disconnected else package, fake_hash,
+                                 "gateway.invalid", "mail.invalid",
+                                 queue=None if disconnected else prohibited,
+                                 signing_key=None if disconnected else prohibited)
             result = create_app(verify=login, service=service)
             ProductLicenses(PRODUCT, {"fixture": {PRODUCT: ["read", "manage"]}},
                 [Subscription(str(t), "fixture", "active", 0, 1 if expired else int(time())+1800) for t in tenants],
@@ -355,6 +358,9 @@ def exercise(secured, *, browser=False):
             assert snapshot(source) == before
         # Reviewed exact, revision-conditional transitions are tested on the
         # same restricted restored fixture, after the legacy quota race.
+        # Explicitly absent adapters, on a separate assembly of the very same
+        # restricted restored DB and native authority.
+        absent_origin = stack.enter_context(_loopback(app(service_db, recovered, lose=True, disconnected=True)))
         for lane in range(2):
             operator = client(origin, lane, writers[lane], new_tokens)
             reader = client(origin, lane, readers[lane], new_tokens)
@@ -364,7 +370,25 @@ def exercise(secured, *, browser=False):
             box = fixture_rows[lane]["id"]
             preview_path = path+"/preview"
             stable = snapshot(restored)
-            review = check(operator.get(preview_path, params={"address": address}))
+            absent = client(absent_origin, lane, writers[lane], new_tokens)
+            absent_reader = client(absent_origin, lane, readers[lane], new_tokens)
+            absent_cross = client(absent_origin, 1-lane, writers[1-lane], new_tokens)
+            item_path = root(lane)+"/mailboxes/"+box
+            assert check(absent_reader.get(item_path)) == check(reader.get(item_path))
+            assert check(absent_reader.get(root(lane)+"/mailboxes")) == check(reader.get(root(lane)+"/mailboxes"))
+            check(absent_cross.get(item_path), 403)
+            check(absent_cross.get(item_path.replace(str(tenants[lane]), str(tenants[1-lane]))), 404)
+            # Dependent operations fail without mutating quota, display name or
+            # pending state; test a partially prepared local update too.
+            for reply in (
+                absent.get(root(lane)+f"/domains/{domains[lane]}/routing-preview"),
+                absent.get(root(lane)+f"/domains/{domains[lane]}/dns-preview"),
+                absent.patch(item_path, json={"display_name":"Must not persist", "quota_bytes":5*QUOTA}),
+            ):
+                check(reply, 503)
+                assert "no-store" in reply.headers["cache-control"]
+            assert snapshot(restored) == stable
+            review = check((absent if lane == 0 else operator).get(preview_path, params={"address": address}))
             assert review == dict(mailbox_id=box, tenant_id=str(tenants[lane]), address=address,
                                   status="active", revision=review["revision"], request_id=review["request_id"],
                                   sync="pending", dispatched=False)
@@ -387,7 +411,7 @@ def exercise(secured, *, browser=False):
                 check(operator.get(saved_path), 404)
                 assert snapshot(restored) == stable
             if lane == 0:
-                unknown = operator.post(path, json=payload, headers={"X-Synthetic-Lost": "1"})
+                unknown = absent.post(path, json=payload, headers={"X-Synthetic-Lost": "1"})
                 check(unknown, 503)
                 assert "no-store" in unknown.headers["cache-control"]
             else:
@@ -401,6 +425,9 @@ def exercise(secured, *, browser=False):
                     assert list(pool.map(submit, (1, 2))) == [expected, expected]
             changed = snapshot(restored)
             assert check(operator.get(saved_path)) == expected
+            assert check(absent.get(saved_path)) == expected
+            assert check(absent.post(path, json=payload)) == expected
+            assert snapshot(restored) == changed
             assert reconcile(stable, changed, mailbox_id=box, tenant_id=str(tenants[lane]),
                 actor_id=str(writers[lane]), action=f"mailbox.desired-state.v1.suspended.{review['revision']}",
                 changes={"status": "suspended"}, request_id=review["request_id"]) == expected["revision"]
@@ -413,6 +440,11 @@ def exercise(secured, *, browser=False):
             assert restore_preview["status"] == "suspended" and restore_preview["revision"] == expected["revision"]
             restore_payload = dict(mailbox_id=box, request_id=restore_preview["request_id"],
                                    expected_revision=expected["revision"], status="active")
+            for reply in (absent.post(path, json=restore_payload), absent.post(item_path+"/restore")):
+                check(reply, 503)
+                assert "no-store" in reply.headers["cache-control"]
+            assert check(absent.get(saved_path)) == expected
+            assert snapshot(restored) == changed
             unavailable.add(tenants[lane])
             check(operator.post(path, json=restore_payload), 404)
             # Historical receipt does not require the current domain adapter.
@@ -435,6 +467,8 @@ def exercise(secured, *, browser=False):
                 changes={"status": "active"}, request_id=restore_payload["request_id"]) == restored_receipt["revision"]
             assert check(operator.get(saved_path)) == expected
             assert check(operator.post(path, json=payload)) == expected  # historical replay, not a second suspension
+            assert check(absent.get(item_path+"/desired-state/receipt/"+restore_payload["request_id"])) == restored_receipt
+            assert check(absent.get(saved_path)) == expected
             assert snapshot(restored) == final_review and snapshot(source) == before
             with Client(base_url=race_origin, trust_env=False, timeout=10) as anonymous:
                 check(anonymous.get(saved_path), 401)
@@ -446,6 +480,7 @@ def exercise(secured, *, browser=False):
                 check(expired_operator.get(preview_path, params={"address": address}), 403)
             assert snapshot(restored) == final_review
         assert len(reviewed_lost) == 1
+        print(f"Mail Operations explicit absent domain/package/queue/signing adapters: local suspension, historical receipts and recovered activation reconciled; Security={secured}; no transport", flush=True)
         print(f"Reviewed mailbox transitions: Security={secured}; tenants=2; rollback=2; concurrent exact replay=2; lost reply=1; historical receipt=2; no transport", flush=True)
         if browser:
             from .mailbox_review_browser import exercise_browser

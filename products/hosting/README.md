@@ -142,3 +142,25 @@ The predeclared bounds and actual hosted evidence are tracked in
 [Performance](../../docs/product-independence/PERFORMANCE.md). A failed,
 incomplete or mismatched restore is not a passing workload; do not replay
 changes or use a real server to get a passing result.
+
+### Disconnected local control plane
+
+`Hosting` accepts explicit `None` for optional billing, domain and placement
+callbacks. The native service keeps product-owned account, licensing and
+scoped permissions. Existing lists, local usage, exact current-state
+receipts and review/suspension of placed projects remain usable. A provider
+that is omitted or raises a transport error produces a private no-store 503
+when current provider evidence is required. No new reservation, allocation
+or resume is authorized by missing provider evidence. The local credential
+protection callback is still mandatory. Recompose with trusted scoped
+adapters and deliberately review current state to resume; do not act on
+incomplete historical or unassigned placement evidence. This is metadata
+only: no live hosting, database provisioning, infrastructure or release.
+
+The disposable `python -m scripts.independence.control_plane_restore_workload hosting`
+and installed native HTTP version preserve the existing two Security
+profiles and both orderings. Outside the timed workload they additionally
+compare restored local lists and exact actor-bound receipts, suspend a placed
+project without any provider callback, refuse resume and reservation, recover
+with a simulated package, and reconcile all source/restored tables at each
+step. A superseded current-state receipt continues to require review.

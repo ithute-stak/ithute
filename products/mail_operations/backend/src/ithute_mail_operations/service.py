@@ -83,8 +83,8 @@ def sync(db, row):
 @dataclass(frozen=True)
 class Operations:
     sessions: sessionmaker
-    lookup: Callable[[UUID, UUID], Domain | None]
-    package: Callable[[UUID], Package | None]
+    lookup: Callable[[UUID, UUID], Domain | None] | None
+    package: Callable[[UUID], Package | None] | None
     hasher: Callable[[str], str]
     gateway: str
     mail_hostname: str
@@ -93,7 +93,15 @@ class Operations:
     signing_key: Callable[[UUID, UUID], SigningKey | None] | None = None
 
     def domain(self, db, tenant, key):
-        row = self.lookup(tenant, key)
+        # An omitted adapter and an unreachable adapter both deny operations
+        # requiring fresh proof. A trusted adapter returning no row is still 404.
+        try:
+            if self.lookup is None:
+                raise OSError("Domain adapter not configured")
+            row = self.lookup(tenant, key)
+        except OSError:
+            raise HTTPException(503, "Domain verification unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         if not row or (row.tenant_id, row.id) != (tenant, key):
             raise HTTPException(404, "Unknown domain")
         if row.status != "verified" or row.mail_enabled is not True:
@@ -101,7 +109,13 @@ class Operations:
         return row
 
     def entitlement(self, db, tenant, resource, *, requested_storage_bytes):
-        plan = self.package(tenant)
+        try:
+            if self.package is None:
+                raise OSError("Package adapter not configured")
+            plan = self.package(tenant)
+        except OSError:
+            raise HTTPException(503, "Mail package unavailable",
+                                headers={"Cache-Control": "private, no-store"}) from None
         if not plan or plan.tenant_id != tenant or plan.active is not True:
             raise ValueError("Inactive mail package")
         count, used = db.execute(
@@ -206,6 +220,10 @@ def active_identity(service, tenant, key):
             )
         )
         if row is None:
+            return None
+        # This optional binding cannot attest an active mailbox without
+        # fresh domain evidence. Do not turn transport failure into a binding.
+        if service.lookup is None:
             return None
         domain = service.lookup(tenant, row.domain_id)
         if (

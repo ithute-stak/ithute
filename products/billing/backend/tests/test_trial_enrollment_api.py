@@ -59,6 +59,7 @@ class LocalTrialApi(unittest.TestCase):
             elif token != "synthetic-manager":
                 return None
             return ProductSession(product, token, str(scope), frozenset(grants), int(time())+600)
+        self.verify = verify
         self.app = create_app(verify=verify, sessions=self.sessions, meter=meter,
                               trial_offers=TrialOffers({self.tenant:{self.plan:14}}))
         self.client = TestClient(self.app)
@@ -107,6 +108,46 @@ class LocalTrialApi(unittest.TestCase):
         with self.sessions() as db:
             self.assertFalse(db.execute(select(history)).all())
             self.assertFalse(db.scalars(select(TenantSubscription)).all())
+
+    def test_explicit_absent_meter_history_and_local_cancellation(self):
+        policy = TrialOffers({self.tenant: {self.plan:14}})
+        for kwargs in ({"sessions": self.sessions}, {"local_only": True},
+                       {"sessions": self.sessions, "local_only": True, "meter": lambda _: None},
+                       {"sessions": self.sessions, "local_only": 1}):
+            with self.assertRaises(ValueError):
+                create_app(**kwargs)
+        connected = self.client
+        review = connected.get(self.scope+"/preview", headers=self.headers, params=self.query)
+        self.assertEqual(review.status_code, 200)
+        started = connected.post(self.scope, headers=self.headers,
+            json={**self.query, "review": review.json()["review"]})
+        self.assertEqual(started.status_code, 200)
+        count = self.calls
+        with TestClient(create_app(verify=self.verify, sessions=self.sessions,
+                                  trial_offers=policy, local_only=True)) as offline:
+            reply = offline.get(self.scope+"/receipt", headers=self.headers,
+                params={"operation":"start", "review_id":started.json()["review"]})
+            self.assertEqual(reply.json(), started.json())
+            prefix = self.scope.rsplit("/", 1)[0]
+            for endpoint in ("summary", "entitlements/mailbox", "plan-comparison"):
+                reply = offline.get(prefix+"/"+endpoint, headers=self.headers)
+                self.assertEqual(reply.status_code, 503)
+                self.assertEqual(reply.headers["cache-control"], "private, no-store")
+            for endpoint in ("invoices", "payments"):
+                self.assertEqual(offline.get(prefix+"/"+endpoint, headers=self.headers).json(), {"items":[]})
+            for token, status in (("foreign",403),("wrong-product",401),("reader",403),("unknown",401)):
+                self.assertEqual(offline.get(self.scope, headers={"Authorization":"Bearer "+token}).status_code,status)
+            cancel = offline.get(self.scope+"/preview", headers=self.headers, params={"operation":"cancel"})
+            self.assertEqual(cancel.status_code, 200)
+            intent = {"operation":"cancel", "review":cancel.json()["review"]}
+            canceled = offline.post(self.scope, headers=self.headers, json=intent)
+            self.assertEqual(canceled.status_code, 200)
+            self.assertEqual(offline.post(self.scope, headers=self.headers, json=intent).json(), canceled.json())
+        self.assertEqual(self.calls, count)
+        self.assertEqual(connected.post(self.scope, headers=self.headers, json=intent).json(), canceled.json())
+        with self.sessions() as db:
+            self.assertEqual(len(db.execute(select(history)).all()), 2)
+            self.assertEqual(len(db.scalars(select(TenantSubscription)).all()), 1)
 
     def test_explicit_factory_and_no_paid_plan_eligibility(self):
         with self.assertRaises(ValueError):
