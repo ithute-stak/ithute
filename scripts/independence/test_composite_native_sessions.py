@@ -92,6 +92,25 @@ class CompositeNativeProtocol(unittest.TestCase):
                 self.assertEqual(calls.count("/api/v1/billing/auth/logout"), 2)
                 self.assertEqual(calls.count("/api/v1/billing/session"), 3)
 
+    def test_secondary_native_session_retires_without_revoking_primary(self):
+        # The helper accepts a second correctly scoped session on an actor
+        # with a live primary; independent logout must not revoke the first.
+        from copy import copy
+        for secured in (False, True):
+            actor, service, events, session = self.fixture(secured)
+            secondary = copy(actor)
+            session.sign_in(secondary, code="fixture-code" if secured else None)
+            self.assertEqual(actor.token, "old-fixture")
+            self.assertNotEqual(actor.token, secondary.token)
+            self.assertIsNotNone(service.resolve(actor.token))
+            session.logout(secondary)
+            self.assertIsNotNone(service.resolve(actor.token))
+            self.assertIsNone(service.resolve(secondary.token))
+            session.logout(actor)
+            self.assertEqual(service.tokens, set())
+            self.assertEqual(events, ["login.password"]+ (["factor.failed"] if secured else [])
+                             + ["session.logout", "session.logout"])
+
     def test_rejected_retirement_replay_and_scope_mismatch(self):
         for error in ("keep_old", "wrong_grant", "wrong_session", "allow_replay"):
             with self.subTest(error=error):

@@ -493,6 +493,16 @@ def run_operator_capsules(command, *, product, work, env):
         subprocess.run([*command, *mode], cwd=work, env=env, check=True, timeout=420)
 
 
+
+def run_representative_capsules(command, *, product, work, env):
+    # Actual Identity source rehearsal took nearly the full 420s single
+    # process budget. Require both profiles in independently bounded sealed
+    # processes, each retaining both orders; no retry or extended CI step.
+    modes = (("--identity-security-disabled",), ("--identity-security-enabled",)) if product == "identity" else (("--representative",),)
+    for mode in modes:
+        subprocess.run([*command, *mode], cwd=work, env=env, check=True, timeout=420)
+
+
 def verify(root, temp, product, revision, *, rollback_source=None):
     catalog = tomllib.loads((root / "products/catalog.toml").read_text())["products"]
     if len(catalog) != 14 or product not in catalog:
@@ -592,10 +602,10 @@ def verify(root, temp, product, revision, *, rollback_source=None):
             # Same exact verified installation and sealed source root; a
             # separate bounded process preserves the original operator gate
             # and avoids re-installation or sharing a running database.
-            subprocess.run(
+            run_representative_capsules(
                 [str(python), "-I", str(capsule / "offline_operator_capsule.py"),
-                 product, str(site), revision, capsule_digest, "--representative"],
-                cwd=work, env=private_env, check=True, timeout=420,
+                 product, str(site), revision, capsule_digest],
+                product=product, work=work, env=private_env,
             )
         print(json.dumps({"installed_operator_product": product,
             "checkout": revision, "security_profiles": operator_profiles,

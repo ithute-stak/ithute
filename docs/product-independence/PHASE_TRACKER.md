@@ -3382,3 +3382,115 @@ unchanged. Verify the new exact draft in all 16 workflows / 20 jobs;
 do not award six-product C13 candidate points until the actual full
 gate and individual installed workload evidence are reviewed. This
 corrects an observed orchestration timeout only; no production action.
+
+
+### Exact d6ead52 installed representative workload review (six C13 7→8 points)
+
+Exact draft [d6ead52a333fdf21c3dbc5c1c1c080e4201e22cb](https://github.com/ithute-stak/ithute/commit/d6ead52a333fdf21c3dbc5c1c1c080e4201e22cb) passed all 16 workflows and all 20 [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53309142544). Hosted checkout d237a05547eb5a21507c8959a28b8f4374a62135 compares ahead one merge checkout, behind zero, zero changed files. Both previously failing Business Documents checks passed; standalone job 165092849644 passed native/Chrome narrow keyboard and receipt widgets and build; compiled frontend job 165092116420 logged actual DOM and AX exact '2 × Parcel', no stale '1 × Parcel', deliberate POST 503, subsequent GET 200, matched reviewed note after restore, sign-out and existing denials. Office job 165092849693 completed both isolated Security profile capsules and all four exact mixed orders, with no timeout, no extension or skipped workload.
+
+Each of the six independently installed product wheels and declared shared wheel ran both Security profiles and both orders, 1,024 historical rows across two tenants per mode, 48 reviewed writes / 384 checked concurrent reads (192 / 1,536 per product). Both incomplete store and auth archives rejected/quarantined, exact restored authority and service histories reconciled, prior source sessions retired, native HTTP actors signed in with enrolled Security where enabled, exact tenant/role/license and MFA replay assertions, zero unexpected errors, zero real provider actions, and the predeclared 2,000 ms/sample and 512 MiB Python-process RSS bounds met. Source and installed tests passed. Milliseconds median/p95/max and peak process MiB per mode (not production capacity):
+
+- [billing 165092849673](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849673), Security False, forward: write 164.64/184.19/227.64 ms, read 46.04/54.89/58.96 ms, RSS 231.11 MiB, native actors 5.
+- [billing 165092849673](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849673), Security False, reverse: write 164.57/178.31/202.18 ms, read 46.00/55.19/61.83 ms, RSS 241.67 MiB, native actors 5.
+- [billing 165092849673](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849673), Security True, forward: write 167.88/212.58/223.25 ms, read 46.91/54.86/109.73 ms, RSS 244.62 MiB, native actors 9.
+- [billing 165092849673](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849673), Security True, reverse: write 167.73/172.43/203.20 ms, read 46.98/55.87/60.60 ms, RSS 247.04 MiB, native actors 9.
+  C13 7→8, 132→133/160.
+
+- [hardware 165092849674](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849674), Security False, forward: write 120.27/129.13/188.00 ms, read 47.99/59.04/90.09 ms, RSS 228.33 MiB, native actors 5.
+- [hardware 165092849674](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849674), Security False, reverse: write 120.83/129.92/230.47 ms, read 47.95/58.98/100.74 ms, RSS 237.54 MiB, native actors 5.
+- [hardware 165092849674](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849674), Security True, forward: write 124.23/128.44/219.65 ms, read 49.02/60.81/98.98 ms, RSS 239.89 MiB, native actors 9.
+- [hardware 165092849674](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849674), Security True, reverse: write 123.87/131.76/195.92 ms, read 48.06/60.27/74.26 ms, RSS 241.05 MiB, native actors 9.
+  C13 7→8, 132→133/160.
+
+- [hosting 165092849666](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849666), Security False, forward: write 129.72/146.11/197.52 ms, read 50.74/62.03/69.27 ms, RSS 239.15 MiB, native actors 5.
+- [hosting 165092849666](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849666), Security False, reverse: write 128.82/140.55/159.46 ms, read 50.09/63.48/99.96 ms, RSS 256.57 MiB, native actors 5.
+- [hosting 165092849666](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849666), Security True, forward: write 132.17/172.65/182.01 ms, read 50.17/65.09/106.96 ms, RSS 260.29 MiB, native actors 9.
+- [hosting 165092849666](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849666), Security True, reverse: write 132.18/197.28/208.78 ms, read 50.74/66.10/79.69 ms, RSS 262.16 MiB, native actors 9.
+  C13 7→8, 131→132/160.
+
+- [domains 165092849697](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849697), Security False, forward: write 121.67/125.61/187.81 ms, read 48.00/59.61/80.16 ms, RSS 230.38 MiB, native actors 5.
+- [domains 165092849697](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849697), Security False, reverse: write 122.55/172.12/179.35 ms, read 48.86/59.11/103.70 ms, RSS 240.29 MiB, native actors 5.
+- [domains 165092849697](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849697), Security True, forward: write 126.76/173.98/184.46 ms, read 49.92/62.46/67.21 ms, RSS 242.86 MiB, native actors 9.
+- [domains 165092849697](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849697), Security True, reverse: write 127.42/131.87/244.08 ms, read 49.99/63.08/110.86 ms, RSS 244.71 MiB, native actors 9.
+  C13 7→8, 132→133/160.
+
+- [customer_operations 165092849623](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849623), Security False, forward: write 114.16/141.01/145.39 ms, read 46.17/55.30/85.49 ms, RSS 237.38 MiB, native actors 6.
+- [customer_operations 165092849623](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849623), Security False, reverse: write 116.01/120.66/135.90 ms, read 47.04/58.69/62.52 ms, RSS 249.54 MiB, native actors 6.
+- [customer_operations 165092849623](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849623), Security True, forward: write 116.70/141.71/166.39 ms, read 46.09/57.94/71.02 ms, RSS 251.45 MiB, native actors 10.
+- [customer_operations 165092849623](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849623), Security True, reverse: write 118.47/127.59/142.43 ms, read 48.99/59.16/66.76 ms, RSS 252.92 MiB, native actors 10.
+  C13 7→8, 134→135/160.
+
+- [developer 165092849678](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849678), Security False, forward: write 125.15/154.75/162.84 ms, read 50.94/62.77/66.81 ms, RSS 235.25 MiB, native actors 6.
+- [developer 165092849678](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849678), Security False, reverse: write 124.89/127.43/188.25 ms, read 50.00/63.21/95.20 ms, RSS 242.98 MiB, native actors 6.
+- [developer 165092849678](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849678), Security True, forward: write 129.11/130.81/158.94 ms, read 51.90/64.86/70.33 ms, RSS 246.55 MiB, native actors 10.
+- [developer 165092849678](https://github.com/ithute-stak/ithute/actions/runs/53309142544/job/165092849678), Security True, reverse: write 129.25/159.33/174.06 ms, read 51.70/64.87/67.20 ms, RSS 248.05 MiB, native actors 10.
+  C13 7→8, 132→133/160.
+
+Office repair confirmation (no additional point): four actual installed modes, 192/1,536 checked writes/reads total, worst per-mode write max 220.51 ms, read max 146.86 ms, peak RSS 261.68 MiB. Both explicit profile capsule completion records observed; all retained ciphertext and newly written revisions reconciled.
+
+Exactly six of 224 cells earn one point each under the existing C13 local next-level definition; aggregate 1859→1865/2240, 367→361 points remain to the individual 159 targets. All 14 remain below 152 and 159, no other rubric change. Baseline d5c7b5f: 1716/2240, growth 149 points after this review. Independent human/operator, physical accessibility, production capacity, historical provenance and real provider evidence remain external.
+
+Exact backend job 165092116559: 1,168 passed, 3 warnings. Current installed regression 374/479 passed, 105 explicit service-dependent skips (iMail 34, Accounting 71); prior-version installed 244/347 passed, 103 explicit service-dependent skips (iMail 32, Accounting 71). Other 12 zero installed-test skips. Conditional non-applicable steps visible in job logs; Node 20 action deprecation warnings remain. No production actions.
+
+
+### Installed Identity, Security, Operations and Business Documents representative workloads (C13 candidate)
+
+Repeat the original source-tree Identity and Security restored workload tests
+inside each product's own sealed wheel-only runtime. Retain the existing
+standalone operator, runtime and rollback gates and unchanged time/latency/RSS
+limits. Identity checks registration/recovery, source and restored lifecycle
+inventory, native fresh recovered account sign-in/revocation, two Security
+profiles and both record orders. Security checks real loopback source proposals,
+licensed and unlicensed review, unavailable/rollback cases, native approved
+target sign-in, exact historical decision receipts, and explicit disabled
+Security role-decision refusal in each of its two ordered enabled workloads.
+These do not assert commercial or real privileged-operator acceptance.
+
+Operations adds a 1,024-server (512 per tenant) threshold workload to the full
+existing synthetic incident, observation, inventory and pending local review
+history. Restore service and separate authority stores, reject/quarantine
+incomplete archives, enforce restricted database roles, use fresh native
+HTTP sessions for all scoped actors and actual enrolled MFA when enabled.
+Check exact role/tenant/product/license denials, late database audit failure
+and rollback, 48 committed unavailable replies reconciled with independent
+read-only receipts, stale replay refusal, 384 concurrent historical reads,
+full exact threshold and audit deltas and source immutability in each of the
+four modes. No remote agent, observation, command execution or live workflow.
+
+Business Documents adds a complete independently restored encrypted archive
+with 512 prior delivery notes across two tenants and four owners, preserving
+existing synthetic customer/supplier entries, delivery, invoice, quotation,
+assignment and payable state. The previously verified document engine remains
+the declared product-owned wheel. Restore the seven service tables and
+independent restricted authority; reject incomplete archives and stale
+sessions. All scoped actors receive two distinctly authenticated native
+sessions (enrolled MFA and consumed-factor replay denial when enabled).
+The original 48 deliberate committed lost replies, exact receipt, conflict
+and idempotent replay, 384 concurrent reads including genuine same-owner
+session and independent-owner contention, and selective then complete
+sign-out assertions remain; exact prior ciphertext, activity, unrelated
+series and source unchanged. Verify denied cross-product/tenant/owner and
+expired license, inactive owner, simulated totals unavailability and late
+activity rollback before the measured workload. Four ordered profiles in
+the bounded installed subprocess; the source workload is unchanged.
+
+These are candidates for review of the next non-production performance point;
+no score increments until exact hosted actual results and complete regressions
+are reviewed. No deployed capacity, historical provenance, physical device,
+human operator or real commercial/provider evidence. Report actual p50/p95/max,
+RSS, checked counts, error/skip/warning and remaining gaps from the hosted gate.
+
+An additional pure Operations delta acceptance command tests exact tenant,
+prior limit and audit reconciliation including malformed/repeated/foreign
+reviews and unrelated state changes. The existing fixture protocol tests gain
+independent secondary-session logout coverage. Synthetic protocol assertions
+are not installed-product evidence.
+
+The actual d6ead52 Identity source workload step ran from 14:21:07 to
+14:27:46 UTC (including its setup), near the single 420-second installed
+capsule deadline. As with Office, require two independent installed
+Identity Security profile processes, each performing both original orders,
+with unchanged 420-second per-process bound and unchanged 15-minute parent
+CI step. No mode dropped, no timer extended, no retry. Focused tests
+verify dispatch and fail-closed timeout for Identity and unchanged dispatch
+for all other products. Review both profile completion records.

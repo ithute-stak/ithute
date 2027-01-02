@@ -34,7 +34,8 @@ ROOT = "/api/v1/" + PRODUCT
 
 
 def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, lost_replies,
-                      *, secured, reverse):
+                      *, secured, reverse, restored_sessions=None, retained_archives=512,
+                      report_context=None):
     """Save first notes during independent owner reads; reconcile encrypted state."""
     before = snapshot(data)
     receipts = [{}, {}]
@@ -42,7 +43,8 @@ def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, l
     with ExitStack() as stack:
         clients, tokens = [], []
         for lane, (name, password) in enumerate(credentials):
-            token = login.local(str(tenants[lane % 2]), name, password)["token"]
+            token = (login.local(str(tenants[lane % 2]), name, password)["token"]
+                     if restored_sessions is None else restored_sessions[0][lane])
             tokens.append(token)
             clients.append(stack.enter_context(Client(
                 base_url=origin, trust_env=False, follow_redirects=False,
@@ -54,7 +56,8 @@ def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, l
         # workload; same-owner reads contend with the exclusive first save.
         same_owner_clients, same_owner_tokens = [], []
         for lane, (name, password) in enumerate(credentials[:2]):
-            token = login.local(str(tenants[lane]), name, password)["token"]
+            token = (login.local(str(tenants[lane]), name, password)["token"]
+                     if restored_sessions is None else restored_sessions[1][lane])
             assert token not in tokens and token not in same_owner_tokens
             same_owner_tokens.append(token)
             same_owner_clients.append(stack.enter_context(Client(
@@ -100,7 +103,7 @@ def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, l
             assert saved.status_code == 503 and saved.json() == {"detail": "Synthetic lost reply"}
             key = str(uuid5(UUID(ids["owner_id"]), "delivery:" + UUID(ids["request_id"]).hex))
             expected = dict(payload, id=key, revision=1,
-                            reference=f"DLV-2026-{129 + order.index(index):06d}")
+                            reference=f"DLV-2026-{(129 if restored_sessions is None else 130) + order.index(index):06d}")
             compare(lane, expected)
             duration = elapsed(start)
             receipts[lane][index] = expected
@@ -136,15 +139,21 @@ def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, l
                     params={"request_id": receipt["request_id"]}).status_code == 404
         # Selective session logout leaves the other owner session valid,
         # then revoke it too. No access survives final teardown.
+        if restored_sessions is not None:
+            restored_sessions[2]()
         for lane, token in enumerate(same_owner_tokens):
             reader = same_owner_clients[lane]
-            assert reader.post(ROOT + "/auth/logout").status_code == 200
+            if restored_sessions is None:
+                assert reader.post(ROOT + "/auth/logout").status_code == 200
             assert login.resolve(token) is None
             assert reader.get(url(lane) + "/receipt",
                 params={"request_id": rows[lane][0]["request_id"]}).status_code == 401
             compare(lane, rows[lane][0])
+        if restored_sessions is not None:
+            auth_events = restored_sessions[3]()
         for lane, token in enumerate(tokens):
-            assert clients[lane].post(ROOT + "/auth/logout").status_code == 200
+            if restored_sessions is None:
+                assert clients[lane].post(ROOT + "/auth/logout").status_code == 200
             assert login.resolve(token) is None
             assert clients[lane].get(url(lane) + "/receipt",
                 params={"request_id": rows[lane][0]["request_id"]}).status_code == 401
@@ -159,7 +168,7 @@ def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, l
     assert len(expected) == 2 * ROUNDS
 
     new_records = additions(before, after, archived, len(expected))
-    assert len(before[archived]) == 512
+    assert len(before[archived]) == retained_archives
     assert {row["id"] for row in new_records} == set(expected)
     decrypt = lambda ciphertext: cipher.decrypt(ciphertext.encode()).decode()
     for row in new_records:
@@ -180,8 +189,18 @@ def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, l
     writers = {rows[lane][0]["owner_id"] for lane in range(2)}
     prior_counters = {(r["mailbox_id"], r["series"]): r["number"] for r in map(json.loads, before[series])}
     next_counters = {(r["mailbox_id"], r["series"]): r["number"] for r in map(json.loads, after[series])}
-    assert len(prior_counters) == len(next_counters) == 4
-    assert next_counters == {key: number + (ROUNDS if key[0] in writers else 0)
+    assert len(prior_counters) == len(next_counters)
+    if restored_sessions is None:
+        assert len(prior_counters) == 4
+        updated_series = {key for key in prior_counters if key[0] in writers}
+    else:
+        # The complete composite source also contains unrelated invoice and
+        # quotation counters. Only the delivery series of the two writers
+        # may change; names are determined by actual document kind/year.
+        updated_series = {key for key in prior_counters if key[0] in writers
+                          and key[1] == "DLV-2026"}
+        assert len(updated_series) == 2
+    assert next_counters == {key: number + (ROUNDS if key in updated_series else 0)
                             for key, number in prior_counters.items()}
     unchanged_except(before, after, {archived, series, activity})
     report = evidence(writes, reads, reverse=reverse, secured=secured)
@@ -190,6 +209,15 @@ def reviewed_delivery(data, origin, tenants, rows, login, credentials, cipher, l
                   exact_replays=len(expected), conflicting_replays=len(expected),
                   same_owner_reads=len(reads) // 2, independent_owner_reads=len(reads) // 2,
                   reconciled_series=len(next_counters))
+    if restored_sessions is not None:
+        from .documents_composite_delta import reconcile
+        expected_models = [dict(receipt, expected_document=Document(
+            kind="delivery", reference=receipt["reference"],
+            **{k: receipt[k] for k in ("company", "party", "issued", "detail", "items")}
+        ).model_dump(mode="json")) for receipt in expected.values()]
+        assert reconcile(before, after, expected_models, decrypt) == len(expected)
+        report.update(report_context or {}, reconciled_security_events=auth_events,
+                      preserved_ciphertext_rows=retained_archives)
     print(json.dumps(report), flush=True)
     assert report["within_bounds"], "Reviewed Business Documents latency or Python RSS exceeded the declared bound"
 

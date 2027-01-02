@@ -425,14 +425,43 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 run_operator_capsules(command, product="office", work="work", env={})
             runner.assert_called_once()
 
+    def test_identity_representative_profiles_have_separate_bounded_processes(self):
+        from offline_operator_capsule import run_representative_workload
+        from verify_offline_closure import run_representative_capsules
+        from unittest.mock import Mock, patch, call
+        command = ["fixture-python", "-I", "sealed", "identity", "site", "revision", "digest"]
+        for secured in (False, True):
+            fixture = Mock()
+            self.assertEqual(run_representative_workload(
+                "identity", lambda _: fixture, identity_security=secured), "identity_restore_workload")
+            self.assertEqual(fixture.exercise.call_args_list, [call(secured, False), call(secured, True)])
+        for product, profile in (("billing", False), ("identity", "false")):
+            with self.assertRaises(ValueError):
+                run_representative_workload(product, Mock(), identity_security=profile)
+        with patch("verify_offline_closure.subprocess.run") as runner:
+            run_representative_capsules(command, product="identity", work="work", env={})
+            self.assertEqual(runner.call_args_list, [
+                call([*command, flag], cwd="work", env={}, check=True, timeout=420)
+                for flag in ("--identity-security-disabled", "--identity-security-enabled")])
+            runner.reset_mock()
+            run_representative_capsules(command, product="billing", work="work", env={})
+            runner.assert_called_once_with([*command, "--representative"], cwd="work", env={}, check=True, timeout=420)
+            runner.reset_mock()
+            runner.side_effect = subprocess.TimeoutExpired(command, 420)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_representative_capsules(command, product="identity", work="work", env={})
+            runner.assert_called_once()
+
     def test_installed_representative_dispatch_and_product_seals(self):
         from offline_operator_capsule import (INSTALLED_REPRESENTATIVE, SUPPORT,
-            fixture_paths, run_representative_workload)
+            fixture_paths, run_representative_workload, actual_loopback)
         from unittest.mock import Mock, call
 
-        self.assertEqual(set(INSTALLED_REPRESENTATIVE), {"billing", "hardware", "hosting", "domains",
-                                                        "customer_operations", "developer"})
-        for product, (name, entry) in INSTALLED_REPRESENTATIVE.items():
+        native = {"billing", "hardware", "hosting", "domains", "customer_operations", "developer"}
+        new = {"operations", "identity", "security", "business_documents"}
+        self.assertEqual(set(INSTALLED_REPRESENTATIVE), native | new)
+        for product in native:
+            name, entry = INSTALLED_REPRESENTATIVE[product]
             with self.subTest(product=product):
                 fixture = Mock()
                 sealed = Mock(return_value=fixture)
@@ -456,6 +485,32 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 }.items():
                     if owner == product:
                         self.assertTrue(set(excluded).isdisjoint(files))
+        for product in new:
+            with self.subTest(product=product):
+                name, entry = INSTALLED_REPRESENTATIVE[product]
+                fixture = Mock()
+                sealed = Mock(return_value=fixture)
+                self.assertEqual(run_representative_workload(product, sealed), name)
+                sealed.assert_called_once_with(name)
+                if product == "security":
+                    expected = [call(reverse, client_factory=actual_loopback) for reverse in (False, True)]
+                elif product == "identity":
+                    expected = [call(secured, reverse) for secured in (False, True)
+                                for reverse in (False, True)]
+                else:
+                    expected = [call(secured=secured, reverse=reverse) for secured in (False, True)
+                                for reverse in (False, True)]
+                self.assertEqual(getattr(fixture, entry).call_args_list, expected)
+                files = {Path(path).stem for path in fixture_paths(product)}
+                support = {"operations": ("operations_composite_restore", "operations_workload_delta",
+                                          "composite_fixture_login", "composite_native_sessions"),
+                           "identity": ("identity_lifecycle_restore", "identity_batch_delta"),
+                           "security": ("security_decision_browser", "security_batch_delta"),
+                           "business_documents": ("documents_composite_restore", "documents_composite_delta",
+                                "measure_delivery_receipt", "composite_fixture_login", "composite_native_sessions")}[product]
+                self.assertTrue({name, "reviewed_workload", "workload_archive", *support} <= files)
+                siblings = new - {product}
+                self.assertTrue({INSTALLED_REPRESENTATIVE[x][0] for x in siblings}.isdisjoint(files))
         for product in set(SUPPORT)-set(INSTALLED_REPRESENTATIVE):
             sealed = Mock()
             with self.assertRaises(ValueError):

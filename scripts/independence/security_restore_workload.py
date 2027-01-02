@@ -68,7 +68,7 @@ def make_app(login, *, licensed=True):
     return app
 
 
-def seed(source):
+def seed(source, *, client_factory=TestClient):
     initialize(source, "security")
     initialize_security(source, "security")
     factors = {}
@@ -125,7 +125,7 @@ def seed(source):
             db.execute(events.insert(), audit)
     # Actual read-review-submit source API, distinct maker and reviewer. All
     # lifecycle proposals are issued only after the history is prepared.
-    with TestClient(make_app(login)) as control:
+    with client_factory(make_app(login)) as control:
         for lane, tenant in enumerate(TENANTS):
             proposal_url = queue(tenant).replace("/requests", "/role-proposals")
             for target in targets[lane]:
@@ -152,13 +152,13 @@ def seed(source):
     return provider, actors, targets, history, pending
 
 
-def exercise(reverse):
+def exercise(reverse, *, client_factory=TestClient):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored, other, plain, partial = [
             fresh("security_receipt_"+suffix) for suffix in ("source","restore","other","plain","partial")]
         for engine in (source, restored, other, plain, partial):
             stack.callback(engine.dispose)
-        provider, actors, targets, history, pending = seed(source)
+        provider, actors, targets, history, pending = seed(source, client_factory=client_factory)
         baseline = snapshot(source)
         assert len(baseline[("product_login","security_requests")]) == 2*SIZE
         pg("pg_dump","-Fc","--schema=product_login","--exclude-table-data=product_login.security_events",
@@ -175,7 +175,7 @@ def exercise(reverse):
         password = token_urlsafe(24)
         plain_login.provision(TENANTS[0],"reviewer","reviewer",["guard.review"],password=password)
         plain_token = plain_login.local(TENANTS[0],"reviewer",password)["token"]
-        with TestClient(make_app(plain_login)) as client:
+        with client_factory(make_app(plain_login)) as client:
             checked(client.get(ROOT+"/session",headers=auth(plain_token)))
             checked(client.get(queue(TENANTS[0])+f"/{pending[0][0]}/receipt",headers=auth(plain_token)),404)
             checked(client.post(queue(TENANTS[0])+f"/{pending[0][0]}/decision",
@@ -207,7 +207,7 @@ def exercise(reverse):
         key = pending[0][0]
         decision = queue(TENANTS[0])+f"/{key}/decision"
         receipt = queue(TENANTS[0])+f"/{key}/receipt"
-        with TestClient(app,raise_server_exceptions=False) as control:
+        with client_factory(app,raise_server_exceptions=False) as control:
             checked(control.get(receipt,headers=auth(actors[0]["reviewer"])),404)
             checked(control.post(decision,json={"approve":True},headers=auth(actors[0]["maker"])),403)
             checked(control.post(decision,json={"approve":True},headers=auth(targets[0][0]["token"])),403)
@@ -219,7 +219,7 @@ def exercise(reverse):
             old_path = queue(TENANTS[0])+f"/{old['id']}/receipt"
             assert checked(control.get(old_path,headers=auth(actors[0]["history-reader"]))).json()==old
             checked(control.get(old_path,headers=auth(actors[0]["reviewer"])),404)
-            with TestClient(make_app(login,licensed=False)) as denied:
+            with client_factory(make_app(login,licensed=False)) as denied:
                 checked(denied.get(old_path,headers=auth(actors[0]["history-reader"])),403)
             assert snapshot(restored)==baseline
             with restored.begin() as db:

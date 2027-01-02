@@ -59,14 +59,18 @@ SUPPORT = {
                         "reviewed_workload", "workload_fixture_login"),
     "operations": ("operations_inventory_browser", "operations_inventory_delta", "operations_browser",
                    "operations_composite_restore", "operations_composite_delta",
-                   "composite_fixture_login", "composite_login_delta", "composite_native_sessions", "workload_archive"),
-    "identity": ("identity_lifecycle_restore", "identity_lifecycle_delta", "identity_withdrawal"),
-    "security": ("security_decision_browser", "security_decision_delta"),
+                   "composite_fixture_login", "composite_login_delta", "composite_native_sessions", "workload_archive",
+                   "operations_restore_workload", "operations_workload_delta", "reviewed_workload"),
+    "identity": ("identity_lifecycle_restore", "identity_lifecycle_delta", "identity_withdrawal",
+                 "identity_restore_workload", "identity_batch_delta", "reviewed_workload", "workload_archive"),
+    "security": ("security_decision_browser", "security_decision_delta", "security_restore_workload",
+                 "security_batch_delta", "reviewed_workload", "workload_archive"),
     "business_documents": ("delivery_browser", "documents_composite_restore",
                            "documents_composite_delta", "composite_fixture_login",
                            "composite_login_delta", "composite_native_sessions", "workload_archive", "native_schema_cycle",
                            "native_schema_rehearsal", "native_portfolio_schema", "native_billing_schema",
-                           "quotation_browser", "reviewed_workload", "reviewed_http_sessions"),
+                           "quotation_browser", "reviewed_workload", "reviewed_http_sessions",
+                           "delivery_restore_workload", "measure_delivery_receipt"),
 }
 SECURITY_PROFILES = {"imail": 0, "office": 2, "accounting": 2, "customer_operations": 2, "developer": 2, "billing": 2, "hosting": 2,
                      "domains": 2, "hardware": 2, "mail_operations": 2, "operations": 2,
@@ -103,6 +107,10 @@ INSTALLED_REPRESENTATIVE = {
     "domains": ("control_plane_restore_workload", "exercise"),
     "customer_operations": ("reviewed_business_restore_workload", "exercise"),
     "developer": ("reviewed_business_restore_workload", "exercise"),
+    "operations": ("operations_restore_workload", "exercise"),
+    "identity": ("identity_restore_workload", "exercise"),
+    "security": ("security_restore_workload", "exercise"),
+    "business_documents": ("delivery_restore_workload", "exercise"),
 }
 COMMON = ("fixture_login", "rehearse", "measure_tenant_sessions", "measure", "browser_controls", "fixture_runtime")
 
@@ -559,19 +567,40 @@ def run_selected_workflows(product, sealed_module, *, office_security=None):
         raise ValueError("No reviewed installed operator workflow")
     return selected
 
-def run_representative_workload(product, sealed_module):
+def run_representative_workload(product, sealed_module, *, identity_security=None):
+    if identity_security is not None and (product != "identity" or type(identity_security) is not bool):
+        raise ValueError("Explicit Identity profile is only valid for Identity representative acceptance")
     if product not in INSTALLED_REPRESENTATIVE:
         raise ValueError("No reviewed installed representative workload")
     name, entry = INSTALLED_REPRESENTATIVE[product]
     workload = getattr(sealed_module(name), entry)
-    for secured in (False, True):
+    if product == "security":
+        # Role mutations require the optional Security implementation. Both
+        # orders run its true restored workload, each explicitly checking
+        # that the disabled profile authenticates but refuses role decisions.
         for reverse in (False, True):
-            workload(product, secured=secured, reverse=reverse, native_http_login=True)
+            workload(reverse, client_factory=actual_loopback)
+    elif product == "identity":
+        # Registration/recovery uses native lifecycle HTTP and fresh signed-in
+        # accounts; the source fixture also verifies both optional profiles.
+        for secured in ((False, True) if identity_security is None else (identity_security,)):
+            for reverse in (False, True):
+                workload(secured, reverse)
+    elif product in {"operations", "business_documents"}:
+        for secured in (False, True):
+            for reverse in (False, True):
+                workload(secured=secured, reverse=reverse)
+    else:
+        for secured in (False, True):
+            for reverse in (False, True):
+                workload(product, secured=secured, reverse=reverse, native_http_login=True)
     return name
 
 
 def run(product, installed, revision, expected_manifest, *, representative=False,
-        office_security=None):
+        office_security=None, identity_security=None):
+    if identity_security is not None and (not representative or product != "identity" or type(identity_security) is not bool):
+        raise ValueError("Explicit Identity profile is only valid for Identity representative acceptance")
     if office_security is not None and (representative or product != "office" or type(office_security) is not bool):
         raise ValueError("Explicit Office profile is only valid for Office operator acceptance")
     root = Path(__file__).resolve().parent
@@ -596,12 +625,17 @@ def run(product, installed, revision, expected_manifest, *, representative=False
         return fixture
 
     if representative:
-        workload = run_representative_workload(product, sealed_module)
+        workload = run_representative_workload(product, sealed_module, identity_security=identity_security)
         verify_loaded_modules(sys.modules, installed, root, product)
         print(json.dumps({"product": product, "checkout": revision,
                           "installed_representative_workload": workload,
                           "actual_native_http_login": True,
-                          "security_modes": 2, "ordered_workload_modes": 4,
+                          "native_login_scope": ("fresh_recovered_accounts" if product == "identity" else
+                              "approved_targets" if product == "security" else "all_workload_actors"),
+                          "explicit_identity_security": identity_security,
+                          "security_modes": 2 if identity_security is None else 1,
+                          "ordered_workload_modes": 2 if product == "security" or identity_security is not None else 4,
+                          "unsecured_control_mutation_denied": product == "security",
                           "external_providers": 0,
                           "first_party": sorted(expected)}, sort_keys=True), flush=True)
         return
@@ -632,9 +666,13 @@ def run(product, installed, revision, expected_manifest, *, representative=False
 if __name__ == "__main__":
     if (not __debug__ or len(sys.argv) not in (5, 6)
             or sys.argv[5:] not in ([], ["--representative"],
-                                  ["--office-security-disabled"], ["--office-security-enabled"])):
+                                  ["--office-security-disabled"], ["--office-security-enabled"],
+                                  ["--identity-security-disabled"], ["--identity-security-enabled"])):
         raise RuntimeError("Assertions and reviewed product, installation and revision required")
     run(sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4],
-        representative=sys.argv[5:] == ["--representative"],
+        representative=sys.argv[5:] in (["--representative"],
+                                        ["--identity-security-disabled"], ["--identity-security-enabled"]),
         office_security={"--office-security-disabled":False,
-                         "--office-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""))
+                         "--office-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""),
+        identity_security={"--identity-security-disabled":False,
+                           "--identity-security-enabled":True}.get(sys.argv[5] if len(sys.argv)==6 else ""))

@@ -5,7 +5,7 @@ provider. Archives exist only in rehearse.disposable()'s private temporary
 directory; all session/flow/device records are retired before capture.
 """
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from secrets import token_hex, token_urlsafe
 from unittest.mock import patch
 
@@ -109,6 +109,8 @@ class CompositeFixtureLogin:
         self.restored = self.baseline = None
         self.expected_events = []
         self.native_origin = None
+        self.secondary_native = None
+        self.secondary_retired = False
 
     def _login(self, engine):
         security = ProductSecurity(self.product, engine, roles=self.roles,
@@ -267,8 +269,43 @@ class CompositeFixtureLogin:
         self.native_origin = origin
         return dict(zip(prior, (a.token for a in self.actors), strict=True))
 
+    def secondary_sessions(self):
+        """Open a distinct native session for every actor at the next factor step.
+
+        Used by the encrypted document workload for genuine same-owner
+        read/write contention. All actors advance their factors uniformly, so
+        the existing exact per-actor reconciliation remains applicable.
+        """
+        assert self.native_origin is not None and self.secondary_native is None
+        self.secondary_native = [replace(actor) for actor in self.actors]
+        instant = RECOVERED + 60
+        primary = [actor.token for actor in self.actors]
+        with Client(base_url=self.native_origin, trust_env=False, timeout=10,
+                    follow_redirects=False) as client:
+            sessions = NativeRestoredSessions(self.product, client, self.login.resolve, self._event)
+            for actor in self.secondary_native:
+                with patch("ithute_shared.security.time", return_value=instant):
+                    sessions.sign_in(actor, code=self._code(actor, instant))
+        secondary = [actor.token for actor in self.secondary_native]
+        assert len(set(primary + secondary)) == 2 * len(primary)
+        assert all(self.login.resolve(t) is not None for t in primary + secondary)
+        return dict(zip(primary, secondary, strict=True))
+
+    def retire_secondary_sessions(self):
+        """Verify independent sign-out while every primary session survives."""
+        assert self.secondary_native is not None and not self.secondary_retired
+        with Client(base_url=self.native_origin, trust_env=False, timeout=10,
+                    follow_redirects=False) as client:
+            sessions = NativeRestoredSessions(self.product, client, self.login.resolve, self._event)
+            for actor in self.secondary_native:
+                sessions.logout(actor)
+        assert all(self.login.resolve(actor.token) is not None for actor in self.actors)
+        self.secondary_retired = True
+
     def retire(self):
         assert self.restored is not None and self.baseline is not None
+        if self.secondary_native is not None and not self.secondary_retired:
+            self.retire_secondary_sessions()
         if self.native_origin is None:
             for actor in self.actors:
                 self.login.logout(actor.token)
@@ -283,5 +320,6 @@ class CompositeFixtureLogin:
         current = snapshot(self.restored)
         assert snapshot(self.source) == self.baseline
         return reconcile_retired(self.baseline, current, product=self.product, secured=self.secured,
-            actors=len(self.actors), reviewers=2, last_step=(RECOVERED//30 + int(self.native_origin is not None)) if self.secured else None,
+            actors=len(self.actors), reviewers=2, last_step=(RECOVERED//30 + int(self.native_origin is not None) +
+                                             int(self.secondary_native is not None)) if self.secured else None,
             expected_events=self.expected_events)
