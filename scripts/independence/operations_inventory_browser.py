@@ -67,7 +67,7 @@ def restricted(restored):
         runtime.dispose()
 
 
-def exercise(*, secured=False, browser=False):
+def exercise(*, secured=False, browser=False, client_factory=TestClient):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored, auth, cross_auth = [fresh("inventory_" + name) for name in ("source", "restore", "auth", "cross_auth")]
         for engine in (source, restored, auth, cross_auth):
@@ -154,7 +154,7 @@ def exercise(*, secured=False, browser=False):
         prior = payload("prior")
         peer_prior = payload("peer")
         same_host_other = dict(prior, request_id=str(uuid4()), name="Synthetic foreign")
-        with TestClient(app_for(source)) as client:
+        with client_factory(app_for(source)) as client:
             first = receipt(save(client, prior), prior)
             peer_first = receipt(save(client, peer_prior, "peer"), peer_prior)
             other_first = receipt(save(client, same_host_other, "foreign", other_target),
@@ -170,7 +170,7 @@ def exercise(*, secured=False, browser=False):
         assert snapshot(restored) == original
         with restricted(restored) as runtime:
             app = app_for(runtime)
-            with TestClient(app, raise_server_exceptions=False) as client:
+            with client_factory(app, raise_server_exceptions=False) as client:
                 assert receipt(read(client, prior), prior) == first
                 assert receipt(read(client, peer_prior, "peer"), peer_prior) == peer_first
                 assert receipt(read(client, same_host_other, "foreign", other_target),
@@ -187,7 +187,7 @@ def exercise(*, secured=False, browser=False):
                 assert save(client, prior, "foreign", other_target).status_code == 409
                 assert save(client, prior).status_code == 409
                 assert save(client, dict(prior, request_id=str(uuid4()))).status_code == 409
-                with TestClient(app_for(runtime, licensed=False)) as denied:
+                with client_factory(app_for(runtime, licensed=False)) as denied:
                     assert read(denied, prior).status_code == 403
                     assert save(denied, payload("unlicensed")).status_code == 403
                 assert snapshot(restored) == original and not provider_calls
@@ -202,7 +202,7 @@ def exercise(*, secured=False, browser=False):
                 race = [payload("race"), payload("race", role="backup")]
                 ready = Barrier(2)
                 def compete(index):
-                    with TestClient(app) as contender:
+                    with client_factory(app) as contender:
                         ready.wait(timeout=10)
                         return save(contender, race[index], ("operator", "peer")[index])
                 with ThreadPoolExecutor(max_workers=2) as pool:
@@ -285,14 +285,14 @@ def exercise(*, secured=False, browser=False):
                         fonts()
                     run_local(ROOT, (origin,), drive, [200, 503, 200, 200, 200])
             else:
-                with TestClient(app_for(runtime)) as client:
+                with client_factory(app_for(runtime)) as client:
                     body = payload("native")
                     expected = receipt(save(client, body), body)
                     assert receipt(read(client, body), body) == expected
             assert expected is not None
             after = snapshot(restored)
             exact_delta(before, after, expected, subjects["operator"])
-            with TestClient(app_for(runtime)) as client:
+            with client_factory(app_for(runtime)) as client:
                 assert read(client, expected).json() == expected
                 assert save(client, {key: expected[key] for key in
                     ("request_id", "name", "hostname", "region", "role")}).status_code == 409

@@ -70,7 +70,7 @@ def restricted(engine):
         runtime.dispose()
 
 
-def run(browser=True):
+def run(browser=True, *, client_factory=TestClient):
     if not __debug__:
         raise RuntimeError("Assertions required")
     with disposable() as (fresh, pg), ExitStack() as stack:
@@ -160,7 +160,7 @@ def run(browser=True):
         def receipt(client, key, who, *, queue=QUEUE):
             return client.get(f"{queue}/{key}/receipt", headers=headers(who))
 
-        with TestClient(make_app(original)) as client:
+        with client_factory(make_app(original)) as client:
             tokens = {name: login_fixture(client, name) for name in passwords}
             prior = propose(client, tokens["maker"])
             assert decide(client, prior, tokens["reviewer"], False).status_code == 200
@@ -172,13 +172,13 @@ def run(browser=True):
         pg("pg_restore", "-e", "-1", "-d", "security_receipt_restore", "security-receipt.dump")
         assert snapshot(restored) == baseline
 
-        with TestClient(make_app(plain)) as client:
+        with client_factory(make_app(plain)) as client:
             assert receipt(client, prior, plain_token).status_code == 404
 
         with restricted(restored) as runtime:
             login = ProductLogin("security", runtime, security=policy(runtime))
             app = make_app(login)
-            with TestClient(app, raise_server_exceptions=False) as client:
+            with client_factory(app, raise_server_exceptions=False) as client:
                 assert receipt(client, prior, tokens["reviewer"]).json() == expected_prior
                 assert receipt(client, key, tokens["reviewer"]).status_code == 404
                 assert receipt(client, foreign, tokens["reviewer"]).status_code == 404
@@ -190,7 +190,7 @@ def run(browser=True):
                 assert receipt(client, prior, cross).status_code == 401
                 assert client.get(f"{QUEUE}/{prior}/receipt").status_code == 401
                 assert receipt(client, "invalid", tokens["reviewer"]).status_code == 404
-                with TestClient(make_app(login, licensed=False)) as unlicensed:
+                with client_factory(make_app(login, licensed=False)) as unlicensed:
                     assert receipt(unlicensed, prior, tokens["reviewer"]).status_code == 403
                 assert snapshot(restored) == baseline
 
@@ -214,7 +214,7 @@ def run(browser=True):
                         db.exec_driver_sql("DROP FUNCTION product_login.fixture_decision_failure()")
                 barrier = Barrier(2)
                 def race(name, approve):
-                    with TestClient(app) as contender:
+                    with client_factory(app) as contender:
                         barrier.wait(timeout=10)
                         response = decide(contender, key, tokens[name], approve)
                         return name, approve, response.status_code
@@ -331,7 +331,7 @@ def run(browser=True):
 
             run_local(ROOT, (origin,), exercise, [200, 200, 200, 200, 200, 503, 200, 200, 200])
             # After a subsequent withdrawal the older approval remains historical.
-            with TestClient(app) as client:
+            with client_factory(app) as client:
                 elevated = login_fixture(client, "browser-staff")
                 assert "security.inspect" in login.resolve(elevated).permissions
                 withdraw = propose(client, tokens["maker"], target="browser-staff", role="")

@@ -144,7 +144,7 @@ def late_failure(restored):
             db.exec_driver_sql("DROP FUNCTION product_login.fixture_withdrawal_failure()")
 
 
-def exercise(secured=False, browser=False):
+def exercise(secured=False, browser=False, *, client_factory=TestClient):
     assert not (secured and browser)
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored, partial = (fresh("withdrawal_"+name) for name in ("source", "restored", "partial"))
@@ -190,7 +190,7 @@ def exercise(secured=False, browser=False):
         else:
             raise AssertionError("Missing withdrawal schema did not fail closed")
         assert snapshot(source) == unconfigured
-        with TestClient(create_app(verify=original, lifecycle=Lifecycle(original))) as default:
+        with client_factory(create_app(verify=original, lifecycle=Lifecycle(original))) as default:
             assert default.get(PATH).status_code == 404
         Lifecycle.initialize_reviewed_withdrawal(source)
         pw, outside_pw, read_pw, unlisted_pw = (token_urlsafe(24) for _ in range(4))
@@ -252,7 +252,7 @@ def exercise(secured=False, browser=False):
                             return JSONResponse({"detail": "Synthetic committed reply unavailable"}, 503,
                                                 headers={"Cache-Control": "no-store"})
                     return result
-            with TestClient(app) as client:
+            with client_factory(app) as client:
                 def get(token, path=PATH, **kw):
                     result = client.get(path, headers=auth(token), **kw)
                     assert "no-store" in result.headers.get("cache-control", "")
@@ -299,7 +299,7 @@ def exercise(secured=False, browser=False):
                         assert operator not in failure.text and snapshot(restored) == before
                     barrier = Barrier(2)
                     def submit(_):
-                        with TestClient(app) as contender:
+                        with client_factory(app) as contender:
                             barrier.wait(timeout=10)
                             result = contender.post(PATH, headers=auth(operator), json=payload)
                             assert result.status_code == 200 and "no-store" in result.headers.get("cache-control", "")

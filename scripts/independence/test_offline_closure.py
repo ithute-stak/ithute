@@ -215,7 +215,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from exact checkout"):
                 stage_capsule(root, Path(temp) / "changed-capsule", "customer_operations", commit)
             fixture.write_bytes(original_fixture)
-            for product in ("hosting", "billing"):
+            for product in ("hosting", "billing", "domains", "hardware", "mail_operations", "operations", "identity", "security", "business_documents"):
                 folder = Path(temp) / (product+"-capsule")
                 inventory = stage_capsule(root, folder, product, commit)
                 self.assertEqual(set(inventory), set(fixture_paths(product)))
@@ -224,9 +224,104 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                     self.assertIn("scripts/independence/"+name+".py", inventory)
                 self.assertNotIn("scripts/independence/developer_stage_browser.py", inventory)
             self.assertEqual(SECURITY_PROFILES, {"billing": 2, "customer_operations": 2,
-                                                "developer": 2, "hosting": 1})
+                                                "developer": 2, "hosting": 1, "domains": 2,
+                                                "hardware": 1, "mail_operations": 2, "operations": 2,
+                                                "identity": 2, "security": 2, "business_documents": 2})
             with self.assertRaises(ValueError):
                 fixture_paths("office")
+
+    def test_selected_operator_workflow_invocation_preserves_each_mode(self):
+        from offline_operator_capsule import actual_loopback, run_selected_workflows, SELECTED_WORKFLOWS
+        from unittest.mock import Mock, call
+
+        def captures(product):
+            fixtures = {name: Mock() for name in SELECTED_WORKFLOWS[product]}
+            actual = run_selected_workflows(product, fixtures.__getitem__)
+            self.assertEqual(actual, SELECTED_WORKFLOWS[product])
+            return [fixtures[name] for name in actual]
+
+        order, certificate = captures("domains")
+        self.assertEqual(order.run.call_args_list, [call(browser=False)])
+        self.assertEqual(certificate.run.call_args_list, [
+            call(browser=False, secured=False), call(browser=False, secured=True)])
+        registration, = captures("hardware")
+        self.assertEqual(registration.run.call_args_list, [call(browser=False)])
+        mailbox, = captures("mail_operations")
+        self.assertEqual(mailbox.exercise.call_args_list, [
+            call(False, browser=False), call(True, browser=False)])
+        inventory, thresholds = captures("operations")
+        self.assertEqual(inventory.exercise.call_args_list, [
+            call(secured=False, browser=False, client_factory=actual_loopback),
+            call(secured=True, browser=False, client_factory=actual_loopback)])
+        self.assertEqual(thresholds.run.call_args_list, [call(browser=False)])
+        lifecycle, withdrawal = captures("identity")
+        self.assertEqual(lifecycle.exercise.call_args_list, [
+            call(False, client_factory=actual_loopback), call(True, client_factory=actual_loopback)])
+        self.assertEqual(withdrawal.exercise.call_args_list, [
+            call(False, browser=False, client_factory=actual_loopback),
+            call(True, browser=False, client_factory=actual_loopback)])
+        decision, = captures("security")
+        self.assertEqual(decision.run.call_args_list, [call(browser=False, client_factory=actual_loopback)])
+        delivery, composite = captures("business_documents")
+        self.assertEqual(delivery.run.call_args_list, [call(browser=False)])
+        self.assertEqual(composite.exercise.call_args_list, [call(False), call(True)])
+        for product in ("customer_operations", "developer", "billing"):
+            primary, *rest = captures(product)
+            self.assertEqual(primary.run.call_args_list, [
+                call(False, client_factory=actual_loopback), call(True, client_factory=actual_loopback)])
+            if product == "customer_operations":
+                self.assertEqual(rest[0].run.call_args_list,
+                                 [call(browser=False, client_factory=actual_loopback)])
+            elif product == "developer":
+                self.assertEqual(rest[0].run.call_args_list, [call(browser=False)])
+        reservation, cancellation = captures("hosting")
+        self.assertEqual(reservation.run.call_args_list, [call(browser=False)])
+        self.assertEqual(cancellation.run.call_args_list, [call(browser=False)])
+
+    def test_exact_operator_fixture_roots_do_not_contaminate_runtime(self):
+        from verify_offline_closure import candidate_roots
+        security = "ithute-shared[security]==0.1.0"
+        sso = "ithute-shared[sso]==0.1.0"
+        pg = "psycopg[binary]==3.3.6"
+        crypto = "cryptography==50.0.2"
+        for product, extras in {
+            "identity": {security, pg, sso},
+            "security": {security, pg},
+            "business_documents": {security, pg, crypto},
+            "customer_operations": {security},
+            "developer": {security},
+            "billing": {security},
+            "hosting": {crypto},
+            "domains": {security},
+            "mail_operations": {security},
+            "operations": {security},
+            "hardware": set(),
+            "office": set(),
+            "imail": set(),
+            "accounting": set(),
+        }.items():
+            with self.subTest(product=product):
+                base, probe = candidate_roots(product, "1.0")
+                self.assertEqual(base, ["ithute-"+product.replace("_", "-")+"==1.0"])
+                self.assertEqual(set(probe)-set(base), {"httpx==0.28.1"} | extras)
+                self.assertEqual(len(probe),len(set(probe)))
+
+    def test_owned_document_engine_is_not_a_sibling_or_general_dependency(self):
+        from offline_operator_capsule import allowed_packages, InstalledOnly
+        self.assertEqual(allowed_packages("business_documents"), {
+            "ithute_business_documents", "ithute_document_engine", "ithute_shared"})
+        for name in ("identity", "security", "developer"):
+            self.assertNotIn("ithute_document_engine", allowed_packages(name))
+        with TemporaryDirectory() as temp:
+            site = Path(temp)
+            engine = site / "ithute_document_engine"
+            engine.mkdir()
+            (engine / "__init__.py").write_text("# owned fixture module")
+            self.assertIsNotNone(InstalledOnly(site, "business_documents").find_spec("ithute_document_engine"))
+            with self.assertRaises(ImportError):
+                InstalledOnly(site, "identity").find_spec("ithute_document_engine")
+            with self.assertRaises(ImportError):
+                InstalledOnly(site, "business_documents").find_spec("ithute_office")
 
     def test_sealed_module_provenance_and_real_numeric_loopback(self):
         from offline_operator_capsule import verify_loaded_modules

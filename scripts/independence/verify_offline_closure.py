@@ -230,6 +230,24 @@ def install_venv(temp, wheels, expected):
     return python, site, work, env, bootstrap
 
 
+def candidate_roots(product, version):
+    """Keep the base runtime closure distinct from existing fixture extras."""
+    runtime_roots = ["ithute-" + product.replace("_", "-") + "==" + version]
+    # Same explicit test-only HTTP transport already present in standalone CI.
+    roots = runtime_roots + ["httpx==0.28.1"]
+    if product == "identity" or SECURITY_PROFILES.get(product) == 2:
+        roots.append("ithute-shared[security]==0.1.0")
+    if product in {"identity", "security", "business_documents"}:
+        # Already pinned by these native disposable-store workflow steps.
+        roots.append("psycopg[binary]==3.3.6")
+    if product == "identity":
+        roots.append("ithute-shared[sso]==0.1.0")
+    if product in {"hosting", "business_documents"}:
+        # Existing pinned synthetic fixture crypto, not a runtime-only root.
+        roots.append("cryptography==50.0.2")
+    return runtime_roots, roots
+
+
 def verify(root, temp, product, revision):
     catalog = tomllib.loads((root / "products/catalog.toml").read_text())["products"]
     if len(catalog) != 14 or product not in catalog:
@@ -247,17 +265,7 @@ def verify(root, temp, product, revision):
     if set(selected) != set(folders):
         raise ValueError("Declared first-party dependency mismatch")
     first_party = wheel_inventory(built.glob("*.whl"))
-    root_name = "ithute-" + product.replace("_", "-")
-    runtime_roots = [root_name + "==" + versions[product]]
-    # This is the same explicit test-only HTTP transport already present
-    # in standalone CI. Identity's existing security extra is checked too.
-    roots = runtime_roots + ["httpx==0.28.1"]
-    if product == "identity" or SECURITY_PROFILES.get(product) == 2:
-        roots.append("ithute-shared[security]==0.1.0")
-    if product == "hosting":
-        # Existing, pinned test-only crypto used by the disposable synthetic
-        # reservation fixture; the runtime-only closure stays unchanged.
-        roots.append("cryptography==50.0.2")
+    runtime_roots, roots = candidate_roots(product, versions[product])
 
     def lookup(name):
         if name in first_party:
@@ -330,7 +338,9 @@ def verify(root, temp, product, revision):
             "checkout": revision, "security_profiles": operator_profiles,
             "fixture_blobs": fixture_hashes, "fixture_manifest_sha256": capsule_digest,
             "actual_loopback_http": True,
-            "only_product_and_shared_packages": True,
+            "only_product_and_shared_packages": product != "business_documents",
+            "only_declared_first_party_packages": True,
+            "owned_document_engine": product == "business_documents",
             "selected_operator_workflows": SELECTED_WORKFLOWS[product]}, sort_keys=True), flush=True)
     assert digest_file(bundle) == digest
     print(json.dumps({

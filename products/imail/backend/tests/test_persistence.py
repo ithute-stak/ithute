@@ -31,11 +31,19 @@ class Persistence(unittest.TestCase):
 
         cls.migrate = staticmethod(migrate)
         cls.origin = engine_for(SOURCE)
-        cls.db = MailDatabase(
-            ServiceConfig(
-                HostedConfig("imap", "smtp", "redis://localhost", "test"), TARGET
-            )
-        )
+        # Configure the normal disposable target with the same explicit
+        # loader a standalone operator uses. The source represents a different
+        # database namespace, not a configured production provider.
+        cls.fixture_env = {
+            "IMAIL_DATABASE_URL": TARGET,
+            "DATABASE_URL": SOURCE,
+            "ACCOUNTING_DATABASE_URL": SOURCE,
+            "IMAIL_IMAP_HOST": "imap",
+            "IMAIL_SMTP_HOST": "smtp",
+            "IMAIL_REDIS_URL": "redis://localhost",
+            "IMAIL_SESSION_KEY": "test",
+        }
+        cls.db = MailDatabase(ServiceConfig.from_env(cls.fixture_env))
         cls.addClassCleanup(cls.origin.dispose)
         cls.addClassCleanup(cls.db.close)
         destination = engine_for(TARGET)
@@ -146,6 +154,35 @@ class Persistence(unittest.TestCase):
             else:
                 raise AssertionError("Bad snapshot accepted")
         cls.counts = transfer.copy_snapshot(SOURCE, TARGET)
+
+    def test_explicit_configuration_restart_reopens_only_restored_mail_store(self):
+        original = ServiceConfig.from_env(self.fixture_env)
+        repeated = ServiceConfig.from_env(dict(self.fixture_env, IMAIL_IMAP_PORT="1993"))
+        self.assertEqual(original.database_url, repeated.database_url)
+        self.assertEqual(original.mail.webmail_imap_port, 993)
+        self.assertEqual(repeated.mail.webmail_imap_port, 1993)
+        with self.assertRaisesRegex(ValueError, "separate PostgreSQL database"):
+            ServiceConfig.from_env(dict(self.fixture_env, ACCOUNTING_DATABASE_URL=TARGET))
+
+        # Reopen the exact migrated target via a new pool; all reviewed
+        # immutable IDs and scopes must still match without any seed or DDL.
+        reopened = MailDatabase(repeated)
+        self.addCleanup(reopened.close)
+        def selection(database):
+            with database.sessions() as session:
+                owner = session.get(m.Mailbox, self.owner)
+                outside = session.get(m.Mailbox, self.outside)
+                queued = session.get(m.ScheduledMail, self.job)
+                return ((owner.id, owner.tenant_id), (outside.id, outside.tenant_id),
+                        (queued.id, queued.mailbox_id, queued.connected_account_id))
+        expected = ((self.owner, self.tenant), (self.outside, self.other),
+                    (self.job, self.owner, self.account))
+        self.assertEqual(selection(self.db), expected)
+        self.assertEqual(selection(reopened), expected)
+        with reopened.mailbox(self.tenant, self.owner) as repo:
+            self.assertEqual(repo.scheduled(self.job).id, self.job)
+        with reopened.mailbox(self.other, self.outside) as repo:
+            self.assertIsNone(repo.scheduled(self.job))
 
     def test_restored_queue_acceptance_requires_the_exact_newer_message(self):
         from dataclasses import replace

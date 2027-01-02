@@ -95,7 +95,7 @@ def late_failure(restored, purpose, secured):
             db.exec_driver_sql("DROP FUNCTION product_login.fixture_lifecycle_failure()")
 
 
-def exercise(secured):
+def exercise(secured, *, client_factory=TestClient):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored = fresh("lifecycle_source"), fresh("lifecycle_restored")
         for engine in (source, restored):
@@ -147,7 +147,7 @@ def exercise(secured):
             assert login.resolve(android).tenant == TENANT and login.resolve(linux).tenant == TENANT
             outsider = login.resolve(other)
             assert outsider.tenant == FOREIGN
-            with TestClient(app) as client:
+            with client_factory(app) as client:
                 assert client.get(ROOT+"/auth/methods").json()["lifecycle"] is True
                 assert client.post(ROOT+"/auth/account/invite", json={}).status_code == 404
                 assert client.post(ROOT+"/auth/account/recover", json={}).status_code == 404
@@ -169,7 +169,7 @@ def exercise(secured):
                         assert snapshot(restored) == before
                     barrier = Barrier(2)
                     def claim(_):
-                        with TestClient(app) as contender:
+                        with client_factory(app) as contender:
                             barrier.wait(timeout=10)
                             response = contender.post(REDEEM, json=payload)
                             assert code not in response.text and secret not in response.text

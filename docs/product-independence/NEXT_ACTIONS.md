@@ -820,7 +820,7 @@ rejects unexpected source and first-party packages, and constrains Python HTTP
 to numeric loopback; it is not an OS network sandbox. No external provider,
 credentials issuance, provisioning, payment or communication is performed.
 
-Run the existing "Verify offline installation of unpublished product candidate"
+Run the existing "Verify complete unpublished wheel closure in a fresh offline runtime"
 step for each of these four products. In a fresh disposable checkout after the
 existing wheel and compiled web steps, run
 `python scripts/independence/verify_offline_closure.py <product>`.
@@ -843,3 +843,69 @@ No C1 or C2 points are awarded yet. The previously reviewed four C4 changes are
 supported by the separate exact 23e2136 green gate above. Preserve the 224-cell
 rubric, the 152 milestone and the 159 individual target, and continue evidence
 review only after all 16 workflows and 20 architecture jobs pass.
+
+
+### Exact a98ca69 installed operator independence and Accounting local authentication review
+
+All 16 pull-request workflows and all 20 [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53218891360) passed on exact [a98ca69](https://github.com/ithute-stak/ithute/commit/a98ca697306de53296e1385a8c1d1883d9464326); hosted checkout 41f6aa6cf471a0619649a36eecf25c2a2d80a966 includes that draft and has identical tree 5e4c4c32499977367945fee2c417deb73eae361e. The actual independent selected operator workflow, not a build or a mocked test, was replayed with installed verified first-party wheels only. The separate native, compiled and original runtime-only checks remain required.
+
+- billing: [verified job 164805229103](https://github.com/ithute-stak/ithute/actions/runs/53218891360/job/164805229103), wheel-only local trial enrollment/cancellation in both optional Security modes, exact restricted restored history and entitlement, no invoice/payment. C1 8→9, total 129→130/160. Exact fixture manifest SHA-256 `2dd3031f3b71f2fe92e302e73d9f94848c3108669e738ea237a6b6a580bfb53f`.
+- customer_operations: [verified job 164805229102](https://github.com/ithute-stak/ithute/actions/runs/53218891360/job/164805229102), wheel-only independent requester creation and staff claim, both optional Security modes, one-winner rollback/replay and restored receipt. C1 8→9, total 128→129/160. Exact fixture manifest SHA-256 `5bfa06228e0ba6af28ced7ee8a7d6a890454c4f51c93fd1e1072ced0c82fdf87`.
+- developer: [verified job 164805229113](https://github.com/ithute-stak/ithute/actions/runs/53218891360/job/164805229113), wheel-only independent applicant request and disabled-client staging, both optional Security modes, exact restored append-only history, no credential or live integration. C1 8→9, total 128→129/160. Exact fixture manifest SHA-256 `4a192a141bef09c1086bc5ec7d1a6eccee30a1bab600ad0a8284bcb711083f4c`.
+- hosting: [verified job 164805229183](https://github.com/ithute-stak/ithute/actions/runs/53218891360/job/164805229183), wheel-only exact reviewed local reservation and cancellation, restricted restore, uncertainty and read-only receipts; unsecured local profile, earlier secured checks retained. C1 8→9, total 128→129/160. Exact fixture manifest SHA-256 `f49964a80a3c0a26a9aecbc1f52eafb3dedac706eec963491f34e9bcd158d3d0`.
+- accounting: [verified job 164804585161](https://github.com/ithute-stak/ithute/actions/runs/53218891360/job/164804585161), compiled native local registration, account recovery, scoped sign-in/out, session revocation, configured MFA and optional simulated HTTPS issuer redirects in both Security configurations, native exact local authority binding. C2 8→9, total 134→135/160.
+
+Exactly five of 224 cells earned one point each; aggregate 1812→1817/2240, deficit to individually reach 159 is 414→409. Historical 152 milestone unchanged. One installed pass: 355/459 successful, 104 explicit skipped service-dependent cases (accounting: 71 native PostgreSQL unavailable in installed fixture; separate actual 127 native cases passed; imail: 33 disposable service dependencies unavailable in installed fixture; actual persistence gate separately required). Accounting actual disposable PostgreSQL 127/127 passed; backend 1168 passed, 3 warnings. Exact compiled Business Documents review and receipt, other native and compiled regressions passed. No live/physical/commercial acceptance, historical provenance or production capacity assumed. No production action.
+
+
+### Sealed installed operator acceptance for seven remaining C1 candidates (pending)
+
+The same unpublished offline wheel-closure gate now repeats actual existing
+standalone lifecycle/recovery workflows for Domains, Hardware, Mail Operations,
+Operations, Identity, Security and Business Documents. Domains exercises
+manual order and both Security certificate profiles; Hardware exercises
+local registration; Mail Operations exercises both local mailbox-state
+profiles; Operations exercises local inventory both modes and threshold
+review. Identity exercises both Security profiles for local registration,
+recovery and withdrawal. Security exercises local scoped review, one-winner
+decision, exact historical receipt, rollback and disabled-extension rejection.
+Business Documents exercises the delivery receipt and both encrypted
+document/content/authority restore profiles, including its catalogued owned
+document-engine wheel only. Other products cannot import that engine as
+an undeclared dependency.
+
+Run the existing `Verify complete unpublished wheel closure in a fresh offline runtime`
+gate on each product after existing native/compiled checks;
+`python scripts/independence/verify_offline_closure.py <product>`.
+Verify the exact installed module provenance, fixture-manifest hash, explicit
+test-only dependency closure, actual numeric loopback transport, no suite
+portal or sibling imports, exact restored state and original negative and
+replay assertions. No production provider actions. Local syntax, 187
+independence discovery tests, 17 architecture tests and 13 focused offline
+closure discovery tests passed. Actual PostgreSQL/Flutter/installed application
+acceptance remains pending on the new exact hosted commit. No C1 point awarded
+for any of these seven candidates until the full gate and evidence review.
+
+
+### iMail explicit configuration collision and independent restored restart (C7 candidate)
+
+A direct, connection-free reproduction on the previous version accepted an
+iMail database URI whose database name matched the explicitly configured
+Accounting database. The existing platform comparison already refuses
+matching database names even if connection labels differ. Apply the same
+rule to the actual Accounting configuration contract before constructing
+any provider/resource; do not scan arbitrary unrelated environment or
+change valid separate product settings. The normal local iMail config
+loader remains mandatory and never falls back to either sibling or host.
+The actual existing native persistence fixture now loads the isolated
+target through that same configuration loader, checks rejection before
+provider construction, recreates a distinct connection pool without
+startup seeding, and verifies exact restored owner, other tenant and queue
+IDs plus scoped queue read/denial. Existing PostgreSQL schema ownership,
+migration prerequisites, APIs and provider contracts remain unchanged.
+
+Three actual connection-free configuration assertions and syntax passed
+in the local environment. Hosted full composition, persistence and prior
+regressions are required on the successor SHA. No C7 point or real-provider
+acceptance is awarded from these local checks. No production connection,
+credential, record, communication or migration.

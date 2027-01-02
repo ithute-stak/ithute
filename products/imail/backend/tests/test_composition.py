@@ -61,6 +61,36 @@ class CompositionTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 ServiceConfig.from_env(dict(self.env, IMAIL_DATABASE_URL=url))
 
+    def test_explicit_accounting_database_collision_stops_before_provider_setup(self):
+        # Same database even if user/driver/host or encoding differs. The
+        # existing conservative platform comparison already uses this policy.
+        for url in (
+            "postgresql://different-user@pg/mail",
+            "postgresql+psycopg://different-user@other/%6dail",
+        ):
+            with self.subTest(url=url):
+                providers, security = Mock(), Mock()
+                with (
+                    patch.dict(os.environ, dict(self.env, ACCOUNTING_DATABASE_URL=url), clear=True),
+                    self.assertRaisesRegex(ValueError, "separate PostgreSQL database") as error,
+                ):
+                    create_service(providers, configure_security=security)
+                providers.assert_not_called()
+                security.assert_not_called()
+                self.assertNotIn("different-user", str(error.exception))
+
+        # Valid isolated settings do not become a fallback or inherit either
+        # credentials or other configuration. Explicitly reload a second kit.
+        distinct = dict(self.env, ACCOUNTING_DATABASE_URL="postgresql://other@pg/books")
+        first = ServiceConfig.from_env(distinct)
+        second = ServiceConfig.from_env(dict(distinct, IMAIL_LOGIN_MAX_ATTEMPTS="8"))
+        self.assertEqual(first.database_url, second.database_url)
+        self.assertEqual(first.mail.webmail_login_max_attempts, 5)
+        self.assertEqual(second.mail.webmail_login_max_attempts, 8)
+        with self.assertRaisesRegex(RuntimeError, "IMAIL_DATABASE_URL"):
+            ServiceConfig.from_env({key: value for key, value in distinct.items()
+                                    if key != "IMAIL_DATABASE_URL"})
+
     def test_configuration_is_per_instance(self):
         custom = dict(
             self.env, IMAIL_LOGIN_MAX_ATTEMPTS="8", IMAIL_TRANSPORT_TIMEOUT_SECONDS="7"

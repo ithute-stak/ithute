@@ -101,7 +101,13 @@ class ServiceConfig:
     def from_env(cls, env: Mapping[str, str] | None = None):
         env = os.environ if env is None else env
         url = _required(env, "IMAIL_DATABASE_URL")
-        platform = env.get("DATABASE_URL")
-        if platform and _database_name(platform) == _database_name(url):
-            raise ValueError("iMail requires a separate PostgreSQL database")
+        name = _database_name(url)
+        # Both of these are existing explicit deployment contracts. Apply the
+        # same conservative database-name isolation rule to Accounting as to
+        # the host platform, before constructing mail/DB/provider resources.
+        # Do not scan arbitrary unrelated environment or read other stores.
+        for setting in ("DATABASE_URL", "ACCOUNTING_DATABASE_URL"):
+            other = env.get(setting)
+            if other and _database_name(other) == name:
+                raise ValueError("iMail requires a separate PostgreSQL database")
         return cls(HostedConfig.from_env(env), url)

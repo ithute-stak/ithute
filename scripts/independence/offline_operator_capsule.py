@@ -20,13 +20,34 @@ SUPPORT = {
     "developer": ("developer_request_restore", "developer_stage_browser", "developer_stage_delta"),
     "billing": ("billing_trial_enrollment", "workload_archive"),
     "hosting": ("hosting_reservation_browser", "hosting_reservation_delta", "hosting_browser"),
+    "domains": ("domains_order_browser", "domain_order_delta", "domains_certificate_browser",
+                "domain_certificate_delta"),
+    "hardware": ("hardware_registration_browser", "hardware_registration_delta"),
+    "mail_operations": ("mailbox_state_restore", "mailbox_state_delta",
+                        "mailbox_review_browser", "workload_archive"),
+    "operations": ("operations_inventory_browser", "operations_inventory_delta", "operations_browser"),
+    "identity": ("identity_lifecycle_restore", "identity_lifecycle_delta", "identity_withdrawal"),
+    "security": ("security_decision_browser", "security_decision_delta"),
+    "business_documents": ("delivery_browser", "documents_composite_restore",
+                           "documents_composite_delta", "composite_fixture_login",
+                           "composite_login_delta", "workload_archive", "native_schema_cycle",
+                           "native_schema_rehearsal", "native_portfolio_schema", "native_billing_schema"),
 }
-SECURITY_PROFILES = {"customer_operations": 2, "developer": 2, "billing": 2, "hosting": 1}
+SECURITY_PROFILES = {"customer_operations": 2, "developer": 2, "billing": 2, "hosting": 1,
+                     "domains": 2, "hardware": 1, "mail_operations": 2, "operations": 2,
+                     "identity": 2, "security": 2, "business_documents": 2}
 SELECTED_WORKFLOWS = {
     "customer_operations": ("customer_request_restore", "customer_claim_browser"),
     "developer": ("developer_request_restore", "developer_stage_browser"),
     "billing": ("billing_trial_enrollment",),
     "hosting": ("hosting_reservation_browser", "hosting_browser"),
+    "domains": ("domains_order_browser", "domains_certificate_browser"),
+    "hardware": ("hardware_registration_browser",),
+    "mail_operations": ("mailbox_state_restore",),
+    "operations": ("operations_inventory_browser", "operations_browser"),
+    "identity": ("identity_lifecycle_restore", "identity_withdrawal"),
+    "security": ("security_decision_browser",),
+    "business_documents": ("delivery_browser", "documents_composite_restore"),
 }
 COMMON = ("fixture_login", "rehearse", "measure_tenant_sessions", "measure", "browser_controls")
 
@@ -98,10 +119,19 @@ def verify_capsule(root, product, revision, expected_manifest):
         raise ValueError("Unreviewed source in operator capsule")
 
 
+def allowed_packages(product):
+    packages = {"ithute_" + product, "ithute_shared"}
+    # The catalogued engine belongs to Business Documents, not to another
+    # product. No other product acquires it or any sibling implementation.
+    if product == "business_documents":
+        packages.add("ithute_document_engine")
+    return packages
+
+
 class InstalledOnly:
     def __init__(self, installed, product):
         self.installed = installed
-        self.allowed = {"ithute_" + product, "ithute_shared"}
+        self.allowed = allowed_packages(product)
 
     def find_spec(self, fullname, path=None, target=None):
         if path is None and (fullname == "ithute" or fullname.startswith("ithute_")):
@@ -148,7 +178,7 @@ def actual_loopback(app, **options):
 
 def verify_loaded_modules(modules, installed, root, product):
     """Ensure all first-party and copied support modules came from the kit."""
-    allowed = {"ithute_" + product, "ithute_shared"}
+    allowed = allowed_packages(product)
     fixture_files = {root / path for path in fixture_paths(product)
                      if not path.endswith("/offline_operator_capsule.py")}
     for name, module in list(modules.items()):
@@ -169,13 +199,65 @@ def verify_loaded_modules(modules, installed, root, product):
                 raise RuntimeError("Unexpected fixture package search path")
 
 
+def run_selected_workflows(product, sealed_module):
+    selected = SELECTED_WORKFLOWS[product]
+    # Run complete existing workflows, with their prior non-browser
+    # assertions intact. Same installed product only; no sibling package.
+    if product in {"customer_operations", "developer", "billing"}:
+        fixture = sealed_module(selected[0])
+        for secured in (False, True):
+            fixture.run(secured, client_factory=actual_loopback)
+        if product == "customer_operations":
+            sealed_module(selected[1]).run(browser=False, client_factory=actual_loopback)
+        elif product == "developer":
+            # The disabled-stage fixture already uses actual loopback HTTP.
+            sealed_module(selected[1]).run(browser=False)
+    elif product == "hosting":
+        # Both disconnected reservation and cancellation already use actual
+        # loopback HTTP and the same synthetic placement/plan contracts.
+        for name in selected:
+            sealed_module(name).run(browser=False)
+    elif product == "domains":
+        sealed_module(selected[0]).run(browser=False)
+        for secured in (False, True):
+            sealed_module(selected[1]).run(browser=False, secured=secured)
+    elif product == "hardware":
+        sealed_module(selected[0]).run(browser=False)
+    elif product == "mail_operations":
+        for secured in (False, True):
+            sealed_module(selected[0]).exercise(secured, browser=False)
+    elif product == "operations":
+        fixture = sealed_module(selected[0])
+        for secured in (False, True):
+            fixture.exercise(secured=secured, browser=False, client_factory=actual_loopback)
+        sealed_module(selected[1]).run(browser=False)
+    elif product == "identity":
+        # Restore pre-issued local account registration/recovery and scoped
+        # local withdrawal, including the explicit unavailable issuer guard.
+        for secured in (False, True):
+            sealed_module(selected[0]).exercise(secured, client_factory=actual_loopback)
+            sealed_module(selected[1]).exercise(secured, browser=False, client_factory=actual_loopback)
+    elif product == "security":
+        # The real decision workflow contains both the configured Security
+        # path and the negative, extension-disabled profile.
+        sealed_module(selected[0]).run(browser=False, client_factory=actual_loopback)
+    elif product == "business_documents":
+        # Exact local delivery receipt and the complete two-profile encrypted
+        # document/ownership fixture already use actual loopback HTTP.
+        sealed_module(selected[0]).run(browser=False)
+        for secured in (False, True):
+            sealed_module(selected[1]).exercise(secured)
+    else:
+        raise ValueError("No reviewed installed operator workflow")
+    return selected
+
 def run(product, installed, revision, expected_manifest):
     root = Path(__file__).resolve().parent
     installed = installed.resolve()
     if not sys.flags.isolated or sys.prefix == sys.base_prefix or not installed.is_relative_to(Path(sys.prefix).resolve()):
         raise RuntimeError("Expected an isolated wheel-only interpreter")
     verify_capsule(root, product, revision, expected_manifest)
-    expected = {"ithute-" + product.replace("_", "-"), "ithute-shared"}
+    expected = {name.replace("_", "-") for name in allowed_packages(product)}
     found = {d.metadata["Name"].lower().replace("_", "-") for d in distributions()
              if d.metadata["Name"].lower().replace("_", "-").startswith("ithute-")}
     if found != expected:
@@ -191,23 +273,7 @@ def run(product, installed, revision, expected_manifest):
             raise RuntimeError("Operator fixture escaped its sealed capsule")
         return fixture
 
-    selected = SELECTED_WORKFLOWS[product]
-    # Run complete existing workflows, with their prior non-browser
-    # assertions intact. Same installed product only; no sibling package.
-    if product in {"customer_operations", "developer", "billing"}:
-        fixture = sealed_module(selected[0])
-        for secured in (False, True):
-            fixture.run(secured, client_factory=actual_loopback)
-        if product == "customer_operations":
-            sealed_module(selected[1]).run(browser=False, client_factory=actual_loopback)
-        elif product == "developer":
-            # The disabled-stage fixture already uses actual loopback HTTP.
-            sealed_module(selected[1]).run(browser=False)
-    else:
-        # Both disconnected reservation and cancellation already use actual
-        # loopback HTTP and the same synthetic placement/plan contracts.
-        for name in selected:
-            sealed_module(name).run(browser=False)
+    selected = run_selected_workflows(product, sealed_module)
     verify_loaded_modules(sys.modules, installed, root, product)
     print(json.dumps({"product": product, "security_modes": SECURITY_PROFILES[product],
                       "loopback_operator_workflow": True, "selected_workflows": selected,
