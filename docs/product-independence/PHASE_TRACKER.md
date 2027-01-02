@@ -2737,3 +2737,123 @@ The original 152 milestone, 159 gate and all other 222 criteria
 remain as before. No points are awarded for the new combined code
 before its own exact hosted regression and evidence review.
 No production actions, release, migration or deployment.
+
+### Exact 34d4527 integrated operator acceptance and next closure package (2 January 2027)
+
+The exact draft `34d452723d9d29852c553b537e9d70d9301242e6` passed all
+16 workflows and all 20 jobs of [Product architecture 53270090350](https://github.com/ithute-stak/ithute/actions/runs/53270090350).
+The hosted synthetic PR merge `482a68ed9457485036f08cdecdcd6582923bea34`
+has tree `56f9470974f015345c289c2157be76b69b5ea9a8`, identical to the
+draft, with parents `d78b7c766800af99b099c27d7991cecadd243acb`
+and the exact draft. Corrected the earlier 91b2da0 boundary dependency
+failure by declaring FastAPI, Pydantic, Uvicorn and cryptography in the
+architecture test environment; no test removed. That earlier revision
+ended 15/16 workflows; the boundary failed and downstream
+shared/standalone/persistence were skipped. The current actual
+[boundary 164968439465](https://github.com/ithute-stak/ithute/actions/runs/53270090350/job/164968439465)
+passed 218 independence, 17 architecture tests and 224-cell register
+validation. Hosted backend 1168 passed, three warnings. Current installed
+backend regressions: 374/479 passed, 105 explicit service-dependent
+skips (71 Accounting, 34 iMail); prior 244/347 passed, 103 explicit
+skips (71 Accounting, 32 iMail). All 14 separate installed/rollback
+checks passed; native service-only scenarios ran in the corresponding
+actual service jobs, not counted as installed unit passes. Matrix
+inapplicable steps remain skipped. The original Business Documents
+[frontend 164968439558](https://github.com/ithute-stak/ithute/actions/runs/53270090350/job/164968439558)
+and [standalone 164968933704](https://github.com/ithute-stak/ithute/actions/runs/53270090350/job/164968933704)
+are green including review, exact order lines, committed unavailable
+reply, read-only receipt, native/Chrome tests, analysis and build.
+Persistence 164968933452 passed the separate disposable rehearsals
+including all fourteen inactive rosters, restoration, logout and
+optional Identity/Security profiles. No production mappings accepted.
+
+**Reviewed criterion changes (only four cells, exact hosted evidence):**
+
+- **iMail C13 7→8 (135→136).** [164968933650](https://github.com/ithute-stak/ithute/actions/runs/53270090350/job/164968933650)
+  adds a separate source-free installed native HTTPS/Secure-cookie
+  and private Redis workload to the prior source mixed queue evidence.
+  Four synthetic accounts, 257 mailbox messages each, 16 64-KiB files
+  each, two writers/two readers, 24 rounds per order. Both forward and
+  reverse ran 48 verified signature writes and 384 verified private
+  reads each; write p50/p95/max 133.84/202.34/213.95 ms and
+  131.91/210.17/219.32 ms, read 50.84/120.09/166.95 and
+  50.88/128.27/204.70 ms. Zero unexpected errors or over 2-second
+  results, maximum Python RSS 110.26 MiB (512 MiB bound). Separate
+  installed restricted PostgreSQL queue runs each reconciled 48/96
+  approved rows, preserved 48 unapproved, 48 replays, 24 committed
+  and 24 replayed batches, 384 concurrent reads; forward/reverse
+  batch readback p50/p95/max 88.49/102.41/106.33 and
+  90.20/101.37/103.73 ms for replays, read 4.79/22.54/46.41 and
+  4.77/22.85/88.90 ms, peak RSS 210.27 MiB, no dispatch or
+  unexpected errors. This materially broadens the earlier bounded
+  database-only performance scope to independent actual installed
+  authenticated content, attachment and signature workloads, with
+  repeated order and reconciliation, not live mailbox capacity.
+- **Developer C5 8→9 and C15 8→9 (130→132).**
+  [164968933754](https://github.com/ithute-stak/ithute/actions/runs/53270090350/job/164968933754)
+  exercises a substantial standalone API: applicant reviewed access
+  and independent historical approval, disabled client staging and
+  disabled webhook metadata on the selected owner/client/event,
+  exact review and retained reference, unavailable reply, read-only
+  recovered receipt, append-only PostgreSQL state, concurrent/replay
+  scope checks and sign-out. Actual compiled Chromium validates the
+  same owner/product/organisation/endpoint/event/receipt values with
+  no delivery or credential issuance. Both source and sealed installed
+  HTTP workflows passed optional Security off/on, all 20 current
+  installed tests (prior 11) with zero skips, and all applicable
+  native/Chrome, boundary, host and persistence regressions.
+  This closes the broad selected local API and testing packages;
+  C6/C8 remain 8 for limited operator flows and disabled execution,
+  C9 remains 8; no provider acceptance or real credential actions.
+- **Customer Operations C15 8→9 (133→134).**
+  [164968933639](https://github.com/ithute-stak/ithute/actions/runs/53270090350/job/164968933639)
+  now demonstrates the entire previously reviewed requester/staff
+  claim and conversation (52-message paging, reply, resolve, reopen),
+  application/independent trial request and profile workflow in
+  actual sealed installed HTTP plus source native/Chrome/compiled
+  tests. Both optional Security modes pass restricted PostgreSQL
+  restoration and whole-store/source comparisons, separate actor
+  and tenant/role/licence, one-winner/stale review, exact receipt,
+  replay, injected audit rollback and fresh readback. The synthetic
+  constraint failure in the log is intentional and reconciled, not
+  a swallowed failing test. 28 current and 14 prior installed tests,
+  zero skips. The explicit Pydantic alias and Starlette TestClient
+  deprecation warnings remain visible. No trial activation or real
+  communication. C9/C10/C14 unchanged: wider integration, full
+  commercial lifecycle and human/device acceptance not established.
+
+Accounting 164968933701 and Office 164968933718 add actual source-free
+native installed restore proofs in both optional Security modes:
+Accounting two independent posted manual-journal decisions, four
+lines, eight audit rows, exact statements and immutable source;
+Office six private documents/30 revisions, two owners, two lost
+replies and two version conflicts per mode, V1→V2 replay and
+rollback/reapply with ciphertext, indexes, ACL and original state
+preserved. These strengthen evidence for existing scores, not
+automatic new points. Independent approved historical mappings,
+operator/device/provider acceptance and broader frontend scope remain
+open. Only four reviewed cells move; aggregate **1842→1846/2240**,
+380 points to the individual 159 targets. No product reaches 152.
+All criteria and both required thresholds stay intact.
+
+**Next candidate in this same change (unscored pending exact CI):**
+extend the existing source-free product-only installed operator
+capsules for Billing (private catalog proposal/independent review,
+exact non-applying receipt), Hosting (suspend/resume with quota
+and exact historical receipt), and Operations (complete six-table
+restricted recovery, local authority, threshold/incident receipts).
+Keep the prior trial, disconnected reservation/cancellation, inventory
+and thresholds, native and compiled source cases. Run both modes over
+actual loopback HTTP, preserve scope/denials, lost replies, concurrency,
+rollback, exact full-table and unchanged-source checks; no real
+payment, placement or remote action. Current-only Hosting optional
+Security fixture extra does not change the base or pinned prior graph.
+The fixture-seal test verifies direct import-time dependencies for
+all 14 products including a deliberately removed Operations support
+module. Existing workflow triggers and all gates unchanged. The
+34d4527 offline step took Billing 46.35s, Hosting 51.74s and
+Operations 60.14s before additions; retain existing time limits,
+420-second capsule and 15-minute job step. Local composition tests
+are not actual PostgreSQL installed proof. Review C9/C15 against
+the actual new exact hosted gate, not the presence of new calls.
+No merge, deployment, production credential/data, migration or release.

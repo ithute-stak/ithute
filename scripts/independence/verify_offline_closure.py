@@ -249,7 +249,10 @@ def candidate_roots(product, version, *, prior=False):
             if product == "office":
                 roots.extend(("psycopg[binary]==3.3.6", "cryptography==50.0.2"))
     elif product == "identity" or SECURITY_PROFILES.get(product) == 2:
-        roots.append("ithute-shared[security]==0.1.0")
+        # Hosting now uses optional Security in its current restored status
+        # rehearsal; the reviewed prior wheel graph did not use that extra.
+        if not (prior and product == "hosting"):
+            roots.append("ithute-shared[security]==0.1.0")
     if product in {"identity", "security", "business_documents"}:
         # Already pinned by these native disposable-store workflow steps.
         roots.append("psycopg[binary]==3.3.6")

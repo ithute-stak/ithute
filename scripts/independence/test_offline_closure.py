@@ -234,17 +234,76 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 self.assertNotIn("scripts/independence/developer_webhook_restore.py", inventory)
                 self.assertNotIn("scripts/independence/customer_conversation_restore.py", inventory)
                 self.assertNotIn("scripts/independence/customer_onboarding_restore.py", inventory)
+            # Each newly reviewed service fixture belongs to one capsule;
+            # transitive login/archive support can be reused, but no other
+            # product's workflow implementation may enter the seal.
+            for owner, names in {
+                "billing": ("billing_catalog_acceptance", "billing_catalog_delta"),
+                "hosting": ("hosting_project_status_browser", "hosting_project_status_delta"),
+                "operations": ("operations_composite_restore", "operations_composite_delta"),
+            }.items():
+                for name in names:
+                    path = "scripts/independence/" + name + ".py"
+                    for product in SUPPORT:
+                        self.assertEqual(path in fixture_paths(product), product == owner)
+            for name in ("composite_fixture_login", "composite_login_delta", "workload_archive"):
+                self.assertIn("scripts/independence/" + name + ".py", fixture_paths("operations"))
             self.assertEqual(set(fixture_paths("imail")), {
                 "scripts/independence/" + name + ".py" for name in (
                     "fixture_runtime", "offline_operator_capsule", "measure_imail",
                     "imail_batch_restore", "imail_complete_inventory", "imail_queue_delta",
                     "workload_archive", "reviewed_workload")})
             self.assertEqual(SECURITY_PROFILES, {"imail": 0, "office": 2, "accounting": 2, "billing": 2, "customer_operations": 2,
-                                                "developer": 2, "hosting": 1, "domains": 2,
+                                                "developer": 2, "hosting": 2, "domains": 2,
                                                 "hardware": 1, "mail_operations": 2, "operations": 2,
                                                 "identity": 2, "security": 2, "business_documents": 2})
             with self.assertRaises(ValueError):
                 fixture_paths("not_a_product")
+
+    def test_import_time_fixture_dependencies_are_in_each_product_seal(self):
+        # A missing support module must fail before the actual database
+        # rehearsal starts. This checks direct import-time fixture edges,
+        # not lazy browser-only branches or the full installed runtime.
+        import ast
+        from offline_operator_capsule import SUPPORT, fixture_paths
+
+        root = Path(__file__).resolve().parent
+
+        def dependencies(name):
+            source = ast.parse((root / (name + ".py")).read_bytes())
+            for node in source.body:
+                if isinstance(node, ast.ImportFrom):
+                    if node.level == 1:
+                        if node.module:
+                            yield node.module.split(".")[0]
+                        else:
+                            yield from (entry.name for entry in node.names)
+                    elif node.module and node.module.startswith("scripts.independence."):
+                        yield node.module.split(".")[2]
+                    elif node.module == "scripts.independence":
+                        yield from (entry.name for entry in node.names)
+                elif isinstance(node, ast.Import):
+                    yield from (entry.name.split(".")[2] for entry in node.names
+                                if entry.name.startswith("scripts.independence."))
+
+        def missing_edges(files):
+            return {(fixture, required) for fixture in files
+                    for required in dependencies(fixture) if required not in files}
+
+        for product in SUPPORT:
+            with self.subTest(product=product):
+                files = {Path(path).stem for path in fixture_paths(product)}
+                # The product-selecting entrypoint intentionally contains
+                # other lazy dispatch branches. Its product-specific seal
+                # and dispatch are separately tested.
+                files.remove("offline_operator_capsule")
+                self.assertEqual(missing_edges(files), set())
+
+        operations = {Path(path).stem for path in fixture_paths("operations")}
+        operations.remove("offline_operator_capsule")
+        operations.remove("composite_fixture_login")
+        self.assertIn(("operations_composite_restore", "composite_fixture_login"),
+                      missing_edges(operations))
 
     def test_selected_operator_workflow_invocation_preserves_each_mode(self):
         from offline_operator_capsule import actual_loopback, native_tls_loopback, run_selected_workflows, SELECTED_WORKFLOWS
@@ -274,11 +333,12 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         mailbox, = captures("mail_operations")
         self.assertEqual(mailbox.exercise.call_args_list, [
             call(False, browser=False), call(True, browser=False)])
-        inventory, thresholds = captures("operations")
+        inventory, thresholds, composite_operations = captures("operations")
         self.assertEqual(inventory.exercise.call_args_list, [
             call(secured=False, browser=False, client_factory=actual_loopback),
             call(secured=True, browser=False, client_factory=actual_loopback)])
         self.assertEqual(thresholds.run.call_args_list, [call(browser=False)])
+        self.assertEqual(composite_operations.exercise.call_args_list, [call(False), call(True)])
         lifecycle, withdrawal = captures("identity")
         self.assertEqual(lifecycle.exercise.call_args_list, [
             call(False, client_factory=actual_loopback), call(True, client_factory=actual_loopback)])
@@ -306,9 +366,16 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 self.assertEqual(rest[0].run.call_args_list, [call(browser=False)])
                 self.assertEqual(rest[1].run.call_args_list, [
                     call(secured=False, browser=False), call(secured=True, browser=False)])
-        reservation, cancellation = captures("hosting")
+            else:
+                self.assertEqual(len(rest), 1)
+                self.assertEqual(rest[0].run.call_args_list,
+                                 [call(browser=False, client_factory=actual_loopback)])
+        reservation, cancellation, status = captures("hosting")
         self.assertEqual(reservation.run.call_args_list, [call(browser=False)])
         self.assertEqual(cancellation.run.call_args_list, [call(browser=False)])
+        self.assertEqual(status.exercise.call_args_list, [
+            call(secured=False, browser=False, client_factory=actual_loopback),
+            call(secured=True, browser=False, client_factory=actual_loopback)])
 
     def test_rollback_read_uses_new_http_connection_without_retry(self):
         # A real synthetic server returns a 500 and deliberately closes the
@@ -378,7 +445,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
             "customer_operations": {security},
             "developer": {security},
             "billing": {security},
-            "hosting": {crypto},
+            "hosting": {crypto, security},
             "domains": {security},
             "mail_operations": {security},
             "operations": {security},
@@ -392,6 +459,9 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 self.assertEqual(base, ["ithute-"+product.replace("_", "-")+"==1.0"])
                 self.assertEqual(set(probe)-set(base), {"httpx==0.28.1"} | extras)
                 self.assertEqual(len(probe),len(set(probe)))
+        base, prior = candidate_roots("hosting", "1.0", prior=True)
+        self.assertEqual(base, ["ithute-hosting==1.0"])
+        self.assertEqual(prior, ["ithute-hosting==1.0", "httpx==0.28.1", crypto])
         for product in ("imail", "office", "accounting"):
             base, prior = candidate_roots(product, "1.0", prior=True)
             self.assertEqual(base, ["ithute-"+product+"==1.0"])

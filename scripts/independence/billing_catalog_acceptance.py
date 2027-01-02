@@ -84,7 +84,7 @@ def restricted(engine):
 
 
 @contextmanager
-def fixture(source, restored, auth, other_auth, pg, *, secured=False, browser=False):
+def fixture(source, restored, auth, other_auth, pg, *, secured=False, browser=False, client_factory=TestClient):
     tenant, other = (str(uuid4()) for _ in range(2))
     rights = ["billing.read", "billing.manage"]
     passwords = {name: token_urlsafe(24) for name in ("operator", "reviewer", "peer", "foreign", "reader", "limited")}
@@ -166,14 +166,14 @@ def fixture(source, restored, auth, other_auth, pg, *, secured=False, browser=Fa
     terms = {**VALUES, "source_plan_id": ident}
     before = snapshot(source)
     headers = {}
-    with TestClient(app(source, enabled=False)) as c:
+    with client_factory(app(source, enabled=False)) as c:
         for name, password in passwords.items():
             response = fixture_login(c, ROOT + "/auth/login", {
                 "tenant": other if name == "foreign" else tenant, "username": name, "password": password},
                 seed=factor)
             headers[name] = {"Authorization": "Bearer " + response.json()["token"]}
         assert c.get(path, headers=headers["operator"]).status_code == 404
-    with TestClient(app(source)) as c:
+    with client_factory(app(source)) as c:
         assert c.get(path, headers=headers["operator"]).status_code == 503
     assert snapshot(source) == before
     provision(source)
@@ -203,7 +203,7 @@ def fixture(source, restored, auth, other_auth, pg, *, secured=False, browser=Fa
         return c.post(endpoint, json=payload, headers=headers[who])
 
     # Seed actual earlier source decisions and a second tenant through local API.
-    with TestClient(app(source)) as c:
+    with client_factory(app(source)) as c:
         prior = preview(c, terms | {"name": "Prior internal proposal"})
         foreign = preview(c, terms | {"name": "Foreign internal proposal"}, "foreign", foreign_path)
         for item, who, endpoint in ((prior, "operator", path), (foreign, "foreign", foreign_path)):
@@ -217,9 +217,9 @@ def fixture(source, restored, auth, other_auth, pg, *, secured=False, browser=Fa
     assert snapshot(restored) == original
 
     with restricted(restored) as runtime:
-        with TestClient(app(runtime, licensed=False)) as c:
+        with client_factory(app(runtime, licensed=False)) as c:
             assert c.get(path, headers=headers["operator"]).status_code == 403
-        with TestClient(app(runtime)) as c:
+        with client_factory(app(runtime)) as c:
             check = preview(c, terms)
             assert status(c, check).status_code == 404
             assert c.get(path, headers={}).status_code == 401
@@ -316,7 +316,7 @@ def fixture(source, restored, auth, other_auth, pg, *, secured=False, browser=Fa
             verify_compiled_fonts(BUILD)
             instance.mount("/", StaticFiles(directory=BUILD, html=True))
         with _loopback(instance) as origin:
-            with TestClient(instance) as c:
+            with client_factory(instance) as c:
                 reviewed = preview(c, terms)
                 # Check exact old source and restored history before either commit.
                 assert status(c, prior).json()["status"] == "rejected"
@@ -404,12 +404,12 @@ def exercise(page, origin, tenant, passwords, login, reviewed, verify):
     fonts()
 
 
-def run(browser):
+def run(browser, *, client_factory=TestClient):
     for secured in ((False,) if browser else (False, True)):
         with disposable() as (fresh, pg):
             engines = [fresh("catalog_" + n) for n in ("source", "restored", "auth", "other_auth")]
             try:
-                with fixture(*engines, pg, secured=secured, browser=browser) as state:
+                with fixture(*engines, pg, secured=secured, browser=browser, client_factory=client_factory) as state:
                     if browser:
                         run_local(ROOT, state, exercise, [200, 503, 200, 200, 503, 200, 200, 200])
             finally:

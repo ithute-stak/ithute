@@ -26,14 +26,18 @@ SUPPORT = {
                             "customer_conversation_restore", "customer_onboarding_restore"),
     "developer": ("developer_request_restore", "developer_stage_browser", "developer_stage_delta",
                   "developer_webhook_restore"),
-    "billing": ("billing_trial_enrollment", "workload_archive"),
-    "hosting": ("hosting_reservation_browser", "hosting_reservation_delta", "hosting_browser"),
+    "billing": ("billing_trial_enrollment", "workload_archive",
+                "billing_catalog_acceptance", "billing_catalog_delta"),
+    "hosting": ("hosting_reservation_browser", "hosting_reservation_delta", "hosting_browser",
+                "hosting_project_status_browser", "hosting_project_status_delta"),
     "domains": ("domains_order_browser", "domain_order_delta", "domains_certificate_browser",
                 "domain_certificate_delta"),
     "hardware": ("hardware_registration_browser", "hardware_registration_delta"),
     "mail_operations": ("mailbox_state_restore", "mailbox_state_delta",
                         "mailbox_review_browser", "workload_archive"),
-    "operations": ("operations_inventory_browser", "operations_inventory_delta", "operations_browser"),
+    "operations": ("operations_inventory_browser", "operations_inventory_delta", "operations_browser",
+                   "operations_composite_restore", "operations_composite_delta",
+                   "composite_fixture_login", "composite_login_delta", "workload_archive"),
     "identity": ("identity_lifecycle_restore", "identity_lifecycle_delta", "identity_withdrawal"),
     "security": ("security_decision_browser", "security_decision_delta"),
     "business_documents": ("delivery_browser", "documents_composite_restore",
@@ -41,7 +45,7 @@ SUPPORT = {
                            "composite_login_delta", "workload_archive", "native_schema_cycle",
                            "native_schema_rehearsal", "native_portfolio_schema", "native_billing_schema"),
 }
-SECURITY_PROFILES = {"imail": 0, "office": 2, "accounting": 2, "customer_operations": 2, "developer": 2, "billing": 2, "hosting": 1,
+SECURITY_PROFILES = {"imail": 0, "office": 2, "accounting": 2, "customer_operations": 2, "developer": 2, "billing": 2, "hosting": 2,
                      "domains": 2, "hardware": 1, "mail_operations": 2, "operations": 2,
                      "identity": 2, "security": 2, "business_documents": 2}
 # Both are native products with explicitly injected optional shared
@@ -55,12 +59,12 @@ SELECTED_WORKFLOWS = {
     "customer_operations": ("customer_request_restore", "customer_claim_browser",
                             "customer_conversation_restore", "customer_onboarding_restore"),
     "developer": ("developer_request_restore", "developer_stage_browser", "developer_webhook_restore"),
-    "billing": ("billing_trial_enrollment",),
-    "hosting": ("hosting_reservation_browser", "hosting_browser"),
+    "billing": ("billing_trial_enrollment", "billing_catalog_acceptance"),
+    "hosting": ("hosting_reservation_browser", "hosting_browser", "hosting_project_status_browser"),
     "domains": ("domains_order_browser", "domains_certificate_browser"),
     "hardware": ("hardware_registration_browser",),
     "mail_operations": ("mailbox_state_restore",),
-    "operations": ("operations_inventory_browser", "operations_browser"),
+    "operations": ("operations_inventory_browser", "operations_browser", "operations_composite_restore"),
     "identity": ("identity_lifecycle_restore", "identity_withdrawal"),
     "security": ("security_decision_browser",),
     "business_documents": ("delivery_browser", "documents_composite_restore"),
@@ -451,11 +455,18 @@ def run_selected_workflows(product, sealed_module):
             sealed_module(selected[1]).run(browser=False)
             for secured in (False, True):
                 sealed_module(selected[2]).run(secured=secured, browser=False)
+        elif product == "billing":
+            # Independent catalog proposal and decision receipts, with no
+            # commercial activation or payment provider, in both profiles.
+            sealed_module(selected[1]).run(browser=False, client_factory=actual_loopback)
     elif product == "hosting":
-        # Both disconnected reservation and cancellation already use actual
-        # loopback HTTP and the same synthetic placement/plan contracts.
-        for name in selected:
+        # Retain disconnected reservation and cancellation, then exercise
+        # the complete reviewed local status lifecycle in both profiles.
+        for name in selected[:2]:
             sealed_module(name).run(browser=False)
+        for secured in (False, True):
+            sealed_module(selected[2]).exercise(secured=secured, browser=False,
+                                                client_factory=actual_loopback)
     elif product == "domains":
         sealed_module(selected[0]).run(browser=False)
         for secured in (False, True):
@@ -470,6 +481,11 @@ def run_selected_workflows(product, sealed_module):
         for secured in (False, True):
             fixture.exercise(secured=secured, browser=False, client_factory=actual_loopback)
         sealed_module(selected[1]).run(browser=False)
+        # The existing composite restore also exercises independently
+        # recovered authentication, six-table state, and actual HTTP
+        # incident acknowledgement and threshold/history receipts.
+        for secured in (False, True):
+            sealed_module(selected[2]).exercise(secured)
     elif product == "identity":
         # Restore pre-issued local account registration/recovery and scoped
         # local withdrawal, including the explicit unavailable issuer guard.

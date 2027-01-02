@@ -70,7 +70,7 @@ def restricted(restored):
         runtime.dispose()
 
 
-def exercise(*, secured, browser):
+def exercise(*, secured, browser, client_factory=TestClient):
     with disposable() as (fresh, pg), ExitStack() as stack:
         source, restored, auth, cross = [fresh("project_status_" + n) for n in ("source", "restore", "auth", "cross")]
         for engine in (source, restored, auth, cross):
@@ -160,7 +160,7 @@ def exercise(*, secured, browser):
             assert response.status_code == 201, response.status_code
             return response.json()["id"]
 
-        with TestClient(app_for(source, initial=True)) as client:
+        with client_factory(app_for(source, initial=True)) as client:
             main_id = create(client, base, "Fixture project", "operator", True)
             race_id = create(client, base, "Race project", "operator")
             foreign_id = create(client, foreign_base, "Foreign project", "foreign")
@@ -181,7 +181,7 @@ def exercise(*, secured, browser):
 
         with restricted(restored) as runtime:
             app = app_for(runtime)
-            with TestClient(app) as client, TestClient(app_for(runtime, licensed=False)) as unlicensed:
+            with client_factory(app) as client, client_factory(app_for(runtime, licensed=False)) as unlicensed:
                 assert prepare(client, main_id, "suspended", "reader").status_code == 403
                 assert prepare(client, foreign_id, "suspended").status_code == 404
                 assert prepare(unlicensed, main_id, "suspended").status_code == 403
@@ -204,7 +204,7 @@ def exercise(*, secured, browser):
                 contenders = [prepare(client, race_id, "suspended", n).json() for n in ("operator", "peer")]
                 barrier = Barrier(2)
                 def compete(index):
-                    with TestClient(app) as contender:
+                    with client_factory(app) as contender:
                         barrier.wait(timeout=10)
                         return submit(contender, contenders[index], ("operator", "peer")[index])
                 with ThreadPoolExecutor(max_workers=2) as pool:
@@ -341,7 +341,7 @@ def exercise(*, secured, browser):
                     run_local(ROOT, (origin,), drive, [200, 503, 200, 200, 503, 200])
             final = snapshot(restored)
             assert snapshot(source) == original
-            with TestClient(app) as client:
+            with client_factory(app) as client:
                 result = client.get(base + "/usage", headers=headers["operator"])
                 assert result.status_code == 200 and result.json()["hosted_projects"] == 2
                 assert lookup(client, before, "peer").status_code == 404
