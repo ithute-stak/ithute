@@ -244,4 +244,50 @@ void main() {
     expect(find.textContaining('Unable to verify'), findsOneWidget);
     expect(find.text('Clear window'), findsNothing);
   });
+  testWidgets('recover an exact historical maintenance receipt without resubmitting', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final changes = <Map<String, dynamic>>[];
+    var receiptReads = 0;
+    const audit = 'ef455e2e-9261-4333-8ae0-41e600aa279c';
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: reviewedMaintenancePanel((path, query) async {
+        if (path.length == 1) return reviewed;
+        expect(path, ['maintenance-review', 'receipt']);
+        expect(query, {'equipment_id': reviewed['equipment_id'], 'revision': '4'});
+        receiptReads++;
+        if (receiptReads == 1) throw const ProductRejected(404);
+        if (receiptReads == 2) return {...changes.single, 'audit_id': audit, 'previous': null};
+        return {...changes.single, 'audit_id': audit};
+      }, (payload) async {
+        changes.add(payload);
+        throw const ProductRejected(503);
+      }),
+    ))));
+    await tester.enterText(find.byType(TextField).first, 'LAB');
+    await press(tester, 'Check equipment');
+    await press(tester, 'Clear window');
+    await press(tester, 'Confirm change');
+    expect(changes.single, {...reviewed, 'until': null});
+    expect(find.textContaining('unconfirmed'), findsOneWidget);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await press(tester, 'Check maintenance receipt');
+      expect(find.textContaining('Exact historical receipt unavailable'), findsOneWidget);
+      expect(find.textContaining('receipt recovered'), findsNothing);
+      expect(find.text('Confirm change'), findsNothing);
+      expect(changes.length, 1);
+    }
+    await press(tester, 'Check maintenance receipt');
+    expect(find.textContaining('historical result, not current equipment state'), findsOneWidget);
+    expect(find.text('Confirmed deadline · cleared'), findsOneWidget);
+    expect(find.text('Audit reference · $audit'), findsOneWidget);
+    expect(find.text('Check maintenance receipt'), findsNothing);
+    expect(receiptReads, 3);
+    expect(changes.length, 1);
+    await tester.enterText(find.byType(TextField).first, 'OTHER');
+    await tester.pumpAndSettle();
+    expect(find.text('Audit reference · $audit'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
 }

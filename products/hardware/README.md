@@ -84,3 +84,51 @@ indexes, with independently constructed schema reference, transactional
 history, exact replay, rollback and disposable archive revalidation. It is
 not called by startup. See the [native schema migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md)
 for the isolated command, evidence and future reviewed mapping requirements.
+
+## Optional immutable reviewed maintenance receipts (v1)
+
+The default Hardware configuration and legacy maintenance endpoints remain
+compatible. The prior audit does not contain the original old/new deadline and
+must never be converted to a made-up historical receipt.
+
+For a **disposable** product store, independently create a fresh reference
+using `ithute_hardware.maintenance_receipts.prepare_reference(reference_engine)`.
+Use the existing dedicated native V1 or reviewed V2 schema (the original
+storage and index plan remain unchanged). In an explicit owner-operated
+transaction call `stage(connection, approved_reference)`. Roll back on
+unexpected shape or ownership; an exact replay returns false without altering
+data. This creates a separate, versioned `hardware_receipts_v1` schema only;
+it does not infer or import history, change existing grants, or run at startup.
+The existing owner-controlled native migration history remains intact. Do not
+drop or rewrite this schema after committed receipts. Rehearse a full archive
+of both schemas before any later independently authorized release.
+
+Configure the local service with `create_app(service=..., verify=...,
+maintenance_receipts=True)` only after approved preparation. Grant its
+restricted runtime SELECT and INSERT on
+`hardware_receipts_v1.maintenance`, USAGE on that schema, and the existing
+reviewed Hardware permissions; no UPDATE, DELETE, TRUNCATE or CREATE.
+The runtime must not own the database or tables. Keep authorization and
+licensing in their existing product-owned stores.
+
+Reviewed maintenance POST keeps its existing exact response format. The
+change, audit and original old/new deadline are committed atomically. Legacy
+PUT and old receipts remain unchanged. If the confirmation is unavailable,
+the standalone client retains the submitted review and offers **Check
+maintenance receipt**. The read-only GET sibling
+`maintenance-review/receipt?equipment_id=<UUID>&revision=<review revision>`
+is scoped to the original operator, tenant, owner and current read licence;
+it never contacts the directory or reissues a write. The returned original
+review and audit reference must match every submitted value before the client
+confirms recovery. An absent or conflicting receipt stays unconfirmed; a
+legacy record is not evidence of that request. Changing tag, selecting a new
+review or signing out discards the pending lookup. Historical readback is
+not the current maintenance or device state.
+
+Run `python -m scripts.independence.hardware_browser` against the disposable
+compiled frontend and the existing standalone installed-wheel checks. The
+receipt-specific fixture rehearses migration rollback/replay and conflict,
+concurrent confirmation, a deliberately rejected receipt insertion,
+exact read-only recovery after an unavailable reply, later legacy state,
+tenant/operator/licence isolation and a separate restricted restore with the
+source unchanged. It uses no live hardware, real provider or communications.

@@ -157,6 +157,10 @@ def run():
     print(
         "Compiled Hardware sign-in, stale window rejection, clear and sign-out passed"
     )
+    # Separate candidate retains the original legacy/default check above and
+    # proves exact historical readback after a real committed unavailable reply.
+    from .hardware_maintenance_receipt import run as receipt_run
+    receipt_run(browser=True)
 
 
 if __name__ == "__main__":

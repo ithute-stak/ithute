@@ -243,7 +243,7 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
                 "operations": ("operations_composite_restore", "operations_composite_delta"),
                 "mail_operations": ("mail_queue_recovery_browser", "mail_queue_review_delta"),
                 "business_documents": ("quotation_browser",),
-                "hardware": ("hardware_lifecycle_restore", "hardware_lifecycle_delta"),
+                "hardware": ("hardware_lifecycle_restore", "hardware_lifecycle_delta", "hardware_maintenance_receipt"),
             }.items():
                 for name in names:
                     path = "scripts/independence/" + name + ".py"
@@ -334,9 +334,11 @@ class InstalledOperatorCapsuleTests(unittest.TestCase):
         self.assertEqual(order.run.call_args_list, [call(browser=False)])
         self.assertEqual(certificate.run.call_args_list, [
             call(browser=False, secured=False), call(browser=False, secured=True)])
-        registration, hardware_lifecycle = captures("hardware")
+        registration, hardware_lifecycle, maintenance_receipt = captures("hardware")
         self.assertEqual(registration.run.call_args_list, [call(browser=False)])
         self.assertEqual(hardware_lifecycle.exercise.call_args_list, [call(False), call(True)])
+        self.assertEqual(maintenance_receipt.run.call_args_list, [
+            call(False, browser=False), call(True, browser=False)])
         mailbox, queue = captures("mail_operations")
         self.assertEqual(mailbox.exercise.call_args_list, [
             call(False, browser=False), call(True, browser=False)])

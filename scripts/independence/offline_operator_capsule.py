@@ -33,7 +33,8 @@ SUPPORT = {
     "domains": ("domains_order_browser", "domain_order_delta", "domains_certificate_browser",
                 "domain_certificate_delta"),
     "hardware": ("hardware_registration_browser", "hardware_registration_delta",
-                 "hardware_lifecycle_restore", "hardware_lifecycle_delta", "reviewed_http_sessions", "reviewed_workload"),
+                 "hardware_lifecycle_restore", "hardware_lifecycle_delta", "reviewed_http_sessions",
+                 "reviewed_workload", "hardware_maintenance_receipt"),
     "mail_operations": ("mailbox_state_restore", "mailbox_state_delta",
                         "mailbox_review_browser", "workload_archive", "mail_queue_recovery_browser",
                         "mail_queue_review_delta", "reviewed_http_sessions"),
@@ -65,7 +66,7 @@ SELECTED_WORKFLOWS = {
     "billing": ("billing_trial_enrollment", "billing_catalog_acceptance"),
     "hosting": ("hosting_reservation_browser", "hosting_browser", "hosting_project_status_browser"),
     "domains": ("domains_order_browser", "domains_certificate_browser"),
-    "hardware": ("hardware_registration_browser", "hardware_lifecycle_restore"),
+    "hardware": ("hardware_registration_browser", "hardware_lifecycle_restore", "hardware_maintenance_receipt"),
     "mail_operations": ("mailbox_state_restore", "mail_queue_recovery_browser"),
     "operations": ("operations_inventory_browser", "operations_browser", "operations_composite_restore"),
     "identity": ("identity_lifecycle_restore", "identity_withdrawal"),
@@ -478,6 +479,7 @@ def run_selected_workflows(product, sealed_module):
         sealed_module(selected[0]).run(browser=False)
         for secured in (False, True):
             sealed_module(selected[1]).exercise(secured)
+            sealed_module(selected[2]).run(secured, browser=False)
     elif product == "mail_operations":
         for secured in (False, True):
             sealed_module(selected[0]).exercise(secured, browser=False)

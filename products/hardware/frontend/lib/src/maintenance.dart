@@ -31,6 +31,8 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
   String? message;
   Map<String, dynamic>? current;
   Map<String, dynamic>? pending;
+  Map<String, dynamic>? unconfirmed;
+  Map<String, dynamic>? recovered;
 
   @override
   void dispose() {
@@ -47,7 +49,7 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
 
   void reset() {
     deadline.clear();
-    current = pending = null;
+    current = pending = unconfirmed = recovered = null;
     message = null;
   }
 
@@ -164,23 +166,31 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     focusAfterLayout(cancelFocus);
   }
 
+  bool matchesReceipt(Map<String, dynamic> change, Map<String, dynamic> receipt) {
+    final expected = widget.reviewed ? change.keys : ['equipment_id', 'server_id', 'tag', 'until'];
+    final audit = receipt['audit_id'];
+    return expected.every((key) => receipt.containsKey(key) && receipt[key] == change[key]) &&
+        (!widget.reviewed || (receipt.length == change.length + 1 &&
+            audit is String && uuid.hasMatch(audit) &&
+            audit != '00000000-0000-0000-0000-000000000000'));
+  }
+
   Future<void> confirm() async {
     final change = pending;
     if (busy || change == null) return;
     setState(() {
       reset();
+      if (widget.reviewed) unconfirmed = change;
       busy = true;
     });
     const uncertain = 'Change unconfirmed. Check the equipment again before retrying.';
     try {
       final receipt = await widget.save(change);
-      final expected = widget.reviewed ? change.keys : ['equipment_id', 'server_id', 'tag', 'until'];
-      final matched = expected.every((key) => receipt.containsKey(key) && receipt[key] == change[key]) &&
-          (!widget.reviewed || (receipt.length == change.length + 1 &&
-              uuid.hasMatch(receipt['audit_id'] as String) &&
-              receipt['audit_id'] != '00000000-0000-0000-0000-000000000000'));
+      final matched = matchesReceipt(change, receipt);
+      if (matched) unconfirmed = null;
       message = matched ? 'Maintenance window updated for ${change['tag']}.' : uncertain;
     } on ProductRejected catch (e) {
+      if ([403, 404, 409, 422].contains(e.status)) unconfirmed = null;
       message = switch (e.status) {
         403 => 'Equipment read and management permissions required.',
         404 || 409 => 'Equipment or deadline changed. Check the tag again.',
@@ -192,6 +202,46 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> checkReceipt() async {
+    final change = unconfirmed;
+    if (busy || change == null || !widget.reviewed) return;
+    setState(() {
+      recovered = null;
+      busy = true;
+    });
+    const unavailable = 'Change unconfirmed. Exact historical receipt unavailable. Check the equipment again before retrying.';
+    try {
+      final receipt = await widget.read(['maintenance-review', 'receipt'], {
+        'equipment_id': change['equipment_id'] as String,
+        'revision': (change['revision'] as int).toString(),
+      });
+      if (matchesReceipt(change, receipt)) {
+        recovered = Map<String, dynamic>.unmodifiable(receipt);
+        unconfirmed = null;
+        message = 'Maintenance receipt recovered for ${change['tag']}. This is a historical result, not current equipment state.';
+      } else {
+        message = unavailable;
+      }
+    } catch (_) {
+      message = unavailable;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget historicalReceipt(Map<String, dynamic> receipt) {
+    final previous = receipt['previous'] as int?;
+    final until = receipt['until'] as int?;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('${receipt['name']} · ${receipt['tag']}'),
+      SelectableText('Server · ${receipt['server_id']}'),
+      Text('Reviewed equipment revision · ${receipt['revision']}'),
+      Text(previous == null ? 'Previous deadline · none' : 'Previous deadline · ${stamp(previous)} UTC'),
+      Text(until == null ? 'Confirmed deadline · cleared' : 'Confirmed deadline · ${stamp(until)} UTC'),
+      SelectableText('Audit reference · ${receipt['audit_id']}'),
+    ]);
   }
 
   Widget details(Map<String, dynamic> row) {
@@ -248,7 +298,10 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
           const LinearProgressIndicator(semanticsLabel: 'Checking equipment')
         else if (pending == null)
           OutlinedButton(onPressed: lookup, child: const Text('Check equipment')),
+        if (!busy && unconfirmed != null)
+          OutlinedButton(onPressed: checkReceipt, child: const Text('Check maintenance receipt')),
         if (message != null) Semantics(liveRegion: true, child: Text(message!)),
+        if (recovered != null) historicalReceipt(recovered!),
         if (current != null) details(current!),
       ]),
     ),

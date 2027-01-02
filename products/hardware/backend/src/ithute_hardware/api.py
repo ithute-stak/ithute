@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from ithute_shared import ProductSession
 from . import storage as m
 from .service import open_incident
@@ -78,7 +79,7 @@ def report(sample):
     )
 
 
-def save(scope, row, action, reference):
+def save(scope, row, action, reference, *, append_receipt=None):
     db, _, actor = scope
     event = m.Audit(
         equipment_id=row.id, actor=actor, action=action, reference=reference
@@ -86,6 +87,8 @@ def save(scope, row, action, reference):
     db.add(event)
     db.flush()
     audit_id = event.id
+    if append_receipt is not None:
+        append_receipt(db, event)
     db.commit()
     return audit_id
 
@@ -100,7 +103,7 @@ def equipment(scope, key, write=False):
     return row
 
 
-def install(app, access, service):
+def install(app, access, service, *, maintenance_receipts=False):
     prefix = "/api/v1/hardware/tenants/{tenant_id}/equipment"
     item = prefix + "/{equipment_id}"
 
@@ -273,7 +276,7 @@ def install(app, access, service):
         save(scope, row, "acknowledge", incident_id)
         return {"acknowledged": True}
 
-    def apply_window(scope, row, payload):
+    def apply_window(scope, row, payload, *, append_receipt=None):
         service.verify_equipment(row)
         if payload.until is not None and not int(time()) < payload.until <= 2147483647:
             raise HTTPException(422, "Invalid maintenance deadline")
@@ -281,7 +284,7 @@ def install(app, access, service):
         incident = open_incident(scope[0], row)
         if incident is not None:
             incident.suppressed = payload.until is not None
-        return save(scope, row, "maintenance", row.id)
+        return save(scope, row, "maintenance", row.id, append_receipt=append_receipt)
 
     @app.put(item + "/maintenance")
     def maintenance(equipment_id: UUID, payload: Maintenance, scope=manage):
@@ -327,8 +330,31 @@ def install(app, access, service):
             raise HTTPException(409, "Equipment or maintenance review changed")
         if payload.previous == payload.until:
             raise HTTPException(409, "Window unchanged")
-        audit_id = apply_window(scope, row, payload)
+        if maintenance_receipts:
+            from .maintenance_receipts import append
+            try:
+                audit_id = apply_window(scope, row, payload, append_receipt=lambda db, event:
+                    append(db, change=payload, event=event, actor=scope[2]))
+            except DBAPIError:
+                scope[0].rollback()
+                raise HTTPException(503, "Maintenance confirmation unavailable",
+                                    headers={"Cache-Control": "private, no-store"}) from None
+        else:
+            audit_id = apply_window(scope, row, payload)
         return dict(**payload.model_dump(), audit_id=audit_id)
+
+    if maintenance_receipts:
+        from .maintenance_receipts import receipt
+
+        @app.get(window_path + "/receipt")
+        def maintenance_receipt(equipment_id: UUID, revision: int = Query(ge=1, le=2147483647),
+                                scope=read):
+            try:
+                return receipt(scope, equipment_id, revision)
+            except DBAPIError:
+                scope[0].rollback()
+                raise HTTPException(503, "Maintenance receipt unavailable",
+                                    headers={"Cache-Control": "private, no-store"}) from None
 
     @app.post(prefix + "/maintenance")
     def review_window(payload: Window, scope=manage):

@@ -15,7 +15,7 @@ class HardwareApp extends StatelessWidget {
       product: 'hardware',
       title: 'Hardware',
       fontFamily: 'Roboto',
-      integerResponses: {'maintenance-review'},
+      integerResponses: {'maintenance-review', 'maintenance-review/receipt'},
       editor: ProductEditor('maintenance-review', reviewedMaintenancePanel,
         permission: 'hardware.manage'),
       additionalEditors: [
