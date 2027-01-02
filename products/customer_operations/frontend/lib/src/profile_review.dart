@@ -267,7 +267,8 @@ class _ProfileReviewPanelState extends State<ProfileReviewPanel> {
             Semantics(container: true, header: true, excludeSemantics: true,
               label: 'Review exact profile updates', child: const Text('Review exact profile updates')),
             for (final key in (reviewed!['changes'] as Map).keys)
-              exact('${labels[key]}: ${shown(baseline!['profile'][key])} → ${shown(reviewed!['changes'][key])}'),
+              // Use explicit before/after wording with the bundled font.
+              exact('${labels[key]}: from ${shown(baseline!['profile'][key])} to ${shown(reviewed!['changes'][key])}'),
             exact('Profile request reference ${reviewed!['request_id']}'),
             const Text('Only these fields will change. Keep the reference for recovery.'),
             OutlinedButton(focusNode: editFocus, onPressed: cancel,

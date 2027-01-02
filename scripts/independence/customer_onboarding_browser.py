@@ -146,7 +146,7 @@ def exercise_profile_browser(origin, tenant, password, login):
         key = require_visible_reference(page, confirm, "Profile request reference ")
         assert UUID(key).version == 4 and str(UUID(key)) == key
         require_visible_review(page, confirm, ["Review exact profile updates",
-            "City: Maseru → Hlotse", "Profile request reference "+key])
+            "City: from Maseru to Hlotse", "Profile request reference "+key])
         expected = dict(request_id=key,review_token=previous["review_token"],changes={"city":"Hlotse"})
         with reply(page, origin, profile_path, "POST") as saved:
             confirm.click()

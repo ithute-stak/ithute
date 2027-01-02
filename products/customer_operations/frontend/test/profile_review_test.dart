@@ -49,6 +49,7 @@ void main() {
   Future<void> exactLabel(WidgetTester tester, String label) async {
     await tester.ensureVisible(find.text(label));
     await tester.pumpAndSettle();
+    expect(find.text(label), findsOneWidget);
     expect(find.bySemanticsLabel(label), findsOneWidget);
   }
   Future<void> review(WidgetTester tester) async {
@@ -81,8 +82,8 @@ void main() {
       }));
       await review(tester);
       await exactLabel(tester,'Review exact profile updates');
-      await exactLabel(tester,'City: Maseru → Hlotse');
-      await exactLabel(tester,'Contact phone: fixture-contact → (not set)');
+      await exactLabel(tester,'City: from Maseru to Hlotse');
+      await exactLabel(tester,'Contact phone: from fixture-contact to (not set)');
       await exactLabel(tester,'Profile request reference $key');
       expect(writes,isEmpty);
       final edit=find.widgetWithText(OutlinedButton,'Edit profile changes');
