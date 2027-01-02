@@ -24,7 +24,8 @@ from sqlalchemy.orm import sessionmaker
 from ithute_mail_operations import create_app, storage as m
 from ithute_mail_operations.service import Domain, Operations, Package
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize as init_login
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize as init_login
 from ithute_shared.security import ProductSecurity, initialize as init_security
 from .mailbox_state_delta import reconcile
 from .measure_tenant_sessions import _loopback
@@ -136,7 +137,7 @@ def exercise(secured, *, browser=False):
         if secured:
             import pyotp
             init_security(source, PRODUCT)
-        initial = ProductLogin(PRODUCT, source, security=security(source))
+        initial = configured_fixture_login(PRODUCT, source, security=security(source))
         def sign_in(login, tenant, actor, username, *, instant):
             key = (str(tenant), str(actor))
             code = pyotp.TOTP(factors[key]).at(instant) if secured else None
@@ -259,7 +260,7 @@ def exercise(secured, *, browser=False):
         service_db, login_db = restricted(restored, secured=secured)
         for db in service_db, login_db:
             stack.callback(db.dispose)
-        recovered = ProductLogin(PRODUCT, login_db, security=security(login_db))
+        recovered = configured_fixture_login(PRODUCT, login_db, security=security(login_db))
         assert all(recovered.resolve(token) is None for token in tokens.values())
         new_tokens = {}
         for lane, tenant in enumerate(tenants):

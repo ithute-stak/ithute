@@ -22,7 +22,8 @@ from sqlalchemy.orm import sessionmaker
 from ithute_business_documents import create_app, storage
 from ithute_business_documents.service import BusinessDocuments
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize
 
 from .browser_controls import enter_field, reply, run_local, sign_in, sign_out, type_focused_field
 from .measure_tenant_sessions import _loopback
@@ -52,7 +53,7 @@ def run(browser=True):
                      address=f"{actor}@example.invalid", status="active")
                 for oid, actor in ((owner, subject), (other_owner, other))
             ])
-        login = ProductLogin(PRODUCT, auth)
+        login = configured_fixture_login(PRODUCT, auth)
         password, alternate = token_urlsafe(24), token_urlsafe(24)
         login.provision(str(tenant), str(subject), "operator",
                         ["documents.read", "documents.write"], password=password)

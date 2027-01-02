@@ -949,3 +949,57 @@ to the individual 159/160 thresholds. Local lightweight tests: 188
 independence, 17 architecture, 224 gap entries verified, with the actual
 PostgreSQL and compiled tests to be rerun on the successor revision.
 No workflow changes, live services, production action or score inflation.
+
+
+### Exact fd62c2e sealed operator acceptance and configuration repair review
+
+All 16 pull-request workflows and all 20 [Product architecture jobs](https://github.com/ithute-stak/ithute/actions/runs/53227764490) passed on exact [fd62c2e](https://github.com/ithute-stak/ithute/commit/fd62c2e4683b7d2d72a93136c544c80d0ab3a774). The hosted checkout a3ed088bca1d8d0a6a96eb15788e1f9f28675a69 has that exact parent and identical tree e36b086e7b258eefd58a8d65a62b7950f7daae02. The eleven installed actual numeric-loopback operator capsules completed; verified all child/parent product, optional profile, exact selected workflow, installed first-party package inventory, zero external-provider count and source Git blob lists against this tree, and recomputed all 11 fixture manifest SHA-256s. The standalone native/compiled and normal installation checks also passed.
+
+- Business Documents: [standalone job 164833842053](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842053), reviewed delivery with exact receipt plus complete encrypted document and authority restore in two Security profiles; explicitly product-owned document-engine wheel. C1 8→9, 128→129/160. Fixture manifest SHA-256 `e6faa166a17c117fe6b97e37397f836d0553fbe4ba53fa6a53afc6a820cbcc7e`.
+- Domains: [standalone job 164833842088](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842088), manual order and certificate review/recovery with both Security states; local simulated registrar/DNS only. C1 8→9, 128→129/160. Fixture manifest SHA-256 `092c6a6d5adf86e6c297711ea5f5be5dc9f9bd79863051423b0234a5de0add3b`.
+- Mail Operations: [standalone job 164833842073](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842073), local mailbox desired state review and exact restricted restored receipts in two Security profiles; transport disconnected. C1 8→9, 128→129/160. Fixture manifest SHA-256 `a4f6ac8bd7ab79f8eaa709ea35967e216d33ffc28df453d95b68449234c3d88b`.
+- Hardware: [standalone job 164833842069](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842069), local reviewed device registration and restored receipt without central service; no device commands (plain installed profile; prior native secured regression retained). C1 8→9, 128→129/160. Fixture manifest SHA-256 `6ba93dfb043e8fe2b0ac02f671be7e2c8c091dab4d300330b46576a49967b573`.
+- Identity: [standalone job 164833842057](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842057), local registration/recovery, restored account boundaries and scoped withdrawal in both Security profiles with no actual issuer. C1 8→9, 129→130/160. Fixture manifest SHA-256 `60ca6d0ff8b39b69ea2c6f7c955235527623975fa342e03d10a8effb27d4d032`.
+- Security: [standalone job 164833842066](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842066), scoped local role decision, one-winner rollback/receipt and extension-disabled denial; both profiles. C1 8→9, 129→130/160. Fixture manifest SHA-256 `870981b9a56f3a481d55cb1b07a5ad01c2c7acfdcdefc6104719f09812ab203b`.
+- Operations: [standalone job 164833842059](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842059), local inventory and threshold review, receipt recovery in both Security profiles; no remote execution. C1 8→9, 128→129/160. Fixture manifest SHA-256 `2fe98d4af27e9b51f13cecf9445ad5fc42ba0c80ac54893ab90b16769e2449c4`.
+
+These seven newly reviewed installed product-only workflows finish the C1 8-to-9 local architecture acceptance for the remaining products, supplementing the existing native and compiled operator evidence. Exactly seven cells increase by one; aggregate 1817→1824/2240, remaining individual threshold gap 409→402. All fourteen C1 scores are now 9, not 10: actual independent customer operations and accepted ownership/dependency evidence remain external. No other scores are changed.
+
+Customer Operations [164833842029](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842029) passed the repaired real installed HTTP rollback/read-after-failure workflow without retry, and iMail persistence [164833841905](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833841905) passed the exact restored connected-account scope and all other named main steps. The iMail C7 collision/restart evidence is verified but the explicit enabled/disabled optional composition across recreated configurations is included in the next acceptance package rather than awarding a point early. Business Documents [native/Chrome 164833842053](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833842053) passed 37 native and 37 Chrome widget cases, build and installed workflow. [Compiled frontend 164833352900](https://github.com/ithute-stak/ithute/actions/runs/53227764490/job/164833352900) passed exact visible DOM and AX label 2 × Parcel (not 1 × Parcel), synthetic committed 503 then read-only GET 200 receipt and retained scope/reconciliation/sign-out. Both original Business Documents red gates are resolved on this revision.
+
+One installed pass represents 356/461 successful named API regressions with 105 explicit service-dependent skips (Accounting 71, iMail 34); the separate Accounting actual disposable PostgreSQL gate passed 127/127 and iMail actual persistence/independent service gates passed. The skip count is not zero and repeated installed passes are not new distinct cases. Host backend 1,168 passed, 3 warnings. Boundary: 17 architecture, 188 lightweight independence, 14 offline-closure and other focused suites passed; frontend shared 18 native and 117 Chrome widget cases, plus compiled product workflows. Preserve conditional matrix steps and other skip/warning evidence; no live provider, commercial, physical-accessibility, historical-source approval, production-volume or independent operator acceptance is implied.
+
+### Explicit isolated configuration acceptance package (C7, pending actual gate)
+
+The next acceptance package tests configuration against the actual installed
+product and its independently configured stores, not merely parsed
+environment values. Eleven standard standalone app capsules load local
+settings, explicitly bind optional simulated providers, reject mismatched and
+missing providers and foreign login databases, refuse ambient compatibility
+files only when explicitly opted out, retain default and explicit-adapter
+compatibility, require separate ticket provisioning, exercise exact configured
+invitation/session lifetimes, deny replay and cross-tenant account redemption,
+restart a new app with the same configuration, then revoke the original
+session. The original native/compiled workflow and its exact reconciliation,
+permission and entitlement checks still execute using explicitly loaded
+settings. No account or schema is auto-created on application startup.
+
+Accounting's existing restricted restored manual journal workflow now uses
+the product's actual configuration loader before source/restore, with only
+generated catalog/access metadata in the ephemeral work directory and
+same-database collision refusal. Office has opt-in explicit storage settings
+for the existing encrypted V1/V2 store and actual source, restricted native
+migration and restored runtime; empty and mixed schemas are refused without
+changes. The pinned V1 source files and existing host embedding remain
+unchanged. iMail's verified collision/restart gate retains its connected-account scope and exact attachment and ownership assertions. A new explicit factory configuration test repeats setup with a simulated read-only Office adapter disabled, enabled, then disabled, checks an exact configured core response and optional route absence/presence, and requires balanced lifecycle closure and zero event dispatch. This checks configuration only, not live Office/transport interoperability.
+
+Local evidence comprises 189 lightweight independence tests, 17 architecture
+tests, the 224-cell register, three Office connection-free settings tests,
+actual Accounting pure catalog and access parser exercise with synthetic
+inputs and exact patch replay; the new iMail composition test also passed locally using the actual configuration, factory, MailBackend, lifecycle and route implementation (unrelated standalone runtime import omitted from the focused harness because Redis/email-validator are unavailable); local PostgreSQL, SQLAlchemy, Flutter and
+working Chromium were unavailable. These are not proof of native PostgreSQL,
+compiled, provider or operator acceptance. Verify every actual child and
+parent fixture manifest and full gate on the publication SHA before reviewing
+C7, and do not change historic earned points until a supported criterion
+review. No production data, provider dispatch, live infrastructure, migration
+or deployment.

@@ -15,7 +15,8 @@ from sqlalchemy import create_engine, select, text
 
 from ithute_identity import create_app
 from ithute_shared import Lifecycle
-from ithute_shared.login import ProductLogin, fingerprint, initialize
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import fingerprint, initialize
 from ithute_shared.login.lifecycle import initialize as init_lifecycle, tickets
 from ithute_shared.login.storage import accounts
 from ithute_shared.security import ProductSecurity, initialize as init_security
@@ -109,7 +110,7 @@ def exercise(secured, *, client_factory=TestClient):
             otp = pyotp.TOTP(seed)
             provider = lambda tenant, subject, ref: seed if (tenant, subject, ref) == (TENANT, SUBJECT, "fixture-factor") else None
             init_security(source, "identity")
-        initial = ProductLogin("identity", source, security=ProductSecurity("identity", source, secret=provider) if secured else None)
+        initial = configured_fixture_login("identity", source, security=ProductSecurity("identity", source, secret=provider) if secured else None)
         password, other_password, newcomer_password, recovered_password = (token_urlsafe(24) for _ in range(4))
         for scope, secret in ((TENANT, password), (FOREIGN, other_password)):
             initial.provision(scope, SUBJECT, "operator", ["identity.read"], password=secret)
@@ -142,7 +143,7 @@ def exercise(secured, *, client_factory=TestClient):
         pg("pg_restore", "-e", "-1", "-d", "lifecycle_restored", "identity-lifecycle.dump")
         assert baseline == snapshot(restored)
         with restricted(restored, secured) as runtime:
-            login = ProductLogin("identity", runtime, security=ProductSecurity("identity", runtime, secret=provider) if secured else None)
+            login = configured_fixture_login("identity", runtime, security=ProductSecurity("identity", runtime, secret=provider) if secured else None)
             app = create_app(verify=login, lifecycle=Lifecycle(login))
             assert login.resolve(android).tenant == TENANT and login.resolve(linux).tenant == TENANT
             outsider = login.resolve(other)

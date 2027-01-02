@@ -14,6 +14,9 @@ class ProductSettings:
     sso: bool = False
     organisations: bool = False
     account_tickets: bool = False
+    # Historical implicit product-specific session file lookup remains the
+    # default. A dedicated deployment may explicitly refuse that fallback.
+    legacy_sessions_file: bool = True
 
     def __post_init__(self):
         if not isinstance(self.product, str) or not re.fullmatch(
@@ -30,6 +33,7 @@ class ProductSettings:
                 self.sso,
                 self.organisations,
                 self.account_tickets,
+                self.legacy_sessions_file,
             )
         ):
             raise ValueError("Invalid product switch")
@@ -49,7 +53,7 @@ class ProductSettings:
                 if not re.fullmatch(r"[0-9]{2,4}", value):
                     raise ValueError("Invalid lifetime")
                 options[suffix.lower()] = int(value)
-            elif suffix in {"SSO", "SECURITY", "ORGANISATIONS", "ACCOUNT_TICKETS"}:
+            elif suffix in {"SSO", "SECURITY", "ORGANISATIONS", "ACCOUNT_TICKETS", "LEGACY_SESSIONS_FILE"}:
                 if value not in {"true", "false"}:
                     raise ValueError("Expected true or false")
                 options[suffix.lower()] = value == "true"
@@ -77,6 +81,7 @@ class ProductSettings:
             security=security,
             organisations=organisations,
             legacy=legacy,
+            legacy_sessions_file=self.legacy_sessions_file,
         )
 
     def install_accounts(self, app, login):
@@ -87,6 +92,7 @@ class ProductSettings:
         if (
             login.product != self.product
             or login.ttl != self.session_seconds
+            or getattr(login, "legacy_sessions_file", True) != self.legacy_sessions_file
             or self.security != (login.security is not None)
             or self.sso != (login.identity is not None)
             or self.organisations != (login.organisations is not None)

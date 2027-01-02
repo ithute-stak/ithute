@@ -16,6 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from ithute_domains import create_app, storage as m
 from ithute_domains.service import Domains, Package
 from ithute_shared.licensing import ProductLicenses, Subscription
+from .fixture_login import configured_fixture_login
 from ithute_shared.login import ProductLogin, initialize as initialize_login
 from .browser_controls import (
     enter_field, reply, require_visible_review, run_local, sign_in, sign_out,
@@ -65,7 +66,7 @@ def exercise(source, restored, auth, cross_auth, pg, *, browser, secured):
         from ithute_shared.security import ProductSecurity, initialize as controls
         controls(auth, "domains")
         security = ProductSecurity("domains", auth)
-    login = ProductLogin("domains", auth, security=security)
+    login = configured_fixture_login("domains", auth, security=security)
     initialize_login(cross_auth, "hardware")
     cross_login = ProductLogin("hardware", cross_auth)
     identities = {

@@ -65,7 +65,14 @@ class ProductAccess:
         self.review_other_sessions = review_other_sessions
         self._verify = verify
         self.licenses = None
-        self._path = os.getenv(f"ITHUTE_{product.upper()}_SESSIONS_FILE")
+        # Explicit local-only settings refuse the ambient compatibility file.
+        # Keep legacy direct-app/default behavior and an explicitly supplied
+        # verifier unchanged. Never load another product's session file.
+        from .login import ProductLogin
+        self._path = (
+            None if isinstance(verify, ProductLogin) and not getattr(verify, "legacy_sessions_file", True)
+            else os.getenv(f"ITHUTE_{product.upper()}_SESSIONS_FILE")
+        )
 
     async def authenticate(self, request: Request) -> ProductSession:
         from .login import ProductLogin

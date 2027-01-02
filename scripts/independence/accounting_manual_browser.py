@@ -5,6 +5,7 @@ deployment are accepted. The only financial writes are synthetic local ledger
 rows under the existing restricted runtime and explicit independent decisions.
 """
 import argparse
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import date
@@ -26,7 +27,7 @@ from ithute_accounting import create_app
 from ithute_accounting.access.membership import Grant, Scope
 from ithute_accounting.api.manual_journals import PREPARE, READ, REVIEW, ManualEntry
 from ithute_accounting.companies.model import Company
-from ithute_accounting.configuration.settings import Settings
+from ithute_accounting.configuration.settings import load
 from ithute_accounting.ledger.engine import Ledger
 from ithute_accounting.persistence.database import connect
 from ithute_accounting.persistence.migrate import bootstrap, migrate, provision
@@ -37,7 +38,7 @@ from ithute_shared.login import ProductLogin, initialize
 
 from .accounting_journal_delta import verify_journal_delta
 from .browser_controls import activate, enter_field, reply, require_visible_review, run_local, track_compiled_fonts, verify_compiled_fonts
-from .fixture_login import fixture_login
+from .fixture_login import configured_fixture_login, fixture_login
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 from .reviewed_workload import additions, unchanged_except
@@ -56,7 +57,7 @@ def private_url(engine, role, password):
     return SecretStr(engine.url.set(username=role, password=password).render_as_string(hide_password=False))
 
 
-def fixture(source, restore, pg, directory):
+def fixture(source, restore, auth, pg, directory):
     owner_password, api_password = token_hex(32), token_hex(32)
     with source.begin() as db:
         raw = db.connection.driver_connection
@@ -88,7 +89,43 @@ def fixture(source, restore, pg, directory):
         {"subject": name, "token_sha256": sha256(tokens[name].encode()).hexdigest(),
          "grants": [scope.grant.model_dump()]} for name, scope in scopes.items()
     ]}
-    settings = Settings(catalog={"companies": companies}, access=access, database_url=source_owner)
+    # Exercise the actual standalone configuration parser, with disposable
+    # explicit reviewed catalog and directory files. Store only synthetic
+    # token digests (not credentials) and never write these to the checkout.
+    catalog_path = Path(directory) / "books.toml"
+    access_path = Path(directory) / "access.toml"
+    quote = lambda value: json.dumps(str(value), ensure_ascii=True)
+    catalog_path.write_text("\n".join(
+        "[[companies]]\n" + "\n".join(
+            f"{field} = {quote(getattr(company, field))}"
+            for field in ("id", "slug", "name", "currency", "timezone"))
+        for company in companies) + "\n")
+    access_path.write_text("\n".join(
+        "[[members]]\nsubject = " + quote(member["subject"])
+        + "\ntoken_sha256 = " + quote(member["token_sha256"])
+        + "\ngrants = [" + ", ".join(
+            "{ company_id = " + quote(grant["company_id"])
+            + ", role = " + quote(grant["role"]) + " }"
+            for grant in member["grants"]) + "]"
+        for member in access["members"]) + "\n")
+    for file in (catalog_path, access_path):
+        file.chmod(0o600)
+    values = {
+        "ACCOUNTING_COMPANIES_FILE": str(catalog_path),
+        "ACCOUNTING_ACCESS_FILE": str(access_path),
+        "ACCOUNTING_DATABASE_URL": source_owner.get_secret_value(),
+        "AUTH_DATABASE_URL": auth.url.render_as_string(hide_password=False),
+    }
+    settings = load(values)
+    assert settings.catalog.companies == companies
+    assert len(settings.access.members) == len(access["members"])
+    # Same database under a different role is not an independent product.
+    try:
+        load({**values, "IMAIL_DATABASE_URL": source_api.get_secret_value()})
+    except ValueError as exc:
+        assert str(exc) == "Expected a dedicated Accounting PostgreSQL URL"
+    else:
+        raise AssertionError("Accounting accepted a shared database")
     migrate(settings, "books_api")
     bootstrap(settings)
     provision(settings)
@@ -135,7 +172,10 @@ def fixture(source, restore, pg, directory):
             assert not conn.execute("SELECT has_database_privilege(current_user,%s,'CONNECT') AS allowed",
                                     (name,)).fetchone()["allowed"]
     # The disposable source is read only through the administrative comparator.
-    return settings.model_copy(update={"database_url": restore_api}), str(first.id), str(foreign.id), charts, tokens, before
+    restarted = load({**values, "ACCOUNTING_DATABASE_URL": restore_api.get_secret_value()})
+    assert restarted.catalog == settings.catalog and restarted.access == settings.access
+    assert restarted.database_url == restore_api
+    return restarted, str(first.id), str(foreign.id), charts, tokens, before
 
 
 def payload(ref, chart, amount=AMOUNT):
@@ -179,7 +219,7 @@ def run(secured, browser):
         for engine in (source, restore, auth, other_auth):
             stack.callback(engine.dispose)
         work = stack.enter_context(TemporaryDirectory(prefix="accounting-manual-"))
-        settings, tenant, foreign, charts, directory_tokens, before = fixture(source, restore, pg, work)
+        settings, tenant, foreign, charts, directory_tokens, before = fixture(source, restore, auth, pg, work)
         path = f"{ROOT}/companies/{tenant}/manual-journals"
         foreign_path = path.replace(tenant, foreign)
         passwords = {name: token_urlsafe(24) for name in ROLES}
@@ -191,7 +231,7 @@ def run(secured, browser):
             seed = pyotp.random_base32()
             init_security(auth, "accounting")
             security = ProductSecurity("accounting", auth, secret=lambda *_: seed)
-        login = ProductLogin("accounting", auth, security=security)
+        login = configured_fixture_login("accounting", auth, security=security)
         for name, password in passwords.items():
             org = foreign if name == "foreign" else tenant
             permissions = [READ, PREPARE, REVIEW] if name not in ("limited", "clerk") else (

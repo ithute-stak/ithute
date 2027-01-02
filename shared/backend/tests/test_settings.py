@@ -67,3 +67,73 @@ class SettingsTests(TestCase):
         with self.assertRaises(ValueError):
             ProductSettings("office").login(engine)
         self.assertEqual(settings.install_accounts(app, login).lifetime, 300)
+
+    def test_explicit_local_only_file_policy_and_compatibility(self):
+        import json
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from time import time
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from sqlalchemy.pool import StaticPool
+        from ithute_shared.product_access import ProductSession
+
+        engine = create_engine(
+            "sqlite://", poolclass=StaticPool,
+            connect_args={"check_same_thread": False},
+            execution_options={"schema_translate_map": {"product_login": None}},
+        )
+        self.addCleanup(engine.dispose)
+        metadata.create_all(engine)
+        with engine.begin() as db:
+            db.execute(deployment.insert().values(product="billing"))
+        values = {
+            "ITHUTE_BILLING_PRODUCT_LEGACY_SESSIONS_FILE": "false",
+            "ITHUTE_OFFICE_PRODUCT_LEGACY_SESSIONS_FILE": "not-billing",
+        }
+        settings = ProductSettings.load("billing", values)
+        self.assertFalse(settings.legacy_sessions_file)
+        self.assertTrue(ProductSettings("billing").legacy_sessions_file)
+        with self.assertRaises(ValueError):
+            ProductSettings.load("billing", {**values, "ITHUTE_BILLING_PRODUCT_LEGACY_SESSIONS_FILE": "0"})
+        with self.assertRaises(ValueError):
+            ProductSettings("billing", legacy_sessions_file=1)
+        from ithute_shared.login import ProductLogin
+        with self.assertRaises(ValueError):
+            ProductLogin("billing", engine, legacy_sessions_file="false")
+
+        token = "billing." + "x" * 40
+        headers = {"Authorization": "Bearer " + token}
+        grant = ProductSession("billing", "legacy-subject", "synthetic", frozenset(), int(time())+300)
+        path = "/api/v1/billing/session"
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "sessions.json"
+            file.write_text(json.dumps([{
+                "product": grant.product, "tenant": grant.tenant, "subject": grant.subject,
+                "permissions": [], "expires_at": grant.expires_at, "active": True,
+                "token_sha256": sha256(token.encode("ascii")).hexdigest(),
+            }]))
+            with patch.dict("os.environ", {"ITHUTE_BILLING_SESSIONS_FILE": str(file)}):
+                for login in (ProductLogin("billing", engine), ProductSettings("billing").login(engine)):
+                    app = FastAPI()
+                    login.install(app, "billing")
+                    with TestClient(app) as client:
+                        self.assertEqual(client.get(path, headers=headers).status_code, 200)
+                strict = settings.login(engine)
+                app = FastAPI()
+                strict.install(app, "billing")
+                with TestClient(app) as client:
+                    self.assertEqual(client.get(path, headers=headers).status_code, 401)
+                    file.write_text("invalid synthetic file")
+                    self.assertEqual(client.get(path, headers=headers).status_code, 401)
+                # Explicit legacy adapters are not the ambient file fallback.
+                seen = []
+                async def explicit(value):
+                    seen.append(value)
+                    return grant if value == token else None
+                app = FastAPI()
+                settings.login(engine, legacy=explicit).install(app, "billing")
+                with TestClient(app) as client:
+                    self.assertEqual(client.get(path, headers=headers).status_code, 200)
+                self.assertEqual(seen, [token])

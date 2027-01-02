@@ -22,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ithute_identity import create_app
 from ithute_shared import Lifecycle
 from ithute_shared.licensing import ProductLicenses
+from .fixture_login import configured_fixture_login
 from ithute_shared.login import ProductLogin, fingerprint, initialize
 from ithute_shared.login.lifecycle import initialize as init_lifecycle
 from ithute_shared.login.oidc import Identity
@@ -173,7 +174,7 @@ def exercise(secured=False, browser=False, *, client_factory=TestClient):
             provider = lambda tenant, subject, ref: seed if (tenant, subject, ref) == (TENANT, SUBJECT, "fixture-factor") else None
             init_security(source, "identity")
         def product(engine):
-            return ProductLogin("identity", engine, identity=issuer,
+            return configured_fixture_login("identity", engine, identity=issuer,
                                 organisations=Organisations(engine, "identity"),
                                 security=ProductSecurity("identity", engine, secret=provider) if secured else None)
         original = product(source)

@@ -25,7 +25,8 @@ from ithute_hosting import create_app
 from ithute_hosting.service import Hosting, Package, Placement
 from ithute_hosting.storage import Account, Audit, HostingDatabase, initialize
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize as initialize_login
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize as initialize_login
 
 from .browser_controls import (
     enter_field, reply, require_visible_review, run_local, sign_in, sign_out,
@@ -47,7 +48,7 @@ def fixture(source, restored, auth, pg, *, browser):
     tenant, other, owner, observer, foreign, node, other_node = (uuid4() for _ in range(7))
     initialize(source)
     initialize_login(auth, PRODUCT)
-    login = ProductLogin(PRODUCT, auth)
+    login = configured_fixture_login(PRODUCT, auth)
     actors = (
         (tenant, owner, "operator", ["hosting.read", "hosting.manage"]),
         (tenant, observer, "observer", ["hosting.read", "hosting.manage"]),

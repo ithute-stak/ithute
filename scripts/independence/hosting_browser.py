@@ -18,7 +18,8 @@ from ithute_hosting import create_app
 from ithute_hosting.service import Hosting, Package, Placement
 from ithute_hosting.storage import Account, Audit, HostingDatabase, initialize
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize as initialize_login
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize as initialize_login
 
 from .browser_controls import enter_field, reply, run_local, sign_in, sign_out
 from .measure_tenant_sessions import _loopback
@@ -34,7 +35,7 @@ def fixture(source, restored, auth, pg, *, browser):
     tenant, owner, observer, node = (uuid4() for _ in range(4))
     initialize(source)
     initialize_login(auth, PRODUCT)
-    login = ProductLogin(PRODUCT, auth)
+    login = configured_fixture_login(PRODUCT, auth)
     password, alternate = token_urlsafe(24), token_urlsafe(24)
     for actor, username, secret in (
         (owner, "operator", password),

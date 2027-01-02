@@ -206,6 +206,187 @@ def verify_loaded_modules(modules, installed, root, product):
                 raise RuntimeError("Unexpected fixture package search path")
 
 
+def verify_explicit_configuration(product):
+    """Actual installed application on a fresh, product-labelled local store.
+
+    The separate real business workflows below use the same explicit
+    ProductSettings loader. This small isolated startup test verifies
+    rejection, lifecycle setup, configured expiry and compatibility using
+    two ephemeral stores and a synthetic local session file. No external
+    address, caller credentials or configured database is accepted.
+    """
+    from contextlib import ExitStack
+    from hashlib import sha256
+    from os import environ
+    from secrets import token_urlsafe
+    from tempfile import TemporaryDirectory
+    from time import time
+    from unittest.mock import patch
+    from sqlalchemy import select
+    from ithute_shared.login import initialize
+    from ithute_shared.login.lifecycle import initialize as initialize_tickets, tickets
+    from ithute_shared.login.storage import accounts
+    from ithute_shared.settings import ProductSettings
+    from scripts.independence.rehearse import disposable, snapshot
+
+    if product not in SUPPORT:
+        raise ValueError("Unreviewed product configuration")
+    other = "billing" if product == "hardware" else "hardware"
+    prefix = "ITHUTE_" + product.upper() + "_PRODUCT_"
+    values = {
+        prefix + "SESSION_SECONDS": "120",
+        prefix + "TICKET_SECONDS": "240",
+        prefix + "ACCOUNT_TICKETS": "true",
+        prefix + "SECURITY": "false",
+        prefix + "SSO": "false",
+        prefix + "ORGANISATIONS": "false",
+        prefix + "LEGACY_SESSIONS_FILE": "false",
+        "ITHUTE_" + other.upper() + "_PRODUCT_SECURITY": "invalid-other-setting",
+        "DATABASE_URL": "ignored-host-setting",
+    }
+    settings = ProductSettings.load(product, values)
+    assert settings == ProductSettings(product, session_seconds=120, ticket_seconds=240,
+                                       account_tickets=True, legacy_sessions_file=False)
+    assert ProductSettings.load(product, dict(values)) == settings
+    assert ProductSettings.load(product, {}).legacy_sessions_file is True
+    for key, invalid in (("SESSION_SECONDS", "59"), ("TICKET_SECONDS", "3601"),
+            ("LEGACY_SESSIONS_FILE", "off"), ("SECURITY", "1"), ("UNKNOWN", "false")):
+        try:
+            ProductSettings.load(product, {**values, prefix + key: invalid})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid local configuration accepted")
+    for kwargs in ({"identity": object()}, {"security": object()}, {"organisations": object()}):
+        try:
+            settings.login(None, **kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Disabled provider accepted")
+
+    for option in ("SECURITY", "SSO", "ORGANISATIONS"):
+        required = ProductSettings.load(product, {**values, prefix + option: "true"})
+        try:
+            required.login(None)
+        except ValueError as exc:
+            assert str(exc) == "Product configuration and providers disagree"
+        else:
+            raise AssertionError("Explicit enabled provider was missing")
+
+    with disposable() as (fresh, _), TemporaryDirectory(prefix="ithute-config-") as space, ExitStack() as stack:
+        engine, foreign = fresh("configured_login"), fresh("foreign_config")
+        stack.callback(engine.dispose)
+        stack.callback(foreign.dispose)
+        initialize(engine, product)
+        initialize(foreign, other)
+        original, foreign_original = snapshot(engine), snapshot(foreign)
+        try:
+            settings.login(foreign)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Wrong product database accepted by settings")
+
+        factory = import_module("ithute_" + product).create_app
+        session_path = f"/api/v1/{product}/session"
+        auth = f"/api/v1/{product}/auth"
+        local_name, tenant = "configuration-fixture", "synthetic-local"
+        password = token_urlsafe(24)
+        old_token = product + "." + token_urlsafe(32)
+        old_grant = {"product": product, "subject": "fixture-legacy", "tenant": tenant,
+                     "permissions": [], "expires_at": int(time()) + 600}
+        file = Path(space) / "compatibility.json"
+        file.write_text(json.dumps([{
+            **old_grant, "active": True, "token_sha256": sha256(old_token.encode("ascii")).hexdigest()
+        }]))
+        env_name = f"ITHUTE_{product.upper()}_SESSIONS_FILE"
+        with patch.dict(environ, {env_name: str(file),
+                                 f"ITHUTE_{other.upper()}_SESSIONS_FILE": str(file)}):
+            login = settings.login(engine)
+            strict = factory(verify=login)
+            try:
+                settings.install_accounts(strict, login)
+            except ValueError as exc:
+                assert str(exc) == "Account tickets have not been provisioned"
+            else:
+                raise AssertionError("Account tickets created implicitly")
+            assert snapshot(engine) == original and snapshot(foreign) == foreign_original
+
+            # Retain existing old-file behavior for the default setting; the
+            # new opt-out denies the same real file without reading it.
+            compatibility = ProductSettings(product).login(engine)
+            with actual_loopback(factory(verify=compatibility)) as old_client:
+                old = old_client.get(session_path, headers={"Authorization": "Bearer " + old_token})
+                assert old.status_code == 200 and old.json() == old_grant
+            with actual_loopback(strict) as client:
+                assert client.get(auth + "/methods").json() == {"local": True, "security": False, "sso": False}
+                assert client.get(session_path, headers={"Authorization": "Bearer " + old_token}).status_code == 401
+                assert client.get(auth + "/sso/start", params={"tenant": tenant}).status_code == 404
+                assert client.post(auth + "/account/redeem", json={}).status_code == 404
+                file.write_text("invalid synthetic file")
+                assert client.get(session_path, headers={"Authorization": "Bearer " + old_token}).status_code == 401
+            assert snapshot(engine) == original and snapshot(foreign) == foreign_original
+            initialize_tickets(engine, product)
+            try:
+                ProductSettings(product, session_seconds=120, ticket_seconds=240, account_tickets=True).install_accounts(
+                    strict, login)
+            except ValueError as exc:
+                assert str(exc) == "Mismatched product application"
+            else:
+                raise AssertionError("Mismatched file policy was installed")
+            lifecycle = settings.install_accounts(strict, login)
+            assert lifecycle.lifetime == 240
+            # Explicit trusted operator issuance; no network communication,
+            # no entitlement, no pre-existing user and no automatic seeding.
+            before = int(time())
+            invite = lifecycle.invite(tenant, local_name)
+            with engine.connect() as db:
+                assert db.execute(select(accounts)).all() == []
+                row = db.execute(select(tickets)).one()
+                assert row.tenant == tenant and row.purpose == "register"
+                assert before + 240 <= row.expires <= int(time()) + 240
+                subject = row.subject
+            payload = {"tenant": tenant, "purpose": "register", "token": invite, "password": password}
+            with actual_loopback(strict) as client:
+                assert client.get(auth + "/methods").json() == {
+                    "local": True, "security": False, "sso": False, "lifecycle": True}
+                assert client.post(auth + "/account/redeem", json={**payload, "tenant": "wrong"}).status_code == 400
+                assert client.post(auth + "/account/redeem", json=payload).status_code == 204
+                assert client.post(auth + "/account/redeem", json=payload).status_code == 400
+                start = int(time())
+                issued = client.post(auth + "/login", json={"tenant": tenant, "username": local_name, "password": password})
+                assert issued.status_code == 200
+                info = issued.json()
+                assert start + 120 <= info["expires_at"] <= int(time()) + 120
+                headers = {"Authorization": "Bearer " + info["token"]}
+                expected = {"product": product, "tenant": tenant, "subject": subject,
+                            "permissions": [], "expires_at": info["expires_at"]}
+                current = client.get(session_path, headers=headers)
+                assert current.status_code == 200 and current.json() == expected
+                assert "no-store" in current.headers["cache-control"]
+            # A separately recreated application with the same configuration
+            # resumes only the existing local account and session, then logout.
+            login_again = ProductSettings.load(product, dict(values)).login(engine)
+            restarted = factory(verify=login_again)
+            ProductSettings.load(product, dict(values)).install_accounts(restarted, login_again)
+            with actual_loopback(restarted) as client:
+                assert client.get(session_path, headers=headers).json() == expected
+                assert client.post(auth + "/logout", headers=headers).status_code == 200
+                assert client.get(session_path, headers=headers).status_code == 401
+            with engine.connect() as db:
+                assert db.execute(select(tickets)).all() == []
+                row = db.execute(select(accounts)).one()
+                assert (row.tenant, row.subject, row.permissions) == (tenant, subject, [])
+            assert snapshot(foreign) == foreign_original
+    return {"explicit_settings": True, "local_session_seconds": 120,
+            "local_ticket_seconds": 240, "disabled_provider_rejected": True,
+            "missing_enabled_provider_rejected": True,
+            "legacy_default_preserved": True, "strict_legacy_file_refusal": True,
+            "no_implicit_schema": True, "registration_restart_logout": True,
+            "foreign_database_unchanged": True}
+
+
 def run_selected_workflows(product, sealed_module):
     selected = SELECTED_WORKFLOWS[product]
     # Run complete existing workflows, with their prior non-browser
@@ -280,11 +461,12 @@ def run(product, installed, revision, expected_manifest):
             raise RuntimeError("Operator fixture escaped its sealed capsule")
         return fixture
 
+    configuration = verify_explicit_configuration(product)
     selected = run_selected_workflows(product, sealed_module)
     verify_loaded_modules(sys.modules, installed, root, product)
     print(json.dumps({"product": product, "security_modes": SECURITY_PROFILES[product],
                       "loopback_operator_workflow": True, "selected_workflows": selected,
-                      "external_providers": 0,
+                      "external_providers": 0, "configuration": configuration,
                       "first_party": sorted(expected)}, sort_keys=True), flush=True)
 
 

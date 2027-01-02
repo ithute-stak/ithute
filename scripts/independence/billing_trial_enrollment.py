@@ -27,7 +27,7 @@ from ithute_billing.usage import Usage
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize as initialize_login
 from ithute_shared.security import ProductSecurity, initialize as initialize_security
-from .fixture_login import fixture_login
+from .fixture_login import configured_fixture_login, fixture_login
 from .measure_tenant_sessions import _loopback
 from .rehearse import disposable, snapshot
 from .workload_archive import validate_partial_snapshot
@@ -174,7 +174,7 @@ def run(secured, *, browser=False, client_factory=TestClient):
                 initialize_security(auth, "billing")
                 seed = pyotp.random_base32()
                 security = ProductSecurity("billing", auth, secret=lambda *_: seed)
-            login = ProductLogin("billing", auth, security=security)
+            login = configured_fixture_login("billing", auth, security=security)
             foreign_login = ProductLogin("hardware", other_auth)
             actor = {}
             for name, scope, rights in (

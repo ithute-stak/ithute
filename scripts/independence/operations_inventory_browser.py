@@ -21,6 +21,7 @@ from sqlalchemy.orm import sessionmaker
 from ithute_operations import create_app, storage as m
 from ithute_operations.service import Operations, Policy
 from ithute_shared.licensing import ProductLicenses, Subscription
+from .fixture_login import configured_fixture_login
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.login.storage import accounts
 from .browser_controls import (enter_field, reply,
@@ -80,7 +81,7 @@ def exercise(*, secured=False, browser=False, client_factory=TestClient):
             from ithute_shared.security import ProductSecurity, initialize as controls
             controls(auth, PRODUCT)
             security = ProductSecurity(PRODUCT, auth)
-        login = ProductLogin(PRODUCT, auth, security=security)
+        login = configured_fixture_login(PRODUCT, auth, security=security)
         tenant, foreign = uuid4(), uuid4()
         subjects = {actor: uuid4() for actor in ("operator", "peer", "member", "foreign")}
         passwords = {actor: token_urlsafe(24) for actor in subjects}

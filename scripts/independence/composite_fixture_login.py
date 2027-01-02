@@ -12,7 +12,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
-from ithute_shared.login import ProductLogin, initialize
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize
 from ithute_shared.security import ProductSecurity, initialize as controls
 from .composite_login_delta import validate_inventory, reconcile_retired
 from .rehearse import snapshot
@@ -109,7 +110,7 @@ class CompositeFixtureLogin:
     def _login(self, engine):
         security = ProductSecurity(self.product, engine, roles=self.roles,
             secret=lambda tenant, actor, reference: self.factors.get((tenant, actor, reference))) if self.secured else None
-        return ProductLogin(self.product, engine, security=security)
+        return configured_fixture_login(self.product, engine, security=security)
 
     def _code(self, actor, instant):
         if not self.secured:

@@ -459,5 +459,41 @@ with HTTPServer(("127.0.0.1",0), Handler) as server:
                 restrict_network(event, args)
 
 
+class ExplicitConfigurationContract(unittest.TestCase):
+    def test_all_catalog_products_require_exact_local_switches(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        import sys
+        import tomllib
+        ROOT = Path(__file__).resolve().parents[2]
+        # Directly import the actual pure settings module in the lightweight
+        # architecture suite; installed app/PG proof runs in the full capsule.
+        name = "_verified_pure_product_settings"
+        spec = spec_from_file_location(
+            name, ROOT / "shared/backend/src/ithute_shared/settings.py")
+        module = module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+            settings = module.ProductSettings
+            catalog = tomllib.loads((ROOT / "products/catalog.toml").read_text())
+            products = tuple(catalog["products"])
+            self.assertEqual(len(products), 14)
+            for product in products:
+                prefix = f"ITHUTE_{product.upper()}_PRODUCT_"
+                other = "billing" if product != "billing" else "office"
+                mapping = {prefix + "LEGACY_SESSIONS_FILE": "false",
+                           prefix + "SESSION_SECONDS": "120",
+                           "ITHUTE_" + other.upper() + "_PRODUCT_LEGACY_SESSIONS_FILE": "bad",
+                           "DATABASE_URL": "ignored-synthetic-host"}
+                with self.subTest(product=product):
+                    self.assertEqual(settings.load(product, mapping),
+                                     settings(product, session_seconds=120, legacy_sessions_file=False))
+                    self.assertTrue(settings.load(product, {}).legacy_sessions_file)
+                    for value in ("0", "False", "disabled", True, ""):
+                        with self.assertRaises(ValueError):
+                            settings.load(product, {**mapping, prefix + "LEGACY_SESSIONS_FILE": value})
+        finally:
+            sys.modules.pop(name, None)
+
 if __name__ == "__main__":
     unittest.main()

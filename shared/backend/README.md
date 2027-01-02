@@ -15,3 +15,24 @@ To opt in, add `ithute-shared==0.1.0` to the product dependencies and install bo
 - Use `Depends(require_tenant(verify))` on routes with a `{tenant_id}` path parameter. The async verifier receives the request and must validate credentials, membership and account status before returning a `Principal(subject, tenant)`. Return `None` for anonymous callers. Infrastructure exceptions propagate. The product still enforces action permissions and tenant filters on every data operation.
 
 The shared dependency does not replace any existing login, cookie handling, role policy or session lifecycle.
+
+### Explicit product-local login configuration
+
+A separately composed deployment can load its own `ProductSettings` from an
+explicit mapping. The product prefix is `ITHUTE_<PRODUCT>_PRODUCT_` (uppercase
+catalog ID, including underscores). Session and account-ticket lifetimes
+are bounded seconds; Security, SSO, organisation and account-ticket switches
+must be exactly `true` or `false`. The supplied local providers must match
+their switches and the dedicated login database; no automatic provider
+discovery, account creation or schema initialization occurs.
+
+For an exclusively local deployment set
+`ITHUTE_<PRODUCT>_PRODUCT_LEGACY_SESSIONS_FILE=false` to reject any implicitly
+configured product-specific compatibility session file. The default remains
+`true` for existing installations, so this is an explicit independent
+composition decision, not a migration or breaking change. An explicitly
+injected trusted legacy verifier is separate from the ambient file policy.
+Do not set this switch on an existing deployment without reviewing its
+legacy grants. Provision account tickets separately before explicitly
+installing the lifecycle; configuration never grants a permission, tenant
+membership or entitlement.

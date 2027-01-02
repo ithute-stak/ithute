@@ -16,7 +16,8 @@ from sqlalchemy.orm import sessionmaker
 from ithute_operations import create_app, storage
 from ithute_operations.service import Observation, Operations, Policy, now
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize
 
 from .browser_controls import (
     enter_field, replace_focused_field, reply, run_local, sign_in, sign_out,
@@ -45,7 +46,7 @@ def run(browser=True):
         with sessionmaker(source).begin() as db:
             db.add_all(storage.Account(tenant_id=org) for org in (tenant, other))
 
-        login = ProductLogin(PRODUCT, auth)
+        login = configured_fixture_login(PRODUCT, auth)
         people = {
             "operator": (tenant, operator, token_urlsafe(24), ["operations.read", "operations.manage", "operations.collect"]),
             "observer": (tenant, observer, token_urlsafe(24), ["operations.read"]),

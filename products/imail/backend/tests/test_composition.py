@@ -170,3 +170,68 @@ class CompositionTests(unittest.TestCase):
                 client.get("/api/v1/webmail/webmail_events").status_code, 200
             )
         self.assertEqual(log, ["open", "start", "stop", "close"])
+
+    def test_explicit_optional_office_configuration_is_not_inherited_across_restarts(self):
+        # The separate restored PostgreSQL gate checks the same loader and
+        # retained mailbox/queue scope. This is the configuration/composition
+        # boundary only: a simulated read-only adapter, never actual Office,
+        # SMTP, Redis or external transport.
+        log, selected = [], []
+        publish = Mock(side_effect=AssertionError("Configuration read dispatched an event"))
+
+        @asynccontextmanager
+        async def services(app):
+            log.append("open")
+            try:
+                yield
+            finally:
+                log.append("close")
+
+        def scheduler():
+            log.append("start")
+            return lambda: log.append("stop")
+
+        values = dict(self.env, ACCOUNTING_DATABASE_URL="postgresql://other@pg/books")
+        for enabled, port in ((False, 1993), (True, 2993), (False, 3993)):
+            with self.subTest(enabled=enabled, port=port):
+                expected = ServiceConfig.from_env(dict(values, IMAIL_IMAP_PORT=str(port)))
+
+                def providers(settings):
+                    self.assertEqual(settings, expected)
+                    selected.append(settings)
+                    routers = self.routers()
+                    routers.webmail.add_api_route(
+                        "/webmail/configuration-fixture",
+                        lambda: {"imap_port": settings.mail.webmail_imap_port},
+                    )
+                    if enabled:
+                        office = APIRouter()
+                        office.add_api_route(
+                            "/webmail/office-configuration-fixture",
+                            lambda: {"adapter": "synthetic-read-only"},
+                        )
+                        routers = replace(routers, office_cloud=office)
+                    return MailBackend(
+                        routers=routers, services=services, start_scheduler=scheduler,
+                        events=MailEvents("mail", lambda request, token: None, publish),
+                    )
+
+                # The factory must resolve only the clean supplied settings,
+                # not some prior application's optional router or host defaults.
+                with patch.dict(os.environ, dict(values, IMAIL_IMAP_PORT=str(port)), clear=True):
+                    app = create_service(providers, configure_security=lambda app: None)
+                with TestClient(app) as client:
+                    core = client.get("/api/v1/webmail/configuration-fixture")
+                    self.assertEqual((core.status_code, core.json()),
+                                     (200, {"imap_port": port}))
+                    optional = client.get("/api/v1/webmail/office-configuration-fixture")
+                    self.assertEqual(optional.status_code, 200 if enabled else 404)
+                    if enabled:
+                        self.assertEqual(optional.json(), {"adapter": "synthetic-read-only"})
+
+        self.assertEqual([value.mail.webmail_imap_port for value in selected],
+                         [1993, 2993, 3993])
+        self.assertEqual({value.database_url for value in selected},
+                         {values["IMAIL_DATABASE_URL"]})
+        self.assertEqual(log, ["open", "start", "stop", "close"] * 3)
+        publish.assert_not_called()

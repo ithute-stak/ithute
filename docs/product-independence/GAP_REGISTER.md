@@ -4,17 +4,17 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | Product | Current | To 152 | To 159 | Local next-step candidates | Mixed | External next-step cells |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| business_documents | 128 | 24 | 31 | 11 | 2 | 3 |
-| domains | 128 | 24 | 31 | 11 | 2 | 3 |
-| hardware | 128 | 24 | 31 | 11 | 2 | 3 |
-| mail_operations | 128 | 24 | 31 | 11 | 2 | 3 |
-| operations | 128 | 24 | 31 | 11 | 2 | 3 |
+| business_documents | 129 | 23 | 30 | 10 | 2 | 4 |
 | customer_operations | 129 | 23 | 30 | 10 | 2 | 4 |
 | developer | 129 | 23 | 30 | 10 | 2 | 4 |
+| domains | 129 | 23 | 30 | 10 | 2 | 4 |
+| hardware | 129 | 23 | 30 | 10 | 2 | 4 |
 | hosting | 129 | 23 | 30 | 10 | 2 | 4 |
-| identity | 129 | 23 | 30 | 10 | 2 | 4 |
-| security | 129 | 23 | 30 | 10 | 2 | 4 |
+| mail_operations | 129 | 23 | 30 | 10 | 2 | 4 |
+| operations | 129 | 23 | 30 | 10 | 2 | 4 |
 | billing | 130 | 22 | 29 | 9 | 3 | 4 |
+| identity | 130 | 22 | 29 | 9 | 2 | 5 |
+| security | 130 | 22 | 29 | 9 | 2 | 5 |
 | office | 133 | 19 | 26 | 6 | 3 | 7 |
 | imail | 134 | 18 | 25 | 5 | 3 | 8 |
 | accounting | 135 | 17 | 24 | 4 | 3 | 9 |
@@ -83,7 +83,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | # | Criterion | Reviewed → next | Status | Next acceptance exercise |
 | ---: | --- | --- | --- | --- |
-| 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
+| 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
@@ -164,7 +164,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | # | Criterion | Reviewed → next | Status | Next acceptance exercise |
 | ---: | --- | --- | --- | --- |
-| 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
+| 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
@@ -191,7 +191,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | # | Criterion | Reviewed → next | Status | Next acceptance exercise |
 | ---: | --- | --- | --- | --- |
-| 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
+| 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
@@ -245,7 +245,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | # | Criterion | Reviewed → next | Status | Next acceptance exercise |
 | ---: | --- | --- | --- | --- |
-| 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
+| 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
@@ -299,7 +299,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | # | Criterion | Reviewed → next | Status | Next acceptance exercise |
 | ---: | --- | --- | --- | --- |
-| 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
+| 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
@@ -353,7 +353,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | # | Criterion | Reviewed → next | Status | Next acceptance exercise |
 | ---: | --- | --- | --- | --- |
-| 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
+| 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |
@@ -380,7 +380,7 @@ Generated from the reviewed matrix, not a second scoring policy. Each cell's nex
 
 | # | Criterion | Reviewed → next | Status | Next acceptance exercise |
 | ---: | --- | --- | --- | --- |
-| 1 | Independent architecture | 8 → 9 | local candidate | Run the selected core workflow from only this product's installed packages, database and explicit contracts. Stop all host/suite adapters; prove no mandatory host dependency or sibling package import. |
+| 1 | Independent architecture | 9 → 10 | external | Actual independent product operation and accepted ownership/dependency inventory. |
 | 2 | Authentication | 9 → 10 | external | Independently validated issuer, enrolment, real operator/account acceptance and consent. |
 | 3 | Security | 8 → 9 | local candidate | Use product-owned roles and scoped controllers for the chosen workflow; assert separate approvals, session revocation, immutable audit history, provider failure and unchanged other-tenant permissions, including after restore. |
 | 4 | Database | 9 → 10 | external | Approved historical owner/source mappings, real schema drift and grants, independently reconciled records. |

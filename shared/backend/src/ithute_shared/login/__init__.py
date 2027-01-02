@@ -53,11 +53,13 @@ class ProductLogin:
         ttl=1800,
         legacy=None,
         security=None,
-        organisations=None
+        organisations=None,
+        legacy_sessions_file=True,
     ):
         if (
             not re.fullmatch("[a-z][a-z_]*", product)
             or type(ttl) != int
+            or type(legacy_sessions_file) is not bool
             or not 60 <= ttl <= 3600
         ):
             raise ValueError("Invalid login configuration")
@@ -83,6 +85,7 @@ class ProductLogin:
         self.identity = identity
         self.ttl = ttl
         self.legacy = legacy
+        self.legacy_sessions_file = legacy_sessions_file
         self.prefix = "local." + product + "."
 
     def install(self, app, product):

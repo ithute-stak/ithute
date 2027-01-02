@@ -23,7 +23,8 @@ from sqlalchemy.orm import sessionmaker
 from ithute_hardware import create_app, storage as m
 from ithute_hardware.service import Binding, Hardware, VerifiedReading
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize as initialize_login
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize as initialize_login
 
 from .browser_controls import (enter_field, reply, require_visible_review, run_local,
                                sign_in, sign_out, track_compiled_fonts, verify_compiled_fonts)
@@ -87,7 +88,7 @@ def fixture(source, restored, auth, pg, *, browser):
         uuid4() for _ in range(10))
     m.initialize(source)
     initialize_login(auth, "hardware")
-    login = ProductLogin("hardware", auth)
+    login = configured_fixture_login("hardware", auth)
     rights = ["platform.owner", "hardware.read", "hardware.manage"]
     identities = {
         "operator": (tenant, owner, [*rights, "hardware.collect"]),

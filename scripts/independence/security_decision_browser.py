@@ -20,6 +20,7 @@ from sqlalchemy import create_engine, text
 
 from ithute_security import create_app
 from ithute_shared.licensing import ProductLicenses, Subscription
+from .fixture_login import configured_fixture_login
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.security import ProductSecurity, initialize as initialize_security
 
@@ -90,7 +91,7 @@ def run(browser=True, *, client_factory=TestClient):
         initialize(source, "security")
         initialize_security(source, "security")
         security = policy(source)
-        original = ProductLogin("security", source, security=security)
+        original = configured_fixture_login("security", source, security=security)
         for name, password in passwords.items():
             tenant = FOREIGN if name == "foreign" else TENANT
             grants = (["guard.request"] if name == "maker" else
@@ -105,7 +106,7 @@ def run(browser=True, *, client_factory=TestClient):
         other.provision(TENANT, "reviewer", "reviewer", ["developer.read"], password=passwords["reviewer"])
         cross = other.local(TENANT, "reviewer", passwords["reviewer"])["token"]
         initialize(plain_auth, "security")
-        plain = ProductLogin("security", plain_auth)
+        plain = configured_fixture_login("security", plain_auth)
         plain.provision(TENANT, "reviewer", "reviewer", ["guard.review"], password=passwords["reviewer"])
         plain_token = plain.local(TENANT, "reviewer", passwords["reviewer"])["token"]
 
@@ -176,7 +177,7 @@ def run(browser=True, *, client_factory=TestClient):
             assert receipt(client, prior, plain_token).status_code == 404
 
         with restricted(restored) as runtime:
-            login = ProductLogin("security", runtime, security=policy(runtime))
+            login = configured_fixture_login("security", runtime, security=policy(runtime))
             app = make_app(login)
             with client_factory(app, raise_server_exceptions=False) as client:
                 assert receipt(client, prior, tokens["reviewer"]).json() == expected_prior

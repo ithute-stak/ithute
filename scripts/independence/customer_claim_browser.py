@@ -22,7 +22,8 @@ from sqlalchemy.orm import sessionmaker
 from ithute_customer_operations import create_app, storage as m
 from ithute_customer_operations.service import Customers
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize
 
 from .browser_controls import (
     enter_field, reply, require_visible_review, run_local, sign_in, sign_out,
@@ -78,7 +79,7 @@ def run(browser=True, *, client_factory=TestClient):
             stack.callback(engine.dispose)
         m.initialize(source)
         initialize(auth, PRODUCT)
-        login = ProductLogin(PRODUCT, auth)
+        login = configured_fixture_login(PRODUCT, auth)
         tenant, foreign = uuid4(), uuid4()
         subjects = {name: uuid4() for name in ("operator", "peer", "member", "foreign")}
         passwords = {name: token_urlsafe(24) for name in subjects}

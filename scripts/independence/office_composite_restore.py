@@ -21,13 +21,15 @@ from sqlalchemy.exc import IntegrityError
 
 from ithute_office import create_app
 from ithute_office.cloud import KEEP, OwnerBindingV1, OwnerDirectory, initialize_owner_directory, stage_reviewed_bindings
-from ithute_office.cloud.database import OfficeDatabase, initialize as init_versions
+from ithute_office.cloud.database import initialize as init_versions
+from ithute_office.configuration import OfficeStorageSettings
 from ithute_office.cloud.recovery import LibraryV1, SealedLibraryV1, frozen_library, history_digest, verify_restore
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize as init_login
 from ithute_shared.security import ProductSecurity, initialize as init_security
 
 from scripts.independence.measure_tenant_sessions import _loopback
+from scripts.independence.fixture_login import configured_fixture_login
 from scripts.independence.office_revision_delta import verify_revision_delta
 from scripts.independence.rehearse import disposable, snapshot
 from scripts.independence.workload_archive import validate_partial_snapshot
@@ -147,16 +149,43 @@ def exercise(secured):
         for engine in (auth, auth_restore, auth_partial, versions, version_restore, version_partial, reference_db):
             stack.callback(engine.dispose)
         cipher = Fernet(Fernet.generate_key())
-        def cloud(engine):
-            instance = OfficeDatabase(engine.url.render_as_string(hide_password=False),
-                lambda value: cipher.encrypt(value.encode()).decode(),
-                lambda value: cipher.decrypt(value.encode()).decode())
+        def cloud(engine, login_engine=auth):
+            settings = OfficeStorageSettings.from_mapping({
+                "OFFICE_DATABASE_URL": engine.url.render_as_string(hide_password=False),
+                "OFFICE_LOGIN_DATABASE_URL": login_engine.url.render_as_string(hide_password=False),
+            })
+            instance = settings.open(
+                encrypt=lambda value: cipher.encrypt(value.encode()).decode(),
+                decrypt=lambda value: cipher.decrypt(value.encode()).decode())
             stack.callback(instance.close)
-            instance.ready()
             return instance
         init_login(auth, PRODUCT)
         initialize_owner_directory(auth)
         init_versions(versions.url.render_as_string(hide_password=False))
+        # Refuse an empty or mixed store before exposing any runtime. These
+        # independent fresh fixtures prove the check does not provision or
+        # change their contents, including a valid-looking Office table.
+        mixed = fresh("office_config_mixed")
+        blank = fresh("office_config_empty")
+        for engine in (mixed, blank):
+            stack.callback(engine.dispose)
+        init_versions(mixed.url.render_as_string(hide_password=False))
+        with mixed.begin() as db:
+            db.exec_driver_sql("CREATE SCHEMA accounting")
+            db.exec_driver_sql("CREATE TABLE accounting.fixture_record(id integer PRIMARY KEY)")
+            db.exec_driver_sql("INSERT INTO accounting.fixture_record VALUES (1)")
+        for engine in (mixed, blank, auth):
+            before_config = snapshot(engine)
+            rejected(lambda: cloud(engine))
+            assert snapshot(engine) == before_config
+        with mixed.begin() as db:
+            db.exec_driver_sql("DROP TABLE accounting.fixture_record")
+            db.exec_driver_sql("DROP SCHEMA accounting")
+            db.exec_driver_sql("CREATE TABLE public.unrelated_fixture(id integer PRIMARY KEY)")
+            db.exec_driver_sql("INSERT INTO public.unrelated_fixture VALUES (1)")
+        mixed_before = snapshot(mixed)
+        rejected(lambda: cloud(mixed))
+        assert snapshot(mixed) == mixed_before
         factors, passwords = {}, {}
         if secured:
             import pyotp
@@ -164,7 +193,7 @@ def exercise(secured):
         def security(engine):
             return ProductSecurity(PRODUCT, engine, secret=lambda tenant, actor, ref:
                 factors.get((tenant, actor)) if ref == "office-fixture-factor" else None) if secured else None
-        initial = ProductLogin(PRODUCT, auth, security=security(auth))
+        initial = configured_fixture_login(PRODUCT, auth, security=security(auth))
         tenants = sorted(str(uuid4()) for _ in range(2))
         subject = str(uuid4())  # deliberately the same local subject in both tenants
         participants = [(tenant, subject, "owner", ["office.documents"]) for tenant in tenants]
@@ -382,11 +411,11 @@ def exercise(secured):
             stack.callback(engine.dispose)
         recovered_directory = OwnerDirectory(directory_db)
         recovered_directory.ready()
-        recovered = ProductLogin(PRODUCT, login_db, security=security(login_db))
+        recovered = configured_fixture_login(PRODUCT, login_db, security=security(login_db))
         for token in old_tokens.values():
             assert recovered.resolve(token) is None
         new_tokens = issue(recovered, instant=1_800_000_030)
-        restored_cloud = cloud(documents_db)
+        restored_cloud = cloud(documents_db, login_db)
         assert snapshot(auth_restore)["office_ownership", "bindings"] == auth_before["office_ownership", "bindings"]
         assert recovered_directory.resolve(unbound.tenant, unbound.subject) is None
         other_db = fresh("office_other_product")

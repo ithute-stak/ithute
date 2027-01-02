@@ -124,3 +124,26 @@ complete recovery drill and the explicit migration/reference, replay,
 rollback/reapply, index, restricted-read, restored history and unchanged
 encrypted ownership assertions. See [native migration rehearsal](../../docs/product-independence/NATIVE_SCHEMA_MIGRATION_REHEARSAL.md).
 Do not run this as startup provisioning or against a production database.
+
+
+### Explicit standalone storage configuration
+
+For a newly provisioned product-only workspace, use the opt-in
+`ithute_office.configuration.OfficeStorageSettings.from_mapping(values)` with
+an explicit `OFFICE_DATABASE_URL` and, when present, the explicitly known
+login, iMail, Accounting and host database URLs for collision checks.
+Pass the existing approved encryption/decryption functions to
+`settings.open(encrypt=..., decrypt=...)`; the returned adapter is the
+`cloud` argument of the existing standalone app factory. Close the adapter
+on shutdown. This path refuses empty stores, unknown application schemas,
+unexpected public relations and incorrect migration-history namespaces.
+It recognizes the reviewed V1 and V2 storage shape, including the restricted
+runtime's read-only visibility of migration catalogue metadata. It does not
+create tables, change privileges, seed owners, export keys, or enable a
+provider. It does not replace the legacy host embedding.
+
+The composite disposable Office restore exercises this configuration for
+native source, restricted migration reads and restored runtime. Wrong
+product/empty/mixed schemas must be rejected without database changes. Actual
+operator approval, reviewed historical owner mappings and key custody are
+still separate requirements.

@@ -24,7 +24,8 @@ from ithute_domains import create_app
 from ithute_domains import storage as m
 from ithute_domains.service import Domains, Package, RegistrarReceipt, reconcile_order
 from ithute_shared.licensing import ProductLicenses, Subscription
-from ithute_shared.login import ProductLogin, initialize as initialize_login
+from .fixture_login import configured_fixture_login
+from ithute_shared.login import initialize as initialize_login
 
 from .browser_controls import (
     enter_field, replace_focused_field, reply, require_visible_review, run_local, sign_in, sign_out,
@@ -91,7 +92,7 @@ def fixture(source, restored, auth, pg, *, browser):
     tenant, other, owner, observer, foreign, reviewer = (uuid4() for _ in range(6))
     m.initialize(source)
     initialize_login(auth, PRODUCT)
-    login = ProductLogin(PRODUCT, auth)
+    login = configured_fixture_login(PRODUCT, auth)
     identities = {
         "operator": (tenant, owner, ["dns.read", "dns.manage"]),
         "observer": (tenant, observer, ["dns.read", "dns.manage"]),

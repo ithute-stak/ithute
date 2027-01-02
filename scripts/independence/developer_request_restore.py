@@ -25,7 +25,7 @@ from ithute_developer.service import Developer, Entitlement
 from ithute_shared.licensing import ProductLicenses, Subscription
 from ithute_shared.login import ProductLogin, initialize
 from ithute_shared.security import ProductSecurity, initialize as controls
-from .fixture_login import fixture_login
+from .fixture_login import configured_fixture_login, fixture_login
 from .rehearse import disposable, snapshot
 from .measure_tenant_sessions import _loopback
 
@@ -129,7 +129,7 @@ def run(secured, *, browser=False, client_factory=TestClient):
                 controls(auth, PRODUCT)
                 seed = pyotp.random_base32()
                 security = ProductSecurity(PRODUCT, auth, secret=lambda *_: seed)
-            login = ProductLogin(PRODUCT, auth, security=security)
+            login = configured_fixture_login(PRODUCT, auth, security=security)
             other_login = ProductLogin("hardware", cross)
             actors = {}
             rights = ["developer.read", "developer.request"]
